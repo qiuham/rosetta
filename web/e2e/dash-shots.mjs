@@ -38,7 +38,7 @@ try {
   const user = page.getByLabel("用户名")
   await user.or(page.getByText("仪表盘").first()).first().waitFor({ timeout: 30000 })
   if (await user.isVisible()) { // 浏览器资料目录按调试口留着，上次登录过就直接进
-    await user.fill(process.env.E2E_USER ?? "ham") // 默认是模拟数据的管理员；模拟模式不查密码
+    await user.fill(process.env.E2E_USER ?? "ann") // 默认是模拟数据的管理员；模拟模式不查密码
     await page.getByLabel("密码", { exact: true }).fill(process.env.E2E_PASS ?? "x")
     await page.getByLabel("密码", { exact: true }).press("Enter")
     await page.waitForURL((u) => !u.pathname.endsWith("/login"), { timeout: 30000 })

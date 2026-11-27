@@ -81,7 +81,7 @@ sub2api 每种“按范围改”都是单独的功能：单独的存储、单独
 
 - name: laptop-and-desk
   stage: request
-  scope: {key: [ham-laptop, ham-desk], model: "gpt-6*"}   # 列表是“任一个”；几个键是“都要满足”
+  scope: {key: [ann-laptop, ann-desk], model: "gpt-6*"}   # 列表是“任一个”；几个键是“都要满足”
   do: [...]
 ```
 
@@ -90,7 +90,7 @@ sub2api 每种“按范围改”都是单独的功能：单独的存储、单独
 | 范围键 | 对应的事实 | 最早在哪个阶段有 | 值的写法 | 例子 |
 |---|---|---|---|---|
 | `entry` | `facts.entry` | ① `inbound` | 精确值 | `claude` |
-| `key` | `facts.key` | ① `inbound` | 精确值 | `ham-laptop` |
+| `key` | `facts.key` | ① `inbound` | 精确值 | `ann-laptop` |
 | `model` | `facts.model`（① 改过以后、发给上游的模型名） | ② `request` | 通配（`*`、`?`） | `gpt-6*` |
 | `upstream` | `facts.upstream` | ② `request` | 精确值 | `codex` |
 | `account` | `facts.account` | ③ `upstream` | 精确值 | `cx02` |
@@ -120,7 +120,7 @@ sub2api 每种“按范围改”都是单独的功能：单独的存储、单独
 | 1 入口 | `entry` | 只对 claude 入口 |
 | 2 模型 | `model` | `gpt-6*` |
 | 3 上游 | `upstream` | `codex` |
-| 4 key | `key` | `ham-laptop` |
+| 4 key | `key` | `ann-laptop` |
 | 5 账号 | `account` | `cx02` |
 
 1. 一条规则写了几个键，按其中最窄的那个算层。例子：`{upstream: codex, account: cx02}` 在账号层。
@@ -339,7 +339,7 @@ key 从 ① 起就有；改中间格式的思考参数放在 ②，每个请求�
 ```yaml
 - name: laptop.effort-high
   stage: request
-  scope: {key: ham-laptop}
+  scope: {key: ann-laptop}
   do:
     - json.set: {path: thinking, value: {mode: adaptive, effort: high}}
 ```

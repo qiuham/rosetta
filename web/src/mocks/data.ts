@@ -198,7 +198,7 @@ const user = (name: string, admin: boolean, note: string, password = true, enabl
   ({ name, admin, enabled, note, password, createdAt: now0 - (30 + Math.floor(rand() * 60)) * DAY, passwordAt: password ? now0 - Math.floor(rand() * 20) * DAY : 0, lockedUntil: 0 })
 
 export const users: MockUser[] = [
-  user("ham", true, "网关管理员"),
+  user("ann", true, "网关管理员"),
   user("lily", true, "值班管理员"),
   user("bob", false, "研究组，Claude Code 日常用"),
   user("carol", false, "产品组"),
@@ -227,8 +227,8 @@ function newSecretSeeded() {
 }
 
 export const keys: MockKey[] = [
-  key("ham-laptop", "ham"),
-  key("ham-ci", "ham"),
+  key("ann-laptop", "ann"),
+  key("ann-ci", "ann"),
   key("lily-laptop", "lily"),
   key("bob-laptop", "bob"),
   key("bob-desk", "bob"),
@@ -267,8 +267,8 @@ export type MockRequest = {
 
 /** 各 key 用哪些模型、多常用。 */
 const keyHabits: Record<string, readonly (readonly [string, number])[]> = {
-  "ham-laptop": [["gpt-6.1-sol", 5], ["claude-opus-4-5", 2], ["gemini-3-pro", 1]],
-  "ham-ci": [["gpt-6.1-mini", 3], ["deepseek-v4", 2]],
+  "ann-laptop": [["gpt-6.1-sol", 5], ["claude-opus-4-5", 2], ["gemini-3-pro", 1]],
+  "ann-ci": [["gpt-6.1-mini", 3], ["deepseek-v4", 2]],
   "lily-laptop": [["claude-sonnet-4-5", 3], ["gpt-6.1-sol", 1]],
   "bob-laptop": [["gpt-6.1-sol", 6], ["gpt-6.1-codex", 3], ["claude-sonnet-4-5", 2]],
   "bob-desk": [["gpt-6.1-sol", 3], ["gemini-3-pro", 2]],
@@ -283,8 +283,8 @@ const keyHabits: Record<string, readonly (readonly [string, number])[]> = {
   "old-shared": [["claude-sonnet-4-5", 1]],
 }
 const keyActivity: readonly (readonly [string, number])[] = [
-  ["bob-laptop", 22], ["ham-laptop", 14], ["dave-server", 16], ["ci-runner", 12], ["carol-laptop", 9], ["bob-desk", 6],
-  ["lily-laptop", 4], ["dave-batch", 5], ["ham-ci", 3], ["bob-ci", 3], ["ci-nightly", 2], ["carol-ipad", 2], ["old-shared", 1],
+  ["bob-laptop", 22], ["ann-laptop", 14], ["dave-server", 16], ["ci-runner", 12], ["carol-laptop", 9], ["bob-desk", 6],
+  ["lily-laptop", 4], ["dave-batch", 5], ["ann-ci", 3], ["bob-ci", 3], ["ci-nightly", 2], ["carol-ipad", 2], ["old-shared", 1],
 ]
 
 /** 模型在哪个插件：claude-sonnet-4-5 两边都有，多数走 anthropic。 */

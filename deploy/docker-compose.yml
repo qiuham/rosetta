@@ -2,8 +2,7 @@
 # 用主机网络：rosetta 默认听 127.0.0.1:3000，只有本机能连，对外用 Caddy 之类转发。
 services:
   rosetta:
-    image: ghcr.io/qiuham/rosetta:main
-    container_name: rosetta
+    image: ghcr.io/qiuham/rosetta:latest
     network_mode: host
     restart: unless-stopped
     volumes:

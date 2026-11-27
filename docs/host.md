@@ -276,7 +276,7 @@ sequenceDiagram
 | 键 | 意思 | 从哪个阶段起有 | 例子 |
 |---|---|---|---|
 | `entry` | 入口格式名 | 全部 | `"claude"` |
-| `key` | 客户端 key 名 | 全部 | `"ham-laptop"` |
+| `key` | 客户端 key 名 | 全部 | `"ann-laptop"` |
 | `stream` | 客户端要不要流式 | ② | `true` |
 | `model` | IR 里的模型名（① 改过的） | ② | `"gpt-5.5"` |
 | `upstream` | 上游名 | ② | `"codex"` |
@@ -2271,7 +2271,7 @@ rules:
 1. pi、Codex 命令行实际发什么（plan-features.md 9.7 的抓包还没做）。会话头、`prompt_cache_key`、开思考时的写法都是照源码推断的。
 2. Anthropic 收不收 `output_config.effort: xhigh`（Responses 的档位原样转过去）；`thinking: adaptive` 对老模型不适用，要写规则改。
 3. Codex 后端收不收 `instructions: ""`（照 CPA）。
-4. CPA 源码本机已不在（`/tmp/claude-1000/cpa-src` 被清掉），本批只照 sub2api 和文档里已记的 CPA 出处。（2026-11-20 重新拉了，提交 `f5c5681`，见 22.5。）
+4. CPA 源码本机已不在（临时目录被清掉），本批只照 sub2api 和文档里已记的 CPA 出处。（2026-11-20 重新拉了，提交 `f5c5681`，见 22.5。）
 
 ### 22.5 claude 生成直接拼字节（2026-11-20）
 

@@ -9,13 +9,13 @@
 1. 加一个用户和他的 key（key 必须属于一个用户）：
 
    ```
-   rosetta user add examples/codex ham
-   rosetta key add examples/codex ham-laptop --user ham
+   rosetta user add examples/codex ann
+   rosetta key add examples/codex ann-laptop --user ann
    ```
 
-   `key add` 生成一个随机 key，只打印这一次，记下来（下面叫 `$KEY`）。数据库只存它的 sha256。`rosetta key list examples/codex` 列名字和用户，`rosetta key del examples/codex ham-laptop` 删。
+   `key add` 生成一个随机 key，只打印这一次，记下来（下面叫 `$KEY`）。数据库只存它的 sha256。`rosetta key list examples/codex` 列名字和用户，`rosetta key del examples/codex ann-laptop` 删。
 
-   要用管理网页（`http://127.0.0.1:3000/admin/`），把用户设成管理员：`rosetta user set examples/codex ham --admin true`（输两次密码），或者建用户时就加 `--admin`。之后用名字和密码登录网页。
+   要用管理网页（`http://127.0.0.1:3000/admin/`），把用户设成管理员：`rosetta user set examples/codex ann --admin true`（输两次密码），或者建用户时就加 `--admin`。之后用名字和密码登录网页。
 
 2. 每个号准备一个凭据 JSON 文件，例如放在 `secrets/cx01.json`（`secrets/` 不进 git），再加进数据库：
 

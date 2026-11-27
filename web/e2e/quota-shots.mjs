@@ -31,7 +31,7 @@ try {
   const page = await ctx.newPage()
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto(`${base}/admin/login`)
-  await page.getByLabel("用户名").fill("ham") // 模拟数据的管理员；模拟模式不查密码
+  await page.getByLabel("用户名").fill("ann") // 模拟数据的管理员；模拟模式不查密码
   await page.getByLabel("密码", { exact: true }).fill("x")
   await page.getByLabel("密码", { exact: true }).press("Enter")
   await page.waitForURL((u) => !u.pathname.endsWith("/login"), { timeout: 30000 })

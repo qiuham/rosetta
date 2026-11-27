@@ -837,12 +837,12 @@ func countsText(cs []store.RequestCount) string {
 
 // users：加、读、列用户。
 func users(t *testing.T, s store.Store) {
-	must(t, s.AddUser(ctx, store.User{Name: "ham", Admin: true, Enabled: true, Note: "我", PasswordHash: "h1", PasswordAt: at, CreatedAt: at}))
-	user(t, s, "bob")
-	if err := s.AddUser(ctx, store.User{Name: "bob"}); !errors.Is(err, store.ErrExists) {
+	must(t, s.AddUser(ctx, store.User{Name: "ann", Admin: true, Enabled: true, Note: "我", PasswordHash: "h1", PasswordAt: at, CreatedAt: at}))
+	user(t, s, "abe") // 后加、名字排在前：查是按名字排，不是按加的先后
+	if err := s.AddUser(ctx, store.User{Name: "abe"}); !errors.Is(err, store.ErrExists) {
 		t.Fatalf("重名应返回 ErrExists：%v", err)
 	}
-	u, err := s.User(ctx, "ham")
+	u, err := s.User(ctx, "ann")
 	must(t, err)
 	if !u.Admin || !u.Enabled || u.Note != "我" || u.PasswordHash != "h1" || !u.PasswordAt.Equal(at) || !u.CreatedAt.Equal(at) {
 		t.Fatalf("读回不对：%+v", u)
@@ -852,26 +852,26 @@ func users(t *testing.T, s store.Store) {
 	}
 	us, err := s.Users(ctx)
 	must(t, err)
-	if len(us) != 2 || us[0].Name != "bob" || us[1].Name != "ham" {
+	if len(us) != 2 || us[0].Name != "abe" || us[1].Name != "ann" {
 		t.Fatalf("应按名字排序：%+v", us)
 	}
 }
 
 // userKicks：只改备注不动会话；停用、去掉管理员标记删掉全部会话；改没有的用户返回 ErrNotFound。
 func userKicks(t *testing.T, s store.Store) {
-	must(t, s.AddUser(ctx, store.User{Name: "ham", Admin: true, Enabled: true, PasswordHash: "h1"}))
-	startSession(t, s, "s1", "ham")
-	must(t, s.UpdateUser(ctx, "ham", store.UserChange{Note: new("改了")}))
-	if n, _ := s.ActiveSessions(ctx, at); n["ham"] != 1 {
+	must(t, s.AddUser(ctx, store.User{Name: "ann", Admin: true, Enabled: true, PasswordHash: "h1"}))
+	startSession(t, s, "s1", "ann")
+	must(t, s.UpdateUser(ctx, "ann", store.UserChange{Note: new("改了")}))
+	if n, _ := s.ActiveSessions(ctx, at); n["ann"] != 1 {
 		t.Fatal("只改备注不该踢掉会话")
 	}
 	for name, ch := range map[string]store.UserChange{"停用": {Enabled: new(false)}, "去掉管理员": {Admin: new(false)}} {
-		startSession(t, s, "s-"+name, "ham")
-		must(t, s.UpdateUser(ctx, "ham", ch))
-		if n, _ := s.ActiveSessions(ctx, at); n["ham"] != 0 {
+		startSession(t, s, "s-"+name, "ann")
+		must(t, s.UpdateUser(ctx, "ann", ch))
+		if n, _ := s.ActiveSessions(ctx, at); n["ann"] != 0 {
 			t.Fatalf("%s 以后会话应全删：%v", name, n)
 		}
-		must(t, s.UpdateUser(ctx, "ham", store.UserChange{Admin: new(true), Enabled: new(true)}))
+		must(t, s.UpdateUser(ctx, "ann", store.UserChange{Admin: new(true), Enabled: new(true)}))
 	}
 	if err := s.UpdateUser(ctx, "nobody", store.UserChange{}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("改没有的用户应返回 ErrNotFound：%v", err)
@@ -899,16 +899,16 @@ func startSession(t *testing.T, s store.Store, token, user string) {
 
 // logins：输错计数，到次数上锁并清零。
 func logins(t *testing.T, s store.Store) {
-	must(t, s.AddUser(ctx, store.User{Name: "ham", Admin: true, Enabled: true, PasswordHash: "h1"}))
+	must(t, s.AddUser(ctx, store.User{Name: "ann", Admin: true, Enabled: true, PasswordHash: "h1"}))
 	for i := range 4 {
-		until, err := s.LoginFailed(ctx, "ham", at, 5, 15*time.Minute)
+		until, err := s.LoginFailed(ctx, "ann", at, 5, 15*time.Minute)
 		if err != nil || !until.IsZero() {
 			t.Fatalf("第 %d 次输错不该锁：%v %v", i+1, until, err)
 		}
 	}
-	until, err := s.LoginFailed(ctx, "ham", at, 5, 15*time.Minute)
+	until, err := s.LoginFailed(ctx, "ann", at, 5, 15*time.Minute)
 	must(t, err)
-	if u, _ := s.User(ctx, "ham"); !until.Equal(at.Add(15*time.Minute)) || !u.LockedUntil.Equal(until) || u.Failed != 0 {
+	if u, _ := s.User(ctx, "ann"); !until.Equal(at.Add(15*time.Minute)) || !u.LockedUntil.Equal(until) || u.Failed != 0 {
 		t.Fatalf("第 5 次应锁 15 分钟并清零：%v %+v", until, u)
 	}
 	if _, err := s.LoginFailed(ctx, "nobody", at, 5, time.Minute); !errors.Is(err, store.ErrNotFound) {
@@ -918,29 +918,29 @@ func logins(t *testing.T, s store.Store) {
 
 // sessions：登录成功清零错误次数并删掉过期的会话；会话按 sha256 取、删；改密码清锁、踢掉会话。
 func sessions(t *testing.T, s store.Store) {
-	must(t, s.AddUser(ctx, store.User{Name: "ham", Admin: true, Enabled: true, PasswordHash: "h1"}))
-	old := store.Session{SHA256: sha256.Sum256([]byte("old")), User: "ham", CreatedAt: at.Add(-8 * 24 * time.Hour), ExpiresAt: at.Add(-time.Hour)}
+	must(t, s.AddUser(ctx, store.User{Name: "ann", Admin: true, Enabled: true, PasswordHash: "h1"}))
+	old := store.Session{SHA256: sha256.Sum256([]byte("old")), User: "ann", CreatedAt: at.Add(-8 * 24 * time.Hour), ExpiresAt: at.Add(-time.Hour)}
 	must(t, s.StartSession(ctx, old))
-	_, _ = s.LoginFailed(ctx, "ham", at, 5, time.Minute)
-	startSession(t, s, "new", "ham")
+	_, _ = s.LoginFailed(ctx, "ann", at, 5, time.Minute)
+	startSession(t, s, "new", "ann")
 	if _, err := s.Session(ctx, old.SHA256); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("登录时应删掉过期的会话：%v", err)
 	}
 	got, err := s.Session(ctx, sha256.Sum256([]byte("new")))
 	must(t, err)
-	if got.User != "ham" || !got.ExpiresAt.Equal(at.Add(time.Hour)) || !got.CreatedAt.Equal(at) {
+	if got.User != "ann" || !got.ExpiresAt.Equal(at.Add(time.Hour)) || !got.CreatedAt.Equal(at) {
 		t.Fatalf("会话读回不对：%+v", got)
 	}
-	if u, _ := s.User(ctx, "ham"); u.Failed != 0 {
+	if u, _ := s.User(ctx, "ann"); u.Failed != 0 {
 		t.Fatalf("登录成功应清零错误次数：%+v", u)
 	}
 	must(t, s.DeleteSession(ctx, sha256.Sum256([]byte("new"))))
 	must(t, s.DeleteSession(ctx, sha256.Sum256([]byte("new"))))
-	startSession(t, s, "again", "ham")
-	_, _ = s.LoginFailed(ctx, "ham", at, 1, time.Hour)
-	must(t, s.SetPassword(ctx, "ham", "h2", at))
-	u, _ := s.User(ctx, "ham")
-	if n, _ := s.ActiveSessions(ctx, at); n["ham"] != 0 || u.PasswordHash != "h2" || !u.LockedUntil.IsZero() || u.Failed != 0 {
+	startSession(t, s, "again", "ann")
+	_, _ = s.LoginFailed(ctx, "ann", at, 1, time.Hour)
+	must(t, s.SetPassword(ctx, "ann", "h2", at))
+	u, _ := s.User(ctx, "ann")
+	if n, _ := s.ActiveSessions(ctx, at); n["ann"] != 0 || u.PasswordHash != "h2" || !u.LockedUntil.IsZero() || u.Failed != 0 {
 		t.Fatalf("改密码应清锁、踢掉会话：%v %+v", n, u)
 	}
 	if err := s.SetPassword(ctx, "nobody", "h", at); !errors.Is(err, store.ErrNotFound) {

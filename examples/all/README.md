@@ -28,7 +28,7 @@ scripts/build.sh
 ## 2. 建管理员
 
 ```
-./rosetta user add examples/all ham --admin
+./rosetta user add examples/all ann --admin
 ```
 
 要输两次密码。第一次用命令时自动建数据库 `examples/all/data/rosetta.db`（`data/` 不进 git，文件权限 0600）。
@@ -118,7 +118,7 @@ DeepSeek 不用 OAuth 登录，号是 DeepSeek 发的 api key。写一个 JSON �
 
 ## 7. 建 key，让 Claude Code 指过来
 
-1. 管理网页的“Key”页，给自己建一个 key。key 只显示这一次，记下来，下面叫 `$KEY`。命令行也行：`./rosetta key add examples/all ham-laptop --user ham`。
+1. 管理网页的“Key”页，给自己建一个 key。key 只显示这一次，记下来，下面叫 `$KEY`。命令行也行：`./rosetta key add examples/all ann-laptop --user ann`。
 2. 用 Claude 订阅号（模型名不用改）：
 
    ```

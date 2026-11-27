@@ -25,20 +25,20 @@ func withPassword(t *testing.T, pw string) {
 func TestUserCommands(t *testing.T) {
 	dir := newConfDir(t)
 	withPassword(t, "correct horse battery")
-	capture(t, func() error { return userCmd([]string{"add", dir, "ham", "--admin", "--note", "我"}) })
+	capture(t, func() error { return userCmd([]string{"add", dir, "ann", "--admin", "--note", "我"}) })
 	capture(t, func() error { return userCmd([]string{"add", dir, "bob"}) })
 	capture(t, func() error { return keyCmd([]string{"add", dir, "bob-laptop", "--user", "bob"}) })
 	st := openDB(t, dir)
 	ctx := context.Background()
-	u, err := st.User(ctx, "ham")
+	u, err := st.User(ctx, "ann")
 	if err != nil || !u.Admin || u.Note != "我" || bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte("correct horse battery")) != nil {
-		t.Fatalf("ham：%+v %v", u, err)
+		t.Fatalf("ann：%+v %v", u, err)
 	}
 	var b strings.Builder
 	if err := userList(&b, dir); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"名字", "bob  否    是   1", "ham  是    是   0", "我"} {
+	for _, want := range []string{"名字", "bob  否    是   1", "ann  是    是   0", "我"} {
 		if !strings.Contains(b.String(), want) {
 			t.Fatalf("list 缺 %q：\n%s", want, b.String())
 		}
@@ -48,8 +48,8 @@ func TestUserCommands(t *testing.T) {
 		t.Fatalf("set 以后：%+v", u)
 	}
 	withPassword(t, "another long password")
-	capture(t, func() error { return userCmd([]string{"passwd", dir, "ham"}) })
-	if u, _ := st.User(ctx, "ham"); bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte("another long password")) != nil {
+	capture(t, func() error { return userCmd([]string{"passwd", dir, "ann"}) })
+	if u, _ := st.User(ctx, "ann"); bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte("another long password")) != nil {
 		t.Fatal("passwd 没改到密码")
 	}
 	capture(t, func() error { return userCmd([]string{"del", dir, "bob"}) })
@@ -62,7 +62,7 @@ func TestUserCommands(t *testing.T) {
 func TestUserCommandErrors(t *testing.T) {
 	dir := newConfDir(t)
 	withPassword(t, "")
-	if err := userCmd([]string{"add", dir, "ham", "--admin"}); err == nil || !strings.Contains(err.Error(), "请输入密码") {
+	if err := userCmd([]string{"add", dir, "ann", "--admin"}); err == nil || !strings.Contains(err.Error(), "请输入密码") {
 		t.Fatalf("密码是空的：%v", err)
 	}
 	capture(t, func() error { return userCmd([]string{"add", dir, "bob"}) })

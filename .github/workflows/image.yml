@@ -1,5 +1,5 @@
 # 构建镜像并推到 GitHub 的镜像仓库（ghcr.io/<仓库主人>/rosetta）。
-# 推 main：标签 main 和 main-<提交前 12 位>；推 v* 标签（例 v0.1.0）：标签 0.1.0 和 latest；也能在 Actions 页面手动跑。
+# 推 main：标签 main 和 main-<提交前 7 位>；推 v* 标签（例 v0.1.0）：标签 0.1.0 和 latest；也能在 Actions 页面手动跑。
 name: image
 
 on:
@@ -47,6 +47,8 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
+          build-args: |
+            VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('{0}-{1}', github.ref_name, github.sha) }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

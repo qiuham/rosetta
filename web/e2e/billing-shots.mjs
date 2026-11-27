@@ -48,7 +48,7 @@ try {
   const page = await ctx.newPage()
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto(`${base}/admin/login`)
-  await page.getByLabel("用户名").fill("ham")
+  await page.getByLabel("用户名").fill("ann")
   await page.getByLabel("密码", { exact: true }).fill("x")
   await page.getByLabel("密码", { exact: true }).press("Enter")
   await page.waitForURL((u) => !u.pathname.endsWith("/login"), { timeout: 30000 })

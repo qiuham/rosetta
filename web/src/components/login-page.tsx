@@ -79,7 +79,7 @@ function LoginForm({ message, onLogin }: { message: string; onLogin: (name: stri
       </Button>
       {import.meta.env.MODE === "mock" ? (
         <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
-          模拟模式：管理员 <b>ham</b>，普通用户 <b>bob</b>，密码任意
+          模拟模式：管理员 <b>ann</b>，普通用户 <b>bob</b>，密码任意
         </p>
       ) : null}
     </form>

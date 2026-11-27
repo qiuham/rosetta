@@ -23,7 +23,10 @@ COPY sdk/go.mod sdk/go.sum ./sdk/
 RUN go mod download
 COPY . .
 COPY --from=web /src/admin/dist/app/ ./admin/dist/app/
-RUN CGO_ENABLED=0 go build -trimpath -o /out/rosetta ./cmd/rosetta
+# 版本号写进源码（cmd/rosetta/version.go）：容器里重新编译出来的程序也带着它。
+ARG VERSION=dev
+RUN printf '%s\n' "$VERSION" > cmd/rosetta/version.txt \
+ && CGO_ENABLED=0 go build -trimpath -o /out/rosetta ./cmd/rosetta
 
 FROM golang:${GO_VERSION}-bookworm
 RUN useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin rosetta \

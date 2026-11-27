@@ -1,60 +1,177 @@
+<div align="center">
+
+<img src="web/public/favicon.svg" alt="rosetta" width="96" />
+
 # rosetta
 
-rosetta 是自用的大模型（LLM，大语言模型）网关。它用来替代 sub2api，也就是我们现在用的多账号转发服务。
+把 Claude、Codex、Antigravity 的订阅号和 DeepSeek 等 API Key 汇成一个网关，给 Claude Code 等客户端用。
 
-现在能做的：Claude Code 把请求发给 rosetta（`POST /v1/messages`），rosetta 转成 responses 格式（OpenAI Responses 格式），发给 Codex 订阅号，再把回复转回来。工具调用、思考块、换号、冷却、令牌刷新都有。全部测试只连假的 Codex 服务，还没连过真的（推断能用，没核实）。
+[![Go](https://img.shields.io/badge/Go-1.26-00ADD8.svg)](https://go.dev/)
+[![Release](https://img.shields.io/github/v/release/qiuham/rosetta?sort=semver)](https://github.com/qiuham/rosetta/releases)
+[![Docker](https://img.shields.io/badge/Docker-ghcr.io%2Fqiuham%2Frosetta-2496ED.svg)](https://github.com/qiuham/rosetta/pkgs/container/rosetta)
 
-rosetta 分五层包（设计稿 [docs/plan-core-sdk.md](docs/plan-core-sdk.md)）：
+</div>
 
-- `core`：通用的 HTTP 转换核心（收请求、挑节点、填凭据、重试、换节点、摘除、写回复），不懂任何上游。
-- `sdk`：写转换器用的工具（选项声明和加载、JSON 读写、SSE、错误表）。
-- `llm`：大模型共用的中间格式和通用选项。
-- `conv/*`：插件的转换器，一个插件一个包（Anthropic、Codex、Antigravity、DeepSeek）；格式通用的上游转换器和入口在 SDK 的 `sdk/format/*`。
-- `platform`：平台目录（框架预置的 8 个平台：名称、图标、颜色）。
-- 业务：号、凭据、用户、key、模型清单、管理网页（`app`、`auth`、`store`、`catalog`、`admin` 等）。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dashboard-dark.png">
+  <img src="docs/images/dashboard-light.png" alt="仪表盘" />
+</picture>
 
-配置只放值：`rosetta.yaml` 的 `plugin_settings`（插件设置：模型白名单、模型别名、删系统提示、请求头、错误表；键是插件编号，写插件类型例 `openai` 也认）由转换器在 Go 里声明，写错就拒绝加载，改了马上生效。以前的规则引擎已退役。
+## 项目概述
 
-插件和号（11-26 概念改造，细节见 [docs/host.md](docs/host.md) 第二十五节）：插件是 Go 写的出站转换器（anthropic、openai、google、deepseek；11-27 起没有“兼容接口”插件，见 docs/host.md 第二十九节）；号存在数据库里，一个号一份完整配置，记用哪个插件、地址、代理、优先级和号自己的设置。旧配置写 `upstreams` 的，先跑 `rosetta migrate <配置目录>`。插件编号、名称和“插件以外按平台”见第二十七节（11-27）。
+rosetta 是一个大模型 API 网关。客户端发来请求，rosetta 挑一个号，把请求转成这个号的格式发出去，再把回复转回来。
 
-文档：
+和同类项目比，rosetta 有三处不同：
 
-- 宿主层的约定、验收结果、连真 Codex 要做的事：[docs/host.md](docs/host.md)
-- 审查处理记录：[第一轮](docs/review-step1.md)、[第二轮](docs/review-step2.md)、[性能审查](docs/review-perf.md)
+- **插件是 Go 源码。** 每个上游是一个插件，能在网页上传、更新、卸载。rosetta 在后台重新编译自己，编好后平滑换进程，正在跑的流不断。
+- **每个值都能在网页上改。** 默认值照官方客户端（请求头、TLS 指纹、提示原文、版本号），改过的值能和官方对比。
+- **只有一个程序和一个 SQLite 文件。** 不用 PostgreSQL、Redis。
 
-## 编出程序
+## 核心功能
+
+- **多号路由** - 按优先级分层，层内轮流；号出错自动冷却、换号重试（照 CPA）
+- **登录加号** - 网页上 OAuth 登录 Claude、ChatGPT、Google 账号；API Key 号直接填
+- **令牌刷新** - 过期前自动刷新；换进程时新旧进程不会互相覆盖令牌
+- **格式转换** - 收 Claude Messages、OpenAI Responses、Chat Completions 三种格式，发成上游要的格式；工具调用、思考块都转
+- **照官方客户端发请求** - 请求头、TLS 指纹、提示原文照 Claude Code、Codex、Antigravity 的官方版本；网页上能查官方有没有新版本
+- **额度和用量** - 每个号的 5 小时、7 天额度条；请求记录、仪表盘、按平台和模型的可用性
+- **用户和 API 密钥** - 给每个人发自己的密钥，按密钥、用户、号看用量
+- **插件开发** - SDK 和插件骨架（`rosetta plugin new`），写好打成 zip 在网页上传
+
+## 支持的平台
+
+| 平台 | 插件 | 号怎么加 | 客户端写的模型名 |
+|---|---|---|---|
+| Anthropic | `anthropic` | 网页 OAuth 登录（Claude Pro、Max），或 API Key | `claude-*` |
+| OpenAI | `openai` | 网页 OAuth 登录（ChatGPT 账号，用 Codex） | `gpt-*` |
+| Antigravity | `google` | 网页 OAuth 登录（Google 账号） | `gemini-*` |
+| DeepSeek | `deepseek` | API Key | `deepseek-*` |
+
+Kimi、智谱、MiniMax、OpenRouter 的平台已经预置，还没有插件。要用就照 [插件开发](docs/plugin-dev.md) 写一个上传。
+
+## 截图
+
+| 账号 | 插件 |
+|---|---|
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/accounts-dark.png"><img src="docs/images/accounts-light.png" alt="账号" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/plugins-dark.png"><img src="docs/images/plugins-light.png" alt="插件" /></picture> |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/requests-dark.png">
+  <img src="docs/images/requests-light.png" alt="请求记录" />
+</picture>
+
+截图用的是网页的模拟模式，号和数据都是假的。
+
+## 部署
+
+### 方式一：一键部署（推荐）
+
+服务器上装好 Docker 和 docker compose v2，在一个空目录里跑：
+
+```sh
+mkdir rosetta && cd rosetta
+curl -fsSL https://raw.githubusercontent.com/qiuham/rosetta/main/deploy/docker-deploy.sh | bash
+```
+
+脚本下载 compose 文件和配置、拉镜像、起容器、建管理员，最后打印网页地址、升级命令和一段 Caddy 配置。
+
+rosetta 只听 `127.0.0.1:3000`。对外开放用 Caddy 之类转发：
 
 ```
-scripts/build.sh
+rosetta.example.com {
+    reverse_proxy 127.0.0.1:3000 {
+        flush_interval -1
+    }
+}
 ```
 
-它先构建管理网页（`web/`，要 Node.js 和 npm），再 `go build`。编出的程序叫 `rosetta`，放在当前目录。
-只要命令行、不要网页，也可以直接 `go build -o rosetta ./cmd/rosetta`：这时 `/admin/` 回一页说明，接口照常能用。不想编，也可以把下面命令里的 `./rosetta` 换成 `go run ./cmd/rosetta`。
+升级：
 
-- 检查配置：`./rosetta check <配置目录>`（查配置和选项，也查数据库里每个号的设置和凭据）
-- 加号、用户、key：`./rosetta account add|list|del <配置目录> …`、`./rosetta user add|set|passwd|list|del <配置目录> …`、`./rosetta key add|set|list|del <配置目录> …`
-- 起网关：`./rosetta serve <配置目录>`
+```sh
+docker compose pull && docker compose up -d
+```
 
-## 起网关
+### 方式二：手动 Docker Compose
 
-能跑的配置在 [examples/codex](examples/codex/README.md)。步骤：
+下载两个文件、起容器、建管理员，见 [docs/docker.md](docs/docker.md)。
 
-1. 按 `examples/codex/README.md` 用 `rosetta key add` 加客户端 key，用 `rosetta account add <配置目录> <名字> --plugin openai --credentials <文件>` 加号。
-2. `./rosetta check examples/codex`，没有报错再往下。
-3. `./rosetta serve examples/codex`，默认只听 `127.0.0.1:3000`。
-4. Claude Code 这边：`ANTHROPIC_BASE_URL=http://127.0.0.1:3000 ANTHROPIC_API_KEY=<key> claude`。
+### 方式三：下载程序
 
-管理网页：`rosetta user add <配置目录> <名字> --admin` 建一个管理员（输两次密码），浏览器打开 `http://127.0.0.1:3000/admin/`，用这个名字和密码登录。
-能看总览、账号（导入、删除）、请求记录、插件和模型清单（立即同步）、用户（建改删、改密码）、key（新建、改归、删除）。细节见 [docs/host.md](docs/host.md) 第二十节。
+在 [Releases](https://github.com/qiuham/rosetta/releases) 下载对应平台的程序包（Linux、macOS、Windows）。解开后用包里最小的例子配置：
 
-用 Docker 部署（GitHub Actions 构建的镜像 + docker compose）：见 [docs/docker.md](docs/docker.md)。
+```sh
+./rosetta user add examples/minimal admin --admin   # 建管理员，输两次密码
+./rosetta serve examples/minimal                    # 浏览器打开 http://127.0.0.1:3000/admin/
+```
 
-出了错，看 rosetta 的日志，或者 `curl -s -H "x-api-key: <key>" http://127.0.0.1:3000/status`。细节见 [docs/host.md](docs/host.md) 16.4。
+程序包里的程序不带 Go，不能在网页上装插件。要装插件，用 Docker 或从源码编译。
+
+### 方式四：从源码编译
+
+要 Go 1.26 和 Node.js 24：
+
+```sh
+git clone https://github.com/qiuham/rosetta.git && cd rosetta
+scripts/build.sh                                # 先建管理网页，再 go build，编出 ./rosetta
+./rosetta user add examples/minimal admin --admin
+./rosetta serve examples/minimal
+```
+
+## 接入客户端
+
+1. 打开管理网页 `/admin/`，用管理员登录。
+2. 在“账号”页点“添加账号”：OAuth 号按提示登录，API Key 号直接填。
+3. 在“API 密钥”页给自己建一个密钥，下面叫 `$KEY`。
+4. 客户端指到 rosetta。
+
+**Claude Code**（用 Claude 订阅号，模型名不用改）：
+
+```sh
+ANTHROPIC_BASE_URL=https://rosetta.example.com ANTHROPIC_API_KEY="$KEY" claude
+```
+
+**Claude Code 用别的平台的模型**：把三档默认模型换掉。例如用 Codex：
+
+```sh
+ANTHROPIC_BASE_URL=https://rosetta.example.com ANTHROPIC_API_KEY="$KEY" \
+ANTHROPIC_DEFAULT_OPUS_MODEL=gpt-6.1-sol \
+ANTHROPIC_DEFAULT_SONNET_MODEL=gpt-6.1-sol \
+ANTHROPIC_DEFAULT_HAIKU_MODEL=gpt-6.1-mini \
+claude
+```
+
+**Chat Completions 客户端**（例如 OpenAI SDK）：地址写 `https://rosetta.example.com/v1`，key 写 `$KEY`。
+
+能用哪些模型名，看管理网页插件页里每个号的模型清单。
+
+注意：Claude 订阅号和 Antigravity 号要官方客户端的提示原文。原文不进仓库，要自己录官方样本生成，放进配置目录的 `resources/`。做法见 [examples/all/README.md](examples/all/README.md) 第 3 步。
+
+## 技术栈
+
+| 部分 | 用的 |
+|---|---|
+| 后端 | Go 1.26，标准库 `net/http`，utls（TLS 指纹） |
+| 数据库 | SQLite（`modernc.org/sqlite`，不用 cgo） |
+| 管理网页 | React 19、Vite、shadcn/ui、Tailwind CSS 4、Recharts |
+| 部署 | Docker 镜像（GitHub Actions 构建，放在 ghcr.io）、docker compose |
+
+## 文档
+
+| 文档 | 内容 |
+|---|---|
+| [docs/docker.md](docs/docker.md) | Docker 部署、升级、发版本 |
+| [examples/all/README.md](examples/all/README.md) | 完整的例子配置：4 个插件、加号、接客户端 |
+| [docs/plugin-dev.md](docs/plugin-dev.md) | 写插件 |
+| [docs/sdk.md](docs/sdk.md) | 插件 SDK |
+| [docs/compile.md](docs/compile.md) | 后台编译和平滑换进程 |
+| [docs/host.md](docs/host.md) | 网关的约定、配置项、管理接口 |
 
 ## 开发
 
-提交前跑检查（gofmt、go vet、golangci-lint、go test -race、网页的 oxlint 和构建）：`scripts/check.sh`。
-
-装提交前钩子：`git config core.hooksPath .githooks`。
+```sh
+scripts/check.sh                       # 全部检查：gofmt、go vet、golangci-lint、go test -race、网页的 lint 和构建
+git config core.hooksPath .githooks    # 提交前自动跑检查
+cd web && npm run dev:mock             # 只开发网页：模拟模式，不连后端，数据是假的
+```
 
 真实抓包放在 `testdata/private/`。它含对话内容，不提交。

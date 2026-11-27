@@ -30,7 +30,7 @@ host.md 第二节、kernel.md 第二节、rule-spec.md 第二节的词照用。�
 | 叫法 | 意思 | 例子 |
 |---|---|---|
 | 用户 | 一个人，key 的主人；存在 `users` 表 | `bob` 有两个 key：`bob-laptop`、`bob-ci` |
-| 管理员 | 带管理员标记（`users.admin = 1`）的用户，能用用户名加密码登录管理网页 | `ham` |
+| 管理员 | 带管理员标记（`users.admin = 1`）的用户，能用用户名加密码登录管理网页 | `ann` |
 | 会话（登录会话） | 管理员登录后浏览器拿到的 cookie，7 天有效 | `rosetta_session=…` |
 | 登录加号 | 在网页上走一次 OAuth，把一个 ChatGPT 或 Google 账号加成 rosetta 的号 | 加号 cx07 |
 | 回调地址 | OAuth 登录完浏览器跳去的地址，带 `code` 和 `state` | `http://localhost:1455/auth/callback?code=…&state=…` |
@@ -79,7 +79,7 @@ host.md 第二节、kernel.md 第二节、rule-spec.md 第二节的词照用。�
    4. 密码对：`failed` 清零；生成 32 个随机字节做令牌；存 sha256；删掉这个管理员已过期的会话；回 204 和 `Set-Cookie`。
 2. 每个 `/admin/api/` 请求：读 cookie → 算 sha256 → 查 `user_sessions`（主键查一次）→ 没有或过期回 401。
 3. 登出：`POST /admin/api/logout`，删这一行，回一个过期的 cookie。
-4. `GET /admin/api/whoami` 回 `{"name": "ham"}`。
+4. `GET /admin/api/whoami` 回 `{"name": "ann"}`。
 5. 防跨站请求：除了 `SameSite=Strict`，所有写请求（POST、PUT、PATCH、DELETE）都查 `Origin` 头。如果带了 `Origin`，它必须和请求的主机相同，否则回 403。
 6. `Secure` 怎么定：请求是 TLS，或带 `X-Forwarded-Proto: https`，就加。这个头只决定加不加 `Secure`，信错了最多是登录不上，不会放过坏人。
 
@@ -107,10 +107,10 @@ host.md 第二节、kernel.md 第二节、rule-spec.md 第二节的词照用。�
 并进 `rosetta user`（6.5）：
 
 ```
-rosetta user add <配置目录> ham --admin        # 输两次密码
-rosetta user passwd <配置目录> ham             # 改密码，清锁，踢掉他的全部会话
+rosetta user add <配置目录> ann --admin        # 输两次密码
+rosetta user passwd <配置目录> ann             # 改密码，清锁，踢掉他的全部会话
 rosetta user list <配置目录>                   # 含锁到何时、有几个没过期的会话
-rosetta user del <配置目录> ham                # 连同会话、key 一起删
+rosetta user del <配置目录> ann                # 连同会话、key 一起删
 ```
 
 ### 4.6 和 sub2api、CPA 比
@@ -298,7 +298,7 @@ CPA 没有用户和组：客户端 key 是配置里的一串字符串（`interna
 
 **为什么用户和管理员是一张表：**用户已定。好处和代价记下来：
 
-1. 好处：同一个人只有一行。`ham` 既能登录网页，也有自己的 key `ham-laptop`。照 sub2api（`users.role`）。
+1. 好处：同一个人只有一行。`ann` 既能登录网页，也有自己的 key `ann-laptop`。照 sub2api（`users.role`）。
 2. 第四节管理员登录的机制全部不变，只是表从 `admins` 换成 `users` 的 `admin = 1` 的行；会话表叫 `user_sessions`。
 3. 代价：
    - 每个管理接口要确认还是管理员。做法：去掉管理员标记、停用时删掉他的会话，会话在就说明还是管理员，不用每次连表。
@@ -614,7 +614,7 @@ sub2api 没有“内容清洗”页；最接近的是风控的拦截关键词（
 
 **推荐：默认不存；管理员按范围打开“抓样本”，抓够了就停，7 天后自动删。**
 
-1. 网页上“抓样本”：选范围（例如 `account: cx02`，或 `key: ham-laptop`）、抓几条（默认 20，最多 200）、最多抓多久（默认 30 分钟）。
+1. 网页上“抓样本”：选范围（例如 `account: cx02`，或 `key: ann-laptop`）、抓几条（默认 20，最多 200）、最多抓多久（默认 30 分钟）。
 2. 每条样本存：客户端原件（请求行、头、体）、上游回复的头和体或事件。一条最多 1 MB，超了截断并标记。
 3. 脱敏：令牌类的头（`ops.IsSecretHeader`）存 `***`。正文不脱敏：提示词本身就是要试跑的东西，脱了就试不出来。
 4. 新表 `samples`：`id`、`at`、`request_id`、`facts`（JSON）、`request`、`response`、`truncated`、`expires_at`。正文用主密钥加密（第七节）。
@@ -1052,7 +1052,7 @@ plan-rewrite-scope.md 第七节原来写“`keys` 表加一列 `admin`，`/admin
 
 4. **现有的 key 归谁（6.4）。**
    - 推荐：迁移时建一个普通用户 `unassigned`，现有 key 全归它，网页上标出来，管理员再用 `key set --user` 分给各人。
-   - 备选：迁移时按 key 名前缀自动建用户（`ham-laptop` 归 `ham`）。代价：猜错了要改；名字没有 `-` 的 key 还是要兜底。
+   - 备选：迁移时按 key 名前缀自动建用户（`ann-laptop` 归 `ann`）。代价：猜错了要改；名字没有 `-` 的 key 还是要兜底。
    - 可以吗？
 
 5. **规则里组、用户、key 的先后（6.3）。**

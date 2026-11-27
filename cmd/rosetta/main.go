@@ -76,6 +76,9 @@ func dispatch(args []string) error {
 		return userCmd(rest)
 	case "plugin":
 		return pluginCmd(rest)
+	case "version":
+		fmt.Println("rosetta", version())
+		return nil
 	}
 	return errUsage
 }
@@ -84,6 +87,7 @@ var errUsage = errors.New("用法不对")
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `用法：
+  rosetta version                  （打印版本号，例 rosetta v0.1.0；自己编的是 dev）
   rosetta serve <配置目录>
   rosetta sync <配置目录>          （客户端 key 放在环境变量 ROSETTA_KEY）
   rosetta check <配置目录>          （查配置和每个账号的凭据，不发请求）
@@ -121,6 +125,7 @@ func serve(dir string) error {
 	if master.IsWorker() {
 		return app.Serve(ctx, dir, log.With("role", "worker"))
 	}
+	log.Info("rosetta 启动", "version", version())
 	listen, err := master.Listen(dir, config.DefaultListen)
 	if err != nil {
 		return err
