@@ -1,0 +1,1 @@
+{"model":"claude-opus-4-5","max_tokens":1024,"stream":true,"system":"\u00e9\u4e2d\u0041 \/ x","messages":[{"role":"user","content":[{"type":"text","text":"caf\u00e9 \u2028 \u2029"}]}]}

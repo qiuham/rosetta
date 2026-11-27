@@ -1,0 +1,45 @@
+# 完整的例子配置（目录名暂定 all）：4 个插件（anthropic、openai、google、deepseek），号都在管理网页上加。用法见 README.md：
+# 编译 → rosetta user add --admin → rosetta serve examples/all → 浏览器登录管理网页 → 网页登录加号 → 建 key → Claude Code 指过来。
+
+listen: 127.0.0.1:3000
+
+# 数据库文件，相对本目录；data/ 在 .gitignore 里。号、凭据、用户、key、请求记录都存在这里。
+database: data/rosetta.db
+
+# 插件设置（第 2 层，按插件名写）：用这个插件的号都用这些；号自己的设置（第 3 层）在数据库里，盖过这里。
+# 路由（照 CPA）：模型名 → 能接它的号（号的模型清单，写了模型白名单 models 就按白名单；模型别名 model_map；排除模型 exclude_models）
+# → 按号的优先级分层，数小的先用 → 层内轮流。同一个模型几个插件的号都接时，按优先级挑，不再按书写先后。
+# 键写插件类型（anthropic、openai、google、deepseek）；rosetta serve 启动时改写成插件编号（例 p_3f9a2c），改前备份。
+plugin_settings:
+  # Claude 订阅号（Pro、Max）：网页“登录加号”选 Anthropic。Claude Code 发的 claude-* 都能给它。
+  # 官方原文的资源 resources/claude-code/2.1.331/subscriber-extras.json 要自己放（README 第 3 步）。
+  anthropic:
+    models: ["claude-*"]
+
+  # Codex 订阅号（ChatGPT 账号登录）：网页“登录加号”选 OpenAI。客户端写 gpt-* 模型名（README 第 7 步）。
+  openai:
+    models: ["gpt-*"]
+
+  # Antigravity（Google 账号登录）：网页“登录加号”选 Google。客户端直接写 gemini-* 模型名。
+  # 没写 models：按每个号的模型清单接。插件默认值不放模型名映射（11-26 起，照 CPA），不写 model_map 就原名发；
+  # 写了 model_map: {"claude-*": gemini-4-neon-high} 时 google 的号也接 claude-*，要它只当后备，就把 google
+  # 号的优先级设大（例 --priority 10），anthropic 的号先用。
+  # 官方原文的资源 resources/agy/1.5.18/prompt.json 要自己放（README 第 3 步）。
+  google:
+    # base_url: https://cloudcode-pa.googleapis.com   # 默认是 daily；免费号要写 prod（docs/plan-antigravity.md 2.1）
+    # 删掉 Claude Code 系统提示里会让 Antigravity 回假 429 的两处（同 examples/antigravity，docs/plan-antigravity.md 5.1）。
+    system_prompt:
+      remove:
+        - {unit: sentence, prefix: "Dual-use security tools (C2 frameworks"}
+        - {unit: line, prefix: "- Text inside <pasted_content> tags"}
+        - {prefix: "x-anthropic-billing-header:"}
+
+  # DeepSeek（api key 号，一个 key 一个号）：格式写在号上（README 第 6 步，--format claude|responses|chat）。
+  # 地址不用写：插件按格式给默认地址（claude https://api.deepseek.com/anthropic，chat、responses https://api.deepseek.com）。
+  # 余额查询（选项 balance）的默认值在插件里（GET /user/balance），这里不用写。
+  deepseek:
+    models: ["deepseek-*"]
+
+limits:
+  max_attempts: 4
+  max_retry_wait: 30s

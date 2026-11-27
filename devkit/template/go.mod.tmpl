@@ -1,0 +1,15 @@
+// 开发用的 go.mod：插件只依赖 rosetta 的 SDK（rosetta/sdk），开发时指向本机的 SDK 目录。
+// 上传的包不能带 go.mod、go.sum（rosetta 用自己的依赖断网编译插件）：rosetta plugin pack 打包时自动去掉，dev/ 也不打进去。
+module <% .Module %>
+
+go <% .Go %>
+
+require rosetta/sdk v0.0.0
+
+require (
+<%- range .Requires %>
+	<% . %> // indirect
+<%- end %>
+)
+
+replace rosetta/sdk => <% .SDK %>

@@ -1,0 +1,12 @@
+# 用构建好的镜像跑 rosetta（说明见 docs/docker.md）。
+# 用主机网络：rosetta 默认听 127.0.0.1:3000，只有本机能连，对外用 Caddy 之类转发。
+services:
+  rosetta:
+    image: ghcr.io/qiuham/rosetta:main
+    container_name: rosetta
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+    # 换工作进程时旧的要等手上的流完（compile.drain_timeout）；停容器时给它一点时间收尾。
+    stop_grace_period: 60s

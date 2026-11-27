@@ -1,0 +1,1 @@
+{"model":"claude-sonnet-4-5","max_tokens":256,"stream":true,"system":"你是助手。","messages":[{"role":"user","content":"你好"}]}

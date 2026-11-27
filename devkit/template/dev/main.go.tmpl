@@ -1,0 +1,26 @@
+// dev 是本地调试：起 rosetta 的调试宿主（rosetta/sdk/devhost），把插件接到本机端口上，让 Claude Code、Codex 直接连。
+// 不打包进插件（rosetta plugin pack 去掉 dev/）。
+//
+//	go run ./dev fake                                   # 起假上游 127.0.0.1:8791（不发真实请求时用）
+//	go run ./dev -base-url http://127.0.0.1:8791        # 起调试宿主 127.0.0.1:8790，发给假上游
+//	ANTHROPIC_BASE_URL=http://127.0.0.1:8790 claude     # 让 Claude Code 连调试宿主
+//
+// 凭据读 dev/cred.json（同 rosetta account add --credentials 的格式），选项读 dev/options.yaml（叠在 official.yaml 上）。
+package main
+
+import (
+	"os"
+
+	"rosetta/sdk/devhost"
+	"rosetta/sdk/llm/reg"
+
+	p "<% .Module %>"
+)
+
+func main() {
+	if len(os.Args) > 1 && os.Args[1] == "fake" {
+		serveFake(os.Args[2:])
+		return
+	}
+	devhost.Main(reg.Of(p.Chat))
+}

@@ -1,0 +1,182 @@
+# Antigravity 转换器的第 1 层默认值（设计稿 6.4、7.2）：照官方 agy 1.5.18 组装用的值。结构在 Go（agy.go、request.go、parts.go）。
+# 照 agy 1.5.18（Google OAuth，默认的 daily 端点）；2026-11-27 对真实上游录的样本 testdata/private/official/agy/1.5.18/
+# （p-unset：agy -p 的纯文字、带工具、两轮；tui-unset：交互式两轮，含起标题；p-prod：prod 端点，只看结构）。
+# 和 1.5.16（11-24 的样本在旁边）比只差值：版本号、User-Agent 的 cl=、资源（系统提示多一行）、labels 多 trajectory_source、
+# 请求体紧凑（rosetta-experiments/（不在仓库里）capture-agy-1518-report.md 第四节）。切回 1.5.16 的值见 TestOfficialOld。
+# 官方升级时：重新录样本 → 跑第四关（conv/antigravity 的 TestOfficial*）→ 改这里，重新生成资源（scripts/agy-prompt.py）。
+# 版本号跟这里走（rosetta 不查、不同步版本号；官方升级用 rosetta official check 看）。
+client_version: 1.5.18
+# 不放模型名映射（用户 11-26 定，照 CPA：插件默认值不放映射，不配就原名发）。要把 Claude Code 的 claude-* 换成
+# agy 的模型，在插件设置或号的设置里写 model_map，例 {"claude-*": gemini-4-neon-high}；加号时网页按号的模型清单推荐一份。
+system_prompt:
+  remove:
+    - {prefix: "x-anthropic-billing-header:"} # Claude Code 的计费头不发（设计稿 6.7）
+# 错误表（设计稿 6.3）：状态码 + 错误码（先 error.details[].reason，再 error.status）→ 信号预设。cooldown 是秒：上游没给
+# RetryInfo、quotaResetDelay、Retry-After 时的默认冷却。没有 details 的 429 不查表：回错、不换号（classify.go 第 1 条，照以前）。
+errors:
+  # 401：刷新令牌、同号再试一次；刷新过还是 401，冷却 30 分钟换号（CPA conductor_refresh.go 1431-1462、conductor_cooldown.go 1904-1910）
+  - {status: 401, signal: credential_invalid, cooldown: 1800}
+  # 号被停用（封号）：换号，业务包把号停用、等人工启用（用户 11-25 定）。
+  # TOS_VIOLATION：403 PERMISSION_DENIED + ErrorInfo.reason（CPA antigravity_executor_credits.go 431-461、conductor_cooldown.go 4433-4447，#7515）；
+  # VALIDATION_REQUIRED：403 + reason（CPA conductor_home.go 1505-1557 只冷却 30 分钟；sub2api ratelimit_service.go 1185-1225 停用；
+  # 用户 11-25 定停用）；UNSUPPORTED_CLIENT：用户 11-25 的清单里有，CPA、sub2api 都没找到出处，也没有真实错误体（没核实）。
+  - {code: TOS_VIOLATION, signal: disable}
+  - {code: VALIDATION_REQUIRED, signal: disable}
+  - {code: UNSUPPORTED_CLIENT, signal: disable}
+  # 额度用完：冷却到 RetryInfo / quotaResetDelay 给的时长，没有就 1 小时，换号（CPA antigravity_executor_credits.go 276-331）
+  - {status: 429, code: QUOTA_EXHAUSTED, signal: usage_limit}
+  - {status: 429, code: INSUFFICIENT_G1_CREDITS_BALANCE, signal: usage_limit}
+  # 限流：按 RetryInfo 等，同号再试一次；等的时长超过 max_retry_wait 时核心摘除到那时、换号（CPA 同上：小于 3 秒原号、长的冷却换号）
+  - {status: 429, code: RATE_LIMIT_EXCEEDED, signal: retry_after}
+  # 模型容量满（503）：同上，按 RetryInfo 等（CPA conductor_home.go 1771-1805 认这几个 reason；冷却走通用 503，60 秒或 Retry-After）
+  - {status: 503, code: MODEL_CAPACITY_EXHAUSTED, signal: retry_after}
+  - {status: 503, code: CAPACITY_EXHAUSTED, signal: retry_after}
+agy:
+  # 官方原文（systemInstruction、用户消息里的几段、-p 的重启消息、起标题的提示）：资源名，原文在配置目录 resources/ 下，
+  # 不进仓库；用 scripts/agy-prompt.py 从自己录的样本生成。缺这个文件时加载配置报错（报出资源名）。
+  prompt: agy/1.5.18/prompt.json
+  title_model: gemini-3.5-flash-lite # 起标题（requestType checkpoint）用的模型（tui-unset/two-turn/028）
+  # 官方原文的各段：空着用上面资源里的原文（网页上“载入原文”后能改）。占位：system 有 {{workspace}}、{{home}}、
+  # {{conversation_id}}，metadata 有 {{time}}，settings_change 有 {{model}}，system_message 有 {{timestamp}}。
+  prompt_text: {}
+  # 请求头的名字、值、先后（样本每个对话请求都一样）。Host、Content-Length 由传输写，Authorization 是凭据，只占位置。
+  # User-Agent 的 {version} 换成 client_version；agy 是 Go 写的，Accept-Encoding: gzip 是 Go 标准库自己加的（回复的 gzip 核心解）。
+  headers:
+    - {name: Host}
+    - {name: User-Agent, value: "antigravity/cli/{version} (aidev_client; os_type=linux; arch=amd64; cl=1030252320; auth_method=consumer)"}
+    - {name: Content-Length}
+    - {name: Authorization}
+    - {name: Content-Type, value: application/json}
+    - {name: Accept-Encoding, value: gzip}
+  # labels 里另加的固定键值：和算出来的键一起按键名排；值写空则不发这个键（1.5.18 起有，-p、交互式、prod 都是这个值；1.5.16 没有）
+  labels:
+    trajectory_source: CORTEX_TRAJECTORY_SOURCE_CLI
+  # 请求体写法：compact 紧凑（1.5.18）；spaced 每个逗号后面一个空格（1.5.16）。protojson 随构建变空白，每版要看
+  json_style: compact
+  # 路径：对话只走流式；查额度（样本 tui-unset/two-turn/side/002）。查点数发 loadCodeAssist：路径是顶层的 load_path（样本 006）
+  chat_path: /v1internal:streamGenerateContent?alt=sse
+  quota_path: /v1internal:retrieveUserQuotaSummary
+  body_user_agent: antigravity # 请求体外层的 userAgent
+  request_prefix: agent/ # 对话请求的 requestId：agent/<对话编号>/<毫秒>/<轨迹编号>/<步号>
+  title_request_prefix: checkpoint/ # 起标题请求的 requestId：checkpoint/<UUID>
+  # 客户端的系统提示挪进第一条用户消息时前面加的一句和包它的标签（用户 11-24 提议、批；文字暂定）
+  client_note: "Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow."
+  client_tag: CLIENT_SYSTEM_PROMPT
+  # Claude Code 2.1.331 环境说明（mid-conversation 的 system 消息）里写工作目录的那一行的开头
+  workspace_line: "Primary working directory: "
+  # loadCodeAssist（查套餐、开通项目）的请求体 {"metadata":{"ideType":…}}（plan.go）
+  ide_type: ANTIGRAVITY
+  # 工具名最长多少字（推断同 Gemini 函数名上限 64）；Gemini 模型的工具调用没有签名时补的值（Google 文档
+  # https://ai.google.dev/gemini-api/docs/thought-signatures；Claude 模型不收，sub2api request_transformer.go 480-521）
+  max_tool_name: 64
+  dummy_signature: skip_thought_signature_validator
+  # 模型目录（样本 p-unset/plain/side/007 fetchAvailableModels 的回复）：enum 写进 labels.model_enum，name 写进第一个回合的
+  # USER_SETTINGS_CHANGE，max_output_tokens、thinking_level 是 generationConfig（目录里 thinkingLevel 1、2、3 是 LOW、MEDIUM、
+  # HIGH，样本证实；100 写 XHIGH 是推断）。没有显示名的照目录不写 name（用模型名）。补全、生图的模型不列。
+  models:
+    gemini-4-neon-high: {enum: MODEL_PLACEHOLDER_M532, name: "Gemini 4 Neon (High)", max_output_tokens: 262144, thinking_level: HIGH}
+    gemini-4-neon-xhigh: {enum: MODEL_PLACEHOLDER_M535, name: "Gemini 4 Neon (XHigh)", max_output_tokens: 262144, thinking_level: XHIGH}
+    gemini-4-neon-medium: {enum: MODEL_PLACEHOLDER_M533, name: "Gemini 4 Neon (Medium)", max_output_tokens: 262144, thinking_level: MEDIUM}
+    gemini-4-neon-low: {enum: MODEL_PLACEHOLDER_M534, name: "Gemini 4 Neon (Low)", max_output_tokens: 262144, thinking_level: LOW}
+    gemini-4-carbon-high: {enum: MODEL_PLACEHOLDER_M427, name: "Gemini 4 Carbon (High)", max_output_tokens: 262144, thinking_level: HIGH}
+    gemini-4-carbon-medium: {enum: MODEL_PLACEHOLDER_M437, name: "Gemini 4 Carbon (Medium)", max_output_tokens: 262144, thinking_level: MEDIUM}
+    gemini-4-carbon-low: {enum: MODEL_PLACEHOLDER_M438, name: "Gemini 4 Carbon (Low)", max_output_tokens: 262144, thinking_level: LOW}
+    gemini-4-argon-high: {enum: MODEL_PLACEHOLDER_M417, name: "Gemini 4 Argon (High)", max_output_tokens: 65536, thinking_level: HIGH}
+    gemini-4-argon-medium: {enum: MODEL_PLACEHOLDER_M418, name: "Gemini 4 Argon (Medium)", max_output_tokens: 65536, thinking_level: MEDIUM}
+    gemini-4-argon-low: {enum: MODEL_PLACEHOLDER_M419, name: "Gemini 4 Argon (Low)", max_output_tokens: 65536, thinking_level: LOW}
+    gemini-4-hydrogen-high: {enum: MODEL_PLACEHOLDER_M525, name: "Gemini 4 Hydrogen (High)", max_output_tokens: 262144, thinking_level: HIGH}
+    gemini-4-hydrogen-xhigh: {enum: MODEL_PLACEHOLDER_M528, name: "Gemini 4 Hydrogen (XHigh)", max_output_tokens: 262144, thinking_level: XHIGH}
+    gemini-4-hydrogen-medium: {enum: MODEL_PLACEHOLDER_M526, name: "Gemini 4 Hydrogen (Medium)", max_output_tokens: 262144, thinking_level: MEDIUM}
+    gemini-4-hydrogen-low: {enum: MODEL_PLACEHOLDER_M527, name: "Gemini 4 Hydrogen (Low)", max_output_tokens: 262144, thinking_level: LOW}
+    gemini-4-hydrogen-tiered-high: {enum: MODEL_PLACEHOLDER_M530, name: "Gemini 4 Hydrogen (High)", max_output_tokens: 262144, thinking_level: HIGH}
+    gemini-4-hydrogen-tiered-xhigh: {enum: MODEL_PLACEHOLDER_M531, name: "Gemini 4 Hydrogen (XHigh)", max_output_tokens: 262144, thinking_level: XHIGH}
+    gemini-4-hydrogen-sonar: {enum: MODEL_PLACEHOLDER_M578, max_output_tokens: 65536, thinking_level: LOW}
+    gemini-pro-orchestrator: {enum: MODEL_PLACEHOLDER_M667, name: "Orchestrator (Carbon)", max_output_tokens: 262144, thinking_level: HIGH}
+    gemini-pro-orchestrator-neon: {enum: MODEL_PLACEHOLDER_M537, name: "Orchestrator (Neon)", max_output_tokens: 262144, thinking_level: XHIGH}
+    gemini-pro-orchestrator-argon: {enum: MODEL_PLACEHOLDER_M681, name: "Orchestrator (Argon)", max_output_tokens: 65536, thinking_level: HIGH}
+    gemini-flash-worker-agy: {enum: MODEL_PLACEHOLDER_M669, name: "Gemini 4 Hydrogen (Orchestrator)", max_output_tokens: 262144, thinking_level: XHIGH}
+    gemini-3.8-flash-high: {enum: MODEL_PLACEHOLDER_M318, name: "Gemini 3.8 Flash (High)", max_output_tokens: 65536, thinking_level: HIGH}
+    gemini-3.8-flash-medium: {enum: MODEL_PLACEHOLDER_M319, name: "Gemini 3.8 Flash (Medium)", max_output_tokens: 65536, thinking_level: MEDIUM}
+    gemini-3.8-flash-low: {enum: MODEL_PLACEHOLDER_M320, name: "Gemini 3.8 Flash (Low)", max_output_tokens: 65536, thinking_level: LOW}
+    gemini-3.8-flash-tiered: {enum: MODEL_PLACEHOLDER_M322, max_output_tokens: 65536, thinking_level: HIGH}
+    gemini-3.5-flash-lite: {enum: MODEL_PLACEHOLDER_M198, name: "Gemini 3.5 Flash Lite", max_output_tokens: 65535, thinking_level: LOW}
+    gemini-3.1-flash-lite: {enum: MODEL_PLACEHOLDER_M50, name: "Gemini 3.1 Flash Lite", max_output_tokens: 65535, thinking_level: LOW}
+    gemini-3-flash: {enum: MODEL_PLACEHOLDER_M18, name: "Gemini 3 Flash", max_output_tokens: 65536, thinking_level: HIGH}
+    gemini-2.5-pro: {enum: MODEL_GOOGLE_GEMINI_2_5_PRO, name: "Gemini 2.5 Pro", max_output_tokens: 65535}
+    gemini-2.5-flash: {enum: MODEL_GOOGLE_GEMINI_2_5_FLASH, name: "Gemini 3.5 Flash Lite", max_output_tokens: 65535, thinking_level: LOW}
+    gemini-2.5-flash-thinking: {enum: MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING, name: "Gemini 3.5 Flash Lite", max_output_tokens: 65535, thinking_level: LOW}
+    gemini-2.5-flash-lite: {enum: MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE, name: "Gemini 3.5 Flash Lite", max_output_tokens: 65535, thinking_level: LOW}
+    claude-opus-5-5-high: {enum: MODEL_PLACEHOLDER_M402, name: "Claude Opus 5.5 (High)", max_output_tokens: 128000, thinking_level: HIGH}
+    claude-opus-5-5-medium: {enum: MODEL_PLACEHOLDER_M401, name: "Claude Opus 5.5 (Medium)", max_output_tokens: 128000, thinking_level: MEDIUM}
+    claude-opus-5-5-low: {enum: MODEL_PLACEHOLDER_M400, name: "Claude Opus 5.5 (Low)", max_output_tokens: 128000, thinking_level: LOW}
+    claude-sonnet-5-5-high: {enum: MODEL_PLACEHOLDER_M405, name: "Claude Sonnet 5.5 (High)", max_output_tokens: 128000, thinking_level: HIGH}
+    claude-sonnet-5-5-medium: {enum: MODEL_PLACEHOLDER_M404, name: "Claude Sonnet 5.5 (Medium)", max_output_tokens: 128000, thinking_level: MEDIUM}
+    claude-sonnet-5-5-low: {enum: MODEL_PLACEHOLDER_M403, name: "Claude Sonnet 5.5 (Low)", max_output_tokens: 128000, thinking_level: LOW}
+    gpt-oss-120b-medium: {enum: MODEL_OPENAI_GPT_OSS_120B_MEDIUM, name: "GPT-OSS 120B (Medium)", max_output_tokens: 32768}
+# TLS 档案（通用选项 tls，类型 core.TLSProfile）：照 agy 1.5.16、1.5.18 连 cloudcode-pa 的 ClientHello（两版相同；Go crypto/tls 的样子；
+# 样本 testdata/private/official/agy/1.5.18/*/*/conn.json）。11-24 用户定先接 TLS，请求层“照官方”另做（第 4 步）。
+# 官方升级时：重新抓包 → 跑第四关的连接层（conv/antigravity 的 TestOfficialConn）→ 改这里。
+# 没有 session_ticket、psk_key_exchange_modes；带 signature_algorithms_cert；curves 有三个后量子混合组。
+# 和 go1.26.5 的默认值比，签名算法前面多三个 ML-DSA（0x0904–0x0906）。
+# signature_algorithms_cert 样本没记：照 Go 的写法（签名算法再加 0x0201、0x0203）推断，长度和样本相同。
+# 刷新令牌（executor/google 发到 oauth2.googleapis.com）也用这份：样本 refresh/expired 里那条连接的 ClientHello 和连 cloudcode-pa 的
+# 一样（executor/google 的 TestOfficialRefresh）。以后两边不同了，再给刷新另写一份。
+# 对话（cloudcode-pa）只报 http/1.1。agy 连 play.googleapis.com（遥测，转换器不发）报 h2、http/1.1：测试里再叠一层只改 alpn_protocols。
+tls:
+  supported_versions: [0x0304, 0x0303]
+  cipher_suites: [0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc009, 0xc013, 0xc00a, 0xc014, 0x1301, 0x1302, 0x1303]
+  extensions: [0, 11, 65281, 23, 18, 5, 10, 13, 50, 16, 43, 51]
+  curves: [0x11ec, 0x11eb, 0x11ed, 0x001d, 0x0017, 0x0018, 0x0019]
+  key_share_groups: [0x11ec, 0x001d]
+  signature_algorithms: [0x0904, 0x0905, 0x0906, 0x0804, 0x0403, 0x0807, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601, 0x0503, 0x0603]
+  signature_algorithms_cert: [0x0904, 0x0905, 0x0906, 0x0804, 0x0403, 0x0807, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601, 0x0503,
+    0x0603, 0x0201, 0x0203]
+  alpn_protocols: [http/1.1]
+  point_formats: [0]
+# 替号发的请求（网页登录、刷新令牌、开通项目、拉模型清单）用的值（account.go；执行器 executor/google 读）。
+# 令牌地址：sub2api pkg/antigravity/oauth.go 第 24 行。client_id、client_secret 是 Antigravity 桌面客户端的公开 OAuth 凭据，
+# 两家源码里一样（sub2api pkg/antigravity/oauth.go 第 28、73 行；CPA auth/antigravity/constants.go 第 6、7 行）。
+# 登录照 CPA internal/auth/antigravity：授权地址、取邮箱的地址 constants.go 第 22-26 行，scope 第 11-18 行，回调端口第 8 行
+# （management/auth_files_provider_oauth.go 第 747 行）。
+token_url: https://oauth2.googleapis.com/token
+auth_url: https://accounts.google.com/o/oauth2/v2/auth
+redirect_uri: http://localhost:51121/oauth-callback
+userinfo_url: https://www.googleapis.com/oauth2/v2/userinfo?alt=json
+client_id: 1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com
+client_secret: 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
+auth_scope: >-
+  https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email
+  https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/aicode
+  https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs
+# 刷新请求的头：名字、顺序、大小写、值照官方 agy 1.5.18 的样本（和 1.5.16 相同）（refresh/expired/side/001-token；推断是 Go net/http 走 HTTP/1.1
+# 的默认头）。Host、Content-Length 的值由传输写。
+refresh_headers:
+  - {name: Host}
+  - {name: User-Agent, value: Go-http-client/1.1}
+  - {name: Content-Length}
+  - {name: Content-Type, value: application/x-www-form-urlencoded}
+  - {name: Accept-Encoding, value: gzip}
+# 离过期不到 10 秒就刷新：agy 带着 golang.org/x/oauth2，库的过期判断默认提前 10 秒（defaultExpiryDelta；推断 agy 没改）。
+refresh_skew: 10
+token_life: 3600 # 回复没写 expires_in 时：Google 的 access token 一般 1 小时（推断，没核实）
+# 开通项目、拉模型清单、取邮箱的头：照 CPA 的 hub 写法（misc/antigravity_version.go 第 126-133 行），{version} 是 client_version
+api_headers:
+  User-Agent: "antigravity/hub/{version} (aidev_client; os_type=darwin; arch=arm64)"
+# 开通项目：照 CPA antigravity_executor_auth.go 的 onboardUser（头多 google-api-nodejs-client、X-Goog-Api-Client；最多问 5 次，
+# 每次隔 2 秒；整个开通最多 30 秒）
+load_path: /v1internal:loadCodeAssist
+onboard_path: /v1internal:onboardUser
+onboard_user_agent: " google-api-nodejs-client/10.3.0"
+onboard_api_client: gl-node/22.21.1
+onboard_polls: 5
+onboard_wait: 2
+provision_timeout: 30
+models_path: /v1internal:fetchAvailableModels
+# 套餐名表（v4-plans）：loadCodeAssist 回复里 paidTier.id（没有时 currentTier.id）→ 卡片上显示的名字。
+# 照 CPA 管理网页 src/services/api/antigravitySubscription.ts 第 30–35 行 PLAN_BY_TIER_ID 和 i18n zh-CN.json
+# antigravity_quota.plan_*（sub2api AccountUsageCell.vue 第 1305–1316 行同样的三个）。表里没有的用回复里的 name。
+plans:
+  free-tier: Free
+  g1-pro-tier: Pro
+  g1-ultra-tier: Ultra
+  g1-ultra-lite-tier: Ultra Lite

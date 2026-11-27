@@ -1,0 +1,682 @@
+// Package sqlite 是 store.Store 的 SQLite 实现，驱动是纯 Go 的 modernc.org/sqlite（不用 cgo）。
+//
+// 一个文件可以被几个进程同时打开（rosetta serve 在跑时用命令行加号）：开 WAL，读写互不挡；
+// 写事务一开始就拿写锁（_txlock=immediate），拿不到时等 busy_timeout（5 秒）。
+// 数据库文件权限 0600（WAL 和 shm 文件跟着它的权限建）。
+package sqlite
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
+
+	"rosetta/account"
+	"rosetta/store"
+)
+
+// BusyTimeout 是等别的进程放开写锁的上限。
+const BusyTimeout = 5 * time.Second
+
+// DB 是一个打开的 SQLite 数据库。并发安全。
+type DB struct {
+	db   *sql.DB
+	rev  *sql.Stmt // 查修订号：每个请求一次，预先准备好
+	cred *sql.Stmt // 查凭据：每次尝试一次，预先准备好
+}
+
+var _ store.Store = (*DB)(nil)
+
+// Open 打开 path 的数据库，没有就建（目录权限 0700，文件 0600），再把表结构升到最新。
+func Open(ctx context.Context, path string) (*DB, error) {
+	if strings.ContainsAny(path, "?#") {
+		return nil, fmt.Errorf("数据库路径里不能有 ? 和 #：%s", path)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("建数据库目录：%w", err)
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("打开数据库文件：%w", err)
+	}
+	_ = f.Close()
+	if err := os.Chmod(path, 0o600); err != nil {
+		return nil, fmt.Errorf("改数据库文件权限：%w", err)
+	}
+	dsn := fmt.Sprintf("%s?_txlock=immediate&_pragma=busy_timeout(%d)&_pragma=foreign_keys(1)", path, BusyTimeout.Milliseconds())
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	if err := retryBusy(ctx, func() error { return setup(ctx, db) }); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("数据库 %s：%w", path, err)
+	}
+	d := &DB{db: db}
+	if d.rev, err = db.PrepareContext(ctx, `SELECT n FROM revision WHERE id = 1`); err == nil {
+		d.cred, err = db.PrepareContext(ctx, `SELECT access_token, refresh_token, id_token, account_id, expires_at, state,
+	project_id, email, updated_at, version, device_id, organization_uuid, organization_name, refreshed_at, refresh_error,
+	subscription_until FROM credentials WHERE account = ?`)
+	}
+	if err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	return d, nil
+}
+
+// Close 关掉数据库。
+func (d *DB) Close() error {
+	var errs []error
+	for _, st := range []*sql.Stmt{d.rev, d.cred} {
+		if st != nil {
+			errs = append(errs, st.Close())
+		}
+	}
+	return errors.Join(append(errs, d.db.Close())...)
+}
+
+// setup 开 WAL（记在文件里，以后每次打开都是 WAL），再升级表结构。
+func setup(ctx context.Context, db *sql.DB) error {
+	if _, err := db.ExecContext(ctx, `PRAGMA journal_mode = WAL`); err != nil {
+		return fmt.Errorf("开 WAL：%w", err)
+	}
+	return migrate(ctx, db)
+}
+
+// retryBusy 在 fn 回 SQLITE_BUSY 时隔 20 毫秒重试，最多 BusyTimeout。
+// 两个进程同时第一次打开同一个文件时，切 WAL、建表要的锁不走 busy_timeout，会直接回 SQLITE_BUSY。
+func retryBusy(ctx context.Context, fn func() error) error {
+	deadline := time.Now().Add(BusyTimeout)
+	for {
+		err := fn()
+		var se *sqlite.Error
+		if err == nil || !errors.As(err, &se) || se.Code()&0xff != sqlite3.SQLITE_BUSY || time.Now().After(deadline) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
+func nowMillis() int64 { return time.Now().UnixMilli() }
+
+// millis 把时刻写成 unix 毫秒；零值写 0。
+func millis(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+// fromMillis 是 millis 的反向：0 读成零值。
+func fromMillis(ms int64) time.Time {
+	if ms == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(ms)
+}
+
+// isConstraint 报告 err 是不是违反了唯一约束或主键。
+func isConstraint(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	c := se.Code()
+	return c == sqlite3.SQLITE_CONSTRAINT_PRIMARYKEY || c == sqlite3.SQLITE_CONSTRAINT_UNIQUE
+}
+
+// inTx 在一个写事务里跑 fn。
+func (d *DB) inTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	tx, err := d.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func bump(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, `UPDATE revision SET n = n + 1 WHERE id = 1`)
+	return err
+}
+
+// mustAffect 在 res 没改到任何行时返回 store.ErrNotFound。
+func mustAffect(res sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+// Revision 见 store.Store。
+func (d *DB) Revision(ctx context.Context) (int64, error) {
+	var n int64
+	err := d.rev.QueryRowContext(ctx).Scan(&n)
+	return n, err
+}
+
+// AddAccount 见 store.Store。
+func (d *DB) AddAccount(ctx context.Context, a store.Account, c store.Credential) error {
+	headers, err := json.Marshal(a.Headers)
+	if err != nil {
+		return err
+	}
+	if a.Headers == nil {
+		headers = []byte("{}")
+	}
+	auth := a.Auth
+	if auth == "" {
+		auth = account.AuthOAuth
+	}
+	identity, err := identityJSON(a.Identity)
+	if err != nil {
+		return err
+	}
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO accounts (id, plugin, legacy_upstream, auth, note, proxy, base_url, format, platform,
+	priority, options, headers, enabled, created_at, identity, max_concurrency, disabled_reason)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			a.ID, a.Plugin, a.Legacy, string(auth), a.Note, a.Proxy, a.BaseURL, a.Format, a.Platform, a.Priority, a.Options, string(headers),
+			boolInt(a.Enabled), millis(orNow(a.CreatedAt)), identity, a.MaxConcurrency, a.DisabledReason)
+		if isConstraint(err) {
+			return fmt.Errorf("账号 %s：%w", a.ID, store.ErrExists)
+		}
+		if err != nil {
+			return err
+		}
+		if err := insertCredential(ctx, tx, a.ID, c); err != nil {
+			return err
+		}
+		return bump(ctx, tx)
+	})
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func orNow(t time.Time) time.Time {
+	if t.IsZero() {
+		return time.Now()
+	}
+	return t
+}
+
+func insertCredential(ctx context.Context, tx *sql.Tx, account string, c store.Credential) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO credentials
+	(account, access_token, refresh_token, id_token, account_id, expires_at, state, project_id, email, updated_at, device_id,
+	organization_uuid, organization_name, subscription_until)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		account, c.AccessToken, c.RefreshToken, c.IDToken, c.AccountID, millis(c.ExpiresAt), c.State, c.ProjectID, c.Email, nowMillis(), c.DeviceID,
+		c.OrganizationUUID, c.OrganizationName, millis(c.SubscriptionUntil))
+	return err
+}
+
+// DeleteAccount 见 store.Store。凭据、冷却、模型清单、用量靠外键 ON DELETE CASCADE 一起删。
+func (d *DB) DeleteAccount(ctx context.Context, id string) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if err := mustAffect(tx.ExecContext(ctx, `DELETE FROM accounts WHERE id = ?`, id)); err != nil {
+			return err
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// Accounts 见 store.Store。
+func (d *DB) Accounts(ctx context.Context) ([]store.Account, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT id, plugin, legacy_upstream, auth, note, proxy, base_url, format, platform, priority, options,
+	headers, enabled, created_at, identity, max_concurrency, disabled_reason
+	FROM accounts ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []store.Account
+	for rows.Next() {
+		var a store.Account
+		var headers, identity string
+		var enabled int
+		var created int64
+		if err := rows.Scan(&a.ID, &a.Plugin, &a.Legacy, &a.Auth, &a.Note, &a.Proxy, &a.BaseURL, &a.Format, &a.Platform, &a.Priority,
+			&a.Options, &headers, &enabled, &created, &identity, &a.MaxConcurrency, &a.DisabledReason); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(identity), &a.Identity); err != nil {
+			return nil, fmt.Errorf("账号 %s 的身份覆盖不是 JSON：%w", a.ID, err)
+		}
+		if len(a.Identity) == 0 {
+			a.Identity = nil
+		}
+		if err := json.Unmarshal([]byte(headers), &a.Headers); err != nil {
+			return nil, fmt.Errorf("账号 %s 的请求头不是 JSON：%w", a.ID, err)
+		}
+		if len(a.Headers) == 0 {
+			a.Headers = nil
+		}
+		a.Enabled, a.CreatedAt = enabled != 0, fromMillis(created)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// Credential 见 store.Store。
+func (d *DB) Credential(ctx context.Context, account string) (store.Credential, error) {
+	var c store.Credential
+	var exp, upd, refreshed, sub int64
+	err := d.cred.QueryRowContext(ctx, account).Scan(&c.AccessToken, &c.RefreshToken, &c.IDToken, &c.AccountID, &exp, &c.State,
+		&c.ProjectID, &c.Email, &upd, &c.Version, &c.DeviceID, &c.OrganizationUUID, &c.OrganizationName, &refreshed, &c.Refreshed.Error, &sub)
+	if errors.Is(err, sql.ErrNoRows) {
+		return c, fmt.Errorf("账号 %s 的凭据：%w", account, store.ErrNotFound)
+	}
+	c.ExpiresAt, c.UpdatedAt, c.Refreshed.At, c.SubscriptionUntil = fromMillis(exp), fromMillis(upd), fromMillis(refreshed), fromMillis(sub)
+	return c, err
+}
+
+// SaveTokens 见 store.Store。
+func (d *DB) SaveTokens(ctx context.Context, account string, c store.Credential) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE credentials SET access_token = ?, refresh_token = ?, id_token = ?,
+	account_id = ?, expires_at = ?, state = ?, subscription_until = ?, updated_at = ?, version = version + 1,
+	refresh_error = CASE WHEN ? = 'ok' THEN '' ELSE refresh_error END WHERE account = ? AND version = ?`,
+			c.AccessToken, c.RefreshToken, c.IDToken, c.AccountID, millis(c.ExpiresAt), c.State, millis(c.SubscriptionUntil), nowMillis(), c.State,
+			account, c.Version)
+		if err = mustAffect(res, err); !errors.Is(err, store.ErrNotFound) {
+			return err
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM credentials WHERE account = ?`, account).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("账号 %s 的凭据：%w", account, store.ErrNotFound)
+		}
+		return fmt.Errorf("账号 %s 的凭据：%w", account, store.ErrConflict)
+	})
+}
+
+// AcquireRefreshLease 见 store.Store。
+func (d *DB) AcquireRefreshLease(ctx context.Context, account, holder string, now, until time.Time) (bool, error) {
+	var got bool
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM accounts WHERE id = ?`, account).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("账号 %s：%w", account, store.ErrNotFound)
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO refresh_leases (account, holder, until_at) VALUES (?, ?, ?)
+	ON CONFLICT (account) DO UPDATE SET holder = excluded.holder, until_at = excluded.until_at
+	WHERE refresh_leases.until_at <= ? OR refresh_leases.holder = excluded.holder`,
+			account, holder, millis(until), millis(now))
+		if err != nil {
+			return err
+		}
+		k, err := res.RowsAffected()
+		got = k > 0
+		return err
+	})
+	return got, err
+}
+
+// ReleaseRefreshLease 见 store.Store。
+func (d *DB) ReleaseRefreshLease(ctx context.Context, account, holder string) error {
+	_, err := d.db.ExecContext(ctx, `DELETE FROM refresh_leases WHERE account = ? AND holder = ?`, account, holder)
+	return err
+}
+
+// SaveRefreshResult 见 store.Store。
+func (d *DB) SaveRefreshResult(ctx context.Context, account string, r store.RefreshResult) error {
+	return d.updateCredential(ctx, account, `UPDATE credentials SET refreshed_at = ?, refresh_error = ? WHERE account = ?`,
+		millis(r.At), r.Error, account)
+}
+
+// SaveProjectID 见 store.Store。
+func (d *DB) SaveProjectID(ctx context.Context, account, projectID string) error {
+	return d.updateCredential(ctx, account, `UPDATE credentials SET project_id = ?, updated_at = ? WHERE account = ?`,
+		projectID, nowMillis(), account)
+}
+
+// SaveClientIdentity 见 store.Store。
+func (d *DB) SaveClientIdentity(ctx context.Context, account string, id store.ClientIdentity) error {
+	return d.updateCredential(ctx, account, `UPDATE credentials SET
+	device_id = CASE WHEN ? = '' THEN device_id ELSE ? END,
+	account_id = CASE WHEN ? = '' THEN account_id ELSE ? END,
+	email = CASE WHEN ? = '' THEN email ELSE ? END,
+	organization_uuid = CASE WHEN ? = '' THEN organization_uuid ELSE ? END,
+	organization_name = CASE WHEN ? = '' THEN organization_name ELSE ? END,
+	updated_at = ? WHERE account = ?`, id.DeviceID, id.DeviceID, id.AccountID, id.AccountID, id.Email, id.Email,
+		id.OrganizationUUID, id.OrganizationUUID, id.OrganizationName, id.OrganizationName, nowMillis(), account)
+}
+
+// SetAccountIdentity 见 store.Store。
+func (d *DB) SetAccountIdentity(ctx context.Context, id string, identity map[string]string) error {
+	s, err := identityJSON(identity)
+	if err != nil {
+		return err
+	}
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		err := mustAffect(tx.ExecContext(ctx, `UPDATE accounts SET identity = ? WHERE id = ?`, s, id))
+		if errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// UpdateAccount 见 store.Store。
+func (d *DB) UpdateAccount(ctx context.Context, id string, ch store.AccountChange) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if err := updateAccount(ctx, tx, id, ch); err != nil {
+			return err
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// MigrateAccount 见 store.Store。
+func (d *DB) MigrateAccount(ctx context.Context, id, plugin string, ch store.AccountChange) error {
+	if plugin == "" {
+		return fmt.Errorf("账号 %s：迁移要写插件", id)
+	}
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		var cur string
+		err := tx.QueryRowContext(ctx, `SELECT plugin FROM accounts WHERE id = ?`, id).Scan(&cur)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
+		case err != nil:
+			return err
+		case cur != "":
+			return fmt.Errorf("账号 %s 已经有插件 %s，插件建号后不能改", id, cur)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET plugin = ?, legacy_upstream = '' WHERE id = ?`, plugin, id); err != nil {
+			return err
+		}
+		if err := updateAccount(ctx, tx, id, ch); err != nil {
+			return err
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// MigratePlugins 见 store.Store。
+func (d *DB) MigratePlugins(ctx context.Context, m store.PluginMigration) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		changed := int64(0)
+		exec := func(q string, args ...any) (int64, error) {
+			res, err := tx.ExecContext(ctx, q, args...)
+			if err != nil {
+				return 0, err
+			}
+			return res.RowsAffected()
+		}
+		for _, from := range slices.Sorted(maps.Keys(m.Rename)) {
+			to := m.Rename[from]
+			if from == to {
+				continue
+			}
+			n, err := exec(`UPDATE accounts SET plugin = ? WHERE plugin = ?`, to, from)
+			if err != nil {
+				return err
+			}
+			changed += n
+			if _, err := exec(`UPDATE requests SET plugin = ? WHERE plugin = ?`, to, from); err != nil {
+				return err
+			}
+		}
+		n, err := retire(exec, m.Retired)
+		if err != nil {
+			return err
+		}
+		changed += n
+		for _, p := range slices.Sorted(maps.Keys(m.Platforms)) {
+			n, err := exec(`UPDATE accounts SET platform = ? WHERE plugin = ? AND platform = ''`, m.Platforms[p], p)
+			if err != nil {
+				return err
+			}
+			changed += n
+		}
+		if _, err := exec(`UPDATE requests SET platform = COALESCE((SELECT a.platform FROM accounts a WHERE a.id = requests.account), '')
+	WHERE platform = '' AND account <> ''`); err != nil {
+			return err
+		}
+		for _, p := range slices.Sorted(maps.Keys(m.Platforms)) {
+			if _, err := exec(`UPDATE requests SET platform = ? WHERE plugin = ? AND platform = ''`, m.Platforms[p], p); err != nil {
+				return err
+			}
+		}
+		if changed == 0 {
+			return nil
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// retire 做退役插件的号的去向（store.RetiredPlugin）：按平台改挂，剩下的停用。返回改了几个号。
+func retire(exec func(q string, args ...any) (int64, error), rs []store.RetiredPlugin) (int64, error) {
+	changed := int64(0)
+	for _, r := range rs {
+		for _, pf := range slices.Sorted(maps.Keys(r.To)) {
+			n, err := exec(`UPDATE accounts SET plugin = ? WHERE plugin = ? AND platform = ?`, r.To[pf], r.From, pf)
+			if err != nil {
+				return 0, err
+			}
+			changed += n
+			if _, err := exec(`UPDATE requests SET plugin = ? WHERE plugin = ? AND platform = ?`, r.To[pf], r.From, pf); err != nil {
+				return 0, err
+			}
+		}
+		n, err := exec(`UPDATE accounts SET enabled = 0, disabled_reason = ? WHERE plugin = ? AND enabled = 1`, r.Reason, r.From)
+		if err != nil {
+			return 0, err
+		}
+		changed += n
+	}
+	return changed, nil
+}
+
+// updateAccount 在事务里改 ch 里非 nil 的项。一项都没有时只查号在不在。
+func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountChange) error {
+	sets, args := []string{}, []any{}
+	add := func(col string, v any) {
+		sets = append(sets, col+" = ?")
+		args = append(args, v)
+	}
+	for _, c := range []struct {
+		col string
+		v   *string
+	}{{"note", ch.Note}, {"proxy", ch.Proxy}, {"base_url", ch.BaseURL}, {"format", ch.Format}, {"platform", ch.Platform},
+		{"options", ch.Options}} {
+		if c.v != nil {
+			add(c.col, *c.v)
+		}
+	}
+	if ch.Priority != nil {
+		add("priority", *ch.Priority)
+	}
+	if ch.Headers != nil {
+		h := []byte("{}")
+		if len(*ch.Headers) > 0 {
+			var err error
+			if h, err = json.Marshal(*ch.Headers); err != nil {
+				return err
+			}
+		}
+		add("headers", string(h))
+	}
+	q := `UPDATE accounts SET id = id WHERE id = ?`
+	if len(sets) > 0 {
+		q = `UPDATE accounts SET ` + strings.Join(sets, ", ") + ` WHERE id = ?`
+	}
+	err := mustAffect(tx.ExecContext(ctx, q, append(args, id)...))
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
+	}
+	return err
+}
+
+// SetAccountMaxConcurrency 见 store.Store。
+func (d *DB) SetAccountMaxConcurrency(ctx context.Context, id string, n int) error {
+	if n < 0 {
+		return fmt.Errorf("账号 %s 的并发上限不能是负数：%d", id, n)
+	}
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		err := mustAffect(tx.ExecContext(ctx, `UPDATE accounts SET max_concurrency = ? WHERE id = ?`, n, id))
+		if errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// SetAccountEnabled 见 store.Store。
+func (d *DB) SetAccountEnabled(ctx context.Context, id string, enabled bool, reason string) error {
+	if enabled {
+		reason = ""
+	}
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		err := mustAffect(tx.ExecContext(ctx, `UPDATE accounts SET enabled = ?, disabled_reason = ? WHERE id = ?`, boolInt(enabled), reason, id))
+		if errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// identityJSON 把身份覆盖写成 JSON；nil 写 {}。
+func identityJSON(m map[string]string) (string, error) {
+	if len(m) == 0 {
+		return "{}", nil
+	}
+	b, err := json.Marshal(m)
+	return string(b), err
+}
+
+// updateCredential 在一个事务里改一个账号的凭据行。没有这一行时返回带账号名的 ErrNotFound。
+func (d *DB) updateCredential(ctx context.Context, account, query string, args ...any) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		err := mustAffect(tx.ExecContext(ctx, query, args...))
+		if errors.Is(err, store.ErrNotFound) {
+			return fmt.Errorf("账号 %s 的凭据：%w", account, store.ErrNotFound)
+		}
+		return err
+	})
+}
+
+// AddKey 见 store.Store。
+func (d *DB) AddKey(ctx context.Context, k store.Key) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if err := userExists(ctx, tx, k.User); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO keys (name, sha256, user_name, created_at) VALUES (?, ?, ?, ?)`,
+			k.Name, hex.EncodeToString(k.SHA256[:]), k.User, millis(orNow(k.CreatedAt)))
+		if isConstraint(err) {
+			return fmt.Errorf("key %s（名字或 sha256 重复）：%w", k.Name, store.ErrExists)
+		}
+		if err != nil {
+			return err
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// userExists 在 name 这个用户不存在时返回带名字的 ErrNotFound。
+func userExists(ctx context.Context, tx *sql.Tx, name string) error {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE name = ?`, name).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("用户 %s：%w", name, store.ErrNotFound)
+	}
+	return nil
+}
+
+// SetKeyUser 见 store.Store。
+func (d *DB) SetKeyUser(ctx context.Context, name, user string) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if err := userExists(ctx, tx, user); err != nil {
+			return err
+		}
+		if err := mustAffect(tx.ExecContext(ctx, `UPDATE keys SET user_name = ? WHERE name = ?`, user, name)); err != nil {
+			return fmt.Errorf("key %s：%w", name, err)
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// DeleteKey 见 store.Store。
+func (d *DB) DeleteKey(ctx context.Context, name string) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if err := mustAffect(tx.ExecContext(ctx, `DELETE FROM keys WHERE name = ?`, name)); err != nil {
+			return err
+		}
+		return bump(ctx, tx)
+	})
+}
+
+// Keys 见 store.Store。
+func (d *DB) Keys(ctx context.Context) ([]store.Key, error) {
+	rows, err := d.db.QueryContext(ctx, `SELECT name, sha256, user_name, created_at FROM keys ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []store.Key
+	for rows.Next() {
+		var k store.Key
+		var sum string
+		var created int64
+		if err := rows.Scan(&k.Name, &sum, &k.User, &created); err != nil {
+			return nil, err
+		}
+		b, err := hex.DecodeString(sum)
+		if err != nil || len(b) != len(k.SHA256) {
+			return nil, fmt.Errorf("key %s 的 sha256 写坏了", k.Name)
+		}
+		copy(k.SHA256[:], b)
+		k.CreatedAt = fromMillis(created)
+		out = append(out, k)
+	}
+	return out, rows.Err()
+}

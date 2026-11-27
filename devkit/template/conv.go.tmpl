@@ -1,0 +1,119 @@
+package <% .Pkg %>
+
+import (
+	"fmt"
+	"strings"
+
+	"rosetta/sdk/errtab"
+	"rosetta/sdk/format/chat"
+	"rosetta/sdk/llm"
+	"rosetta/sdk/llm/ir"
+	"rosetta/sdk/opt"
+	"rosetta/sdk/plugin"
+	"rosetta/sdk/sse"
+)
+
+// Converter 是上游转换器，实现 plugin.Upstream[ir.Request, ir.Event]。零值可用。
+// 方法都是同步的纯函数：不读时钟（用 Attempt.Now）、不做 IO、不开协程。
+type Converter struct{}
+
+var _ plugin.Upstream[ir.Request, ir.Event] = Converter{}
+
+// Format 是上游格式。
+func (Converter) Format() string { return string(llm.FormatChat) }
+
+// Mode 说请求、回复直通还是转换。骨架一律转换：客户端的请求先翻成中间格式，再编成上游的格式。
+func (Converter) Mode(_, _ string, _ bool) plugin.Mode { return plugin.Mode{} }
+
+// Build 组装上游请求，交出这次尝试专用的读者。
+// 请求头的顺序：默认身份头（User-Agent）→ 客户端转来的（pass_headers）→ 选项 headers 改过的 → 固定头和凭据槽。
+// 凭据槽（Slot）的值由框架填（调试宿主按凭据文件填），插件看不到 key。
+func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+	if a.Op != "" {
+		return nil, nil, fmt.Errorf("不认识操作 %q", a.Op)
+	}
+	o := opt.Of[Options](a)
+	if o == nil {
+		o = defaults
+	}
+	r := in.Mid.Clone()
+	r.Model = o.MapModel(r.Model)
+	if len(r.System) == 0 {
+		if t := o.defaultSystem(); t != "" {
+			r.System = []ir.Block{{Kind: ir.KindText, Text: ir.S(t)}}
+		}
+	}
+	ir.ApplySystem(r, &o.Common)
+	body, _, err := chat.Codec{}.EncodeRequest(r, o.MaxToolName)
+	if err != nil {
+		return nil, nil, err
+	}
+	h := o.Apply(o.Pass(o.Profile(plugin.Header{{Name: "User-Agent", Value: o.userAgent()}}), in.Raw.Header))
+	h = append(h,
+		plugin.Field{Name: "Authorization", Slot: plugin.SlotRequired},
+		plugin.Field{Name: "Content-Type", Value: "application/json"},
+		plugin.Field{Name: "Accept", Value: "text/event-stream"})
+	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.Path, Header: h, Body: body,
+		UpstreamStream: true, TLS: o.TLS}
+	return out, &reader{dec: chat.NewDecoder(r), common: &o.Common, now: a}, nil
+}
+
+// reader 读上游回复：SSE 一块一块解成中间格式事件。
+type reader struct {
+	dec    *chat.Decoder
+	common *llm.Common
+	now    *plugin.Attempt
+	hdr    plugin.Header
+}
+
+// ReadHead 在回复头到时调一次：选分帧（SSE 按 SSE 切，否则整个回复体算一个事件）。
+func (r *reader) ReadHead(_ int, h plugin.Header) plugin.Head {
+	r.hdr = h
+	if strings.HasPrefix(strings.ToLower(h.Get("Content-Type")), "text/event-stream") {
+		return plugin.Head{Framer: sse.Framer}
+	}
+	return plugin.Head{Framer: plugin.WholeBody}
+}
+
+// Feed 收一个事件。Flush 为真时框架才开始写给客户端（之前出错还能换号重试）。
+func (r *reader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+	r.emit(r.dec.Feed(sse.Of(ev)), out)
+}
+
+// Finish 在回复读完时调；返回假表示上游没发结束事件（截断）。
+func (r *reader) Finish(out *plugin.Step[ir.Event]) bool {
+	evs, complete := r.dec.Finish()
+	r.emit(evs, out)
+	return complete
+}
+
+func (r *reader) emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
+	out.Events = append(out.Events, evs...)
+	out.Flush = ir.HasContent(evs)
+	out.Meter = ir.UsageMeters(out.Meter, evs)
+	if fl := r.dec.Failure(); fl != nil {
+		info := chat.ParseError(fl.Status, fl.Body)
+		out.Failure = &plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}
+		out.Signal = r.signal(fl.Status, fl.Body)
+	}
+}
+
+// Classify 认上游的错误回复（非 2xx）：给客户端的错误，和框架下一步怎么做的信号（查错误表，选项 errors）。
+func (r *reader) Classify(e *plugin.ErrReply) plugin.Verdict {
+	info := chat.ParseError(e.Status, e.Body)
+	return plugin.Verdict{Signal: r.signal(e.Status, e.Body),
+		Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
+}
+
+// signal 按错误表算信号：错误码先查 error.code 再查 error.type；查不到回给客户端。
+func (r *reader) signal(status int, body []byte) plugin.Signal {
+	code, typ := chat.ErrorCodes(body)
+	f := errtab.Facts{Now: r.now.Now, Wait: -1}
+	if d, ok := llm.RetryAfter(r.hdr.Get("Retry-After"), r.now.Now); ok {
+		f.Wait = d
+	}
+	if s, ok := r.common.Signal(r.common.Lookup(status, code, typ), f); ok {
+		return s
+	}
+	return plugin.Signal{Then: plugin.Return}
+}

@@ -1,0 +1,124 @@
+package core
+
+import (
+	"context"
+	"net/http"
+	"time"
+)
+
+// 业务包实现的接口。核心不知道调用方、凭据、记录怎么存。
+
+// Callers 认调用方。认不出时返回 *Failure（例：401），核心用入口转换器写出。
+type Callers interface {
+	Lookup(r *http.Request) (Caller, *Failure)
+}
+
+// Credentials 给节点的凭据（设计稿 5.6）。
+type Credentials interface {
+	// Get 取当前凭据。取不到时返回 *CredError，核心按它摘除节点、换节点。
+	Get(ctx context.Context, node string, gen uint64) (Credential, error)
+	// Invalid 报告这一版凭据失效。同一节点、同一世代、同一版本只真的刷新一次，别的调用一起等。
+	Invalid(ctx context.Context, node string, gen, version uint64) InvalidResult
+}
+
+// InvalidKind 是刷新的四类结果。
+type InvalidKind uint8
+
+// 刷新的四类结果。
+const (
+	Fresh     InvalidKind = iota // 拿到新版凭据：用新版重试同一节点
+	Later                        // 暂时拿不到：换节点；节点摘除到 RetryAfter
+	Relogin                      // 要人工重新登录：换节点；节点摘除到 RetryAfter（零值时 8 天）
+	NoRefresh                    // 这种凭据不刷新：换节点；节点摘除到 RetryAfter（零值时 8 天）
+)
+
+// InvalidResult 是 Invalid 的结果。
+type InvalidResult struct {
+	Kind       InvalidKind
+	Cred       Credential // Kind == Fresh 时有
+	RetryAfter time.Time  // 摘除到这个时刻
+	Reason     string     // 日志用
+}
+
+// CredError 是 Get 取不到凭据。核心把节点摘除到 Until，换节点。
+type CredError struct {
+	Kind    InvalidKind // Later、Relogin
+	Until   time.Time
+	Failure Failure // 没有别的节点时给客户端的错误
+	Err     error   // 原因，只进日志
+}
+
+func (e *CredError) Error() string { return e.Err.Error() }
+func (e *CredError) Unwrap() error { return e.Err }
+
+// Outcome 是请求的结局（5.2 第 7 条）。
+type Outcome uint8
+
+// 请求的结局。
+const (
+	Completed    Outcome = iota // 正常完成
+	Failed                      // 回了错误（没提交时的错误回复）
+	Truncated                   // 上游截断（已提交以后）
+	StreamFailed                // 上游流里报错（已提交以后）
+	Disconnected                // 客户端断开
+)
+
+// Record 是一个请求的收尾记录，交给业务包。
+type Record struct {
+	RequestID string
+	Caller    Caller
+	Route     Route
+	RouteKey  string
+	Class     string // 请求类别（Inspect.Class）
+	Node      string // 最后一次尝试的节点
+	Attempts  int
+	Status    int // 回给客户端的状态码；客户端断开时 0
+	Outcome   Outcome
+	Start     time.Time
+	Duration  time.Duration
+	Meters    []Meter // PerRequest 的计量
+	Opts      any     // 最后一次尝试的节点选项
+}
+
+// Reporter 接收核心产生的事实：摘除、计量、请求记录、日志。都不能阻塞。
+type Reporter interface {
+	Eject(node string, gen uint64, until time.Time, reason string)
+	Meter(node string, gen uint64, ms []Meter) // 每次尝试 ReadHead 交出的 PerAttempt 计量
+	Record(r Record)
+	// Log 写一行日志。kv 是成对的键值。
+	Log(level int, msg string, kv ...any)
+}
+
+// 日志级别，和 log/slog 的数值一样。
+const (
+	LevelDebug = -4
+	LevelInfo  = 0
+	LevelWarn  = 4
+	LevelError = 8
+)
+
+// Explainer 可选：业务包改写核心自己产生的错误文字（核心不知道“账号”“模型”这些词）。
+// kind 是下面的 Explain 常量；f 是核心写好的错误，改完返回。
+type Explainer interface {
+	Explain(kind string, f Failure, x ExplainInfo) Failure
+}
+
+// ExplainInfo 是改写错误文字时可以用的事实。
+type ExplainInfo struct {
+	RequestID string
+	Pool      string
+	RouteKey  string
+	Until     time.Time   // ExplainAllEjected 时：最早恢复的时刻
+	Cred      InvalidKind // ExplainCredential 时：凭据为什么不可用
+	Now       time.Time
+}
+
+// 核心自己产生的错误的种类，Explainer 用。
+const (
+	ExplainNoRoute     = "no_route"     // 没有路由接这个路由键
+	ExplainNoNode      = "no_node"      // 池里一个节点都没有
+	ExplainAllEjected  = "all_ejected"  // 节点都在摘除
+	ExplainNoAvailable = "no_available" // 节点都排除了，又没有真实的上游错误可回
+	ExplainNetwork     = "network"      // 连不上上游
+	ExplainCredential  = "credential"   // 凭据取不到
+)

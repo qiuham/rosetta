@@ -1,0 +1,39 @@
+event: response.created
+data: {"response":{"created_at":1763600000,"id":"resp_rn","model":"gpt-5.5","object":"response","output":[],"status":"in_progress"},"sequence_number":0,"type":"response.created"}
+
+event: response.in_progress
+data: {"response":{"created_at":1763600000,"id":"resp_rn","model":"gpt-5.5","object":"response","output":[],"status":"in_progress"},"sequence_number":1,"type":"response.in_progress"}
+
+event: response.output_item.added
+data: {"item":{"id":"rs_resp_rn","summary":[],"type":"reasoning"},"output_index":0,"sequence_number":2,"type":"response.output_item.added"}
+
+event: response.output_item.done
+data: {"item":{"encrypted_content":"gAAAfake-encrypted-2","id":"rs_resp_rn","summary":[],"type":"reasoning"},"output_index":0,"sequence_number":3,"type":"response.output_item.done"}
+
+event: response.output_item.added
+data: {"item":{"content":[],"id":"msg_resp_rn","phase":"final_answer","role":"assistant","status":"in_progress","type":"message"},"output_index":1,"sequence_number":4,"type":"response.output_item.added"}
+
+event: response.content_part.added
+data: {"content_index":0,"item_id":"msg_resp_rn","output_index":1,"part":{"annotations":[],"text":"","type":"output_text"},"sequence_number":5,"type":"response.content_part.added"}
+
+event: response.output_text.delta
+data: {"content_index":0,"delta":"好","item_id":"msg_resp_rn","output_index":1,"sequence_number":6,"type":"response.output_text.delta"}
+
+event: response.output_text.delta
+data: {"content_index":0,"delta":"的。","item_id":"msg_resp_rn","output_index":1,"sequence_number":7,"type":"response.output_text.delta"}
+
+event: response.metadata
+data: {"metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"omnimod":{"outputs":[],"protection_type":"omnimod"}}}},"response_id":"resp_rn","sequence_number":8,"type":"response.metadata"}
+
+event: response.output_text.done
+data: {"content_index":0,"item_id":"msg_resp_rn","output_index":1,"sequence_number":9,"text":"好的。","type":"response.output_text.done"}
+
+event: response.content_part.done
+data: {"content_index":0,"item_id":"msg_resp_rn","output_index":1,"part":{"annotations":[],"text":"好的。","type":"output_text"},"sequence_number":10,"type":"response.content_part.done"}
+
+event: response.output_item.done
+data: {"item":{"content":[{"annotations":[],"text":"好的。","type":"output_text"}],"id":"msg_resp_rn","phase":"final_answer","role":"assistant","status":"completed","type":"message"},"output_index":1,"sequence_number":11,"type":"response.output_item.done"}
+
+event: response.completed
+data: {"response":{"created_at":1763600000,"id":"resp_rn","model":"gpt-5.5","object":"response","output":[{"encrypted_content":"gAAAfake-encrypted-2","id":"rs_resp_rn","summary":[],"type":"reasoning"},{"content":[{"annotations":[],"text":"好的。","type":"output_text"}],"id":"msg_resp_rn","phase":"final_answer","role":"assistant","status":"completed","type":"message"}],"status":"completed","usage":{"input_tokens":120,"input_tokens_details":{"cached_tokens":20},"output_tokens":30,"output_tokens_details":{"reasoning_tokens":10},"total_tokens":150}},"sequence_number":12,"type":"response.completed"}
+

@@ -1,0 +1,53 @@
+# 第四关（设计稿 7.4）的允许清单：这些叶子值和官方样本不同也算过，只比形状（字符串里的十六进制字符、数字的整数还是小数）；
+# 允许清单里的字符串还要“同报文内一致”（官方相等的几处，我们也相等）。结构（字段有没有、顺序、类型）不许进清单。
+# 一行一条：路径 + 原因。路径写法见 sdk/testkit/official.go 的 Allow。
+
+# 编号：官方是 UUIDv7 和随机数，转换器按会话值算（official.go 开头）。
+- {path: header.x-codex-window-id, reason: 会话号加 ":0"；编号每个会话不同}
+- {path: header.x-client-request-id, reason: 会话号；编号}
+- {path: header.session-id, reason: 会话号；编号}
+- {path: header.thread-id, reason: 会话号；编号}
+- {path: "header.x-codex-turn-metadata#installation_id", reason: 官方每次安装一个；转换器按节点算；编号}
+- {path: "header.x-codex-turn-metadata#session_id", reason: 会话号；编号}
+- {path: "header.x-codex-turn-metadata#thread_id", reason: 会话号；编号}
+- {path: "header.x-codex-turn-metadata#turn_id", reason: 轮次号；编号}
+- {path: "header.x-codex-turn-metadata#root_turn_id", reason: 轮次号；编号}
+- {path: "header.x-codex-turn-metadata#window_id", reason: 会话号加 ":0"；编号}
+- {path: "header.x-codex-turn-metadata#context_window_id", reason: 上下文窗口号；编号}
+- {path: body.prompt_cache_key, reason: 会话号；编号}
+- {path: body.previous_response_id, reason: 预热回复的编号（服务端给的；第四关是本机假上游给的同形状的值）}
+- {compare: type, path: header.sec-websocket-key, reason: WebSocket 握手每次随机的 16 字节（base64）；编号}
+- {path: "body.input[*].id", reason: 各项的编号（官方的 UUIDv7、服务端给的 fc_/msg_/rs_ 编号）}
+- {path: "body.input[*].internal_chat_message_metadata_passthrough.turn_id", reason: 轮次号；编号}
+- {path: body.client_metadata.session_id, reason: 会话号；编号}
+- {path: body.client_metadata.thread_id, reason: 会话号；编号}
+- {path: body.client_metadata.turn_id, reason: 轮次号；编号}
+- {path: body.client_metadata.root_turn_id, reason: 轮次号；编号}
+- {path: body.client_metadata.x-codex-window-id, reason: 会话号加 ":0"；编号}
+- {path: body.client_metadata.x-codex-installation-id, reason: 官方每次安装一个；转换器按节点算；编号}
+- {path: "body.client_metadata.x-codex-turn-metadata#installation_id", reason: 同请求头那份；编号}
+- {path: "body.client_metadata.x-codex-turn-metadata#session_id", reason: 同请求头那份；编号}
+- {path: "body.client_metadata.x-codex-turn-metadata#thread_id", reason: 同请求头那份；编号}
+- {path: "body.client_metadata.x-codex-turn-metadata#turn_id", reason: 同请求头那份；编号}
+- {path: "body.client_metadata.x-codex-turn-metadata#root_turn_id", reason: 同请求头那份；编号}
+- {path: "body.client_metadata.x-codex-turn-metadata#window_id", reason: 同请求头那份；编号}
+- {path: "body.client_metadata.x-codex-turn-metadata#context_window_id", reason: 同请求头那份；编号}
+
+# 时间戳。
+- {path: "header.x-codex-turn-metadata#turn_started_at_unix_ms", reason: 这一轮开始的时刻；时间}
+- {path: "body.client_metadata.x-codex-turn-metadata#turn_started_at_unix_ms", reason: 同请求头那份；时间}
+- {path: "body.input[*].internal_chat_message_metadata_passthrough.create_time", reason: 各项生成的时刻；时间}
+- {compare: type, path: body.client_metadata.x-codex-ws-stream-request-start-ms, reason: 发这条消息的时刻（毫秒，字符串）；时间。官方预热帧和正式请求帧差约 2 秒，转换器不读时钟，两条都用这次尝试开始的时刻，所以只比类型}
+
+# 节点地址、抓包机器的信息。
+- {compare: type, path: header.user-agent, reason: 括号里的系统是采集机器的值（Debian 13.0.0），默认值用中性的；originator 和版本号另有 originator、version 两个头核对，拼法有 TestUserAgent}
+
+# 别的（单独写理由）。
+- {compare: type, path: header.content-length, reason: 自定义 provider 的请求体长度：对话内容去掉了网关表示不了的部分（见 official_test.go 开头），长度必然不同；请求体另外逐项比}
+- {compare: type, path: "header.x-codex-turn-metadata#history_initialization", reason: two-turn 第二轮是 codex exec resume 重开进程（cold_resume）；网关看不出客户端是不是重开，一律写 new}
+- {compare: type, path: "body.client_metadata.x-codex-turn-metadata#history_initialization", reason: 同请求头那份}
+
+# 连接层（sdk/testkit/conn.go 的 CompareConn）。随机数、会话编号、key_share 的公钥、会话票据本来就不比（样本里也没记），
+# GREASE 值按 JA4 的规则换成 0x0a0a 再比（Codex 用 rustls，没有 GREASE）。ClientHello 的长度照比（SNI 相同）。
+- {path: "conn.tls.extensions#order", reason: rustls 每条连接把扩展顺序随机打乱（0.172.0 样本 269 条连接里各位置均匀分布）；比扩展的集合、JA3 的扩展段排序后比、JA4 照比}
+- {path: conn.h2, reason: 自定义上游那条路谈成 h2 时 HTTP/2 的帧（SETTINGS、WINDOW_UPDATE、伪头和头的顺序）不比：11-24 用户定不做 HTTP/2 指纹，用 x/net/http2 的标准实现（照 CPA）；只比 TLS}

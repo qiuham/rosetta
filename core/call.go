@@ -1,0 +1,334 @@
+package core
+
+import (
+	"context"
+	"net/http"
+	"time"
+)
+
+// call 是一个请求从头到尾的状态。只在处理它的协程里用。
+type call[M, E any] struct {
+	s     *Server[M, E]
+	entry Entry[M, E]
+	path  string
+	ctx   context.Context
+	id    string
+	start time.Time
+	snap  *compiled
+
+	caller Caller
+	req    *Req
+	ins    Inspect
+	route  Route
+	pool   *poolState
+	mid    *M // 中间值：要转换时解一次，之后复用
+
+	out  *out
+	w    EntryWriter[E] // 当前尝试的写者；没提交时每次尝试新建
+	slot *slot          // 转换器看门狗的格子；看门狗没开时为 nil
+
+	exclude    map[nodeKey]bool
+	sameCount  map[string]int // RetrySame 按 Reason 数
+	last       *failure       // 最近一次失败
+	lastReal   *failure       // 最近一次真实的上游错误
+	attempts   int
+	node       *Node // 最后一次尝试的节点
+	marks      []string
+	markConv   string      // marks 是哪个转换器给的
+	cred       *Credential // RetrySame 刷新后拿到的新凭据，下一次尝试用
+	meters     []Meter     // PerRequest 的计量；一开始指向 meterBuf，不多分配
+	meterBuf   [4]Meter    // 例：转换器交出的 4 个 token 数
+	session    []byte      // 这次尝试里读者最后给的 Step.Session
+	keep       *heldWS     // 这次尝试成功后要留下的连接（OutRequest.Keep）
+	outcome    Outcome
+	recorded   bool
+	side       bool    // 业务包自己发的请求（side.go）：不读不改会话状态
+	sideMeters []Meter // Send 时回复头交出的计量（放进 SideResult）
+}
+
+// serve 处理请求：看请求 → 选路由 → 尝试循环。
+func (c *call[M, E]) serve() {
+	c.enter()
+	ins, err := c.entry.Inspect(c.req)
+	c.leave()
+	if err != nil {
+		c.failNow(Failure{Status: http.StatusBadRequest, Code: CodeInvalidRequest, Message: err.Error()})
+		return
+	}
+	c.ins = ins
+	rt, ok := c.snap.route(c.path, ins.RouteKey)
+	if !ok {
+		f := c.s.explain(ExplainNoRoute, explainFailure(http.StatusBadRequest, CodeInvalidRequest, "没有路由接 "+ins.RouteKey),
+			ExplainInfo{RequestID: c.id, RouteKey: ins.RouteKey})
+		c.failNow(f)
+		return
+	}
+	c.route, c.pool = rt, c.snap.pools[rt.Pool]
+	c.s.budget.active.Add(1)
+	defer c.s.budget.active.Add(-1)
+	c.loop()
+}
+
+// writer 返回这次尝试用的写者：没提交时新建（丢掉上一次尝试攒的状态）。
+func (c *call[M, E]) writer(fresh bool) EntryWriter[E] {
+	if c.w == nil || (fresh && !c.out.committed()) {
+		c.enter()
+		c.w = c.entry.Writer(c.ins)
+		c.leave()
+	}
+	return c.w
+}
+
+// failNow 在尝试循环之前回错误（认不出调用方、请求体太大、解析失败、没有路由）。
+func (c *call[M, E]) failNow(f Failure) {
+	w := c.writer(true)
+	c.enter()
+	_ = w.Fail(c.out, f)
+	c.leave()
+	c.outcome = Failed
+}
+
+// loop 是尝试循环（设计稿 5.4 末尾“核心怎么执行信号”）。
+func (c *call[M, E]) loop() {
+	rp := c.pool.pool.Retry
+	var same *Node
+	for {
+		if c.attempts >= max(rp.MaxAttempts, 1) || (rp.MaxTotal > 0 && c.s.cfg.Now().Sub(c.start) > rp.MaxTotal) {
+			c.giveUp(c.last)
+			return
+		}
+		n := same
+		if n == nil {
+			if n = c.pick(); n == nil {
+				return
+			}
+		}
+		c.attempts++
+		c.node = n
+		f := c.attempt(n)
+		if f == nil {
+			c.outcome = Completed
+			return
+		}
+		next, done := c.handle(n, f)
+		if done {
+			return
+		}
+		same = next
+	}
+}
+
+// pick 挑节点；挑不到时回错误，返回 nil。
+func (c *call[M, E]) pick() *Node {
+	sticky := ""
+	if c.ins.StickyKey != "" {
+		sticky = c.caller.Name + "\x00" + c.ins.StickyKey
+	}
+	now := c.s.cfg.Now()
+	r := c.s.picker.pick(c.pool, &c.route, c.ins.RouteKey, c.exclude, sticky, now)
+	if r.node != nil {
+		return r.node
+	}
+	x := ExplainInfo{RequestID: c.id, Pool: c.pool.pool.Name, RouteKey: c.ins.RouteKey, Until: r.earliest}
+	switch {
+	case r.why == ExplainNoNode:
+		c.giveUp(&failure{f: c.s.explain(ExplainNoNode,
+			explainFailure(http.StatusServiceUnavailable, CodeAPI, "池 "+c.pool.pool.Name+" 没有节点"), x)})
+	case r.why == ExplainAllEjected && c.lastReal == nil:
+		c.giveUp(&failure{f: c.s.explain(ExplainAllEjected,
+			explainFailure(http.StatusTooManyRequests, CodeRateLimit, "节点都在摘除，最早 "+r.earliest.Format(time.RFC3339)+" 恢复"), x)})
+	default:
+		c.giveUp(c.last)
+	}
+	return nil
+}
+
+// giveUp 回错误：优先回最后一次真实的上游错误。
+func (c *call[M, E]) giveUp(f *failure) {
+	if c.lastReal != nil {
+		f = c.lastReal
+	}
+	if f == nil {
+		f = &failure{f: c.s.explain(ExplainNoAvailable, explainFailure(http.StatusServiceUnavailable, CodeAPI, "池 "+c.pool.pool.Name+" 没有可用的节点"),
+			ExplainInfo{RequestID: c.id, Pool: c.pool.pool.Name, RouteKey: c.ins.RouteKey})}
+	}
+	c.reply(f)
+}
+
+// reply 把失败写给客户端：已提交时在流里写错误，没提交时回错误体。
+func (c *call[M, E]) reply(f *failure) {
+	w := c.writer(false)
+	if c.out.committed() {
+		c.enter()
+		_ = w.StreamError(c.out, f.f)
+		c.leave()
+		c.outcome = StreamFailed
+		if f.outcome == Truncated {
+			c.outcome = Truncated
+		}
+		return
+	}
+	c.enter()
+	_ = w.Fail(c.out, f.f)
+	c.leave()
+	c.outcome = Failed
+}
+
+// handle 处理一次失败：摘除、换节点、同节点再试或回错。返回下一次要用的节点（同节点再试时）和请求是否结束。
+func (c *call[M, E]) handle(n *Node, f *failure) (*Node, bool) {
+	switch {
+	case f.canceled:
+		c.outcome = Disconnected
+		return nil, true
+	case f.fatal:
+		c.reply(f)
+		return nil, true
+	}
+	c.last = f
+	if f.real {
+		c.lastReal = f
+	}
+	sig := f.sig
+	c.s.log(LevelInfo, "上游尝试失败", "req", c.id, "node", n.ID, "status", f.f.Status, "reason", sig.Reason, "then", int(sig.Then))
+	if !sig.EjectUntil.IsZero() {
+		c.ejectNode(n, sig.EjectUntil, sig.Reason)
+	}
+	if c.out.committed() {
+		c.reply(f)
+		return nil, true
+	}
+	c.marks, c.markConv = nil, ""
+	switch sig.Then {
+	case RetryOther:
+		c.exclude[nodeKey{n.ID, n.Gen}] = true
+		c.cred = nil // 刷新得到的凭据是这个节点的，换节点不能带过去
+		return nil, false
+	case RetrySame:
+		return c.retrySame(n, f)
+	}
+	c.reply(f)
+	return nil, true
+}
+
+func (c *call[M, E]) ejectNode(n *Node, until time.Time, reason string) {
+	until = c.s.picker.eject(n, until, c.s.cfg.Now())
+	if r := c.s.cfg.Reporter; r != nil {
+		r.Eject(n.ID, n.Gen, until, reason)
+	}
+}
+
+// retrySame 按 RetrySame 等待、刷新凭据。用满次数、超了预算按 Return 处理。
+// 要等的比单次等待上限（RetryPolicy.MaxWait）长：不在这个节点上干等，摘除它到那时，换节点（照 CPA
+// conductor_selection.go 1942-1955：等待超过 max-retry-interval 不等，冷却照记）。
+func (c *call[M, E]) retrySame(n *Node, f *failure) (*Node, bool) {
+	sig := f.sig
+	rp := c.pool.pool.Retry
+	if rp.MaxWait > 0 && sig.Wait > rp.MaxWait {
+		c.ejectNode(n, c.s.cfg.Now().Add(sig.Wait), sig.Reason)
+		c.exclude[nodeKey{n.ID, n.Gen}] = true
+		c.cred = nil
+		return nil, false
+	}
+	c.sameCount[sig.Reason]++
+	if c.sameCount[sig.Reason] > max(sig.Times, 1) || c.attempts >= max(rp.MaxAttempts, 1) || !c.s.budget.allow(rp.BudgetRatio) {
+		c.reply(f)
+		return nil, true
+	}
+	c.s.budget.retrying.Add(1)
+	defer c.s.budget.retrying.Add(-1)
+	if !sleep(c.ctx, sig.Wait) {
+		c.outcome = Disconnected
+		return nil, true
+	}
+	c.marks, c.markConv = sig.Marks, n.Converter
+	if !sig.CredentialInvalid {
+		return n, false
+	}
+	return c.refresh(n)
+}
+
+// refresh 报告凭据失效，等新凭据（5.6）。请求最多等 CredentialWait；刷新本身由业务包脱离请求去做。
+func (c *call[M, E]) refresh(n *Node) (*Node, bool) {
+	wait := c.pool.pool.Retry.CredentialWait
+	if wait <= 0 {
+		wait = 10 * time.Second
+	}
+	ver := uint64(0)
+	if c.cred != nil {
+		ver = c.cred.Version
+	} else if cr, err := c.s.cfg.Credentials.Get(c.ctx, n.ID, n.Gen); err == nil {
+		ver = cr.Version
+	}
+	ctx, cancel := context.WithTimeout(c.ctx, wait)
+	res := c.s.cfg.Credentials.Invalid(ctx, n.ID, n.Gen, ver)
+	timedOut := ctx.Err() != nil
+	cancel()
+	if c.ctx.Err() != nil {
+		c.outcome = Disconnected
+		return nil, true
+	}
+	if res.Kind == Fresh && !timedOut {
+		cr := res.Cred
+		c.cred = &cr
+		return n, false
+	}
+	c.exclude[nodeKey{n.ID, n.Gen}] = true
+	c.cred = nil
+	if !timedOut && !res.RetryAfter.IsZero() {
+		c.ejectNode(n, res.RetryAfter, res.Reason)
+	}
+	c.last = &failure{f: c.s.explain(ExplainCredential, explainFailure(http.StatusServiceUnavailable, CodeAPI, "节点 "+n.ID+" 的凭据不可用"),
+		ExplainInfo{RequestID: c.id, Pool: c.pool.pool.Name, RouteKey: c.ins.RouteKey, Cred: res.Kind}), sig: Signal{Then: RetryOther, Reason: res.Reason}}
+	return nil, false
+}
+
+func sleep(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// record 在请求结束时把收尾记录交给业务包。
+func (c *call[M, E]) record() {
+	if c.recorded {
+		return
+	}
+	c.recorded = true
+	c.out.finish()
+	if c.ctx.Err() != nil {
+		c.outcome = Disconnected
+	}
+	r := c.s.cfg.Reporter
+	if r == nil {
+		return
+	}
+	rec := Record{RequestID: c.id, Caller: c.caller, Route: c.route, RouteKey: c.ins.RouteKey, Class: c.ins.Class, Attempts: c.attempts,
+		Status: c.out.status, Outcome: c.outcome, Start: c.start, Duration: c.s.cfg.Now().Sub(c.start), Meters: c.meters}
+	if c.outcome == Disconnected {
+		rec.Status = 0
+	}
+	if c.node != nil {
+		rec.Node, rec.Opts = c.node.ID, c.node.Opts
+	}
+	r.Record(rec)
+}
+
+// enter、leave 是进、出转换器（看门狗计时）。
+func (c *call[M, E]) enter() { c.s.guard.enter(c.slot) }
+func (c *call[M, E]) leave() { c.s.guard.leave(c.slot) }
+
+// finishWriter 调写者的 Finish（正常结束）。
+func (c *call[M, E]) finishWriter() error {
+	w := c.writer(false)
+	c.enter()
+	defer c.leave()
+	return w.Finish(c.out)
+}

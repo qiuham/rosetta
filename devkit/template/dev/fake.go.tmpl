@@ -1,0 +1,101 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+)
+
+// serveFake 起一个假上游（OpenAI Chat Completions 格式）：把最后一条用户消息原样回过去。流式回 SSE，非流式回整个 JSON。
+// 只为本地调通插件，不连任何真实服务。
+func serveFake(args []string) {
+	fl := flag.NewFlagSet("fake", flag.ExitOnError)
+	listen := fl.String("listen", "127.0.0.1:8791", "监听地址")
+	_ = fl.Parse(args)
+	log.Printf("假上游 http://%s", *listen)
+	log.Fatal(http.ListenAndServe(*listen, fakeHandler()))
+}
+
+// fakeHandler 是假上游：收到的请求头和请求体由调用方自己看（测试里记下），这里只回话。
+func fakeHandler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models") { // 模型清单（rosetta 加号后拉一次）
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"echo-1","object":"model","owned_by":"fake"}]}`))
+			return
+		}
+		var req struct {
+			Model    string `json:"model"`
+			Stream   bool   `json:"stream"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content any    `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, `{"error":{"type":"invalid_request_error","message":"请求体不是 JSON"}}`, http.StatusBadRequest)
+			return
+		}
+		if !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"type":"authentication_error","message":"没带 key"}}`))
+			return
+		}
+		text := "echo: " + lastUser(req.Messages)
+		if !req.Stream {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "chatcmpl-fake", "object": "chat.completion", "created": 1795491000, "model": req.Model,
+				"choices": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": text}, "finish_reason": "stop"}},
+				"usage":   map[string]any{"prompt_tokens": 10, "completion_tokens": 3, "total_tokens": 13}})
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		head := `{"id":"chatcmpl-fake","object":"chat.completion.chunk","created":1795491000,"model":"` + req.Model + `","choices":`
+		for _, c := range []string{
+			`[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}`,
+			`[{"index":0,"delta":{"content":` + quote(text) + `},"finish_reason":null}]}`,
+			`[{"index":0,"delta":{},"finish_reason":"stop"}]}`,
+			`[],"usage":{"prompt_tokens":10,"completion_tokens":3,"total_tokens":13}}`,
+		} {
+			_, _ = fmt.Fprintf(w, "data: %s%s\n\n", head, c)
+			w.(http.Flusher).Flush()
+		}
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	})
+}
+
+// lastUser 是最后一条用户消息的文字（content 是字符串或分段数组）。
+func lastUser(ms []struct {
+	Role    string `json:"role"`
+	Content any    `json:"content"`
+}) string {
+	for i := len(ms) - 1; i >= 0; i-- {
+		if ms[i].Role != "user" {
+			continue
+		}
+		switch c := ms[i].Content.(type) {
+		case string:
+			return c
+		case []any:
+			var b strings.Builder
+			for _, p := range c {
+				if m, ok := p.(map[string]any); ok {
+					if s, ok := m["text"].(string); ok {
+						b.WriteString(s)
+					}
+				}
+			}
+			return b.String()
+		}
+	}
+	return ""
+}
+
+func quote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}

@@ -1,0 +1,997 @@
+// Package storetest 是 store.Store 的接口契约测试：只依赖接口，每个实现都跑同一套。
+// 用法：在实现的测试里调 storetest.Run(t, func(t *testing.T) store.Store { … 建一个空库 … })。
+package storetest
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"rosetta/account"
+	"rosetta/store"
+)
+
+// Open 建一个空的 Store，测试结束时由 Run 关掉。
+type Open func(t *testing.T) store.Store
+
+// Run 跑全部契约测试，每项一个新库。
+func Run(t *testing.T, open Open) {
+	for _, c := range []struct {
+		name string
+		fn   func(t *testing.T, s store.Store)
+	}{
+		{"账号和凭据", accounts},
+		{"号的设置", accountSettings},
+		{"删号连带删", deleteCascades},
+		{"凭据改写", credentials},
+		{"项目编号和令牌分开写", projectAndTokens},
+		{"号的身份", clientIdentity},
+		{"凭据比较并交换", tokensConflict},
+		{"刷新租约", refreshLease},
+		{"刷新结果", refreshResult},
+		{"客户端 key", keys},
+		{"修订号", revision},
+		{"冷却", cooldowns},
+		{"版本号和模型清单", catalog},
+		{"用量", usage},
+		{"重置卡和点数", credits},
+		{"订阅套餐", plans},
+		{"请求记录", requests},
+		{"请求记录翻页和筛选", requestPages},
+		{"请求的结局和分组计数", requestCounts},
+		{"插件换成编号、补平台", migratePlugins},
+		{"用户", users},
+		{"改用户踢掉会话", userKicks},
+		{"删用户", userDelete},
+		{"输错密码上锁", logins},
+		{"会话", sessions},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := open(t)
+			t.Cleanup(func() { _ = s.Close() })
+			c.fn(t, s)
+		})
+	}
+}
+
+var ctx = context.Background()
+
+// at 是测试用的时刻，取整到毫秒（实现存毫秒）。
+var at = time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
+
+func cred(n string) store.Credential {
+	return store.Credential{AccessToken: "test-access-" + n, RefreshToken: "test-refresh-" + n, IDToken: "test-id-" + n,
+		AccountID: "acct-" + n, ExpiresAt: at.Add(time.Hour), State: store.StateOK}
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func add(t *testing.T, s store.Store, id, plugin string) {
+	t.Helper()
+	must(t, s.AddAccount(ctx, store.Account{ID: id, Plugin: plugin, Enabled: true}, cred(id)))
+}
+
+// accountSettings：号的完整配置原样存、原样读；UpdateAccount 只改写了的项，修订号加一；插件和认证方式不在可改的项里。
+func accountSettings(t *testing.T, s store.Store) {
+	want := store.Account{ID: "ds01", Plugin: "deepseek", Auth: account.AuthAPIKey, Note: "张三的 key", Proxy: "socks5://127.0.0.1:1080",
+		BaseURL: "https://api.deepseek.com/anthropic", Format: "claude", Platform: "deepseek", Priority: 2, Options: "models: [\"deepseek-*\"]\n", Enabled: true,
+		CreatedAt: at, MaxConcurrency: 3}
+	must(t, s.AddAccount(ctx, want, cred("1")))
+	as, err := s.Accounts(ctx)
+	must(t, err)
+	as[0].CreatedAt = as[0].CreatedAt.UTC()
+	if len(as) != 1 || fmt.Sprintf("%+v", as[0]) != fmt.Sprintf("%+v", want) {
+		t.Fatalf("读回：\n得 %+v\n要 %+v", as, want)
+	}
+	rev, err := s.Revision(ctx)
+	must(t, err)
+	note, prio, opts, headers := "改了备注", -1, "", map[string]string{"X-A": "1"}
+	must(t, s.UpdateAccount(ctx, "ds01", store.AccountChange{Note: &note, Priority: &prio, Options: &opts, Headers: &headers}))
+	as, err = s.Accounts(ctx)
+	must(t, err)
+	want.Note, want.Priority, want.Options, want.Headers = note, prio, opts, headers
+	as[0].CreatedAt = as[0].CreatedAt.UTC()
+	if fmt.Sprintf("%+v", as[0]) != fmt.Sprintf("%+v", want) {
+		t.Fatalf("改后：\n得 %+v\n要 %+v", as[0], want)
+	}
+	if r, _ := s.Revision(ctx); r != rev+1 {
+		t.Fatalf("修订号要加一：%d → %d", rev, r)
+	}
+	if err := s.UpdateAccount(ctx, "nope", store.AccountChange{Note: &note}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的号：%v", err)
+	}
+	if err := s.UpdateAccount(ctx, "nope", store.AccountChange{}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的号（一项都不改）：%v", err)
+	}
+	if err := s.MigrateAccount(ctx, "ds01", "claude", store.AccountChange{}); err == nil {
+		t.Fatal("已有插件的号不能再迁移（插件建号后不能改）")
+	}
+}
+
+func accounts(t *testing.T, s store.Store) {
+	must(t, s.AddAccount(ctx, store.Account{ID: "cx02", Plugin: "up-a", Headers: map[string]string{"X-Who": "cx02", "Version": ""},
+		Enabled: true, CreatedAt: at}, cred("2")))
+	must(t, s.AddAccount(ctx, store.Account{ID: "cx01", Plugin: "up-a", Auth: account.AuthAPIKey, CreatedAt: at.Add(time.Second)}, cred("1")))
+	if err := s.AddAccount(ctx, store.Account{ID: "cx01", Plugin: "up-a"}, cred("1")); !errors.Is(err, store.ErrExists) {
+		t.Fatalf("重复的编号应返回 ErrExists：%v", err)
+	}
+	as, err := s.Accounts(ctx)
+	must(t, err)
+	if len(as) != 2 || as[0].ID != "cx02" || as[1].ID != "cx01" {
+		t.Fatalf("应按加入的先后：%+v", as)
+	}
+	a := as[0]
+	if a.Plugin != "up-a" || !a.Enabled || a.Headers["X-Who"] != "cx02" || a.Headers["Version"] != "" || len(a.Headers) != 2 ||
+		!a.CreatedAt.Equal(at) {
+		t.Fatalf("读回不对：%+v", a)
+	}
+	if as[1].Enabled || as[1].Headers != nil {
+		t.Fatalf("没启用、没请求头：%+v", as[1])
+	}
+	sameAuth(t, as)
+	sameCred(t, s, "cx02", cred("2"))
+	if _, err := s.Credential(ctx, "cx09"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的账号应返回 ErrNotFound：%v", err)
+	}
+}
+
+// sameAuth 查凭据类型：cx01 写了 apikey，cx02 没写，是 oauth。
+func sameAuth(t *testing.T, as []store.Account) {
+	if as[1].Auth != account.AuthAPIKey || as[0].Auth != account.AuthOAuth {
+		t.Fatalf("凭据类型照写的，没写的是 oauth：%+v", as)
+	}
+}
+
+// sameCred 查数据库里的凭据和 want 一样。失败信息不打印令牌。
+func sameCred(t *testing.T, s store.Store, id string, want store.Credential) {
+	t.Helper()
+	c, err := s.Credential(ctx, id)
+	must(t, err)
+	if c.AccessToken != want.AccessToken || c.RefreshToken != want.RefreshToken || c.IDToken != want.IDToken ||
+		c.AccountID != want.AccountID || !c.ExpiresAt.Equal(want.ExpiresAt) || c.State != want.State || c.UpdatedAt.IsZero() {
+		t.Fatal("凭据读回不对（令牌不打印）")
+	}
+}
+
+func deleteCascades(t *testing.T, s store.Store) {
+	add(t, s, "cx01", "up-a")
+	add(t, s, "cx02", "up-a")
+	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "cx01", Until: at.Add(time.Hour), Reason: "manual"}))
+	must(t, s.SaveAccountModels(ctx, store.AccountModels{Account: "cx01", Models: json.RawMessage(`[]`), FetchedAt: at}))
+	must(t, s.SaveUsage(ctx, []store.Usage{{Account: "cx01", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 5}, SeenAt: at}}))
+	must(t, s.DeleteAccount(ctx, "cx01"))
+	if err := s.DeleteAccount(ctx, "cx01"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("再删一次应返回 ErrNotFound：%v", err)
+	}
+	if _, err := s.Credential(ctx, "cx01"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("凭据应一起删掉：%v", err)
+	}
+	cs, err := s.Cooldowns(ctx, at)
+	must(t, err)
+	ms, err := s.AccountModels(ctx)
+	must(t, err)
+	us, err := s.Usage(ctx)
+	must(t, err)
+	if len(cs) != 0 || len(ms) != 0 || len(us) != 0 {
+		t.Fatalf("冷却、清单、用量应一起删掉：%v %v %v", cs, ms, us)
+	}
+	as, err := s.Accounts(ctx)
+	must(t, err)
+	if len(as) != 1 || as[0].ID != "cx02" {
+		t.Fatalf("别的号不受影响：%+v", as)
+	}
+	// 同一个编号删了能再加。
+	add(t, s, "cx01", "up-a")
+}
+
+func credentials(t *testing.T, s store.Store) {
+	add(t, s, "cx01", "up-a")
+	before, err := s.Credential(ctx, "cx01")
+	must(t, err)
+	if !before.SubscriptionUntil.IsZero() {
+		t.Fatalf("没写订阅到期时应是零值：%v", before.SubscriptionUntil)
+	}
+	next := cred("new")
+	next.ExpiresAt = time.Time{}
+	next.State = store.StateRelogin
+	next.Version = before.Version
+	next.SubscriptionUntil = time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC) // 新的 id_token 带来的订阅到期
+	must(t, s.SaveTokens(ctx, "cx01", next))
+	got, err := s.Credential(ctx, "cx01")
+	must(t, err)
+	if got.RefreshToken != next.RefreshToken || got.State != store.StateRelogin || !got.ExpiresAt.IsZero() ||
+		got.UpdatedAt.Before(before.UpdatedAt) || !got.SubscriptionUntil.Equal(next.SubscriptionUntil) {
+		t.Fatalf("改写后读回不对：state=%q expires=%v subscription=%v", got.State, got.ExpiresAt, got.SubscriptionUntil)
+	}
+	// 加号时带的订阅到期（导入 sub2api 账号）也存下。
+	c := cred("sub")
+	c.SubscriptionUntil = time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
+	must(t, s.AddAccount(ctx, store.Account{ID: "cx03", Plugin: "up-a", Enabled: true}, c))
+	if got, err := s.Credential(ctx, "cx03"); err != nil || !got.SubscriptionUntil.Equal(c.SubscriptionUntil) {
+		t.Fatalf("加号时的订阅到期没存下：%v %v", got.SubscriptionUntil, err)
+	}
+	if err := s.SaveTokens(ctx, "cx09", next); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的账号应返回 ErrNotFound：%v", err)
+	}
+	if err := s.SaveProjectID(ctx, "cx09", "p"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的账号应返回 ErrNotFound：%v", err)
+	}
+}
+
+// projectAndTokens：项目编号和邮箱能写能读；SaveTokens 和 SaveProjectID 只写自己那几列，互不覆盖
+// （先开通项目、再拿着不带项目编号的旧凭据刷新令牌，项目编号还在，plan-antigravity.md 4.5）。
+func projectAndTokens(t *testing.T, s store.Store) {
+	c := cred("1")
+	c.Email = "a@example.com"
+	must(t, s.AddAccount(ctx, store.Account{ID: "ag01", Plugin: "up-a", Auth: account.AuthOAuth, Enabled: true}, c))
+	stale, err := s.Credential(ctx, "ag01")
+	must(t, err)
+	must(t, s.SaveProjectID(ctx, "ag01", "proj-abc123"))
+	stale.AccessToken, stale.RefreshToken = "test-access-2", "test-refresh-2"
+	must(t, s.SaveTokens(ctx, "ag01", stale))
+	got, err := s.Credential(ctx, "ag01")
+	must(t, err)
+	if got.ProjectID != "proj-abc123" || got.Email != "a@example.com" || got.RefreshToken != "test-refresh-2" {
+		t.Fatalf("读回：project=%q email=%q 令牌换没换：%v", got.ProjectID, got.Email, got.RefreshToken == "test-refresh-2")
+	}
+	stale.Email, stale.ProjectID = "b@example.com", ""
+	stale.Version++
+	must(t, s.SaveTokens(ctx, "ag01", stale))
+	if got, _ := s.Credential(ctx, "ag01"); got.ProjectID != "proj-abc123" || got.Email != "a@example.com" {
+		t.Fatalf("SaveTokens 改了别的列：project=%q email=%q", got.ProjectID, got.Email)
+	}
+}
+
+// clientIdentity：设备编号、组织随凭据存、能读回；SaveClientIdentity 只写非空的那项、不改令牌和版本；账号层的覆盖能改、
+// 改了修订号加一；没有的号回 ErrNotFound。
+func clientIdentity(t *testing.T, s store.Store) {
+	c := cred("1")
+	c.DeviceID = strings.Repeat("a1", 32)
+	c.OrganizationUUID, c.OrganizationName = "o0", "org0" // 网页登录加号时随凭据一起存
+	must(t, s.AddAccount(ctx, store.Account{ID: "cc01", Plugin: "up-a", Auth: account.AuthOAuth, Enabled: true}, c))
+	before, err := s.Credential(ctx, "cc01")
+	must(t, err)
+	if before.DeviceID != c.DeviceID || before.OrganizationUUID != "o0" || before.OrganizationName != "org0" {
+		t.Fatal("设备编号、组织读回不对")
+	}
+	must(t, s.SaveClientIdentity(ctx, "cc01", store.ClientIdentity{AccountID: "00000000-0000-4000-8000-000000000001",
+		Email: "a@example.com", OrganizationUUID: "o1", OrganizationName: "org"}))
+	got, err := s.Credential(ctx, "cc01")
+	must(t, err)
+	if got.DeviceID != c.DeviceID || got.AccountID != "00000000-0000-4000-8000-000000000001" || got.Version != before.Version ||
+		got.AccessToken != before.AccessToken || got.Email != "a@example.com" || got.OrganizationUUID != "o1" || got.OrganizationName != "org" {
+		t.Fatal("SaveClientIdentity 只写非空的那项，不改令牌和版本")
+	}
+	must(t, s.SaveClientIdentity(ctx, "cc01", store.ClientIdentity{DeviceID: strings.Repeat("b2", 32)}))
+	if got, _ := s.Credential(ctx, "cc01"); got.DeviceID != strings.Repeat("b2", 32) || got.AccountID == "" {
+		t.Fatal("换设备编号不该清掉账号编号")
+	}
+	accountIdentity(t, s)
+	if err := s.SaveClientIdentity(ctx, "cc09", store.ClientIdentity{DeviceID: "x"}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的号：%v", err)
+	}
+	if err := s.SetAccountIdentity(ctx, "cc09", nil); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的号：%v", err)
+	}
+	accountMaxConcurrency(t, s)
+}
+
+// accountMaxConcurrency：账号的并发上限能改、读回，改了修订号加一；负数、没有的号报错（clientIdentity 加好 cc01 以后调）。
+func accountMaxConcurrency(t *testing.T, s store.Store) {
+	if as, _ := s.Accounts(ctx); as[0].MaxConcurrency != 0 {
+		t.Fatalf("新加的号默认 0（用配置的默认值）：%d", as[0].MaxConcurrency)
+	}
+	rev, err := s.Revision(ctx)
+	must(t, err)
+	must(t, s.SetAccountMaxConcurrency(ctx, "cc01", 7))
+	if as, _ := s.Accounts(ctx); as[0].MaxConcurrency != 7 {
+		t.Fatalf("读回不对：%d", as[0].MaxConcurrency)
+	}
+	if r2, _ := s.Revision(ctx); r2 <= rev {
+		t.Fatal("改并发上限修订号要加一")
+	}
+	if err := s.SetAccountMaxConcurrency(ctx, "cc01", -1); err == nil {
+		t.Fatal("负数要报错")
+	}
+	if err := s.SetAccountMaxConcurrency(ctx, "cc09", 1); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的号：%v", err)
+	}
+	must(t, s.SetAccountMaxConcurrency(ctx, "cc01", 0))
+	accountEnabled(t, s)
+}
+
+// accountEnabled：停用写原因、修订号加一；启用清掉原因；没有的号报错。
+func accountEnabled(t *testing.T, s store.Store) {
+	rev, err := s.Revision(ctx)
+	must(t, err)
+	must(t, s.SetAccountEnabled(ctx, "cc01", false, "disable: TOS_VIOLATION"))
+	if as, _ := s.Accounts(ctx); as[0].Enabled || as[0].DisabledReason != "disable: TOS_VIOLATION" {
+		t.Fatalf("停用以后：%+v", as[0])
+	}
+	if r2, _ := s.Revision(ctx); r2 <= rev {
+		t.Fatal("停用修订号要加一")
+	}
+	must(t, s.SetAccountEnabled(ctx, "cc01", true, "忽略"))
+	if as, _ := s.Accounts(ctx); !as[0].Enabled || as[0].DisabledReason != "" {
+		t.Fatalf("启用以后：%+v", as[0])
+	}
+	if err := s.SetAccountEnabled(ctx, "cc09", true, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的号：%v", err)
+	}
+}
+
+// accountIdentity：账号层的覆盖能改、读回，改了修订号加一，清掉读回 nil（clientIdentity 加好 cc01 以后调）。
+func accountIdentity(t *testing.T, s store.Store) {
+	rev, err := s.Revision(ctx)
+	must(t, err)
+	must(t, s.SetAccountIdentity(ctx, "cc01", map[string]string{"device_id": strings.Repeat("c3", 32)}))
+	as, err := s.Accounts(ctx)
+	must(t, err)
+	if len(as) != 1 || as[0].Identity["device_id"] != strings.Repeat("c3", 32) {
+		t.Fatalf("账号层覆盖读回不对：%v", as)
+	}
+	if r2, _ := s.Revision(ctx); r2 <= rev {
+		t.Fatal("改账号层覆盖修订号要加一")
+	}
+	must(t, s.SetAccountIdentity(ctx, "cc01", nil))
+	if as, _ := s.Accounts(ctx); as[0].Identity != nil {
+		t.Fatal("清掉覆盖后要读回 nil")
+	}
+}
+
+// tokensConflict：SaveTokens 拿 Version 比较，库里已经是更新的版本就不写，返回 ErrConflict。
+// 例子：交班时旧进程刷新成功写了新令牌，新进程拿着刷新前读到的那份写 relogin，不能盖掉新令牌。
+func tokensConflict(t *testing.T, s store.Store) {
+	add(t, s, "cx01", "up-a")
+	old, err := s.Credential(ctx, "cx01")
+	must(t, err)
+	fresh := cred("2")
+	fresh.Version = old.Version
+	must(t, s.SaveTokens(ctx, "cx01", fresh))
+	got, err := s.Credential(ctx, "cx01")
+	must(t, err)
+	if got.Version == old.Version {
+		t.Fatalf("写了以后 Version 应变：%d", got.Version)
+	}
+	old.State = store.StateRelogin
+	if err := s.SaveTokens(ctx, "cx01", old); !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("拿旧版本写应返回 ErrConflict：%v", err)
+	}
+	if got, _ := s.Credential(ctx, "cx01"); got.RefreshToken != fresh.RefreshToken || got.State != store.StateOK {
+		t.Fatalf("旧版本盖掉了新令牌：state=%q", got.State)
+	}
+}
+
+// refreshLease：同一时刻只有一个持有者；过期的能被别人抢；放掉以后别人能抢；只能放自己的。
+func refreshLease(t *testing.T, s store.Store) {
+	add(t, s, "cx01", "up-a")
+	lease := func(holder string, now time.Time) bool {
+		t.Helper()
+		ok, err := s.AcquireRefreshLease(ctx, "cx01", holder, now, now.Add(time.Minute))
+		must(t, err)
+		return ok
+	}
+	if !lease("a", at) {
+		t.Fatal("没人持有时应抢到")
+	}
+	if lease("b", at.Add(time.Second)) {
+		t.Fatal("a 持有时 b 不应抢到")
+	}
+	if !lease("a", at.Add(time.Second)) {
+		t.Fatal("持有者自己再抢应成功（续上）")
+	}
+	must(t, s.ReleaseRefreshLease(ctx, "cx01", "b")) // 不是 b 的，不动
+	if lease("b", at.Add(2*time.Second)) {
+		t.Fatal("b 放不掉 a 的租约")
+	}
+	must(t, s.ReleaseRefreshLease(ctx, "cx01", "a"))
+	if !lease("b", at.Add(2*time.Second)) {
+		t.Fatal("a 放掉以后 b 应抢到")
+	}
+	if !lease("a", at.Add(2*time.Minute)) {
+		t.Fatal("b 的租约过期以后 a 应抢到")
+	}
+	if _, err := s.AcquireRefreshLease(ctx, "cx09", "a", at, at.Add(time.Minute)); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的账号应返回 ErrNotFound：%v", err)
+	}
+}
+
+// refreshResult：记下上次刷新的结果，不加 Version；写失败的 state 不清原因，写回 ok（新令牌到了）清掉原因、留着时刻。
+func refreshResult(t *testing.T, s store.Store) {
+	add(t, s, "cx01", "up-a")
+	c, err := s.Credential(ctx, "cx01")
+	must(t, err)
+	if !c.Refreshed.At.IsZero() || c.Refreshed.Error != "" {
+		t.Fatalf("新号应没刷过：%+v", c.Refreshed)
+	}
+	fail := store.RefreshResult{At: at, Error: "授权已撤销"}
+	must(t, s.SaveRefreshResult(ctx, "cx01", fail))
+	got, err := s.Credential(ctx, "cx01")
+	must(t, err)
+	if !got.Refreshed.At.Equal(at) || got.Refreshed.Error != fail.Error || got.Version != c.Version {
+		t.Fatalf("刷新结果：%+v，Version %d → %d（不该变）", got.Refreshed, c.Version, got.Version)
+	}
+	got.State = store.StateRelogin
+	must(t, s.SaveTokens(ctx, "cx01", got))
+	got, err = s.Credential(ctx, "cx01")
+	must(t, err)
+	if got.Refreshed.Error != fail.Error {
+		t.Fatalf("写 relogin 不该清掉原因：%+v", got.Refreshed)
+	}
+	next := cred("2")
+	next.Version = got.Version
+	must(t, s.SaveTokens(ctx, "cx01", next))
+	got, err = s.Credential(ctx, "cx01")
+	must(t, err)
+	if got.Refreshed.Error != "" || !got.Refreshed.At.Equal(at) {
+		t.Fatalf("新令牌到了应清掉原因、留着时刻：%+v", got.Refreshed)
+	}
+	if err := s.SaveRefreshResult(ctx, "cx09", fail); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的账号应返回 ErrNotFound：%v", err)
+	}
+}
+
+// user 加一个启用的普通用户。
+func user(t *testing.T, s store.Store, name string) {
+	t.Helper()
+	must(t, s.AddUser(ctx, store.User{Name: name, Enabled: true}))
+}
+
+func keys(t *testing.T, s store.Store) {
+	user(t, s, "bob")
+	user(t, s, "amy")
+	a, b := sha256.Sum256([]byte("key-a")), sha256.Sum256([]byte("key-b"))
+	must(t, s.AddKey(ctx, store.Key{Name: "laptop", SHA256: a, User: "bob", CreatedAt: at}))
+	must(t, s.AddKey(ctx, store.Key{Name: "desk", SHA256: b, User: "bob"}))
+	if err := s.AddKey(ctx, store.Key{Name: "laptop", SHA256: sha256.Sum256([]byte("c")), User: "bob"}); !errors.Is(err, store.ErrExists) {
+		t.Fatalf("重名应返回 ErrExists：%v", err)
+	}
+	if err := s.AddKey(ctx, store.Key{Name: "up-b", SHA256: a, User: "bob"}); !errors.Is(err, store.ErrExists) {
+		t.Fatalf("sha256 重复应返回 ErrExists：%v", err)
+	}
+	if err := s.AddKey(ctx, store.Key{Name: "x", SHA256: sha256.Sum256([]byte("x")), User: "nobody"}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的用户应返回 ErrNotFound：%v", err)
+	}
+	must(t, s.SetKeyUser(ctx, "desk", "amy"))
+	if err := s.SetKeyUser(ctx, "desk", "nobody"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("改归没有的用户应返回 ErrNotFound：%v", err)
+	}
+	ks, err := s.Keys(ctx)
+	must(t, err)
+	if len(ks) != 2 || ks[0].Name != "desk" || ks[0].User != "amy" || ks[1].Name != "laptop" || ks[1].SHA256 != a ||
+		ks[1].User != "bob" || !ks[1].CreatedAt.Equal(at) {
+		t.Fatalf("应按名字排序：%+v", ks)
+	}
+	must(t, s.DeleteKey(ctx, "desk"))
+	if err := s.DeleteKey(ctx, "desk"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("再删一次应返回 ErrNotFound：%v", err)
+	}
+}
+
+// revision：加号、删号、加 key、删 key 各加一；改凭据、冷却、用量不变。
+func revision(t *testing.T, s store.Store) {
+	step := func(what string, fn func() error, delta int64) {
+		t.Helper()
+		before, err := s.Revision(ctx)
+		must(t, err)
+		must(t, fn())
+		after, err := s.Revision(ctx)
+		must(t, err)
+		if after-before != delta {
+			t.Fatalf("%s：修订号应加 %d，加了 %d", what, delta, after-before)
+		}
+	}
+	sum := sha256.Sum256([]byte("k"))
+	step("加用户", func() error { return s.AddUser(ctx, store.User{Name: "bob", Enabled: true}) }, 1)
+	step("改用户", func() error { return s.UpdateUser(ctx, "bob", store.UserChange{Note: new("说明")}) }, 1)
+	step("改密码", func() error { return s.SetPassword(ctx, "bob", "h", at) }, 0)
+	step("加号", func() error {
+		return s.AddAccount(ctx, store.Account{ID: "cx01", Plugin: "up-a", Enabled: true}, cred("1"))
+	}, 1)
+	step("加 key", func() error { return s.AddKey(ctx, store.Key{Name: "k", SHA256: sum, User: "bob"}) }, 1)
+	step("改凭据", func() error { return s.SaveTokens(ctx, "cx01", cred("2")) }, 0) // 新加的号 Version 是 0
+	step("冷却", func() error { return s.SaveCooldown(ctx, store.Cooldown{Account: "cx01", Until: at, Reason: "manual"}) }, 0)
+	step("删 key", func() error { return s.DeleteKey(ctx, "k") }, 1)
+	step("删号", func() error { return s.DeleteAccount(ctx, "cx01") }, 1)
+	step("再加一个号", func() error { return s.AddAccount(ctx, store.Account{ID: "cx02", Plugin: "up-a"}, cred("1")) }, 1)
+	step("加重复的号（失败）", func() error {
+		if err := s.AddAccount(ctx, store.Account{ID: "cx02", Plugin: "up-a"}, cred("1")); !errors.Is(err, store.ErrExists) {
+			return err
+		}
+		return nil
+	}, 0)
+}
+
+func cooldowns(t *testing.T, s store.Store) {
+	add(t, s, "cx01", "up-a")
+	add(t, s, "cx02", "up-a")
+	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "cx02", Until: at.Add(time.Hour), Reason: "rate_limited", Rule: "r1"}))
+	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "cx01", Until: at.Add(-time.Minute), Reason: "manual"}))
+	cs, err := s.Cooldowns(ctx, at)
+	must(t, err)
+	if len(cs) != 1 || cs[0].Account != "cx02" || !cs[0].Until.Equal(at.Add(time.Hour)) || cs[0].Reason != "rate_limited" || cs[0].Rule != "r1" {
+		t.Fatalf("只回没到期的：%+v", cs)
+	}
+	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "cx01", Until: at.Add(2 * time.Hour), Reason: "auth", Rule: "r2"}))
+	cs, err = s.Cooldowns(ctx, at)
+	must(t, err)
+	if len(cs) != 2 || cs[0].Account != "cx01" || cs[0].Reason != "auth" {
+		t.Fatalf("同一个号盖掉旧的，按编号排序：%+v", cs)
+	}
+}
+
+func catalog(t *testing.T, s store.Store) {
+	add(t, s, "cx01", "up-a")
+	add(t, s, "ag01", "up-b")
+	must(t, s.SaveAccountModels(ctx, store.AccountModels{Account: "cx01", Models: json.RawMessage(`[{"slug":"m1"}]`), FetchedAt: at}))
+	must(t, s.SaveAccountModels(ctx, store.AccountModels{Account: "ag01", Models: json.RawMessage(`[]`), FetchedAt: at}))
+	must(t, s.SaveAccountModels(ctx, store.AccountModels{Account: "cx01", Models: json.RawMessage(`[{"slug":"m1"}]`), FetchedAt: at, Error: "回 401"}))
+	ms, err := s.AccountModels(ctx)
+	must(t, err)
+	if len(ms) != 2 || ms[0].Account != "ag01" || ms[1].Account != "cx01" || string(ms[1].Models) != `[{"slug":"m1"}]` ||
+		!ms[1].FetchedAt.Equal(at) || ms[1].Error != "回 401" {
+		t.Fatalf("全部号，按名字排序：%+v", ms)
+	}
+}
+
+func usage(t *testing.T, s store.Store) {
+	add(t, s, "cx01", "up-a")
+	w := func(minutes int, pct float64, seen time.Time) store.Usage {
+		return store.Usage{Account: "cx01", UsageWindow: store.UsageWindow{Minutes: minutes, UsedPercent: pct, ResetAt: at.Add(5 * time.Hour)}, SeenAt: seen}
+	}
+	must(t, s.SaveUsage(ctx, []store.Usage{w(10080, 40, at), w(300, 12.5, at)}))
+	must(t, s.SaveUsage(ctx, []store.Usage{w(300, 20, at.Add(time.Minute)), w(300, 15, at.Add(30*time.Second)),
+		{Account: "gone", UsageWindow: store.UsageWindow{Minutes: 300}, SeenAt: at}}))
+	us, err := s.Usage(ctx)
+	must(t, err)
+	if len(us) != 2 || us[0].Minutes != 300 || us[0].UsedPercent != 20 || !us[0].SeenAt.Equal(at.Add(time.Minute)) ||
+		!us[0].ResetAt.Equal(at.Add(5*time.Hour)) || us[1].Minutes != 10080 || us[1].UsedPercent != 40 {
+		t.Fatalf("每个窗口只留最新的，跳过没有的号：%+v", us)
+	}
+	// 窗口按 (Scope, Minutes) 分：同样 300 分钟、管不同模型的是不同的窗口；Minutes 0（不知道长度）也能存。
+	g := func(scope string, minutes int, pct float64) store.Usage {
+		return store.Usage{Account: "cx01", UsageWindow: store.UsageWindow{Scope: scope, Minutes: minutes, UsedPercent: pct}, SeenAt: at}
+	}
+	must(t, s.SaveUsage(ctx, []store.Usage{g("Gemini Models", 300, 1), g("Claude and GPT models", 300, 2), g("gemini-4-neon-high", 0, 3)}))
+	us, err = s.Usage(ctx)
+	must(t, err)
+	var got []string
+	for _, u := range us {
+		got = append(got, fmt.Sprintf("%s/%d/%g", u.Scope, u.Minutes, u.UsedPercent))
+	}
+	if strings.Join(got, ",") != "/300/20,/10080/40,Claude and GPT models/300/2,Gemini Models/300/1,gemini-4-neon-high/0/3" {
+		t.Fatalf("按 Scope 分开存、按 Scope 和长度排：%v", got)
+	}
+}
+
+// credits：卡和余额各按各的时刻存，旧的不盖新的；只写余额不动卡；卡的先后照存的；删号连带删；没有的号跳过。
+func credits(t *testing.T, s store.Store) {
+	add(t, s, "cc01", "up-a")
+	add(t, s, "cx01", "up-b")
+	cards := []store.Card{{ID: "g2", Left: 2, ExpiresAt: at.Add(48 * time.Hour), Source: "anthropic"}, {ID: "g1", Left: 1, Source: "anthropic"}}
+	must(t, s.SaveCredits(ctx, []store.Credits{{Account: "cc01", Cards: cards, CardsAt: at},
+		{Account: "gone", Cards: cards, CardsAt: at}, {Account: "cx01", Balance: 62500.5, HasBalance: true, BalanceAt: at}}))
+	must(t, s.SaveCredits(ctx, []store.Credits{{Account: "cc01", Cards: []store.Card{}, CardsAt: at.Add(-time.Minute)}, // 旧的
+		{Account: "cc01", Balance: 3, HasBalance: true, BalanceAt: at}}))
+	exp := at.Add(48 * time.Hour).Unix()
+	if got, want := creditsText(t, s), fmt.Sprintf("cc01 [g2/2/%d/anthropic g1/1/0/anthropic] %d 3 | cx01 [] 0 62500.5", exp, at.Unix()); got != want {
+		t.Fatalf("存下的：%s\n要：%s", got, want)
+	}
+	must(t, s.SaveCredits(ctx, []store.Credits{{Account: "cc01", Cards: []store.Card{}, CardsAt: at.Add(time.Minute)}}))
+	must(t, s.DeleteAccount(ctx, "cx01"))
+	if got, want := creditsText(t, s), fmt.Sprintf("cc01 [] %d 3", at.Add(time.Minute).Unix()); got != want {
+		t.Fatalf("卡用完、删号以后：%s\n要：%s", got, want)
+	}
+}
+
+// plans：每个号一行，新的盖旧的、旧的不盖新的；没有的号跳过；删号连带删；账号状态里带上。
+func plans(t *testing.T, s store.Store) {
+	add(t, s, "cc01", "up-a")
+	add(t, s, "cx01", "up-b")
+	must(t, s.SavePlans(ctx, []store.Plan{{Account: "cc01", Name: "Max 5x", SeenAt: at}, {Account: "gone", Name: "Pro", SeenAt: at},
+		{Account: "cx01", Name: "Plus", SeenAt: at}}))
+	must(t, s.SavePlans(ctx, []store.Plan{{Account: "cc01", Name: "Max 20x", SeenAt: at.Add(time.Minute)},
+		{Account: "cx01", Name: "Free", SeenAt: at.Add(-time.Minute)}})) // cx01 这条是旧的
+	text := func() string {
+		ps, err := s.Plans(ctx)
+		must(t, err)
+		var rows []string
+		for _, p := range ps {
+			rows = append(rows, fmt.Sprintf("%s %s %d", p.Account, p.Name, p.SeenAt.Unix()))
+		}
+		return strings.Join(rows, " | ")
+	}
+	if got, want := text(), fmt.Sprintf("cc01 Max 20x %d | cx01 Plus %d", at.Add(time.Minute).Unix(), at.Unix()); got != want {
+		t.Fatalf("存下的：%s\n要：%s", got, want)
+	}
+	st, err := store.AccountStatuses(ctx, s, at)
+	must(t, err)
+	if len(st) != 2 || st[0].Plan.Name != "Max 20x" || st[1].Plan.Name != "Plus" {
+		t.Fatalf("账号状态里的套餐：%+v", st)
+	}
+	must(t, s.DeleteAccount(ctx, "cx01"))
+	if got, want := text(), fmt.Sprintf("cc01 Max 20x %d", at.Add(time.Minute).Unix()); got != want {
+		t.Fatalf("删号以后：%s\n要：%s", got, want)
+	}
+}
+
+// creditsText 把存下的卡、余额写成一行：号 [编号/次数/到期/来源 …] 卡的时刻 余额（没有余额写 -），号之间用 | 隔开。
+func creditsText(t *testing.T, s store.Store) string {
+	t.Helper()
+	cs, err := s.Credits(ctx)
+	must(t, err)
+	var rows []string
+	for _, c := range cs {
+		var cards []string
+		for _, k := range c.Cards {
+			exp := int64(0)
+			if !k.ExpiresAt.IsZero() {
+				exp = k.ExpiresAt.Unix()
+			}
+			cards = append(cards, fmt.Sprintf("%s/%d/%d/%s", k.ID, k.Left, exp, k.Source))
+		}
+		cardsAt, bal := int64(0), "-"
+		if !c.CardsAt.IsZero() {
+			cardsAt = c.CardsAt.Unix()
+		}
+		if c.HasBalance {
+			bal = fmt.Sprint(c.Balance)
+		}
+		rows = append(rows, fmt.Sprintf("%s [%s] %d %s", c.Account, strings.Join(cards, " "), cardsAt, bal))
+	}
+	return strings.Join(rows, " | ")
+}
+
+func requests(t *testing.T, s store.Store) {
+	rs := []store.RequestRecord{
+		{At: at, RequestID: "r1", Key: "laptop", Model: "gpt-6.1-sol", Account: "cx01", Attempts: 1, Status: 200, Millis: 1234,
+			Tokens: &store.Tokens{Input: 8000, CacheRead: 90000, CacheWrite: 2000, Output: 500}},
+		{At: at.Add(time.Second), RequestID: "r2", Key: "laptop", Status: 400},
+	}
+	must(t, s.AddRequests(ctx, rs))
+	got, err := s.Requests(ctx, store.RequestQuery{Limit: 10})
+	must(t, err)
+	if len(got) != 2 || got[0].RequestID != "r2" || got[0].Seq == got[1].Seq {
+		t.Fatalf("新的在前：%+v", got)
+	}
+	r := got[1]
+	if !r.At.Equal(at) || r.RequestID != "r1" || r.Key != "laptop" || r.Model != "gpt-6.1-sol" || r.Account != "cx01" || r.Attempts != 1 || r.Status != 200 || r.Millis != 1234 {
+		t.Fatalf("读回不对：%+v", r)
+	}
+	requestTokens(t, r, got[0])
+	if got, _ := s.Requests(ctx, store.RequestQuery{Limit: 1}); len(got) != 1 {
+		t.Fatalf("limit 不生效：%d", len(got))
+	}
+	requestTests(t, s)
+}
+
+// requestTests：测试连接发的请求（Test）照常查得到、照常计数（用户 11-27 定），读回 Test 标记。
+func requestTests(t *testing.T, s store.Store) {
+	t.Helper()
+	must(t, s.AddRequests(ctx, []store.RequestRecord{{At: at.Add(2 * time.Second), RequestID: "t1", Account: "cx01", Attempts: 1, Status: 200, Test: true}}))
+	got, err := s.Requests(ctx, store.RequestQuery{Limit: 10})
+	must(t, err)
+	cs, err := s.CountRequests(ctx, store.RequestCountQuery{})
+	must(t, err)
+	n := 0
+	for _, c := range cs {
+		n += c.N
+	}
+	if len(got) != 3 || n != 3 {
+		t.Fatalf("测试请求照常算：查到 %d 行，计数 %d", len(got), n)
+	}
+	if len(got) != 3 || got[0].RequestID != "t1" || !got[0].Test || got[1].Test {
+		t.Fatalf("也算测试请求：%+v", got)
+	}
+}
+
+// requestTokens：token 数原样读回（r1）；没记用量的（r2）读回 nil，不是 0。
+func requestTokens(t *testing.T, r1, r2 store.RequestRecord) {
+	t.Helper()
+	if r1.Tokens == nil || *r1.Tokens != (store.Tokens{Input: 8000, CacheRead: 90000, CacheWrite: 2000, Output: 500}) || r2.Tokens != nil {
+		t.Fatalf("token 数读回不对：%+v %+v", r1.Tokens, r2.Tokens)
+	}
+}
+
+// requestPages：按时刻倒序翻页，同一时刻的几行不重不漏；按 key、账号、模型、状态码、时间范围筛选。
+func requestPages(t *testing.T, s store.Store) {
+	var rs []store.RequestRecord
+	for i := range 7 {
+		status := 200
+		if i%3 == 0 {
+			status = 429
+		}
+		rs = append(rs, store.RequestRecord{At: at.Add(time.Duration(i) * time.Second), RequestID: fmt.Sprint("r", i),
+			Key: []string{"laptop", "desk"}[i%2], Model: "gpt-6.1-sol", Account: "cx01", Status: status})
+	}
+	rs[2].At, rs[3].At = at.Add(10*time.Second), at.Add(10*time.Second) // 同一时刻，翻页要靠 Seq 分开
+	must(t, s.AddRequests(ctx, rs))
+	var seen []string
+	q := store.RequestQuery{Limit: 3}
+	for range 5 {
+		page, err := s.Requests(ctx, q)
+		must(t, err)
+		for _, r := range page {
+			seen = append(seen, r.RequestID)
+		}
+		if len(page) < q.Limit {
+			break
+		}
+		last := page[len(page)-1]
+		q.Before = &store.RequestCursor{At: last.At, Seq: last.Seq}
+	}
+	if len(seen) != 7 || seen[0] != "r3" || seen[1] != "r2" {
+		t.Fatalf("翻页应不重不漏、时刻相同时后写的在前：%v", seen)
+	}
+	s429 := 429
+	cases := map[string]struct {
+		q    store.RequestQuery
+		want int
+	}{
+		"key":   {store.RequestQuery{RequestFilter: store.RequestFilter{Key: "desk"}}, 3},
+		"状态码":   {store.RequestQuery{RequestFilter: store.RequestFilter{Status: &s429}}, 3},
+		"结局":    {store.RequestQuery{RequestFilter: store.RequestFilter{Outcome: store.OutcomeQuota}}, 3},
+		"账号模型":  {store.RequestQuery{RequestFilter: store.RequestFilter{Account: "cx01", Model: "gpt-6.1-sol"}}, 7},
+		"没有的账号": {store.RequestQuery{RequestFilter: store.RequestFilter{Account: "cx02"}}, 0},
+		"时间范围":  {store.RequestQuery{RequestFilter: store.RequestFilter{From: at.Add(time.Second), To: at.Add(10 * time.Second)}}, 4},
+	}
+	for name, c := range cases {
+		got, err := s.Requests(ctx, c.q)
+		must(t, err)
+		if len(got) != c.want {
+			t.Errorf("%s：要 %d 行，有 %d 行", name, c.want, len(got))
+		}
+	}
+}
+
+// requestCounts：每种结局按口径算对；按时间分段、按列分组计数，范围外的不算；按序号取一行。
+func requestCounts(t *testing.T, s store.Store) {
+	r := func(minute, status, attempts int, plugin string, broken bool) store.RequestRecord {
+		return store.RequestRecord{At: at.Add(time.Duration(minute) * time.Minute), RequestID: fmt.Sprint("m", minute), Key: "laptop", User: "bob",
+			Model: "m1", Plugin: plugin, Platform: plugin, Account: "cx01", Attempts: attempts, Status: status, StreamFailed: broken, Millis: 100}
+	}
+	must(t, s.AddRequests(ctx, []store.RequestRecord{
+		r(-1, 200, 1, "codex", false),  // 范围外
+		r(0, 200, 1, "codex", false),   // ok
+		r(1, 200, 1, "codex", true),    // 流里出错：upstream_error
+		r(2, 0, 1, "codex", false),     // client_gone
+		r(3, 429, 2, "codex", false),   // quota
+		r(4, 400, 1, "claude", false),  // client_error
+		r(5, 503, 0, "claude", false),  // no_account
+		r(65, 502, 3, "claude", false), // upstream_error，第 1 段
+		r(120, 200, 1, "codex", false), // 范围外
+	}))
+	// 带 token 数的几行（别的行没有用量，合计时不算）
+	tok := func(minute int, t store.Tokens) store.RequestRecord {
+		x := r(minute, 200, 1, "codex", false)
+		x.RequestID, x.Tokens = fmt.Sprint("t", minute), &t
+		return x
+	}
+	must(t, s.AddRequests(ctx, []store.RequestRecord{tok(-2, store.Tokens{Input: 1, CacheRead: 1, CacheWrite: 1, Output: 1}), // 范围外
+		tok(6, store.Tokens{Input: 100, CacheRead: 900, Output: 50}), tok(7, store.Tokens{Input: 10, CacheWrite: 20, Output: 5})}))
+	all, err := s.Requests(ctx, store.RequestQuery{Limit: 20})
+	must(t, err)
+	var got []string
+	for _, x := range all {
+		got = append(got, fmt.Sprint(x.RequestID, "=", x.Outcome))
+	}
+	if g, w := strings.Join(got, " "), "m120=ok m65=upstream_error t7=ok t6=ok m5=no_account m4=client_error m3=quota m2=client_gone "+
+		"m1=upstream_error m0=ok m-1=ok t-2=ok"; g != w {
+		t.Fatalf("结局：\n得 %s\n要 %s", g, w)
+	}
+	if x := all[8]; fmt.Sprint(x.StreamFailed, x.User, x.Plugin, x.Platform) != "truebobcodexcodex" {
+		t.Fatalf("读回不对：%+v", x)
+	}
+	one, err := s.Requests(ctx, store.RequestQuery{Seq: all[0].Seq})
+	must(t, err)
+	if len(one) != 1 || one[0].RequestID != all[0].RequestID {
+		t.Fatalf("按序号取一行：%+v", one)
+	}
+	f := store.RequestFilter{From: at, To: at.Add(2 * time.Hour)}
+	cs, err := s.CountRequests(ctx, store.RequestCountQuery{RequestFilter: f, Origin: at, Step: time.Hour, By: store.DimPlatform})
+	must(t, err)
+	if g, w := countsText(cs), "0/claude/client_error/400=1 0/claude/no_account/503=1 0/codex/client_gone/0=1 0/codex/ok/200=3 "+
+		"0/codex/quota/429=1 0/codex/upstream_error/200=1 1/claude/upstream_error/502=1 耗时 900 token {110 900 20 55}"; g != w {
+		t.Fatalf("分组计数：\n得 %s\n要 %s", g, w)
+	}
+	f.Platform = "claude"
+	cs, err = s.CountRequests(ctx, store.RequestCountQuery{RequestFilter: f})
+	must(t, err)
+	if g, w := countsText(cs), "0//client_error/400=1 0//no_account/503=1 0//upstream_error/502=1 耗时 300 token {0 0 0 0}"; g != w {
+		t.Fatalf("不分段不分组、按平台筛：\n得 %s\n要 %s", g, w)
+	}
+	for _, c := range cs {
+		if c.Status == 502 && !c.Last.Equal(at.Add(65*time.Minute)) {
+			t.Fatalf("最晚的时刻：%v", c.Last)
+		}
+	}
+	if _, err := s.CountRequests(ctx, store.RequestCountQuery{RequestFilter: f, Origin: at.Add(time.Minute), Step: time.Hour}); err == nil {
+		t.Fatal("Origin 晚于 From 应报错")
+	}
+}
+
+// countsText 把分组计数写成“段/组/结局/状态码=次数”，排好序，最后是耗时合计和 token 合计。
+func countsText(cs []store.RequestCount) string {
+	var out []string
+	var millis int64
+	var tokens store.Tokens
+	for _, c := range cs {
+		out = append(out, fmt.Sprintf("%d/%s/%s/%d=%d", c.Slot, c.Group, c.Outcome, c.Status, c.N))
+		millis += c.Millis
+		tokens.Add(c.Tokens)
+	}
+	slices.Sort(out)
+	return fmt.Sprint(strings.Join(out, " "), " 耗时 ", millis, " token ", tokens)
+}
+
+// users：加、读、列用户。
+func users(t *testing.T, s store.Store) {
+	must(t, s.AddUser(ctx, store.User{Name: "ham", Admin: true, Enabled: true, Note: "我", PasswordHash: "h1", PasswordAt: at, CreatedAt: at}))
+	user(t, s, "bob")
+	if err := s.AddUser(ctx, store.User{Name: "bob"}); !errors.Is(err, store.ErrExists) {
+		t.Fatalf("重名应返回 ErrExists：%v", err)
+	}
+	u, err := s.User(ctx, "ham")
+	must(t, err)
+	if !u.Admin || !u.Enabled || u.Note != "我" || u.PasswordHash != "h1" || !u.PasswordAt.Equal(at) || !u.CreatedAt.Equal(at) {
+		t.Fatalf("读回不对：%+v", u)
+	}
+	if _, err := s.User(ctx, "nobody"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的用户应返回 ErrNotFound：%v", err)
+	}
+	us, err := s.Users(ctx)
+	must(t, err)
+	if len(us) != 2 || us[0].Name != "bob" || us[1].Name != "ham" {
+		t.Fatalf("应按名字排序：%+v", us)
+	}
+}
+
+// userKicks：只改备注不动会话；停用、去掉管理员标记删掉全部会话；改没有的用户返回 ErrNotFound。
+func userKicks(t *testing.T, s store.Store) {
+	must(t, s.AddUser(ctx, store.User{Name: "ham", Admin: true, Enabled: true, PasswordHash: "h1"}))
+	startSession(t, s, "s1", "ham")
+	must(t, s.UpdateUser(ctx, "ham", store.UserChange{Note: new("改了")}))
+	if n, _ := s.ActiveSessions(ctx, at); n["ham"] != 1 {
+		t.Fatal("只改备注不该踢掉会话")
+	}
+	for name, ch := range map[string]store.UserChange{"停用": {Enabled: new(false)}, "去掉管理员": {Admin: new(false)}} {
+		startSession(t, s, "s-"+name, "ham")
+		must(t, s.UpdateUser(ctx, "ham", ch))
+		if n, _ := s.ActiveSessions(ctx, at); n["ham"] != 0 {
+			t.Fatalf("%s 以后会话应全删：%v", name, n)
+		}
+		must(t, s.UpdateUser(ctx, "ham", store.UserChange{Admin: new(true), Enabled: new(true)}))
+	}
+	if err := s.UpdateUser(ctx, "nobody", store.UserChange{}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("改没有的用户应返回 ErrNotFound：%v", err)
+	}
+}
+
+// userDelete：删用户连 key 一起删；再删返回 ErrNotFound。
+func userDelete(t *testing.T, s store.Store) {
+	user(t, s, "bob")
+	must(t, s.AddKey(ctx, store.Key{Name: "bob-laptop", SHA256: sha256.Sum256([]byte("b")), User: "bob"}))
+	must(t, s.DeleteUser(ctx, "bob"))
+	if ks, _ := s.Keys(ctx); len(ks) != 0 {
+		t.Fatalf("删用户应连 key 一起删：%+v", ks)
+	}
+	if err := s.DeleteUser(ctx, "bob"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("再删一次应返回 ErrNotFound：%v", err)
+	}
+}
+
+// startSession 给 user 建一个 1 小时后到期的会话，令牌是 sha256(token)。
+func startSession(t *testing.T, s store.Store, token, user string) {
+	t.Helper()
+	must(t, s.StartSession(ctx, store.Session{SHA256: sha256.Sum256([]byte(token)), User: user, CreatedAt: at, ExpiresAt: at.Add(time.Hour)}))
+}
+
+// logins：输错计数，到次数上锁并清零。
+func logins(t *testing.T, s store.Store) {
+	must(t, s.AddUser(ctx, store.User{Name: "ham", Admin: true, Enabled: true, PasswordHash: "h1"}))
+	for i := range 4 {
+		until, err := s.LoginFailed(ctx, "ham", at, 5, 15*time.Minute)
+		if err != nil || !until.IsZero() {
+			t.Fatalf("第 %d 次输错不该锁：%v %v", i+1, until, err)
+		}
+	}
+	until, err := s.LoginFailed(ctx, "ham", at, 5, 15*time.Minute)
+	must(t, err)
+	if u, _ := s.User(ctx, "ham"); !until.Equal(at.Add(15*time.Minute)) || !u.LockedUntil.Equal(until) || u.Failed != 0 {
+		t.Fatalf("第 5 次应锁 15 分钟并清零：%v %+v", until, u)
+	}
+	if _, err := s.LoginFailed(ctx, "nobody", at, 5, time.Minute); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的用户应返回 ErrNotFound：%v", err)
+	}
+}
+
+// sessions：登录成功清零错误次数并删掉过期的会话；会话按 sha256 取、删；改密码清锁、踢掉会话。
+func sessions(t *testing.T, s store.Store) {
+	must(t, s.AddUser(ctx, store.User{Name: "ham", Admin: true, Enabled: true, PasswordHash: "h1"}))
+	old := store.Session{SHA256: sha256.Sum256([]byte("old")), User: "ham", CreatedAt: at.Add(-8 * 24 * time.Hour), ExpiresAt: at.Add(-time.Hour)}
+	must(t, s.StartSession(ctx, old))
+	_, _ = s.LoginFailed(ctx, "ham", at, 5, time.Minute)
+	startSession(t, s, "new", "ham")
+	if _, err := s.Session(ctx, old.SHA256); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("登录时应删掉过期的会话：%v", err)
+	}
+	got, err := s.Session(ctx, sha256.Sum256([]byte("new")))
+	must(t, err)
+	if got.User != "ham" || !got.ExpiresAt.Equal(at.Add(time.Hour)) || !got.CreatedAt.Equal(at) {
+		t.Fatalf("会话读回不对：%+v", got)
+	}
+	if u, _ := s.User(ctx, "ham"); u.Failed != 0 {
+		t.Fatalf("登录成功应清零错误次数：%+v", u)
+	}
+	must(t, s.DeleteSession(ctx, sha256.Sum256([]byte("new"))))
+	must(t, s.DeleteSession(ctx, sha256.Sum256([]byte("new"))))
+	startSession(t, s, "again", "ham")
+	_, _ = s.LoginFailed(ctx, "ham", at, 1, time.Hour)
+	must(t, s.SetPassword(ctx, "ham", "h2", at))
+	u, _ := s.User(ctx, "ham")
+	if n, _ := s.ActiveSessions(ctx, at); n["ham"] != 0 || u.PasswordHash != "h2" || !u.LockedUntil.IsZero() || u.Failed != 0 {
+		t.Fatalf("改密码应清锁、踢掉会话：%v %+v", n, u)
+	}
+	if err := s.SetPassword(ctx, "nobody", "h", at); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有的用户应返回 ErrNotFound：%v", err)
+	}
+}
+
+// migratePlugins：号和请求记录里的插件类型换成编号；只有一个平台的插件的号、请求记录补上平台；号还在的请求记录照号补平台；
+// 改了号修订号加一；再跑一遍什么都不改。
+func migratePlugins(t *testing.T, s store.Store) {
+	must(t, s.AddAccount(ctx, store.Account{ID: "cx01", Plugin: "openai", Enabled: true}, cred("1")))
+	must(t, s.AddAccount(ctx, store.Account{ID: "ds01", Plugin: "deepseek", Platform: "deepseek", Auth: account.AuthAPIKey}, cred("2")))
+	must(t, s.AddAccount(ctx, store.Account{ID: "ok01", Plugin: "p_aaaaaa", Platform: "openai"}, cred("3")))
+	must(t, s.AddRequests(ctx, []store.RequestRecord{
+		{At: at, RequestID: "r1", Plugin: "openai", Account: "cx01", Status: 200},
+		{At: at, RequestID: "r2", Plugin: "deepseek", Account: "ds01", Status: 200},
+		{At: at, RequestID: "r3", Plugin: "openai", Account: "删了的号", Status: 200},
+		{At: at, RequestID: "r4", Plugin: "deepseek", Account: "删了的兼容号", Status: 200},
+		{At: at, RequestID: "r5", Status: 503},
+	}))
+	rev, err := s.Revision(ctx)
+	must(t, err)
+	m := store.PluginMigration{Rename: map[string]string{"openai": "p_aaaaaa", "deepseek": "p_bbbbbb"},
+		Platforms: map[string]string{"p_aaaaaa": "openai"}}
+	must(t, s.MigratePlugins(ctx, m))
+	accts, err := s.Accounts(ctx)
+	must(t, err)
+	var got []string
+	for _, a := range accts {
+		got = append(got, a.ID+"="+a.Plugin+"/"+a.Platform)
+	}
+	if g, w := strings.Join(got, " "), "cx01=p_aaaaaa/openai ds01=p_bbbbbb/deepseek ok01=p_aaaaaa/openai"; g != w {
+		t.Fatalf("号：\n得 %s\n要 %s", g, w)
+	}
+	rs, err := s.Requests(ctx, store.RequestQuery{Limit: 10})
+	must(t, err)
+	got = nil
+	for _, r := range rs {
+		got = append(got, r.RequestID+"="+r.Plugin+"/"+r.Platform)
+	}
+	slices.Sort(got)
+	if g, w := strings.Join(got, " "), "r1=p_aaaaaa/openai r2=p_bbbbbb/deepseek r3=p_aaaaaa/openai r4=p_bbbbbb/ r5=/"; g != w {
+		t.Fatalf("请求记录：\n得 %s\n要 %s", g, w)
+	}
+	rev2, err := s.Revision(ctx)
+	must(t, err)
+	if rev2 != rev+1 {
+		t.Fatalf("改了号，修订号要加一：%d → %d", rev, rev2)
+	}
+	must(t, s.MigratePlugins(ctx, m))
+	if rev3, _ := s.Revision(ctx); rev3 != rev2 {
+		t.Fatalf("再跑一遍不该改东西：修订号 %d → %d", rev2, rev3)
+	}
+}

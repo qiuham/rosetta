@@ -1,0 +1,98 @@
+package <% .Pkg %>
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"rosetta/sdk/cred"
+	"rosetta/sdk/devhost"
+	"rosetta/sdk/llm/ir"
+	"rosetta/sdk/llm/reg"
+	"rosetta/sdk/opt"
+	"rosetta/sdk/plugin"
+	"rosetta/sdk/testkit"
+)
+
+// TestOfficial 是“对照官方样本”（第四关）的示例：同一个客户端请求（testdata/client/messages.json），插件生成的上游请求和
+// 官方客户端的抓包（testdata/official/）逐项比：请求行、请求头的名字、顺序、值，请求体的字段、类型、顺序、值。
+// 允许清单（testdata/official/allow.yaml）里的项只比形状，每项写原因。
+//
+// 骨架里的“官方样本”是照样本格式造的示例：换成你抓的官方报文（头文件第一行是请求行，之后一行一个头；体是 JSON）。
+// 这里比的是插件交出的请求（调试宿主 Prepare，不发出去）；线上的字节、TLS 握手要用 rosetta 的核心比（docs/plugin-dev.md 第五节）。
+func TestOfficial(t *testing.T) {
+	h, err := devhost.New(devhost.Config{Conv: reg.Of(Chat), Stored: cred.Stored{AccessToken: "sk-test"}, Auth: cred.AuthAPIKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := read(t, "testdata/client/messages.json")
+	p, err := h.Prepare(devhost.PathMessages, &plugin.Req{Method: "POST", Path: "/v1/messages",
+		Header: plugin.Header{{Name: "Content-Type", Value: "application/json"}}, Body: body})
+	if err != nil {
+		t.Fatal(err)
+	}
+	official, err := testkit.ParseHeaderFile(read(t, "testdata/official/chat.headers"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	official.Body = read(t, "testdata/official/chat.body.json")
+	allow, err := testkit.LoadAllow(read(t, "testdata/official/allow.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ours := &testkit.Wire{Line: p.Method + " " + p.Target + " HTTP/1.1", Header: p.Header, Body: p.Body}
+	for _, d := range testkit.Compare(official, ours, testkit.Rules{Allow: allow}) {
+		t.Error(d)
+	}
+}
+
+// TestDefaults：默认值（official.yaml）能加载、能生成网页表单用的 JSON Schema。
+func TestDefaults(t *testing.T) {
+	e := reg.Of(Chat)
+	if _, err := e.Load(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Schema(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Load([]byte("path: chat\n")); err == nil {
+		t.Fatal("path 不以 / 开头也加载成功了")
+	}
+}
+
+// TestOptions：选项改了，发出的请求跟着变（值都在选项里）；默认系统提示空着用官方原文，网页“载入原文”拿得到它。
+func TestOptions(t *testing.T) {
+	build := func(layer string) *plugin.OutRequest {
+		t.Helper()
+		o, err := opt.Load(Defaults(), []byte(layer))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &ir.Request{Model: "m", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}}
+		out, _, err := Converter{}.Build(plugin.Input[ir.Request]{Mid: r, Raw: &plugin.Req{}}, &plugin.Attempt{Opts: o})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	out := build("")
+	if !strings.Contains(string(out.Body), strings.TrimSpace(officialSystem)) || out.Header.Get("User-Agent") != "<% .Name %>-cli/1.0.0" {
+		t.Errorf("默认值：%s %v", out.Body, out.Header)
+	}
+	out = build("default_system: 只说中文\nclient_version: 2.0.0\npath: /v2/chat\n")
+	if !strings.Contains(string(out.Body), "只说中文") || out.Header.Get("User-Agent") != "<% .Name %>-cli/2.0.0" || out.Path != "/v2/chat" {
+		t.Errorf("改了选项：%s %s %v", out.Path, out.Body, out.Header)
+	}
+	if got := (&Options{}).Originals()["default_system"]; got != officialSystem {
+		t.Errorf("Originals 要交出官方原文：%v", got)
+	}
+}
+
+func read(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

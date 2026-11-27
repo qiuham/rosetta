@@ -1,0 +1,27 @@
+平台图标的出处和许可
+
+icon_*.svg 拷自 CPA 管理网页（Cli-Proxy-API-Management-Center，src/assets/icons/，MIT 许可，Copyright (c) 2026 Router-For.ME），
+它们原出自 LobeHub 的 lobe-icons（MIT 许可，Copyright (c) 2023 LobeHub）。
+icon_openrouter.svg 取自 @lobehub/icons 4.0.2 的 es/OpenRouter/components/Mono.js 的路径（MIT 许可，Copyright (c) 2023 LobeHub），
+填色换成它的主色 #6566F1。
+各图标里的品牌标志归各自公司所有，这里只用来标出账号属于哪个平台。
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

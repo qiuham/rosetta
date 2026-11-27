@@ -1,0 +1,3 @@
+# 叠在 official.yaml 上的一层选项（同 rosetta.yaml 里 plugin_settings 下这个插件的写法）。例：
+# user_agent: my-cli/2.0.0
+# model_map: {claude-sonnet-4-5: my-model}

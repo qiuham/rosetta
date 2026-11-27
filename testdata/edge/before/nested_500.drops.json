@@ -1,0 +1,9 @@
+[
+ {
+  "path": "max_tokens",
+  "action": "delete",
+  "what": "max_tokens",
+  "reason": "Codex 订阅后端不收这个参数（照 sub2api）",
+  "routine": true
+ }
+]

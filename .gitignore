@@ -1,0 +1,27 @@
+# 真实抓包含用户对话，只放本机，不提交
+testdata/private/
+
+# 编译出来的程序
+/rosetta
+/bin/
+*.exe
+*.test
+*.out
+*.prof
+
+# 导入用的账号凭据 JSON 文件（rosetta account add --credentials），不提交
+secrets/
+
+# 配置目录里的资源（官方客户端的提示原文等私有长文本，选项只写资源名），不提交
+resources/
+
+# 数据库（配置 database，例如 data/rosetta.db）：账号、凭据、key、冷却、版本号和模型清单、用量、请求记录
+data/
+
+# 管理网页：依赖和构建产物不提交。构建产物由 scripts/build.sh 生成，go:embed 嵌进程序（admin/dist/README.md）
+/web/node_modules/
+/admin/dist/app/
+
+# 例子配置目录里的插件目录（rosetta 加载配置时写插件编号，见 app/plugindir.go）和改写 rosetta.yaml 前的备份
+/examples/*/plugins/
+/examples/*/rosetta.yaml.bak-*

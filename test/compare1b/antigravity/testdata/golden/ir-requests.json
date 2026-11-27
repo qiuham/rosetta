@@ -1,0 +1,530 @@
+[
+ {
+  "name": "synth0-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/5\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n你是写代码的助手。\\n\\n项目在 /work。\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n列出目录\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"iVBOR\"}}]},{\"role\":\"model\",\"parts\":[{\"text\":\"我来看看。\"},{\"functionCall\":{\"id\":\"call_1\",\"name\":\"shell\",\"args\":{\"cmd\":\"ls\"}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]},{\"role\":\"model\",\"parts\":[{\"functionResponse\":{\"id\":\"call_1\",\"name\":\"shell\",\"response\":{\"output\":\"a.go\\nb.go\"}}}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n继续\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\"}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cSYSTEM_MESSAGE\u003erestart at TIME\u003c/SYSTEM_MESSAGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"shell\",\"description\":\"跑命令\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"cmd\":{\"type\":\"STRING\"}}}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_execution_id\":\"e144db0c-b15e-4de1-aeb6-88c8ae84382b\",\"last_step_index\":\"4\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth0-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/5\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n你是写代码的助手。\\n\\n项目在 /work。\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n列出目录\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"iVBOR\"}}]},{\"role\":\"model\",\"parts\":[{\"text\":\"我来看看。\"},{\"functionCall\":{\"id\":\"call_1\",\"name\":\"shell\",\"args\":{\"cmd\":\"ls\"}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]},{\"role\":\"model\",\"parts\":[{\"functionResponse\":{\"id\":\"call_1\",\"name\":\"shell\",\"response\":{\"output\":\"a.go\\nb.go\"}}}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n继续\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\"}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cSYSTEM_MESSAGE\u003erestart at TIME\u003c/SYSTEM_MESSAGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"shell\",\"description\":\"跑命令\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"cmd\":{\"type\":\"STRING\"}}}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_execution_id\":\"e144db0c-b15e-4de1-aeb6-88c8ae84382b\",\"last_step_index\":\"4\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth1-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n甲\\n\\n乙\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n你好\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth1-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n甲\\n\\n乙\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n你好\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth2-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n甲\\n\\n乙\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n你好\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth2-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n甲\\n\\n乙\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n你好\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth3-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\nx\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth3-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\nx\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth4-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n规矩\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth4-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n规矩\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth5-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "错误：rosetta 还不支持把网页搜索工具（web_search）发给 Antigravity"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth5-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "错误：rosetta 还不支持把网页搜索工具（web_search）发给 Antigravity"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth6-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/3\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"call_1\",\"name\":\"Read\",\"args\":{\"file_path\":\"/a\"}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]},{\"role\":\"model\",\"parts\":[{\"functionResponse\":{\"id\":\"call_1\",\"name\":\"Read\",\"response\":{\"output\":\"内容\"}}}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"2\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth6-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/3\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"call_1\",\"name\":\"Read\",\"args\":{\"file_path\":\"/a\"}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]},{\"role\":\"model\",\"parts\":[{\"functionResponse\":{\"id\":\"call_1\",\"name\":\"Read\",\"response\":{\"output\":\"内容\"}}}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"2\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth7-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"c1\",\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_char_1\",\"args\":{}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"mcp__search_documents_by_keyword\",\"parameters\":{\"type\":\"OBJECT\"}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_charac\",\"parameters\":{\"type\":\"OBJECT\"}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_char_1\",\"parameters\":{\"type\":\"OBJECT\"}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth7-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"c1\",\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_char_1\",\"args\":{}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"mcp__search_documents_by_keyword\",\"parameters\":{\"type\":\"OBJECT\"}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_charac\",\"parameters\":{\"type\":\"OBJECT\"}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_char_1\",\"parameters\":{\"type\":\"OBJECT\"}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth8-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"c1\",\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_char_1\",\"args\":{}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"mcp__search_documents_by_keyword\",\"parameters\":{\"type\":\"OBJECT\"}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_charac\",\"parameters\":{\"type\":\"OBJECT\"}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_char_1\",\"parameters\":{\"type\":\"OBJECT\"}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth8-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"c1\",\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_char_1\",\"args\":{}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"mcp__search_documents_by_keyword\",\"parameters\":{\"type\":\"OBJECT\"}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_charac\",\"parameters\":{\"type\":\"OBJECT\"}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_char_1\",\"parameters\":{\"type\":\"OBJECT\"}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth9-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth9-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth10-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth10-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth11-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth11-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth12-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth12-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth13-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth13-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth14-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth14-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth15-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth15-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth16-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth16-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth17-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth17-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth18-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth18-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth19-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth19-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth20-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth20-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth21-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"iVBO\"}},{\"inlineData\":{\"mimeType\":\"text/plain\",\"data\":\"5L2g5aW9\"}},{\"inlineData\":{\"mimeType\":\"application/zip\",\"data\":\"UEsD\"}}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth21-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"iVBO\"}},{\"inlineData\":{\"mimeType\":\"text/plain\",\"data\":\"5L2g5aW9\"}},{\"inlineData\":{\"mimeType\":\"application/zip\",\"data\":\"UEsD\"}}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth22-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/3\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"我先看看\"},{\"text\":\"答\"}]},{\"role\":\"model\",\"parts\":[{\"functionResponse\":{\"id\":\"call_1\",\"name\":\"call_1\",\"response\":{\"output\":\"\"}}}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"2\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth22-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/3\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"我先看看\"},{\"text\":\"答\"}]},{\"role\":\"model\",\"parts\":[{\"functionResponse\":{\"id\":\"call_1\",\"name\":\"call_1\",\"response\":{\"output\":\"\"}}}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"2\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth23-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"mcp__search_documents_by_keyword\",\"parameters\":{\"type\":\"OBJECT\"}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth23-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/0\",\"request\":{\"contents\":[],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"mcp__search_documents_by_keyword\",\"parameters\":{\"type\":\"OBJECT\"}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"-1\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth24-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n你是一个写代码的助手。\\n\\n回答要短。\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n看一下 main.go 里有什么。\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"Read\",\"description\":\"读一个文件。\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"file_path\":{\"type\":\"STRING\"}},\"required\":[\"file_path\"]}},{\"name\":\"mcp__search_documents_by_keyword\",\"description\":\"按关键词搜文档。\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"keyword\":{\"type\":\"STRING\"}}}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_charac\",\"description\":\"甲。\",\"parameters\":{\"type\":\"OBJECT\"}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_char_1\",\"description\":\"乙。\",\"parameters\":{\"type\":\"OBJECT\"}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth24-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n你是一个写代码的助手。\\n\\n回答要短。\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n看一下 main.go 里有什么。\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"Read\",\"description\":\"读一个文件。\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"file_path\":{\"type\":\"STRING\"}},\"required\":[\"file_path\"]}},{\"name\":\"mcp__search_documents_by_keyword\",\"description\":\"按关键词搜文档。\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"keyword\":{\"type\":\"STRING\"}}}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_charac\",\"description\":\"甲。\",\"parameters\":{\"type\":\"OBJECT\"}},{\"name\":\"this_is_a_very_long_tool_name_that_exceeds_the_sixty_four_char_1\",\"description\":\"乙。\",\"parameters\":{\"type\":\"OBJECT\"}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth25-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n读 /tmp/a.go，用 JSON 回答。\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"Read\",\"description\":\"读一个文件。\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"file_path\":{\"type\":\"STRING\"}},\"required\":[\"file_path\"]}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth25-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n读 /tmp/a.go，用 JSON 回答。\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"Read\",\"description\":\"读一个文件。\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"file_path\":{\"type\":\"STRING\"}},\"required\":[\"file_path\"]}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth26-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n看看这张图和这个文件。\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"iVBORyBmYWtl\"}},{\"inlineData\":{\"mimeType\":\"application/pdf\",\"data\":\"JVBERi0xLjQgZmFrZQ==\"}}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth26-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n看看这张图和这个文件。\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"},{\"inlineData\":{\"mimeType\":\"image/png\",\"data\":\"iVBORyBmYWtl\"}},{\"inlineData\":{\"mimeType\":\"application/pdf\",\"data\":\"JVBERi0xLjQgZmFrZQ==\"}}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth27-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/7\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n你是一个写代码的助手。\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n列出和 main 有关的文件。\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"我来查一下。\"},{\"functionCall\":{\"id\":\"call_a1\",\"name\":\"mcp__search_documents_by_keyword\",\"args\":{\"keyword\":\"main\"}},\"thoughtSignature\":\"skip_thought_signature_validator\"},{\"functionCall\":{\"id\":\"call_a2\",\"name\":\"Read\",\"args\":{\"file_path\":\"/tmp/a.go\"}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]},{\"role\":\"model\",\"parts\":[{\"functionResponse\":{\"id\":\"call_a1\",\"name\":\"mcp__search_documents_by_keyword\",\"response\":{\"output\":\"找到 2 个文件\"}}},{\"functionResponse\":{\"id\":\"call_a2\",\"name\":\"Read\",\"response\":{\"output\":\"package main\"}}}]},{\"role\":\"user\",\"parts\":[{\"text\":\"继续。\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"main.go 里只有一个 main 函数。\"}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n好，谢谢。\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\"}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cSYSTEM_MESSAGE\u003erestart at TIME\u003c/SYSTEM_MESSAGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"Read\",\"description\":\"读一个文件。\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"file_path\":{\"type\":\"STRING\"}},\"required\":[\"file_path\"]}},{\"name\":\"mcp__search_documents_by_keyword\",\"description\":\"按关键词搜文档。\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"keyword\":{\"type\":\"STRING\"}}}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_execution_id\":\"e144db0c-b15e-4de1-aeb6-88c8ae84382b\",\"last_step_index\":\"6\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-2\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth27-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/7\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\n你是一个写代码的助手。\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\n列出和 main 有关的文件。\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"我来查一下。\"},{\"functionCall\":{\"id\":\"call_a1\",\"name\":\"mcp__search_documents_by_keyword\",\"args\":{\"keyword\":\"main\"}},\"thoughtSignature\":\"skip_thought_signature_validator\"},{\"functionCall\":{\"id\":\"call_a2\",\"name\":\"Read\",\"args\":{\"file_path\":\"/tmp/a.go\"}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]},{\"role\":\"model\",\"parts\":[{\"functionResponse\":{\"id\":\"call_a1\",\"name\":\"mcp__search_documents_by_keyword\",\"response\":{\"output\":\"找到 2 个文件\"}}},{\"functionResponse\":{\"id\":\"call_a2\",\"name\":\"Read\",\"response\":{\"output\":\"package main\"}}}]},{\"role\":\"user\",\"parts\":[{\"text\":\"继续。\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"main.go 里只有一个 main 函数。\"}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n好，谢谢。\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\"}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cSYSTEM_MESSAGE\u003erestart at TIME\u003c/SYSTEM_MESSAGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"Read\",\"description\":\"读一个文件。\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"file_path\":{\"type\":\"STRING\"}},\"required\":[\"file_path\"]}},{\"name\":\"mcp__search_documents_by_keyword\",\"description\":\"按关键词搜文档。\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"keyword\":{\"type\":\"STRING\"}}}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_execution_id\":\"e144db0c-b15e-4de1-aeb6-88c8ae84382b\",\"last_step_index\":\"6\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-2\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth28-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\nYou are a helpful assistant.\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\nhi\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth28-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow.\\n\u003cCLIENT_SYSTEM_PROMPT\u003e\\nYou are a helpful assistant.\\n\u003c/CLIENT_SYSTEM_PROMPT\u003e\\n\u003cUSER_REQUEST\u003e\\nhi\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth29-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "长 47871 字节，sha256 63a95521be820922cda90ceee6f1af0c33e1064005e941488308fd563c290cd9"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth29-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "长 47871 字节，sha256 63a95521be820922cda90ceee6f1af0c33e1064005e941488308fd563c290cd9"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth30-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n搜一下 main\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"mcp__search_documents_by_keyword\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"keyword\":{\"type\":\"STRING\"}}}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth30-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/1\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n搜一下 main\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"mcp__search_documents_by_keyword\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"keyword\":{\"type\":\"STRING\"}}}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"0\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-0\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth31-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/3\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n搜一下 main\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"call_1\",\"name\":\"mcp__search_documents_by_keyword\",\"args\":{\"keyword\":\"main\"}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]},{\"role\":\"model\",\"parts\":[{\"functionResponse\":{\"id\":\"call_1\",\"name\":\"mcp__search_documents_by_keyword\",\"response\":{\"output\":\"找到 3 处\"}}}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"mcp__search_documents_by_keyword\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"keyword\":{\"type\":\"STRING\"}}}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"2\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth31-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/3\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n搜一下 main\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]},{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"call_1\",\"name\":\"mcp__search_documents_by_keyword\",\"args\":{\"keyword\":\"main\"}},\"thoughtSignature\":\"skip_thought_signature_validator\"}]},{\"role\":\"model\",\"parts\":[{\"functionResponse\":{\"id\":\"call_1\",\"name\":\"mcp__search_documents_by_keyword\",\"response\":{\"output\":\"找到 3 处\"}}}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"tools\":[{\"functionDeclarations\":[{\"name\":\"mcp__search_documents_by_keyword\",\"parameters\":{\"type\":\"OBJECT\",\"properties\":{\"keyword\":{\"type\":\"STRING\"}}}}]}],\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_step_index\":\"2\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth32-gemini-4-neon-high",
+  "group": "ir-gemini",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/4\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"答\"}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n再问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\"}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cSYSTEM_MESSAGE\u003erestart at TIME\u003c/SYSTEM_MESSAGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_execution_id\":\"e144db0c-b15e-4de1-aeb6-88c8ae84382b\",\"last_step_index\":\"3\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ },
+ {
+  "name": "synth32-claude-opus-4-6-thinking",
+  "group": "ir-claude",
+  "upstream": [
+   "{\"project\":\"proj-abc123\",\"requestId\":\"agent/c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd/0/4b29036a-5d81-43de-86e9-2a71be5decb6/4\",\"request\":{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\\n\u003cUSER_SETTINGS_CHANGE\u003e\\nModel set to Gemini 4 Neon (High).\\n\u003c/USER_SETTINGS_CHANGE\u003e\"}]},{\"role\":\"model\",\"parts\":[{\"text\":\"答\"}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cUSER_REQUEST\u003e\\n再问\\n\u003c/USER_REQUEST\u003e\\n\u003cADDITIONAL_METADATA\u003e\\nThe current local time is: TIME.\\n\u003c/ADDITIONAL_METADATA\u003e\"}]},{\"role\":\"user\",\"parts\":[{\"text\":\"\u003cSYSTEM_MESSAGE\u003erestart at TIME\u003c/SYSTEM_MESSAGE\u003e\"}]}],\"systemInstruction\":{\"role\":\"user\",\"parts\":[{\"text\":\"synthetic agy system; workspace /home/user/project; home /home/user; conversation c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\"}]},\"labels\":{\"cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"last_execution_id\":\"e144db0c-b15e-4de1-aeb6-88c8ae84382b\",\"last_step_index\":\"3\",\"model_enum\":\"MODEL_PLACEHOLDER_M532\",\"request_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6-1\",\"root_cascade_id\":\"c75d1ebc-a42a-48b1-95e6-54b5aaf02ecd\",\"trajectory_id\":\"4b29036a-5d81-43de-86e9-2a71be5decb6\",\"trajectory_source\":\"CORTEX_TRAJECTORY_SOURCE_CLI\",\"used_claude\":\"false\",\"used_claude_conservative\":\"false\",\"used_non_gemini_model\":\"false\"},\"generationConfig\":{\"maxOutputTokens\":262144,\"thinkingConfig\":{\"includeThoughts\":true,\"thinkingLevel\":\"HIGH\"}},\"sessionId\":\"749043675342594321\"},\"model\":\"gemini-4-neon-high\",\"userAgent\":\"antigravity\",\"requestType\":\"agent\"}"
+  ],
+  "client": null
+ }
+]

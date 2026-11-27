@@ -1,0 +1,104 @@
+// Package <% .Pkg %> 是 rosetta 插件 <% .Name %>（rosetta plugin new 生成的骨架，改成你自己的说明）。
+//
+// 骨架接的是 OpenAI Chat Completions 格式的上游：POST {地址}{path}，鉴权头 Authorization: Bearer <api key>，回复是 SSE 流。
+// 换成别的上游时改 conv.go 的 Build 和读者。写法照 rosetta 内置插件（v4-options）：
+//   - 照官方客户端的“值”（路径、User-Agent、版本号、长度上限……）都放进选项，默认值写在 official.yaml，代码里只留结构；
+//   - 官方原文的大段文字（例：官方客户端自带的系统提示）用 original 字段：空着用插件自带的原文（default_system.txt），
+//     网页上能“载入原文”再改；
+//   - 执行器替号发的请求（刷新令牌、拉模型清单）用的值也是选项：rosetta 的执行器每次读“这个号合并后的选项”
+//     （默认值 → 插件设置 → 号的设置），改了马上生效，不用重启。骨架用 api key 号（执行器 deepseek：现在只有 API key 号的执行器），没有这类值。
+// 开发流程见 rosetta 的 docs/plugin-dev.md。
+package <% .Pkg %>
+
+import (
+	_ "embed"
+	"errors"
+	"strings"
+
+	"rosetta/sdk/llm"
+	"rosetta/sdk/llm/reg"
+	"rosetta/sdk/opt"
+)
+
+// Name 是插件类型（小写字母开头，只用小写字母、数字、下划线）：rosetta 靠它认出是哪个插件，上传同名的就是升级。
+const Name = "<% .Name %>"
+
+// Plugin 是插件的元数据：网页上加号时列出来给人选。
+// Version 是插件自己的版本（必填，rosetta plugin pack 查）：改了插件就加，例 1.0.0 → 1.0.1。
+// Client 是插件模拟的官方客户端名（例 "Claude Code"），网页的“模拟客户端”写成它加选项 client_version 的值；
+// 不模拟官方客户端（例 echo）就不写。
+var Plugin = reg.Plugin{Name: Name, Title: "<% .Title %>", Version: "1.0.0",
+	Platforms: []string{Name}, NewPlatforms: []reg.Platform{{Name: Name, Title: "<% .Title %>", Color: "#64748b"}}}
+
+// Chat 是转换器的登记（约定见 rosetta/sdk/llm/reg）。Executor 写 rosetta 现有的执行器：api key 号用 deepseek（插件还不能带自己的执行器）。
+// BaseURL 是号和插件设置都没写地址时用的默认地址。
+var Chat = reg.Def[Options]{Name: "<% .Name %>-chat", Converter: Converter{}, Defaults: Defaults, Plugin: Name, Executor: "deepseek",
+	Auth: reg.APIKey, Fixed: fixed, BaseURL: "https://api.example.com/v1"}
+
+// Options 是插件的选项。嵌 llm.Common 和 opt.Base 就自动有公共选项（模型映射、系统提示、错误表、请求头、TLS 档案……），
+// 网页表单按结构自动生成，不用另写网页。自己的字段写 yaml 名和 jsonschema 标签：title 是网页上显示的名字，
+// description 是一句说明，section= 是设置页的分组（opt.Sections，例 header），order= 是组内先后。默认值写在 official.yaml。
+type Options struct {
+	llm.Common `yaml:",inline"`
+	opt.Base   `yaml:",inline"`
+
+	// Path 是接口路径，接在号的地址后面，例 /chat/completions。
+	Path string `yaml:"path" jsonschema:"title=接口路径,description=接在地址后面"`
+	// UserAgent 是 User-Agent 头的模板，照官方客户端写；{version} 换成选项 client_version。
+	UserAgent string `yaml:"user_agent" jsonschema:"title=User-Agent,description=照官方客户端填写，{version} 换成客户端版本,section=header,order=40"`
+	// MaxToolName 是工具名的最大长度，超长的缩短（OpenAI 的函数名限 64 个字符）。
+	MaxToolName int `yaml:"max_tool_name" jsonschema:"title=工具名上限,description=超长的工具名会缩短,minimum=8"`
+	// DefaultSystem 是客户端没带系统提示时用的系统提示（官方原文的大段文字）。空着用插件自带的原文（default_system.txt）。
+	DefaultSystem string `yaml:"default_system" jsonschema:"title=默认系统提示,description=客户端没带系统提示时用；留空则使用官方原文,original"`
+}
+
+//go:embed default_system.txt
+var officialSystem string
+
+// Originals 见 rosetta/sdk/opt 的 Originals：交出官方原文，网页的“载入原文”把它填进文字框。
+func (o *Options) Originals() map[string]any { return map[string]any{"default_system": officialSystem} }
+
+// defaultSystem 是生效的默认系统提示：选项写了用选项的，空着用官方原文。
+func (o *Options) defaultSystem() string {
+	if o.DefaultSystem != "" {
+		return o.DefaultSystem
+	}
+	return officialSystem
+}
+
+// userAgent 是生效的 User-Agent：模板里的 {version} 换成 client_version。
+func (o *Options) userAgent() string { return strings.ReplaceAll(o.UserAgent, "{version}", o.ClientVersion) }
+
+//go:embed official.yaml
+var officialYAML []byte
+
+// Defaults 是第 1 层默认值：official.yaml。
+func Defaults() Options { return *defaults }
+
+// defaults 是校验过的默认值（错误表编好了）：Build 拿不到选项时用。
+var defaults = func() *Options {
+	_ = presets // Validate 要用；写在这里让 presets 先初始化（Go 按引用定包级变量的初始化顺序）
+	o, err := opt.Load(Options{}, officialYAML)
+	if err != nil {
+		panic(err) // 默认值写错了，编不进程序
+	}
+	return o
+}()
+
+// presets 是错误表里能用的信号（official.yaml 的 errors 每行写一个）。
+var presets = llm.Presets(llm.PresetRetryAfter, llm.PresetRetryOther, llm.PresetCredentialInvalid, llm.PresetReturn, llm.PresetCooldown)
+
+// fixed 是转换器自己写的头：选项 headers、pass_headers 里写了就报错。
+var fixed = []string{"Authorization", "Content-Type", "Accept"}
+
+// Validate 查选项（加载每一层以后整份查一次）。
+func (o *Options) Validate() error {
+	errs := []error{o.Base.Validate(), o.Common.Validate(presets), o.CheckFixed(fixed)}
+	if !strings.HasPrefix(o.Path, "/") {
+		errs = append(errs, errors.New("path 要以 / 开头"))
+	}
+	if o.MaxToolName < 8 {
+		errs = append(errs, errors.New("max_tool_name 至少是 8"))
+	}
+	return errors.Join(errs...)
+}

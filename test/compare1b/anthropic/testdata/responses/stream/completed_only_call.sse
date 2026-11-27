@@ -1,0 +1,12 @@
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_c","object":"response","status":"in_progress","model":"gpt-5.5","output":[]}}
+
+event: response.output_item.added
+data: {"type":"response.output_item.added","sequence_number":1,"output_index":0,"item":{"id":"msg_c","type":"message","status":"in_progress","role":"assistant","content":[]}}
+
+event: response.output_item.done
+data: {"type":"response.output_item.done","sequence_number":2,"output_index":0,"item":{"id":"msg_c","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"我来读。","annotations":[]}]}}
+
+event: response.completed
+data: {"type":"response.completed","sequence_number":3,"response":{"id":"resp_c","object":"response","status":"completed","model":"gpt-5.5","output":[{"id":"msg_c","type":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"我来读。","annotations":[]}]},{"id":"fc_x","type":"function_call","status":"completed","call_id":"call_x","name":"Read","arguments":"{\"file_path\":\"/x\"}"}],"usage":{"input_tokens":10,"output_tokens":5}}}
+

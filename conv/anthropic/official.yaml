@@ -1,0 +1,188 @@
+# anthropic-sub、anthropic-key 的第 1 层默认值里随官方版本变的值（设计稿 6.4、7.2）。compatible-claude 连第三方服务，不用这里的值。
+# anthropic-key 用 tls、errors、disable_messages 和末尾的路径、转发头几项（KeyDefaults）；别的是 anthropic-sub 照官方 Claude Code 组装用的值（结构在 Go：official.go、assemble.go、thread.go）。
+# 照 Claude Code 2.1.331（原生安装），订阅 OAuth；2026-11-24 对真实上游录的样本 testdata/private/official/claude-code/2.1.331/
+# （p-unset、p-official：claude -p；tui-unset、tui-official：交互式；p-local、tui-local：指向本机时发出的样子；p-local-key、
+# tui-local-key：用 key 登录、指向本机时发出的样子）。
+# 官方升级时：重新录样本 → 跑第四关（conv/anthropic 的 TestOfficial*）→ 改这里。
+# 版本号跟这里走（rosetta 不查、不同步版本号；官方升级用 rosetta official check 看）。
+client_version: 2.1.331
+# 错误表（设计稿 6.3；anthropic-sub、anthropic-key 共用）：状态码 + 错误码（error.type）→ 信号预设。cooldown 是秒：
+# 上游没给重置时刻（anthropic-ratelimit-unified-*-reset）、Retry-After 时的默认冷却。
+errors:
+  # 401：刷新令牌、同号再试一次（key 号不刷新：业务包回“不刷新”，摘除换号）；刷新过还是 401，冷却 30 分钟换号
+  # （CPA conductor_refresh.go 1431-1462、conductor_cooldown.go 1904-1910）
+  - {status: 401, signal: credential_invalid, cooldown: 1800}
+  # 403：冷却 30 分钟换号（CPA conductor_cooldown.go 1904-1910；403 在换号重试的状态码里，conductor_selection.go 2012-2021）
+  - {status: 403, signal: cooldown, cooldown: 1800}
+  # 429：额度窗口被拒（anthropic-ratelimit-unified-*-status: rejected，错误码 window_rejected）时冷却到它的重置时刻、换号
+  # （CPA helps/claude_ratelimit.go 29-113、235-363）；只带 Retry-After（has_retry_after）同号等一次（太长时核心摘除换号）。
+  # 两样都不带的 429（例：x-should-retry: true 的临时限流）没写：回错、不换号。要改就加一行只写状态码的，例：
+  # {status: 429, signal: retry_after}（同号等 1 秒再试）或 {status: 429, signal: cooldown, cooldown: 60}（冷却 1 分钟换号）
+  - {status: 429, code: window_rejected, signal: usage_limit}
+  - {status: 429, code: has_retry_after, signal: retry_after}
+  # 529 过载、5xx：换号，不冷却（上游整体的问题，冷却会把号全摘掉；sub2api ratelimit_service.go 592-596 的 5xx 也不冷却；
+  # CPA 冷却 60 秒，这里不跟）
+  - {status: 529, signal: retry_other}
+  - {status: 500, signal: retry_other}
+  - {status: 502, signal: retry_other}
+  - {status: 503, signal: retry_other}
+  - {status: 504, signal: retry_other}
+# 错误信息里出现就算号被停用（封号）的原文：换号，业务包把号停用、等人工启用（用户 11-25 定）。
+# 出处 sub2api ratelimit_service.go 426-443（400 的 message 含它就 SetError）；CPA 没有。没有真实错误体（没核实）。
+disable_messages:
+  - "This organization has been disabled"
+claude_code:
+  dispatch_id: v2d # anthropic-dispatch-id：服务端开关 tengu_dreamy_frost 开时是 v2d（源码 yxt()）；只在流式请求上有（推断）
+  # 官方 anthropic-beta 的先后（样本里全部对话请求的并集）。补回的 beta 按它找位置。
+  beta_order: [claude-code-20250219, oauth-2025-04-20, interleaved-thinking-2025-05-14, redact-thinking-2026-02-12,
+    context-management-2025-06-27, prompt-caching-scope-2026-01-05, per-turn-control-2026-07-01,
+    mid-conversation-tool-changes-2026-07-01, inline-tools-2026-09-15, advisor-tool-2026-03-01, thinking-token-count-2026-05-13,
+    advanced-tool-use-2025-11-20, mid-conversation-system-clear-at-2026-08-21, claude-code-side-query-2026-09-29, effort-2025-11-24,
+    structured-outputs-2025-12-15, server-side-fallback-2026-07-01, fallback-credit-2026-06-01, dangerous-tool-use-2026-09-03,
+    thinking-binding-controls-2026-08-01, thinking-display-updates-2026-08-18, afk-mode-2026-01-31, extended-cache-ttl-2025-04-11,
+    cache-diagnosis-2026-04-07, message-threads-2026-08-12]
+  # 官方 Claude Code 发、指向本机或用 key 登录时不发的 beta：指向本机去掉的（p-local/plain 对 p-unset/plain 的 5 个；tui-local
+  # 对 tui-unset 多出起标题的 claude-code-side-query、下一句建议的 server-side-fallback），用 key 登录再少的 3 个
+  # （p-local-key、tui-local-key 对 p-local、tui-local；oauth-2025-04-20 另补）。补给谁见 official.go 的 firstPartyBetas。
+  first_party_betas: [prompt-caching-scope-2026-01-05, mid-conversation-system-clear-at-2026-08-21,
+    thinking-binding-controls-2026-08-01, cache-diagnosis-2026-04-07, message-threads-2026-08-12,
+    claude-code-side-query-2026-09-29, server-side-fallback-2026-07-01,
+    inline-tools-2026-09-15, advisor-tool-2026-03-01, extended-cache-ttl-2025-04-11]
+  # 额度探测、起标题直连官方时用的模型（tui-unset 样本）；指向本机时 Claude Code 改用主模型（tui-local 样本），网关换回来
+  quota_model: claude-haiku-4-5-20251001
+  title_model: claude-haiku-5-5
+  # 额度探测的 anthropic-beta（tui-unset/two-turn/009，照写，不看客户端的）
+  quota_betas: [oauth-2025-04-20, interleaved-thinking-2025-05-14, redact-thinking-2026-02-12, context-management-2025-06-27,
+    prompt-caching-scope-2026-01-05]
+  # 秒：网关按多久以内的上一轮接着 continue。官方是服务端开关 tengu_jaunty_charm 的默认 ttl_seconds 300（源码 sPt()，范围
+  # 300–3600）；网关提前 10 秒：11-24 真实验证，上一轮后约 299 秒发的 continue 上游已回 404（没有 thread），白花一次请求
+  thread_ttl: 290
+  # Claude Code 系统提示第一段“会话”段开头 32 字节的 sha256（两种模式的样本相同）：本机形状把共享段和会话段接成一块，在这里拆开。
+  system_split: a5d00a6c0f815aa29e8d97a37984bef237d6cca1edc9bcd8f1517313511179b0
+  # 照官方。br、deflate、gzip 核心自带解码；zstd 由业务包接上（sdk/zstd）。
+  accept_encoding: "gzip, deflate, br, zstd"
+  # 订阅登录的 Claude Code 才发的工具和 userEmail 块：资源名，原文在配置目录 resources/ 下（不进仓库；extras.go）
+  subscriber_extras: claude-code/2.1.331/subscriber-extras.json
+  advisor: true # 主请求加 advisor 服务端工具（官方第一方端点加；见报告“要用户定的事”）
+  auto_probe_after: 18000 # 暂定：对话前距上次额度探测超过此时长就补一次
+  # 下面只在客户端不是 Claude Code 时用（装成 claude -p）：照样本 p-unset 的值；平台照样本（Linux、x64）。
+  betas: [claude-code-20250219, oauth-2025-04-20, interleaved-thinking-2025-05-14, context-management-2025-06-27,
+    per-turn-control-2026-07-01, mid-conversation-tool-changes-2026-07-01, inline-tools-2026-09-15, advisor-tool-2026-03-01,
+    thinking-token-count-2026-05-13, advanced-tool-use-2025-11-20, effort-2025-11-24, extended-cache-ttl-2025-04-11]
+  identity: "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+  os: Linux
+  arch: x64
+  runtime_version: v26.12.1
+  package_version: 0.128.0
+  user_agent: "claude-cli/{version} (external, sdk-cli)" # 装成 claude -p 时的 User-Agent（p-unset）
+  cli_user_agent: "claude-cli/{version} (external, cli)" # 交互式的：额度探测（tui-unset/two-turn/009）、查额度、用卡
+  stainless_timeout: "600" # X-Stainless-Timeout（数 token 不发）
+  # 装成 claude -p 时不随版本变的头（样本 p-unset 的头）；位置照 header_order
+  synth_headers: {X-Stainless-Lang: js, X-Stainless-Retry-Count: "0", X-Stainless-Runtime: node,
+    anthropic-dangerous-direct-browser-access: "true", anthropic-version: "2023-06-01", x-app: cli}
+  # 装成 claude -p 时数 token 的 anthropic-beta（tui-unset/two-turn/029）
+  count_betas: [claude-code-20250219, oauth-2025-04-20, interleaved-thinking-2025-05-14, context-management-2025-06-27,
+    token-counting-2024-11-01]
+  # Claude Code 2.1.331 发 /v1/messages 的头，官方的顺序和大小写（p-unset/plain/027 的 .req.headers、conn.json 的 h1_blocks）。
+  # 数 token 是同一套的子集（tui-unset/two-turn/029）。
+  header_order: [Accept, Authorization, Content-Type, User-Agent, X-Claude-Code-Session-Id, X-Stainless-Arch, X-Stainless-Lang,
+    X-Stainless-OS, X-Stainless-Package-Version, X-Stainless-Retry-Count, X-Stainless-Runtime, X-Stainless-Runtime-Version,
+    X-Stainless-Timeout, anthropic-beta, anthropic-dangerous-direct-browser-access, anthropic-dispatch-id, anthropic-version,
+    x-app, x-claude-1p-request-class, x-claude-code-prev-tool-durations, x-claude-code-prompt-id, x-claude-code-request-class,
+    x-claude-code-sandy-plover, x-client-request-id, Connection, Host, Accept-Encoding, Content-Length]
+  # 各种请求的 x-claude-code-request-class、x-claude-1p-request-class（源码 M1l、L1l）。subagent 是推断（没有样本）；
+  # count 是数 token（只有前一个头）。种类的键是网关自己分的，不能改。
+  request_class: {main: main, subagent: subagent, summary: auxiliary, quota: auxiliary, title: auxiliary,
+    followup: auxiliary, count: auxiliary}
+  first_party_class: {main: main, subagent: blocking-subagent, summary: summary-extraction, quota: summary-extraction,
+    title: summary-extraction, followup: followup-generation}
+  billing_prefix: "x-anthropic-billing-header:" # system[0] 计费块的开头
+  cch_seed: 4d659218e32a3268 # cch 散列（xxHash64）的种子（cch.go）
+  advisor_type: advisor_20260301 # advisor 服务端工具的 type
+  oauth_beta: oauth-2025-04-20 # 订阅号的 anthropic-beta 一定带它（插在 claude_code_beta 后面）
+  claude_code_beta: claude-code-20250219
+  cli_ua_prefix: claude-cli/ # 认出 Claude Code 的 User-Agent 前缀
+  # 查额度、用卡（credits.go；程序的 /api/oauth/usage 和 reset_rate_limits，头照 axios）
+  usage_path: /api/oauth/usage?cedar_ember=1&skip_spend=1
+  reset_path: /api/organizations/{org}/reset_rate_limits
+  card_program: cedar_ember
+  account_accept: "application/json, text/plain, */*"
+  account_accept_encoding: "gzip, compress, deflate, br"
+# anthropic-sub、anthropic-key 共用（values.go）：路径（官方 SDK 的 beta 接口）、没写 max_tokens 时补的值（照 Claude Code 默认的
+# 32000；sub2api 写 8192）、转给上游和转回客户端的头（CPA、sub2api 白名单的并集，docs/host.md 21.3）。
+messages_path: /v1/messages?beta=true
+count_tokens_path: /v1/messages/count_tokens?beta=true
+default_max_tokens: 32000
+forward_prefixes: [Anthropic-, X-Stainless-, X-Claude-Code-, X-Claude-Remote-]
+forward_headers: [User-Agent, X-App, X-Client-Request-Id, X-Client-App, X-Anthropic-Additional-Protection, Accept-Language,
+  Sec-Fetch-Mode]
+reply_headers: [Content-Type, Cache-Control, Retry-After, Retry-After-Ms, X-Should-Retry]
+# TLS 档案：照 Claude Code 发 /v1/messages 的那套 TLS（推断是 Bun 的 fetch；样本 */conn.json）。
+# 官方升级时：重新抓包 → 跑第四关的连接层（conv/anthropic 的 TestOfficialConn）→ 改这里。
+# 没有 GREASE，扩展顺序固定，只报 http/1.1。key_share 带 X25519MLKEM768 和 X25519（用长度核对：api.anthropic.com 1508 字节）。
+# Claude Code 另一套 TLS（设置类请求，JA4 t13d181000_…）不用：转换器只发 /v1/messages。
+tls:
+  supported_versions: [0x0304, 0x0303]
+  cipher_suites: [0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc009, 0xc013, 0xc00a, 0xc014,
+    0x009c, 0x009d, 0x002f, 0x0035]
+  extensions: [0, 23, 65281, 10, 11, 35, 16, 5, 13, 18, 51, 45, 43]
+  curves: [0x11ec, 0x001d, 0x0017, 0x0018]
+  key_share_groups: [0x11ec, 0x001d]
+  signature_algorithms: [0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601, 0x0807, 0x0603, 0x0201]
+  alpn_protocols: [http/1.1]
+  point_formats: [0]
+  psk_modes: [1]
+# 替号发的请求（网页登录、刷新令牌、取账号资料、拉模型清单）用的值（account.go；执行器 executor/anthropic 读）。
+# 登录、刷新照 CPA internal/auth/claude/anthropic_auth.go：令牌地址第 28 行（sub2api pkg/oauth/oauth.go 第 23 行）、授权地址第 24 行、
+# 回调地址第 34 行、client_id 第 33 行（Claude Code 的公开 client_id）、授权 scope 第 39 行（带 org:create_api_key）、
+# 刷新请求头第 228-238 行（axios）、刷新请求体第 551-556 行；限流等待第 41、42 行。
+token_url: https://platform.claude.com/v1/oauth/token
+auth_url: https://claude.ai/oauth/authorize
+redirect_uri: http://localhost:54545/callback
+client_id: 9d1c250a-e61b-44d9-88ed-5944d1962f5e
+auth_scope: "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
+refresh_scope: "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload"
+refresh_headers:
+  - {name: Accept, value: "application/json, text/plain, */*"}
+  - {name: Content-Type, value: application/json}
+  - {name: User-Agent, value: axios/1.15.2}
+# 离过期不到 5 分钟就刷新：照官方 Claude Code 2.1.332 的 isOAuthTokenExpired（打包后的函数 Lv：return n+300000>=e）
+refresh_skew: 300
+refresh_wait_min: 5
+refresh_wait_max: 300
+# 取账号资料：头照官方（样本 tui-official/two-turn/side/004-oauth_profile）
+profile_path: /api/oauth/profile
+profile_user_agent: claude-code/{version}
+profile_timeout: 10
+# 订阅号拉模型清单的头：取 sub2api 和 CPA 一致的部分（sub2api pkg/claude/constants.go 第 53、115-136 行，
+# CPA claude_executor_request.go 第 1524-1532 行）；anthropic-beta 照 sub2api DefaultBetaHeader（执行器另补 oauth-2025-04-20）。
+api_headers:
+  Anthropic-Version: "2023-06-01"
+  Anthropic-Beta: claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,fine-grained-tool-streaming-2025-05-14
+  User-Agent: claude-cli/{version} (external, cli)
+  X-App: cli
+  Anthropic-Dangerous-Direct-Browser-Access: "true"
+  X-Stainless-Lang: js
+  X-Stainless-Runtime: node
+  X-Stainless-Retry-Count: "0"
+  X-Stainless-Timeout: "600"
+# 拉模型清单：GET {地址}/v1/models?limit=1000，has_more 时接着拉，最多 20 页（https://platform.claude.com/docs/en/api/models/list）
+models_path: /v1/models
+models_pages: 20
+# 套餐名表（v4-plans，anthropic-sub 用）：套餐编号 → 卡片上显示的名字。编号由 /api/oauth/profile 的回复认出（plan.go）：
+#   Team、Enterprise：organization_type 加座位类型（Claude Code 2.1.332 程序里座位 seat_tier → premium、standard 的表），
+#     先查 claude_team.premium，再查 claude_team；
+#   Max：organization.rate_limit_tier（default_claude_max_20x、default_claude_max_5x），认不出倍数时 claude_max；
+#   Pro：claude_pro；都不是：free。
+# 名字照 CPA 管理网页 i18n/locales/zh-CN.json claude_quota.plan_*（Max 20x、Max 5x、Max、Pro、Team、Free）。
+# Team 座位的倍数（1.25x、6.25x）两家都没有，照 Anthropic 的 Team 套餐说明（没核实）。表里没有的编号原样显示。
+plans:
+  claude_team.premium: Team 6.25x
+  claude_team.standard: Team 1.25x
+  claude_team: Team
+  claude_enterprise: Enterprise
+  default_claude_max_20x: Max 20x
+  default_claude_max_5x: Max 5x
+  claude_max: Max
+  claude_pro: Pro
+  free: Free

@@ -1,0 +1,267 @@
+package plugin
+
+import (
+	"io"
+	"time"
+)
+
+// 转换器接口（设计稿 5.2）。核心对中间格式只有两个类型参数：M 是中间值，E 是中间事件。
+// 大模型应用里它们是 llm/ir.Request 和 llm/ir.Event。核心只搬运，不看里面。
+//
+// 转换器的方法都是同步的纯函数：不读时钟、不做 IO、不开协程，也不改核心的状态。
+
+// Req 是读全的客户端请求。转换器只读，不改。
+type Req struct {
+	Method, Path, RawQuery string
+	Header                 Header
+	Body                   []byte
+	// Memo 是入口转换器自己的缓存：Inspect 里放、Decode 里取（例：解析好的 JSON 树，免得整个请求体解析两遍）。
+	// 只有入口转换器读写，核心不看；别的东西都不改。
+	Memo any
+}
+
+// Inspect 是入口转换器从请求里只读出的几样东西。
+type Inspect struct {
+	RouteKey     string // 例：model 字段的值
+	StickyKey    string // 例：会话标识；空表示不粘
+	Op           string // 操作：空串是对话；例："count_tokens"。核心只转交
+	ClientStream bool   // 客户端回复方式：要流式
+	Class        string // 请求类别：业务层认的（名字业务层定），核心只转交给上游转换器
+	// Reply 是入口转换器给自己的写者留的回复写法（名字入口转换器定），核心只转交给 Writer。
+	// 例：chat 入口客户端写了 stream_options.include_usage 时是 "usage"（流尾多写一块用量）。
+	Reply string
+}
+
+// Entry 是入口转换器：读客户端请求，写客户端回复。
+type Entry[M, E any] interface {
+	Format() string // 格式名，例："claude"；用来判断入口和上游是不是同一种格式
+	// Inspect 只读几个字段，不建中间值。返回 error 表示客户端的错（回 400），错误文字给客户端看。
+	Inspect(r *Req) (Inspect, error)
+	// Decode 建中间值。一个请求最多调一次；返回 error 同 Inspect。
+	Decode(r *Req) (*M, error)
+	// Writer 每次尝试新建一个（上一次尝试没提交时，核心丢掉旧的写者）。ins 是 Inspect 的结果（操作、回复方式、Reply）。
+	Writer(ins Inspect) EntryWriter[E]
+}
+
+// Out 是写者往客户端写的出口。
+type Out interface {
+	// Head 定回复头。真正写出在第一次 Write 时（或请求结束时还没写过就写出）。
+	Head(status int, h Header)
+	// Write 写一段并马上冲给客户端。第一次写成功时连回复头一起写出，从这时起算已提交。
+	// 客户端断开时返回错误。
+	Write(p []byte) error
+}
+
+// EntryWriter 写客户端回复。每个方法返回写错误：客户端断开时核心停止这次请求。
+type EntryWriter[E any] interface {
+	// Head 只在回复直通时调，在第一个 WriteRaw 之前：h 是上游的回复头，已去掉逐跳的头。
+	Head(o Out, status int, h Header) error
+	Write(o Out, evs []E) error        // 回复走转换
+	WriteRaw(o Out, ev RawEvent) error // 回复直通：原始帧照写
+	Fail(o Out, f Failure) error       // 没提交：回本格式的错误体，或照原状态、原文
+	StreamError(o Out, f Failure) error
+	Finish(o Out) error // 正常结束：非流式时在这里拼出整条回复
+}
+
+// Upstream 是上游转换器。
+type Upstream[M, E any] interface {
+	Format() string // 格式名，例："responses"
+	// Mode 说这次尝试的请求、回复各自直通还是转换。entryFormat 是入口转换器的 Format()。
+	Mode(op, entryFormat string, clientStream bool) Mode
+	// Build 生成上游请求和这次尝试专用的读者。返回 error 表示请求在这种上游表示不了（回客户端 400，不重试）。
+	Build(in Input[M], a *Attempt) (*OutRequest, UpstreamReader[E], error)
+}
+
+// Mode 说一次尝试的请求、回复各自直通还是转换。
+type Mode struct {
+	RawRequest bool // 请求从客户端原文改（Input.Raw），不建中间值
+	RawReply   bool // 回复的原始帧照写给客户端（WriteRaw）
+	// Once：这个请求只试一次，失败了（含取不到凭据）就回错，不换节点、不摘除。例：转发数 token。
+	Once bool
+}
+
+// Input 是 Build 的输入。两个都只读。
+type Input[M any] struct {
+	Mid *M   // 转换：中间值；转换器不改它
+	Raw *Req // 请求直通：客户端原文；转换时也给，转换器只读
+}
+
+// Attempt 是一次尝试里转换器能看到的东西。没有凭据原文。
+type Attempt struct {
+	Node         string    // 例："cx01"
+	NodeAttrs    Attrs     // 节点自己的属性
+	RouteAttrs   Attrs     // 路由给的属性；同名时路由的盖节点的
+	Opts         any       // 三层合好的选项；转换器用 sdk/opt.Of[T] 取出自己的类型
+	Op           string    // 同 Inspect.Op
+	Class        string    // 同 Inspect.Class
+	ClientStream bool      // 客户端回复方式
+	Entry        string    // 入口转换器的格式名
+	Caller       string    // 调用方
+	StickyKey    string    // 同 Inspect.StickyKey（原值，没拼调用方）
+	N            int       // 第几次尝试，从 1 起
+	Marks        []string  // 本转换器上一次信号带回的重试标记
+	RequestID    string    // 请求编号，整个请求一个
+	Start        time.Time // 收到请求的时刻
+	Now          time.Time // 这次尝试开始的时刻；转换器自己不读时钟
+	BaseURL      string    // 节点地址（Endpoint.BaseURL），例："https://chatgpt.com/backend-api/codex"；转换器可以按它选传输和形状
+	// Session 是这条会话（粘性键）在这个节点上的状态（session.go）：上一次成功的尝试里读者给的 Step.Session。
+	// 没有粘性键、没记过、换了节点、过期、上一次失败、换了进程时为 nil。只读。
+	Session *Session
+}
+
+// Transport 是一次尝试用什么发上游。核心不设默认：转换器在 OutRequest.Transport 里必须写一种（零值算转换器写错）。
+type Transport uint8
+
+// 两种传输。
+const (
+	// TransportHTTP：一个 HTTP 请求，回复按 Head.Framer 切成事件。
+	TransportHTTP Transport = iota + 1
+	// TransportWebSocket：WebSocket（websocket.go）。握手是 GET Path（http→ws、https→wss），握手的头照 Header 的顺序写，
+	// Host、Connection、Upgrade、Sec-WebSocket-Version、Sec-WebSocket-Key 由传输填（SlotTransport 占位定位置）；
+	// 握手成功后先发 Body（一条文本消息），之后收到的每条消息是一个事件（RawEvent.Frame 是消息内容，Value 是 WSKind），
+	// 读者在 Step.Send 里给要再发的消息，Step.Done 说回复读完了（核心发关闭帧、关连接；OutRequest.Keep 时留给同一会话的下一个请求，见 held.go）。
+	// 握手回的不是 101 时照 HTTP 的错误回复处理（ReadHead、Classify）。Method、Chunked、UpstreamStream 不用。
+	TransportWebSocket
+)
+
+// OutRequest 是转换器生成的上游请求。
+type OutRequest struct {
+	Transport Transport // 必填
+	Method    string
+	Path      string // 接在节点地址后面，含查询串，例："/responses"
+	// Base 不为空时代替节点地址，Path 接在它后面（只在 TransportHTTP 时用）。转换器按 Attempt.BaseURL 算。
+	// 例：Codex 的查额度接口 https://chatgpt.com/backend-api/wham/usage 不在节点地址 …/backend-api/codex 下面。
+	Base           string
+	Header         Header // 按这个顺序交给传输；凭据槽由核心填
+	Body           []byte
+	Chunked        bool // 用分块传输：不写 Content-Length
+	UpstreamStream bool // 上游传输方式：要流式回复（HTTP 时）
+	// TLS 是 TLS 档案（profile.go）：照官方客户端写 TLS ClientHello；HTTP/1.1 时核心自己写头块，请求头照 Header 的顺序和
+	// 大小写写到线上（Host、长度头排在 SlotTransport 占的位置）；谈成 h2 时用 x/net/http2 的标准实现（头的顺序由它定）。
+	// nil 时用 Go 标准库（crypto/tls、net/http；HTTP/1.1 的头顺序是标准库的）。连接池按档案的内容分。
+	// 一般来自转换器选项的 tls（opt.Base）。
+	TLS *TLSProfile
+	// Reuse、Keep 只在 TransportWebSocket 时用（留着的连接，held.go）：
+	//   - Reuse：不握手，在核心为这条会话留着、借给这次尝试的连接上发 Body（只在 Attempt.Session.Held 时能写；
+	//     这时 Path、Header、TLS 不用，读者的 ReadHead 收到的是这条连接当初握手的回复）。
+	//   - Keep：这次尝试成功（读者说读完）后不关连接，留给这条会话（调用方、粘性键、节点）的下一个请求；没有粘性键时照旧关。
+	Reuse, Keep bool
+}
+
+// RawEvent 是分帧器切出的一个事件（WebSocket 时是一条消息）。
+type RawEvent struct {
+	Frame []byte // 原始帧的字节，含换行和注释；WebSocket 时是消息内容（解压后）
+	Value any    // 分帧器自己解析出的值（例：*sse.Event），核心不看；WebSocket 时是 WSKind
+}
+
+// FrameReader 一个一个地交出事件；读完返回 io.EOF。
+type FrameReader interface {
+	Next() (RawEvent, error)
+}
+
+// Framer 把上游回复的字节流切成事件。由转换器在 ReadHead 里选；核心不懂切法。
+type Framer func(r io.Reader) FrameReader
+
+// UpstreamReader 是一次尝试专用的读者，由 Build 交出，带着 Build 的私有状态。
+type UpstreamReader[E any] interface {
+	// ReadHead 在回复头到达时调一次，不论状态码。
+	ReadHead(status int, h Header) Head
+	// Feed 收一个事件。out 由核心复用，每次调用前清空。
+	Feed(ev RawEvent, out *Step[E])
+	// Finish 在上游的回复读完时调。complete=false 表示没见过结束事件（上游截断）。
+	Finish(out *Step[E]) (complete bool)
+	// Classify 只在非 2xx 时调。流里失败由 Feed 的 Step.Failure、Step.Signal 给。
+	Classify(r *ErrReply) Verdict
+}
+
+// Head 是 ReadHead 的结果。
+type Head struct {
+	Framer Framer  // 怎么切回复；nil 时用 WholeBody。WebSocket 时不用（一条消息一个事件）
+	Meter  []Meter // 例：Codex 的用量窗口
+	// Keep 是能转给客户端的上游回复头的名字（白名单，不分大小写）：回复直通时的回复头、Classify 交出的错误头都只留这些。
+	// 例：anthropic-sub 只留 Content-Type、Retry-After 等，不留 Request-Id、Anthropic-Organization-Id。
+	// nil 时全转（逐跳的头照旧去掉）；别的转换器暂时这样。读者自己写的头（Step.Header、流里失败的 Failure.Header）不受它管。
+	Keep []string
+}
+
+// ErrReply 是上游的非 2xx 回复。Body 最多读 1 MB。
+type ErrReply struct {
+	Status int
+	Header Header
+	Body   []byte
+}
+
+// Verdict 是 Classify 的结论。
+type Verdict struct {
+	Signal  Signal
+	Failure Failure // 给客户端的错误
+}
+
+// Step 是 Feed、Finish 的输出。
+type Step[E any] struct {
+	Events []E // 中间事件；回复直通时只用来判断，不写
+	// Raw 是回复直通时要照写给客户端的帧（WriteRaw）。读者自己放：一般就是收到的那个事件；
+	// 也可以改写（例：WebSocket 收到的 JSON 消息写成 SSE 的一段）或不写（例：预热的回复）。回复走转换时不用。
+	Raw     []RawEvent
+	Flush   bool     // 可写出：从这个事件起可以写给客户端
+	Failure *Failure // 流里来了失败事件
+	Signal  Signal   // 流里失败时的信号
+	Meter   []Meter
+	// Header 只在回复直通时用：追加到写给客户端的回复头（回复头写出以前给的才算；例：WebSocket 的用量窗口在消息里，
+	// 照 HTTP 时的回复头写给客户端）。
+	Header Header
+	Send   [][]byte // 只在 WebSocket 时用：处理完这个事件后发给上游的文本消息，按顺序
+	Done   bool     // 回复读完了：不再读，接着调 Finish（WebSocket 时核心发关闭帧、关连接；OutRequest.Keep 时留着）
+	// Session 不为 nil 时：这次尝试成功完成后记下的会话状态（session.go），覆盖上一次给的。核心存的是这份字节，读者交出后不再改它。
+	Session []byte
+}
+
+// Reset 清空 s，留着底层数组再用（核心每读一个事件前调）。
+func (s *Step[E]) Reset() {
+	clear(s.Events)
+	s.Events = s.Events[:0]
+	clear(s.Raw)
+	s.Raw = s.Raw[:0]
+	clear(s.Send)
+	s.Send = s.Send[:0]
+	s.Header, s.Session = nil, nil
+	s.Flush, s.Failure, s.Signal, s.Meter, s.Done = false, nil, Signal{}, s.Meter[:0], false
+}
+
+// Scope 是计量算到哪。
+type Scope uint8
+
+// 计量的范围。
+const (
+	PerAttempt Scope = iota // 只算这次尝试
+	PerRequest              // 算整个请求
+)
+
+// Meter 是转换器从回复里取出的一个数。核心只转交给业务包，不懂含义。
+type Meter struct {
+	Name  string // 例："input_tokens"
+	Value int64
+	Add   bool // true 累加；false 替换
+	Scope Scope
+}
+
+// Failure 是给客户端的错误。
+type Failure struct {
+	Status  int
+	Code    string // 错误种类，见下面的 Code 常量；转换器可以用自己的
+	Message string
+	// Header、Body 不为空时照原状态、原文回（回复直通时上游的错误回复）。
+	Header Header
+	Body   []byte
+	Detail any // 上游转换器给入口转换器的错误值（例：ir.ErrorInfo），核心不看
+}
+
+// 核心自己产生的错误的种类。
+const (
+	CodeInvalidRequest = "invalid_request" // 客户端的错
+	CodeAPI            = "api_error"       // 上游或网关的错
+	CodeRateLimit      = "rate_limit"      // 节点都在摘除
+	CodeTimeout        = "timeout"         // 上游太久没回
+	CodeTooLarge       = "request_too_large"
+	CodeAuth           = "authentication" // 调用方认不出
+)

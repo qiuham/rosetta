@@ -1,0 +1,14 @@
+# <% .Title %> 插件的默认值（第 1 层选项）。照官方客户端的“值”都写在这里：网页上能看到、能改。
+# 改了官方版本就改这里，不改 Go 代码。字段的意思见 plugin.go 的 Options。
+client_version: 1.0.0
+path: /chat/completions
+user_agent: <% .Name %>-cli/{version}
+max_tool_name: 64
+# default_system 空着：用插件自带的官方原文（default_system.txt）。
+# 错误表：状态码（和错误码）→ 信号。信号只能用 plugin.go 的 presets 里列的。
+errors:
+  - {status: 401, signal: credential_invalid}
+  - {status: 429, signal: retry_after}
+  - {status: 500, signal: retry_other}
+  - {status: 502, signal: retry_other}
+  - {status: 503, signal: retry_other}

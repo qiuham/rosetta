@@ -1,0 +1,216 @@
+package core
+
+import (
+	"errors"
+	"fmt"
+	"path"
+	"strings"
+	"time"
+)
+
+// Snapshot 是业务包拼好、交给核心的一整份配置（设计稿 5.5）。Apply 收下以后不再改。
+type Snapshot struct {
+	Version uint64
+	// Taken 是业务包读拼快照的输入（摘除记录等）的时刻。核心换上这份快照时，只清掉这以前的本地摘除。零值清掉全部。
+	Taken  time.Time
+	Routes []Route
+	Pools  []Pool
+	Nodes  []Node
+}
+
+// Endpoint 是节点的地址和连接方式。
+type Endpoint struct {
+	BaseURL   string // 例："https://chatgpt.com/backend-api/codex"；OutRequest.Path 接在后面
+	HTTP1Only bool   // 只走 HTTP/1.1，TLS 握手也只声明 http/1.1（不带档案的请求；带档案时照档案）
+	// Proxy 是这个节点连上游走的代理（例 socks5://127.0.0.1:1080、http://127.0.0.1:8080）；空表示照 Config.Client 给的
+	// （没给 Config.Client 时照环境变量）。带档案的请求也走它（档案只管 TLS 握手）。
+	Proxy string
+}
+
+// Node 是一个上游目标。业务里一个账号对应一个节点。
+type Node struct {
+	ID           string
+	Gen          uint64 // 节点世代；同一编号删了又建就加 1
+	Pool         string
+	Endpoint     Endpoint
+	Converter    string    // 上游转换器的实现名，例："codex"
+	Opts         any       // 三层合好、校验过的选项；不可变
+	Weight       uint32    // 0 表示不参加挑选
+	Attrs        Attrs     // 非秘密，转换器能看
+	EjectedUntil time.Time // 业务记的摘除，和核心本地的取较晚的
+	// Keys 是这个节点接哪些路由键（不透明的键，业务里是模型名）；nil 表示都接。Except 里匹配的不接（盖过 Keys）。
+	// 例：Keys [{Glob: "gpt-*"}]、Except [{Exact: "gpt-5-mini"}] 接 gpt-5.5，不接 gpt-5-mini。
+	Keys   []KeyMatch
+	Except []KeyMatch
+	// Group 是粘性挑选（加权最高随机权重散列）时代替池名的散列输入；空时用池名。业务里是号的转换器名（例 codex）：
+	// 号挪进同一个池以后，同一个会话还落在原来的号上（以前一个上游一个池，池名就是上游名）；
+	// 转换器名是内部名，插件改显示用的名字（11-26 codex → openai）不挪会话。
+	Group string
+	// Tier 是挑选的层：同一个请求能用的节点里，只在 Tier 最小的那些里挑（层内轮流或按粘性键）；这一层都排除、
+	// 摘除了才用下一层。默认 0。
+	Tier int
+}
+
+// Accepts 报告节点接不接路由键 key（见 Keys、Except）。
+func (n *Node) Accepts(key string) bool {
+	for _, k := range n.Except {
+		if k.match(key) {
+			return false
+		}
+	}
+	if n.Keys == nil {
+		return true
+	}
+	for _, k := range n.Keys {
+		if k.match(key) {
+			return true
+		}
+	}
+	return false
+}
+
+// has 报告节点的 Attrs 含不含 need 的每一对键值。
+func (n *Node) has(need Attrs) bool {
+	for k, v := range need {
+		if n.Attrs[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// serves 报告节点在路由 r 下能不能接路由键 key：参加挑选、接这个键、有路由要的属性。
+func (n *Node) serves(r *Route, key string) bool {
+	return n.Weight > 0 && n.has(r.Need) && n.Accepts(key)
+}
+
+// Pool 是一组可以互相替换的节点。
+type Pool struct {
+	Name     string
+	Retry    RetryPolicy
+	Timeouts Timeouts
+}
+
+// RetryPolicy 是一个池的重试规矩。
+type RetryPolicy struct {
+	MaxAttempts    int           // 一个请求最多发几次，例：4
+	MaxWait        time.Duration // 单次等待上限，例：30 秒
+	MaxTotal       time.Duration // 一个请求所有重试的总时长上限；0 表示不限
+	BudgetRatio    float64       // 重试占比上限（照 Envoy retry budget）；0 表示不限
+	CredentialWait time.Duration // 一个请求等新凭据的上限；0 表示 10 秒
+}
+
+// Timeouts 是一次尝试的看门狗。
+type Timeouts struct {
+	FirstByte time.Duration // 发出到可写出不超过它；0 表示不限
+	Idle      time.Duration // 两个事件之间不超过它；0 表示不限
+}
+
+// KeyMatch 是路由键的匹配：精确、通配或前缀，只写一个。
+type KeyMatch struct {
+	Exact  string
+	Glob   string // 文件名式通配（path.Match 的写法），例："gpt-5*"
+	Prefix string // Exact、Glob 都空时用；空前缀匹配所有键
+}
+
+func (k KeyMatch) match(key string) bool {
+	switch {
+	case k.Exact != "":
+		return key == k.Exact
+	case k.Glob != "":
+		ok, err := path.Match(k.Glob, key)
+		return err == nil && ok
+	}
+	return strings.HasPrefix(key, k.Prefix)
+}
+
+// Route 是入口路径 + 路由键 → 节点池。池里至少有一个节点能接这个键（Node.serves）时路由才算匹配，否则看下一条。
+type Route struct {
+	EntryPath string // 例："POST /v1/messages"（http.ServeMux 的写法）
+	Key       KeyMatch
+	Pool      string
+	Attrs     Attrs
+	Need      Attrs // 只挑 Attrs 含这些键值的节点；nil 表示不限
+}
+
+// 快照编好的样子：按池分好节点，按入口路径分好路由。
+type compiled struct {
+	snap   *Snapshot
+	pools  map[string]*poolState
+	nodes  map[string]*Node // 按节点编号
+	routes map[string][]Route
+}
+
+type poolState struct {
+	pool  Pool
+	nodes []*Node
+}
+
+// compile 查快照里的全部引用。有一处不过就返回错误。
+func compile(s *Snapshot, upstreams map[string]bool, entries map[string]bool) (*compiled, error) {
+	c := &compiled{snap: s, pools: map[string]*poolState{}, nodes: map[string]*Node{}, routes: map[string][]Route{}}
+	var errs []error
+	for _, p := range s.Pools {
+		if _, dup := c.pools[p.Name]; dup {
+			errs = append(errs, fmt.Errorf("池 %s 写了两次", p.Name))
+			continue
+		}
+		c.pools[p.Name] = &poolState{pool: p}
+	}
+	for i := range s.Nodes {
+		n := &s.Nodes[i]
+		switch {
+		case c.nodes[n.ID] != nil:
+			errs = append(errs, fmt.Errorf("节点 %s 写了两次", n.ID))
+			continue
+		case !upstreams[n.Converter]:
+			errs = append(errs, fmt.Errorf("节点 %s：转换器 %s 不在本程序里", n.ID, n.Converter))
+			continue
+		case c.pools[n.Pool] == nil:
+			errs = append(errs, fmt.Errorf("节点 %s：池 %s 不存在", n.ID, n.Pool))
+			continue
+		}
+		c.nodes[n.ID] = n
+		c.pools[n.Pool].nodes = append(c.pools[n.Pool].nodes, n)
+	}
+	for i := range s.Nodes {
+		for _, k := range append(append([]KeyMatch{}, s.Nodes[i].Keys...), s.Nodes[i].Except...) {
+			if _, err := path.Match(k.Glob, ""); err != nil {
+				errs = append(errs, fmt.Errorf("节点 %s：通配 %q 写法不对", s.Nodes[i].ID, k.Glob))
+			}
+		}
+	}
+	for _, r := range s.Routes {
+		if _, err := path.Match(r.Key.Glob, ""); err != nil {
+			errs = append(errs, fmt.Errorf("路由 %s：通配 %q 写法不对", r.EntryPath, r.Key.Glob))
+			continue
+		}
+		switch {
+		case !entries[r.EntryPath]:
+			errs = append(errs, fmt.Errorf("路由 %s：本程序没有这个入口", r.EntryPath))
+		case c.pools[r.Pool] == nil:
+			errs = append(errs, fmt.Errorf("路由 %s：池 %s 不存在", r.EntryPath, r.Pool))
+		default:
+			c.routes[r.EntryPath] = append(c.routes[r.EntryPath], r)
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// route 按入口路径和路由键找路由：第一条键匹配、池里有节点能接这个键的。
+func (c *compiled) route(path, key string) (Route, bool) {
+	for _, r := range c.routes[path] {
+		if !r.Key.match(key) {
+			continue
+		}
+		for _, n := range c.pools[r.Pool].nodes {
+			if n.serves(&r, key) {
+				return r, true
+			}
+		}
+	}
+	return Route{}, false
+}

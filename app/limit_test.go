@@ -1,0 +1,111 @@
+package app_test
+
+import (
+	"bufio"
+	"context"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"rosetta/testsupport/fakecodex"
+)
+
+// halfReply 是写了第一段文字就停住、等客户端断开的回复：请求一直占着这个号。
+func halfReply() fakecodex.Reply {
+	full := fakecodex.Text("resp_h", "占着")
+	var part []fakecodex.Event
+	for _, ev := range full.Events {
+		part = append(part, ev)
+		if ev.Name == "response.output_text.delta" {
+			break
+		}
+	}
+	return fakecodex.Reply{Status: http.StatusOK, Events: part, Hang: true}
+}
+
+// waitFirstLine 等回复的第一行到（说明请求已经在上游发出、写给了客户端）。
+func waitFirstLine(t *testing.T, res *http.Response) {
+	t.Helper()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("状态 %d", res.StatusCode)
+	}
+	if _, err := bufio.NewReader(res.Body).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 每个号的并发上限（limits.max_concurrency）：
+//  1. 同一个会话粘在 cx01 上；cx01 满了（上限 1），第二个请求换到 cx02，不等、不冷却 cx01；
+//  2. 两个号都满了：第三个请求在挑到的号上等，等到上限回 429（不发上游）；
+//  3. 等的时候有号放出名额：等到的请求照常发出。
+//
+// 不限并发时（以前），第二个请求照粘性还发到 cx01。
+func TestAccountConcurrency(t *testing.T) {
+	e := newEnv(t, []string{"cx01", "cx02"}, conf{limits: "limits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s, " +
+		"max_concurrency: 1, max_concurrency_wait: 1s}\n"})
+	e.fc.Push(halfReply(), halfReply(), fakecodex.Text("resp_3", "等到了"))
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	waitFirstLine(t, e.post(ctxA, round1Body()))
+	first := e.responses()[0]
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
+	waitFirstLine(t, e.post(ctxB, round1Body()))
+	rs := e.responses()
+	if len(rs) != 2 || rs[0].Header.Get("Authorization") == rs[1].Header.Get("Authorization") {
+		t.Fatalf("第二个请求要换到另一个号：上游收到 %d 个，令牌相同=%v", len(rs), len(rs) == 2)
+	}
+	if cds := e.gw.Pool.Active(); len(cds) != 0 {
+		t.Fatalf("号满了不冷却：%v", cds)
+	}
+
+	start := time.Now()
+	res := e.post(context.Background(), round1Body())
+	b := string(readAll(t, res.Body))
+	if res.StatusCode != http.StatusTooManyRequests || !strings.Contains(b, "并发满了") || time.Since(start) < 900*time.Millisecond {
+		t.Fatalf("两个号都满：等到上限（1 秒）后回 429：%d %s，用了 %s", res.StatusCode, b, time.Since(start))
+	}
+	if n := len(e.responses()); n != 2 {
+		t.Fatalf("号都满时不发上游：收到 %d 个", n)
+	}
+
+	done := make(chan *http.Response, 1)
+	go func() { done <- e.post(context.Background(), round1Body()) }()
+	time.Sleep(100 * time.Millisecond)
+	cancelA() // cx01 放出名额
+	select {
+	case res := <-done:
+		content, _ := assemble(t, sseEvents(t, res.Body))
+		if res.StatusCode != http.StatusOK || len(content) != 1 || content[0]["text"] != "等到了" {
+			t.Fatalf("等到名额后要照常回：%d %v", res.StatusCode, content)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("放出名额以后还在等")
+	}
+	rs = e.responses()
+	if len(rs) != 3 || rs[2].Header.Get("Authorization") != first.Header.Get("Authorization") {
+		t.Fatalf("等到的是 cx01 的名额：上游收到 %d 个", len(rs))
+	}
+}
+
+// 号自己的并发上限（rosetta account set --max-concurrency，数据库）盖过配置的：配置不限，两个号各设 1，
+// 第二个请求照样换号。改了马上生效（修订号加一，下一个请求重拼快照）。
+func TestAccountConcurrencyOverride(t *testing.T) {
+	e := newEnv(t, []string{"cx01", "cx02"}, conf{})
+	for _, id := range []string{"cx01", "cx02"} {
+		if err := e.gw.Store.SetAccountMaxConcurrency(context.Background(), id, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.fc.Push(halfReply(), halfReply())
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	waitFirstLine(t, e.post(ctxA, round1Body()))
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
+	waitFirstLine(t, e.post(ctxB, round1Body()))
+	if rs := e.responses(); len(rs) != 2 || rs[0].Header.Get("Authorization") == rs[1].Header.Get("Authorization") {
+		t.Fatalf("号自己的上限要生效：上游收到 %d 个", len(rs))
+	}
+}

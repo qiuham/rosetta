@@ -1,0 +1,53 @@
+package main
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"rosetta/sdk/cred"
+	"rosetta/sdk/devhost"
+	"rosetta/sdk/llm/reg"
+
+	p "<% .Module %>"
+)
+
+// TestRoundTrip：调试宿主 + 假上游走一圈。三种客户端格式，流式和非流式；发给上游的请求带插件选项里的 User-Agent 和凭据。
+func TestRoundTrip(t *testing.T) {
+	var seen http.Header
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = r.Header.Clone()
+		fakeHandler().ServeHTTP(w, r)
+	}))
+	defer up.Close()
+	h, err := devhost.New(devhost.Config{Conv: reg.Of(p.Chat), Stored: cred.Stored{AccessToken: "sk-test"}, Auth: cred.AuthAPIKey,
+		BaseURL: up.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := httptest.NewServer(h)
+	defer host.Close()
+	for _, c := range []struct{ name, path, body, want string }{
+		{"claude 流式", "/v1/messages", `{"model":"m1","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"你好"}]}`, `"text":"echo: 你好"`},
+		{"claude 非流式", "/v1/messages", `{"model":"m1","max_tokens":64,"messages":[{"role":"user","content":"你好"}]}`, `"text":"echo: 你好"`},
+		{"responses 流式", "/v1/responses", `{"model":"m1","stream":true,"input":"你好"}`, `echo: 你好`},
+		{"chat 非流式", "/v1/chat/completions", `{"model":"m1","messages":[{"role":"user","content":"你好"}]}`, `"content":"echo: 你好"`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res, err := http.Post(host.URL+c.path, "application/json", strings.NewReader(c.body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(res.Body)
+			_ = res.Body.Close()
+			if res.StatusCode != 200 || !strings.Contains(string(b), c.want) {
+				t.Fatalf("状态 %d，回复里没有 %s：%s", res.StatusCode, c.want, b)
+			}
+			if seen.Get("User-Agent") != "<% .Name %>-cli/1.0.0" || seen.Get("Authorization") != "Bearer sk-test" {
+				t.Fatalf("发给上游的头不对：User-Agent=%q", seen.Get("User-Agent"))
+			}
+		})
+	}
+}

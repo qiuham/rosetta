@@ -1,0 +1,161 @@
+# Codex 转换器的第 1 层默认值里随官方版本变的值（设计稿 6.4、7.2）。结构在 Go（official.go、conv.go、ws.go）。
+# 照官方 Codex 0.172.0（npm @openai/codex），订阅登录，codex exec；2026-11-24 对真实上游录的样本
+# （testdata/private/official/codex/0.172.0/exec-unset、exec-openai：内置 provider 走 WebSocket；exec-custom：自定义 provider 走 HTTP）。
+# 官方升级时：重新录样本 → 跑第四关（conv/codex 的 TestOfficial*）→ 改这里。
+client_version: 0.172.0
+originator: codex_exec
+# 交互式 Codex（codex，TUI）的 originator：客户端是交互式时用它（Claude Code 交互式、originator 是它的 Responses 客户端；
+# 样本 tui-unset、tui-openai，capture-real-report 第三节）。
+tui_originator: codex-tui
+# User-Agent 括号里的系统和终端。样本里是采集机器的值（Debian 13.0.0、xterm-256color），这里用中性的值（第四关允许清单里有原因）。
+platform: "Ubuntu 22.4.0; x86_64"
+terminal: xterm-256color
+beta_features: remote_compaction_v2
+# 照官方组装用的值（结构在 Go：conv.go 的 ws、http，official.go）。样本 exec-unset（WebSocket）、exec-custom（HTTP）。
+# User-Agent：官方 get_codex_user_agent 的拼法。
+user_agent: "{originator}/{version} ({platform}) {terminal} ({originator}; {version})"
+# WebSocket 握手头的先后（样本 exec-unset 的 GET /backend-api/codex/responses）。x-codex-turn-state 的位置是推断（照 HTTP）。
+ws_header_order: [Host, Connection, Upgrade, Sec-WebSocket-Version, Sec-WebSocket-Key, chatgpt-account-id, authorization,
+  user-agent, originator, version, x-codex-beta-features, x-client-request-id, session-id, thread-id, x-codex-window-id,
+  x-codex-turn-metadata, x-codex-turn-state, x-codex-routing-hint, openai-beta, sec-websocket-extensions]
+# HTTP 请求头的先后（样本 exec-custom）。
+http_header_order: [x-codex-beta-features, x-codex-window-id, x-codex-turn-metadata, x-codex-turn-state,
+  x-openai-internal-codex-responses-lite, x-client-request-id, session-id, thread-id, accept, content-type, authorization,
+  chatgpt-account-id, originator, user-agent, accept-encoding, host, content-length]
+openai_beta: responses_websockets=2026-02-06
+ws_extensions: "permessage-deflate; client_max_window_bits"
+responses_lite: "true"
+accept: text/event-stream
+accept_encoding: zstd,gzip # 对话（HTTP）、查额度、查卡都用它
+responses_path: /responses
+quota_path: /wham/usage # 样本 tui-unset 的 side/*-wham_usage
+credits_path: /wham/rate-limit-reset-credits # 样本 tui-unset 的 side/*-wham_rate-limit-reset-credits；用卡加 /consume
+reasoning_context: all_turns # Responses Lite 的 reasoning.context
+verbosity: low # gpt-6.1-sol 的默认 verbosity（官方模型目录）
+access_programs: {cyber: standard}
+# Codex 收的 service_tier（sub2api openai_gateway_request_body.go 1799-1817）；fast 写成 priority，别的值不发。
+service_tiers: {priority: priority, flex: flex, auto: auto, default: default, scale: scale, ultrafast: ultrafast, fast: priority}
+output_schema_name: codex_output_schema
+mcp_attribution: '{"status":"none"}'
+guardian_credits: "true"
+turn_metadata:
+  agent_name: /root
+  sandbox: seccomp
+  sandbox_mode: workspace-write
+  auto_review_enabled: false
+  node_repl_auto_review_required: true
+  node_repl_disabled: false
+  analytics_enabled: true
+# auto：节点地址的主机是 chatgpt.com 时走 WebSocket（官方内置 provider 的形状），别的地址走 HTTP（官方自定义 provider 的形状）。
+transport: auto
+ws_host: chatgpt.com
+system_prompt:
+  remove:
+    - {prefix: "x-anthropic-billing-header:"}
+# 错误表（设计稿 6.3）：状态码 + 错误码（先 error.code，再 detail.code，再 error.type）→ 信号预设。cooldown 是秒：
+# 上游没给重置时刻、Retry-After 时的默认冷却。要看头、看文字、按先后的在 classify.go。
+# 上游不带说明的 429（没有错误码、头里窗口没满）不在表里：回错、不换号（照以前，step3 报告第 6 项）。
+errors:
+  # 额度用完：冷却到 resets_at / resets_in_seconds，换号（CPA codex_executor_terminal.go 553-597）
+  - {status: 429, code: usage_limit_reached, signal: usage_limit}
+  # 临时限流、模型满载：按 Retry-After 同号再等一次（超过 max_retry_wait 时核心摘除到那时、换号）
+  # （CPA codex_executor_terminal.go 444-547：turn_rate_limit_exceeded、model_at_capacity、model_is_at_capacity）
+  - {status: 429, code: rate_limit_exceeded, signal: retry_after}
+  - {status: 429, code: rate_limit_error, signal: retry_after}
+  - {status: 429, code: turn_rate_limit_exceeded, signal: retry_after}
+  - {status: 429, code: model_at_capacity, signal: retry_after}
+  - {status: 429, code: model_is_at_capacity, signal: retry_after}
+  # 过载、5xx：换号，不冷却（CPA 把 500/502/503/504 列进换号重试的状态码，conductor_selection.go 2012-2021；
+  # 不冷却照 sub2api ratelimit_service.go 592-596：5xx 只记日志，免得上游整体出事时号全被摘除）
+  - {status: 500, signal: retry_other}
+  - {status: 502, signal: retry_other}
+  - {status: 503, signal: retry_other}
+  - {status: 504, signal: retry_other}
+  - {code: server_is_overloaded, signal: retry_other}
+  - {code: service_unavailable_error, signal: retry_other}
+  # 401：刷新令牌、同号再试一次；刷新过还是 401，冷却 30 分钟换号（CPA conductor_refresh.go 1431-1462、conductor_cooldown.go 1904-1910）
+  - {status: 401, signal: credential_invalid, cooldown: 1800}
+  # 402、403（欠费、Cloudflare 拦截、工作区受限）：冷却 30 分钟换号（CPA conductor_cooldown.go 4488-4501）
+  - {status: 402, signal: cooldown, cooldown: 1800}
+  - {status: 403, signal: cooldown, cooldown: 1800}
+  # 号被停用（封号）：换号，业务包把号停用、等人工启用（用户 11-25 定）。
+  # account_deactivated：OpenAI 停用账号的错误码（CPA conductor_cooldown.go 3590 的日志白名单里有它）；
+  # deactivated_workspace：工作区停用，回 402 {"detail":{"code":"deactivated_workspace"}}（sub2api ratelimit_service.go 541-563、
+  # openai_team_linked_error.go 20-28）
+  - {code: account_deactivated, signal: disable}
+  - {status: 402, code: deactivated_workspace, signal: disable}
+  # 加密的思考内容验不过：删思考块同号再试
+  - {status: 400, code: invalid_encrypted_content, signal: strip_thinking}
+  # 客户端的错：回错
+  - {status: 413, signal: return}
+  - {code: context_length_exceeded, signal: return}
+  - {code: context_too_large, signal: return}
+  - {code: previous_response_not_found, signal: return}
+  - {status: 400, code: cyber_policy, signal: return}
+  - {status: 400, code: invalid_prompt, signal: return}
+  - {status: 400, code: content_policy_violation, signal: return}
+# TLS 档案（通用选项 tls，类型 core.TLSProfile）：照样本的 conn.json（说明见 rosetta-experiments/（不在仓库里）capture-real-report.md 第五节）。
+# 官方升级时：重新抓包 → 跑第四关的连接层（conv/codex 的 TestOfficialConn*）→ 改这里。
+# Codex 用 rustls：没有 GREASE；扩展的顺序每条连接都随机打乱（269 条连接里位置均匀分布，JA3 每次都不同、JA4 不变）；
+# curves 第一个是 X25519MLKEM768（0x11ec）；套件最后是 TLS_EMPTY_RENEGOTIATION_INFO_SCSV（0x00ff）。
+# 两种连接只差 ALPN：WebSocket 连接不带 ALPN 扩展（JA4 t13d101000_…，所以不写 websocket_alpn_protocols）；
+# HTTP 连接报 h2、http/1.1（JA4 t13d1011h2_…）。
+# 抓包没记的扩展内容（status_request、point_formats、psk_modes 的值，key_share 带哪几个组）照 rustls 的默认值写，
+# 用 ClientHello 的长度核对过（chatgpt.com：带 ALPN 1486 字节、不带 1468 字节，和抓包相同）。
+# key_share 里两个组的先后是推断（rustls 先写混合组）：长度相同，抓包分不出。
+# HTTP/2（自定义上游谈成 h2 时）不照官方：用 x/net/http2 的标准实现（11-24 用户定不做 HTTP/2 指纹）。
+tls:
+  supported_versions: [0x0304, 0x0303]
+  cipher_suites: [0x1302, 0x1301, 0x1303, 0xc02c, 0xc02b, 0xcca9, 0xc030, 0xc02f, 0xcca8, 0x00ff]
+  extensions: [43, 10, 0, 51, 45, 11, 35, 23, 5, 13, 16] # 每条连接打乱，这里的顺序不算数
+  shuffle_extensions: true
+  curves: [0x11ec, 0x001d, 0x0017, 0x0018]
+  key_share_groups: [0x11ec, 0x001d]
+  signature_algorithms: [0x0503, 0x0403, 0x0603, 0x0807, 0x0806, 0x0805, 0x0804, 0x0601, 0x0501, 0x0401, 0x0904, 0x0905, 0x0906]
+  alpn_protocols: [h2, http/1.1]
+  point_formats: [0]
+  psk_modes: [1]
+# 替号发的请求（网页登录、刷新令牌、拉模型清单）用的值（account.go；执行器 executor/openai 读）。
+# 登录照 CPA internal/auth/codex/openai_auth.go（授权地址、回调地址、scope、Codex CLI 的公开 client_id；sub2api 同）；
+# 刷新照 sub2api openai_oauth_service.go（表单带 scope openid profile email；头 User-Agent、Originator，凭据面不发 Version：
+# sub2api openai_codex_identity.go 第 92-96 行）。
+token_url: https://auth.openai.com/oauth/token
+auth_url: https://auth.openai.com/oauth/authorize
+redirect_uri: http://localhost:1455/auth/callback
+client_id: app_EMoamEEZ73f0CkXaXp7hrann
+auth_scope: openid email profile offline_access
+refresh_scope: openid profile email
+refresh_headers:
+  - {name: Content-Type, value: application/x-www-form-urlencoded}
+  - {name: Accept, value: application/json}
+  - {name: User-Agent, value: "codex_cli_rs/{version} (Ubuntu 22.4.0; x86_64) xterm-256color"}
+  - {name: Originator, value: codex_cli_rs}
+# 离过期不到 3 分钟就刷新（照 sub2api；官方 codex 的时机没核实，见 docs/host.md 第七节 6a）
+refresh_skew: 180
+# 拉模型清单：GET {地址}/models?client_version={version}，头照 CPA 的 codex_cli_rs 身份
+api_headers:
+  User-Agent: "codex_cli_rs/{version} (Ubuntu 22.4.0; x86_64) xterm-256color"
+  Originator: codex_cli_rs
+  Version: "{version}"
+models_path: /models
+# 套餐名表（v4-plans）：上游的套餐编号（wham/usage 的 plan_type、id_token 的 chatgpt_plan_type）→ 卡片上显示的名字。
+# 编号照 sub2api frontend/src/utils/planType.ts 第 13–18 行（取自 openai/codex protocol/src/account.rs）；名字照 CPA 管理网页
+# 和 sub2api 的写法：prolite、pro 写成倍数 Pro 5x、Pro 20x（CPA i18n/locales/vi.json codex_quota.plan_prolite、plan_pro；
+# sub2api EditAccountModal.vue 第 4165 行注释），别的照 sub2api planType.ts 第 21–42 行 openAIPlanTypeLabel。
+# 表里没有的编号原样显示。
+plans:
+  free: Free
+  go: Go
+  plus: Plus
+  prolite: Pro 5x
+  pro: Pro 20x
+  promax: Pro 500
+  team: Team
+  self_serve_business_usage_based: Business
+  self_serve_business_prolite: Business Premium
+  business: Business
+  enterprise: Enterprise
+  ent26: Enterprise
+  edu: Edu
+  edu_plus: Edu Plus
+  edu_pro: Edu Pro

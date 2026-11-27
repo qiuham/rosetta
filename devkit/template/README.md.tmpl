@@ -1,0 +1,21 @@
+# <% .Title %> 插件
+
+rosetta 插件 `<% .Name %>`，由 `rosetta plugin new <% .Name %>` 生成。完整的说明见 rosetta 的 `docs/plugin-dev.md`。
+
+| 文件 | 内容 |
+|---|---|
+| `plugin.go` | 插件的元数据、转换器的登记、选项结构 |
+| `conv.go` | 组装上游请求（Build）、读回复（读者）、认错误（Classify） |
+| `official.yaml` | 选项的默认值：照官方客户端的值都写在这里 |
+| `default_system.txt` | 官方原文（客户端没带系统提示时用的系统提示）；选项 `default_system` 空着时用它，网页能“载入原文”再改 |
+| `plugin_test.go`、`testdata/` | 对照官方样本的测试 |
+| `dev/` | 本地调试：调试宿主、假上游、凭据和选项。不打包 |
+| `go.mod`、`go.sum` | 开发用，指向本机的 SDK。不打包 |
+
+常用命令：
+
+1. `go test ./...`：跑测试。
+2. `go run ./dev fake`：起假上游 127.0.0.1:8791。
+3. `go run ./dev -base-url http://127.0.0.1:8791`：起调试宿主 127.0.0.1:8790。
+4. `ANTHROPIC_BASE_URL=http://127.0.0.1:8790 claude`：让 Claude Code 连调试宿主。
+5. `rosetta plugin pack .`：打成能上传的 zip（去掉 go.mod、go.sum、dev/，照上传的规矩查一遍）。

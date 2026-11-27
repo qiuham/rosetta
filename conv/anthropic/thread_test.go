@@ -1,0 +1,78 @@
+package anthropic
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"rosetta/sdk/jsonv"
+	"rosetta/sdk/llm"
+	"rosetta/sdk/plugin"
+)
+
+// 子代理（应用层认的类别 subagent；客户端在 billing 写 cc_is_subagent=true）：请求种类 subagent，总是 create，不读不记会话状态（推断，没有样本）。
+func TestSubagent(t *testing.T) {
+	o := SubDefaults()
+	body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.331.abc; cc_entrypoint=cli; cc_is_subagent=true;"}],"thinking":{"type":"adaptive"},"stream":true}`
+	st := &plugin.Session{Data: []byte(`{"m":"msg_x","r":"req_x","n":1,"o":"m"}`), At: time.Unix(0, 0)}
+	b := &ccBuild{o: &o, a: &plugin.Attempt{RequestID: "r", Session: st, Now: time.Unix(10, 0), Class: llm.ClassSubagent},
+		client: plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.331 (external, cli)"}}}
+	out, tp, err := b.assemble([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := jsonv.MustParse(string(out))
+	if b.class != classSubagent || tp.record || tp.cont || str(n.Get("thread").Get("type")) != "create" ||
+		n.Get("diagnostics").Get("previous_message_id").Kind() != jsonv.KindNull {
+		t.Fatalf("子代理：种类 %v，记 %v，接 %v，%s", b.class, tp.record, tp.cont, out)
+	}
+	bill := str(n.Get("system").Index(0).Get("text"))
+	if !strings.Contains(bill, "cc_is_subagent=true; cc_prompt_id=") || !strings.Contains(bill, "cc_turn_origin=human;") {
+		t.Fatalf("billing：%s", bill)
+	}
+	if h := b.headers(false); h.Get("x-claude-code-request-class") != "subagent" {
+		t.Fatalf("请求种类头 %q", h.Get("x-claude-code-request-class"))
+	}
+}
+
+// thread: continue 被拒（400、404、409）时同一节点再试一次（核心忘掉会话状态，再试时 create）；create 被拒照错误表。
+func TestThreadSignal(t *testing.T) {
+	ret := plugin.Signal{Then: plugin.Return}
+	for _, c := range []struct {
+		cont   bool
+		status int
+		then   plugin.Then
+	}{{true, 400, plugin.RetrySame}, {true, 404, plugin.RetrySame}, {true, 409, plugin.RetrySame}, {true, 429, plugin.Return},
+		{false, 400, plugin.Return}} {
+		if s := threadSignal(&threadPlan{cont: c.cont}, c.status, ret); s.Then != c.then {
+			t.Errorf("continue=%v %d：%v", c.cont, c.status, s.Then)
+		}
+	}
+}
+
+// thread 寿命：上一个回复记下超过 thread_ttl 时 create（但带上一条的编号）；没超过时 continue。历史对不上时什么都不带。
+func TestThreadTTL(t *testing.T) {
+	msgs := `[{"role":"user","content":"a"},{"role":"assistant","content":[{"type":"text","text":"b"}]},{"role":"user","content":"c"}]`
+	body := jsonv.MustParse(`{"model":"m","messages":` + msgs + `,"system":[{"type":"text","text":"s"}]}`)
+	first := jsonv.MustParse(`{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"a","cache_control":{"type":"ephemeral"}}]}],"system":[{"type":"text","text":"s"}]}`)
+	p0 := plan(nil, first, classMain, "m", time.Unix(0, 0), 300*time.Second)
+	tr := newReplyTracker()
+	tr.msg, tr.req, tr.done = "msg_1", "req_1", true
+	put(tr.h, "Tb")
+	st := tr.state(&p0)
+	// 默认 290 秒（官方 300 秒，留 10 秒余量：11-24 真实验证 299 秒时上游已回 404）
+	ttl := time.Duration(SubDefaults().ClaudeCode.ThreadTTL) * time.Second
+	for _, c := range []struct {
+		gap  time.Duration
+		cont bool
+	}{{10 * time.Second, true}, {289 * time.Second, true}, {291 * time.Second, false}, {299 * time.Second, false}} {
+		p := plan(&plugin.Session{Data: st, At: time.Unix(0, 0)}, body, classMain, "m", time.Unix(0, 0).Add(c.gap), ttl)
+		if p.cont != c.cont || p.prevMsg != "msg_1" || p.prevReq != "req_1" || (c.cont && p.from != 2) {
+			t.Errorf("隔 %v：%+v", c.gap, p)
+		}
+	}
+	other := jsonv.MustParse(strings.Replace(body.String(), `"content":"a"`, `"content":"x"`, 1))
+	if p := plan(&plugin.Session{Data: st, At: time.Unix(0, 0)}, other, classMain, "m", time.Unix(1, 0), 300*time.Second); p.cont || p.prevMsg != "" {
+		t.Errorf("历史改了还接：%+v", p)
+	}
+}

@@ -1,0 +1,1 @@
+{"model":"claude-opus-4-5","max_tokens":1024,"stream":true,"system":"sys \ud83d end","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}

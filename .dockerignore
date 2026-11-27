@@ -1,0 +1,16 @@
+# 不进镜像：git 历史、私有抓包、本机数据和构建产物、网页依赖
+.git
+.github
+**/testdata/private
+data/
+**/data/
+web/node_modules
+admin/dist/app
+rosetta
+*.db
+*.db-*
+.build/
+secrets/
+resources/
+examples/*/plugins/
+examples/*/rosetta.yaml.bak-*

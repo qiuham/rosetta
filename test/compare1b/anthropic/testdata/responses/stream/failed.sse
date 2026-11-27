@@ -1,0 +1,6 @@
+event: response.created
+data: {"response":{"created_at":1763600000,"id":"resp_overloaded","model":"gpt-5.5","object":"response","output":[],"status":"in_progress"},"sequence_number":0,"type":"response.created"}
+
+event: response.failed
+data: {"response":{"created_at":1763600000,"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later."},"id":"resp_overloaded","model":"gpt-5.5","object":"response","output":[],"status":"failed"},"sequence_number":1,"type":"response.failed"}
+

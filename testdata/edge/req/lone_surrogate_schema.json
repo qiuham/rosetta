@@ -1,0 +1,1 @@
+{"model":"claude-opus-4-5","max_tokens":1024,"stream":true,"tools":[{"name":"Read","description":"d","input_schema":{"type":"object","properties":{"x":{"type":"string","description":"a \ud800 b"}}}}],"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}

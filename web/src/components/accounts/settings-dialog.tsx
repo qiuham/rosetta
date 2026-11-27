@@ -1,0 +1,245 @@
+import * as React from "react"
+import { LogInIcon, RefreshCwIcon } from "lucide-react"
+import { toast } from "sonner"
+
+import { LoadError } from "@/components/states"
+import { AuthTag, PlatformTag } from "@/components/plugin-tag"
+import { PluginID } from "@/components/plugins/plugin-id"
+import { TableFrame } from "@/components/data-table"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Skeleton } from "@/components/ui/skeleton"
+import { Spinner } from "@/components/ui/spinner"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { AccountForm } from "@/components/accounts/account-form"
+import { ChangeList, changedItems, fillOriginals, inheritedOf, pruneLayer, type JSONSchema, type Layer } from "@/components/options-form"
+import { changesOf, converterOf, draftOf, type AccountDraft, type Change } from "@/components/accounts/draft"
+import { api, type Account, type AccountSettings, type Plugin, type Problem } from "@/api/client"
+import { useGuard, useLoad } from "@/hooks/use-load"
+import { credentialText, formatShort, formatTime } from "@/lib/format"
+
+export type SettingsTab = "basic" | "models" | "credential"
+
+/**
+ * “设置”标签：和加号第 3 步同一套表单（AccountForm），插件和认证方式只读；空着的项用上一层（插件设置、默认值）的值。
+ * 保存：先查（POST /accounts/check，和 PATCH 同一套检查），不过就不写；过了显示改了哪几项（改前、改后），确认后才 PATCH，
+ * 只发改了的项。
+ */
+function SettingsTab({ account: a, plugin, onSaved }: { account: Account; plugin: Plugin | undefined; onSaved: () => void }) {
+  const guard = useGuard()
+  const { data: convs } = useLoad(api.converters)
+  const [draft, setDraft] = React.useState<AccountDraft>(() => draftOf(a))
+  const [problems, setProblems] = React.useState<Problem[]>([])
+  const [confirm, setConfirm] = React.useState<{ patch: AccountSettings; changes: Change[] } | null>(null)
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState("")
+  if (!plugin) return <p className="text-sm text-muted-foreground">平台 {a.platform || "-"} 不可用</p>
+  const converter = converterOf(convs?.converters ?? [], plugin, a.auth, draft.format)
+  const schema = converter?.schema as JSONSchema | undefined
+  const inherited: Layer = fillOriginals(inheritedOf(schema, converter?.defaults, plugin.settings.options), converter?.originals)
+  // 设置项（options）改了哪几项：每项一个 diff，和插件详情页的保存确认框同一种样子。
+  const optionChanges = confirm && schema ? changedItems(schema, inherited, a.settings ?? {}, draft.options) : []
+  const review = async () => {
+    setError("")
+    // 表单里改的：只留和上一层（插件设置、默认值）不一样的
+    const clean = schema ? { ...draft, options: pruneLayer(schema, draft.options, inherited) } : draft
+    const d = changesOf(a, clean)
+    if (d.changes.length === 0) {
+      toast("没有修改")
+      return
+    }
+    setBusy(true)
+    try {
+      const r = await guard(() => api.checkAccount({ id: a.id, ...d.patch }))
+      setProblems(r.problems)
+      if (r.ok) setConfirm(d)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const save = async () => {
+    if (!confirm) return
+    setBusy(true)
+    setError("")
+    try {
+      await guard(() => api.updateAccount(a.id, confirm.patch))
+      toast.success("已保存")
+      setConfirm(null)
+      onSaved()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (confirm) {
+    const rest = confirm.changes.filter((c) => c.field !== "options" || !optionChanges.length)
+    return (
+      <div className="flex flex-col gap-4">
+        <p className="text-sm">将修改 {rest.length + optionChanges.length} 项</p>
+        {rest.length ? <TableFrame>
+          <Table className="table-fixed text-xs" aria-label="修改">
+            <TableHeader className="bg-muted/50">
+              <TableRow><TableHead className="w-24">项目</TableHead><TableHead>原值</TableHead><TableHead>新值</TableHead></TableRow>
+            </TableHeader>
+            <TableBody>
+              {rest.map((c) => (
+                <TableRow key={c.field}>
+                  <TableCell className="whitespace-normal">{c.label}</TableCell>
+                  <TableCell className="font-mono break-all whitespace-normal text-muted-foreground line-through">{c.before}</TableCell>
+                  <TableCell className="font-mono break-all whitespace-normal">{c.after}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </TableFrame> : null}
+        {optionChanges.length ? <ChangeList changes={optionChanges} /> : null}
+        {error ? <p className="text-sm break-words text-destructive">{error}</p> : null}
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => setConfirm(null)}>返回</Button>
+          <Button disabled={busy} onClick={() => void save()}>{busy ? <Spinner data-icon="inline-start" /> : null}确认</Button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="flex flex-col gap-4">
+      <dl className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-2 text-sm">
+        <dt className="text-muted-foreground">平台</dt><dd className="flex items-center gap-2"><PlatformTag platform={a.platform} /><span className="text-xs text-muted-foreground">不可修改</span></dd>
+        <dt className="text-muted-foreground">插件</dt>
+        <dd className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-account-plugin={a.plugin}>
+          <span className="font-medium">{plugin.name}</span><PluginID id={a.plugin} />
+        </dd>
+        <dt className="text-muted-foreground">认证方式</dt><dd><AuthTag auth={a.auth} /></dd>
+      </dl>
+      <AccountForm mode="edit" plugin={plugin} converter={converter} draft={draft} onDraft={(d) => { setDraft(d); setProblems([]) }}
+        problems={problems} />
+      {error ? <p className="text-sm break-words text-destructive">{error}</p> : null}
+      <div className="flex gap-2">
+        <Button disabled={busy} onClick={() => void review()}>{busy ? <Spinner data-icon="inline-start" /> : null}保存</Button>
+        <Button variant="ghost" onClick={() => { setDraft(draftOf(a)); setProblems([]) }}>重置</Button>
+      </div>
+    </div>
+  )
+}
+
+/** “模型”标签：这个号上次拉到的清单（只读）。“重新拉清单”只拉这个号（POST /accounts/{id}/sync）。 */
+function ModelsTab({ account: a }: { account: Account }) {
+  const guard = useGuard()
+  const load = React.useCallback(() => api.accountModels(a.id), [a.id])
+  const { data, error, loading, reload } = useLoad(load)
+  const [q, setQ] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  const sync = async () => {
+    setBusy(true)
+    try {
+      const r = await guard(() => api.syncAccount(a.id))
+      if (r.error) toast.error(`同步模型失败：${r.error}`)
+      else toast.success(`已同步 ${r.models.length} 个模型`)
+      reload()
+    } catch (err) {
+      toast.error(`同步模型失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const models = data?.models.filter((m) => !q || m.slug.includes(q)) ?? []
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-2">
+        <Input placeholder="搜索模型" value={q} onChange={(e) => setQ(e.target.value)} className="h-8" />
+        <Button variant="outline" size="sm" disabled={busy} onClick={() => void sync()}>
+          {busy ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}同步模型
+        </Button>
+      </div>
+      {error ? <LoadError message={error} onRetry={reload} /> : null}
+      {data?.error ? <p className="text-xs break-words text-destructive">上次同步失败：{data.error}</p> : null}
+      {loading && !data ? <Skeleton className="h-40" /> : (
+        <TableFrame>
+          <Table className="table-fixed text-xs">
+            <TableHeader className="bg-muted/50">
+              <TableRow><TableHead>模型</TableHead><TableHead className="w-20">可见性</TableHead><TableHead className="w-24">最低版本</TableHead></TableRow>
+            </TableHeader>
+            <TableBody>
+              {models.map((m) => (
+                <TableRow key={m.slug}>
+                  <TableCell className="truncate font-mono">{m.slug}</TableCell>
+                  <TableCell className="text-muted-foreground">{m.visibility === "hide" ? "隐藏" : m.visibility}</TableCell>
+                  <TableCell className="text-muted-foreground tabular-nums">{m.min_version || "—"}</TableCell>
+                </TableRow>
+              ))}
+              {models.length === 0 ? (
+                <TableRow><TableCell colSpan={3} className="h-16 text-center text-sm text-muted-foreground">{data?.models.length ? "没有匹配的模型" : "暂无模型"}</TableCell></TableRow>
+              ) : null}
+            </TableBody>
+          </Table>
+        </TableFrame>
+      )}
+      <p className="text-xs text-muted-foreground">{data?.fetched_at ? `${formatTime(data.fetched_at)} 同步` : "未同步"}</p>
+    </div>
+  )
+}
+
+/** “凭据”标签：状态、令牌到期、邮箱；重新登录。不显示令牌。 */
+function CredentialTab({ account: a, onRelogin }: { account: Account; onRelogin: () => void }) {
+  const rows: [string, React.ReactNode][] = [
+    ["类型", a.auth === "apikey" ? "API Key" : "OAuth"],
+    ["状态", credentialText(a.credential_state)],
+    ["过期时间", a.expires_at ? formatShort(a.expires_at) : "永不过期"],
+    a.auth === "apikey" ? ["密钥", a.key_hint || "—"] : ["邮箱", a.email || "—"],
+    ["创建时间", formatTime(a.created_at)],
+  ]
+  return (
+    <div className="flex flex-col gap-4">
+      <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2 text-sm">
+        {rows.map(([k, v]) => <React.Fragment key={k}><dt className="text-muted-foreground">{k}</dt><dd>{v}</dd></React.Fragment>)}
+      </dl>
+      {a.auth !== "apikey" ? <Button variant="outline" className="self-start" onClick={onRelogin}><LogInIcon data-icon="inline-start" />重新授权</Button> : null}
+    </div>
+  )
+}
+
+/** 一个号的设置弹窗：设置（同加号的表单）、模型、凭据三个标签。 */
+export function SettingsDialog({ account, plugins, tab, onTab, onOpenChange, onSaved, onRelogin }: {
+  account: Account | null
+  plugins: Plugin[]
+  tab: SettingsTab
+  onTab: (t: SettingsTab) => void
+  onOpenChange: (open: boolean) => void
+  onSaved: () => void
+  onRelogin: (a: Account) => void
+}) {
+  return (
+    <Dialog open={account !== null} onOpenChange={onOpenChange}>
+      <DialogContent className="flex max-h-[min(90svh,56rem)] flex-col gap-0 p-0 sm:max-w-3xl">
+        {account ? (
+          <>
+            <DialogHeader className="border-b p-4">
+              <DialogTitle className="flex items-center gap-2">
+                {account.id}<PlatformTag platform={account.platform} /><AuthTag auth={account.auth} />
+              </DialogTitle>
+              <DialogDescription>{[account.note, account.email || account.key_hint].filter(Boolean).join(" · ") || "—"}</DialogDescription>
+            </DialogHeader>
+            <Tabs value={tab} onValueChange={(v) => onTab(v as SettingsTab)} className="min-h-0 flex-1 gap-0">
+              <div className="px-4 pt-3"><TabsList>
+                <TabsTrigger value="basic">基本设置</TabsTrigger>
+                <TabsTrigger value="models">模型</TabsTrigger>
+                <TabsTrigger value="credential">凭证</TabsTrigger>
+              </TabsList></div>
+              <div className="min-h-0 flex-1 overflow-y-auto p-4">
+                <TabsContent value="basic"><SettingsTab key={`${account.id}-${account.options}-${account.priority}-${account.proxy}`} account={account}
+                  plugin={plugins.find((p) => p.id === account.plugin)} onSaved={onSaved} /></TabsContent>
+                <TabsContent value="models"><ModelsTab account={account} /></TabsContent>
+                <TabsContent value="credential"><CredentialTab account={account} onRelogin={() => onRelogin(account)} /></TabsContent>
+              </div>
+            </Tabs>
+          </>
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  )
+}

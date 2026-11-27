@@ -1,0 +1,124 @@
+# 选项检查的白名单（devkit/optlint.go）：插件包里允许写死的字面量，每行写明为什么是“结构”。
+# 理由以“结构：”开头的是真的结构（换了请求就坏、换单位、只在测试里用）；以“值（暂留，未做成选项）：”开头的是还没做成
+# 选项的值（v4-integ 合并 v4-options 后收紧，11-27），以后改成选项就删掉那一行。重新生成时新命中的行写“待定：新命中，改成选项或写明理由”。
+# 重新生成（已有的理由留着）：OPTLINT_UPDATE=1 go test ./devkit -run TestPluginValuesInOptions
+- file: conv/anthropic/conv.go
+  kind: url
+  text: https://api.anthropic.com
+  why: 值（暂留，未做成选项）：anthropic 插件的默认地址（reg.Def.BaseURL）。插件设置、号的 base_url 能盖，v4-options 清单 A18 定维持现状
+- file: conv/anthropic/official.go
+  kind: header
+  text: ': application/json'
+  why: 结构：Accept、Content-Type 固定 JSON（官方 SDK 流式也发 application/json），换了请求就坏
+- file: conv/anthropic/plan.go
+  kind: header
+  text: 'Cache-Control: no-cache'
+  why: 结构：要上游不走缓存、回最新的账号资料（HTTP 语义）；执行器取资料（executor/anthropic identity.go）发的也是它
+- file: conv/antigravity/conv.go
+  kind: url
+  text: https://daily-cloudcode-pa.googleapis.com
+  why: 值（暂留，未做成选项）：antigravity 的默认地址（reg.Def.BaseURL）。插件设置、号的 base_url 能盖，v4-options 清单 C1 定维持现状
+- file: conv/codex/classify.go
+  kind: duration
+  text: time.Hour
+  why: 值（暂留，未做成选项）：上游没给重置时刻时的冷却兜底时长（清单 B15）。错误表的 cooldown 能盖，v4-options 定维持现状
+- file: conv/codex/classify.go
+  kind: duration
+  text: time.Second
+  why: 值（暂留，未做成选项）：服务端叫重试时等 1 秒（f.Wait）；同文件另一处是秒换成时长（结构）
+- file: conv/codex/conv.go
+  kind: url
+  text: https://chatgpt.com/backend-api/codex
+  why: 值（暂留，未做成选项）：codex 的默认地址（reg.Def.BaseURL）。插件设置、号的 base_url 能盖，v4-options 清单 B1 定维持现状
+- file: conv/deepseek/deepseek.go
+  kind: url
+  text: 'https://api.deepseek.com'
+  why: 值（暂留，未做成选项）：deepseek 的 chat、responses 格式的默认地址（reg.Def.BaseURL，DeepSeek 官方文档）。插件设置、号的 base_url 能盖，同 codex、antigravity 的默认地址
+- file: conv/deepseek/deepseek.go
+  kind: url
+  text: 'https://api.deepseek.com/anthropic'
+  why: 值（暂留，未做成选项）：deepseek 的 claude 格式的默认地址（reg.Def.BaseURL，DeepSeek 官方文档）。插件设置、号的 base_url 能盖，同 codex、antigravity 的默认地址
+- file: executor/anthropic/anthropic.go
+  kind: url
+  text: https://api.anthropic.com
+  why: 结构：只在单独用执行器（测试）时用；网关里地址是号的生效地址（插件设置、号的 base_url）
+- file: executor/anthropic/login.go
+  kind: duration
+  text: time.Second
+  why: 结构：expires_in 秒数换成时长、过期时刻取整到秒（换单位）
+- file: executor/anthropic/oauth.go
+  kind: duration
+  text: time.Second
+  why: 结构：expires_in、Retry-After 秒数换成时长、取整到秒（换单位）
+- file: executor/google/google.go
+  kind: url
+  text: https://daily-cloudcode-pa.googleapis.com
+  why: 结构：只在单独用执行器（测试）时用；网关里地址是号的生效地址（插件设置、号的 base_url）
+- file: executor/google/login.go
+  kind: duration
+  text: time.Second
+  why: 结构：过期时刻取整到秒（换单位）
+- file: executor/google/refresh.go
+  kind: duration
+  text: time.Second
+  why: 结构：expires_in 秒数换成时长、取整到秒（换单位）
+- file: executor/openai/creds.go
+  kind: url
+  text: json:"https://api.openai.com/auth"
+  why: 结构：id_token 里声明的名字（JWT claim），不是地址
+- file: executor/openai/login.go
+  kind: duration
+  text: time.Second
+  why: 结构：expires_in 秒数换成时长、取整到秒（换单位）
+- file: executor/openai/openai.go
+  kind: url
+  text: https://chatgpt.com/backend-api/codex
+  why: 结构：只在单独用执行器（测试）时用；网关里地址是号的生效地址（插件设置、号的 base_url）
+- file: executor/openai/refresh.go
+  kind: duration
+  text: time.Second
+  why: 结构：expires_in 秒数换成时长、取整到秒（换单位）
+- file: sdk/format/chat/chat.go
+  kind: header
+  text: 'Content-Type: text/event-stream'
+  why: 结构：写给客户端的是 SSE 流，客户端按它切帧
+- file: sdk/format/chat/decode.go
+  kind: url
+  text: 'http://'
+  why: 结构：认图片地址的协议前缀（地址原样放进 image_url，不是要连的上游）
+- file: sdk/format/chat/decode.go
+  kind: url
+  text: 'https://'
+  why: 结构：认图片地址的协议前缀（地址原样放进 image_url，不是要连的上游）
+- file: sdk/format/chat/upstream.go
+  kind: header
+  text: 'Accept: text/event-stream'
+  why: 结构：要流式回复（SSE），读者按它切帧
+- file: sdk/format/chat/upstream.go
+  kind: header
+  text: 'Content-Type: application/json'
+  why: 结构：请求体是 JSON，换成别的值请求就坏了
+- file: sdk/format/claude/upstream.go
+  kind: header
+  text: 'Accept: application/json'
+  why: 结构：官方 SDK 流式也发 application/json（以前 conv/anthropic 的 KeyWire.fixed，挪进 SDK）
+- file: sdk/format/claude/upstream.go
+  kind: header
+  text: 'Content-Type: application/json'
+  why: 结构：请求体是 JSON，换成别的值请求就坏了
+- file: sdk/format/responses/responses.go
+  kind: header
+  text: 'Content-Type: text/event-stream'
+  why: 结构：写给客户端的是 SSE 流，客户端按它切帧
+- file: sdk/format/responses/upstream.go
+  kind: duration
+  text: time.Second
+  why: 结构：resets_in_seconds 的秒数换成时长（换单位）
+- file: sdk/format/responses/upstream.go
+  kind: header
+  text: 'Accept: text/event-stream'
+  why: 结构：要流式回复（SSE），读者按它切帧
+- file: sdk/format/responses/upstream.go
+  kind: header
+  text: 'Content-Type: application/json'
+  why: 结构：请求体是 JSON，换成别的值请求就坏了

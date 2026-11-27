@@ -1,0 +1,465 @@
+// Package store 定运行时数据的存取接口（六边形里的端口）：账号、凭据、冷却、版本号和模型清单、
+// 用量、请求记录、客户端 key。实现在子包：store/sqlite。以后加 PostgreSQL 也放子包，
+// 跑同一套接口契约测试（store/storetest）。
+//
+// 这里不认识任何格式和厂商。令牌只是字符串，本包和实现都不打印它。
+// 时刻在数据库里存 unix 毫秒；零值时刻表示“不知道”。
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"rosetta/sdk/cred"
+
+	"rosetta/account"
+)
+
+// Store 是存取接口。实现要并发安全；同一个数据库可能同时被 rosetta serve 和命令行打开。
+type Store interface {
+	// Revision 是账号、key、用户的修订号：加删号、加删 key、改 key 的主人、加删改用户都加一（改密码、会话不加）。
+	// 服务每个请求查一次，变了才重读账号和 key（RosterLoader）。
+	Revision(ctx context.Context) (int64, error)
+
+	// AddAccount 在一个事务里加账号和它的凭据。编号已有时返回 ErrExists。
+	AddAccount(ctx context.Context, a Account, c Credential) error
+	// DeleteAccount 删账号，连同它的凭据、冷却、模型清单、用量。没有时返回 ErrNotFound。
+	DeleteAccount(ctx context.Context, id string) error
+	// Accounts 是全部账号，按加入的先后。
+	Accounts(ctx context.Context) ([]Account, error)
+
+	// Credential 取一个账号的凭据。没有时返回 ErrNotFound。
+	Credential(ctx context.Context, account string) (Credential, error)
+	// SaveTokens 在一个事务里只改写令牌那几列：AccessToken、RefreshToken、IDToken、AccountID、ExpiresAt、State、SubscriptionUntil，
+	// UpdatedAt 由实现写，Version 加一。不碰 ProjectID、Email：刷新令牌和开通项目可能同时发生，整行覆盖会把对方刚写的盖掉
+	// （plan-antigravity.md 4.5）。
+	// 比较并交换：库里的 Version 等于 c.Version 才写，不等时返回 ErrConflict（别的进程刚改过，调用方重读）。
+	// 例子：交班时旧进程刷新成功写了第 4 版，新进程拿着第 3 版写 relogin，回 ErrConflict，不盖掉新令牌。
+	// 账号没有时返回 ErrNotFound。
+	SaveTokens(ctx context.Context, account string, c Credential) error
+	// AcquireRefreshLease 抢一个账号的刷新租约，到 until 为止。没人持有、原持有者的租约已过 now、或持有者就是 holder 时
+	// 抢到（返回 true）。同一个数据库的几个进程（交班时新旧两个）同一时刻只有一个能刷新同一个号。
+	// 例子：新旧进程同时发现 cx01 快过期，一个抢到去刷，另一个等它刷完重读凭据。账号没有时返回 ErrNotFound。
+	AcquireRefreshLease(ctx context.Context, account, holder string, now, until time.Time) (bool, error)
+	// ReleaseRefreshLease 放掉 holder 持有的租约。不是它持有的不动，也不报错。
+	ReleaseRefreshLease(ctx context.Context, account, holder string) error
+	// SaveRefreshResult 记下一个号这次刷新令牌的结果（只改这两列，不加 Version）。SaveTokens 写 StateOK 时清掉失败原因：
+	// 新令牌到了（刷新成功、重新登录、重新导入），旧的失败不再算数。账号没有时返回 ErrNotFound。
+	SaveRefreshResult(ctx context.Context, account string, r RefreshResult) error
+	// SaveProjectID 只改写项目编号一列（Antigravity 开通项目后写回）。账号没有时返回 ErrNotFound。
+	SaveProjectID(ctx context.Context, account, projectID string) error
+	// SaveClientIdentity 只改写官方客户端身份那几列（ClientIdentity 里非空的项；空串的不改）。
+	// 不加 Version（和 SaveProjectID 一样，不跟刷新令牌抢）。例子：Claude 订阅号第一次用时生成 device_id、从官方接口取到
+	// 账号编号、邮箱、组织后写回。账号没有时返回 ErrNotFound。
+	SaveClientIdentity(ctx context.Context, account string, id ClientIdentity) error
+	// UpdateAccount 改号的设置（ch 里非 nil 的项；插件和认证方式不能改），修订号加一。账号没有时返回 ErrNotFound。
+	// 管理网页的“设置”和 rosetta account set 用它。
+	UpdateAccount(ctx context.Context, id string, ch AccountChange) error
+	// MigrateAccount 给迁移前的号（Plugin 为空）写上插件和 ch 里的设置，清掉 Legacy，修订号加一。
+	// 号已经有插件时返回错误（插件建号后不能改）；没有时返回 ErrNotFound。rosetta migrate 用它。
+	MigrateAccount(ctx context.Context, id, plugin string, ch AccountChange) error
+	// MigratePlugins 把号和请求记录里的插件按 m.Rename 改名（旧值 → 新值，例插件类型 openai → 插件编号 p_3f9a2c），
+	// 给没写平台的号按 m.Platforms（插件 → 它唯一的平台）写上平台，给没写平台的请求记录补上平台（号还在的照号，
+	// 号删了的照插件唯一的平台）。一个事务；改了号时修订号加一。重复跑不改东西。rosetta 启动时跑（插件编号在插件目录里，
+	// 表结构的迁移拿不到）。
+	MigratePlugins(ctx context.Context, m PluginMigration) error
+	// SetAccountIdentity 改账号层的身份覆盖（Account.Identity，整个换；nil 或空表示都用自动的值），修订号加一。
+	// 账号没有时返回 ErrNotFound。管理网页第 3 步的表单用它。
+	SetAccountIdentity(ctx context.Context, id string, identity map[string]string) error
+	// SetAccountMaxConcurrency 改账号自己的并发上限（Account.MaxConcurrency；0 表示用配置的 limits.account_concurrency），
+	// 修订号加一。负数报错。账号没有时返回 ErrNotFound。
+	SetAccountMaxConcurrency(ctx context.Context, id string, n int) error
+	// SetAccountEnabled 启用或停用账号，修订号加一。停用时写原因（Account.DisabledReason）；启用时清掉原因。
+	// 账号没有时返回 ErrNotFound。冷却不在这里撤：启用的命令和管理接口用 EnableAccount（一起撤冷却）。
+	SetAccountEnabled(ctx context.Context, id string, enabled bool, reason string) error
+
+	// AddKey 加客户端 key。名字或 sha256 已有时返回 ErrExists；k.User 不存在时返回 ErrNotFound。
+	AddKey(ctx context.Context, k Key) error
+	// SetKeyUser 把 key 改归到另一个用户。key 或用户不存在时返回 ErrNotFound。
+	SetKeyUser(ctx context.Context, name, user string) error
+	// DeleteKey 删客户端 key。没有时返回 ErrNotFound。
+	DeleteKey(ctx context.Context, name string) error
+	// Keys 是全部客户端 key，按名字排序。
+	Keys(ctx context.Context) ([]Key, error)
+
+	// AddUser 加用户。名字已有时返回 ErrExists。CreatedAt 为零时由实现写现在。
+	AddUser(ctx context.Context, u User) error
+	// UpdateUser 改用户的管理员标记、启用、备注（nil 的字段不改）。去掉管理员标记或停用时删掉他的全部会话。
+	// 没有时返回 ErrNotFound。
+	UpdateUser(ctx context.Context, name string, ch UserChange) error
+	// SetPassword 改密码哈希，写 PasswordAt，清掉错误次数和锁，删掉他的全部会话。没有时返回 ErrNotFound。
+	SetPassword(ctx context.Context, name, hash string, at time.Time) error
+	// DeleteUser 删用户，连同他的 key 和会话。没有时返回 ErrNotFound。
+	DeleteUser(ctx context.Context, name string) error
+	// User 取一个用户。没有时返回 ErrNotFound。
+	User(ctx context.Context, name string) (User, error)
+	// Users 是全部用户，按名字排序。
+	Users(ctx context.Context) ([]User, error)
+	// LoginFailed 记一次密码错误：错误次数加一；加到 maxFailed 时写 LockedUntil = now + lock，错误次数清零。
+	// 返回锁到何时（没锁时是零值）。没有这个用户时返回 ErrNotFound。
+	LoginFailed(ctx context.Context, name string, now time.Time, maxFailed int, lock time.Duration) (time.Time, error)
+	// StartSession 在一个事务里：清掉这个用户的错误次数、删掉他已过期的会话、存下新会话。
+	StartSession(ctx context.Context, s Session) error
+	// Session 按令牌的 sha256 取会话（不管过没过期）。没有时返回 ErrNotFound。
+	Session(ctx context.Context, sum [32]byte) (Session, error)
+	// DeleteSession 删一个会话。没有时也不报错。
+	DeleteSession(ctx context.Context, sum [32]byte) error
+	// ActiveSessions 是每个用户 now 时还没过期的会话数。没有会话的用户不在里面。
+	ActiveSessions(ctx context.Context, now time.Time) (map[string]int, error)
+
+	// SaveCooldown 记下一个账号的冷却，盖掉它以前的那条。
+	SaveCooldown(ctx context.Context, c Cooldown) error
+	// Cooldowns 是 now 时还没到期的冷却，按账号编号排序。
+	Cooldowns(ctx context.Context, now time.Time) ([]Cooldown, error)
+
+	// SaveAccountModels 记下一个账号的模型清单。
+	SaveAccountModels(ctx context.Context, m AccountModels) error
+	// AccountModels 是全部号的模型清单，按号的名字排序。
+	AccountModels(ctx context.Context) ([]AccountModels, error)
+
+	// SaveUsage 记下用量。每个账号每个窗口（Scope、Minutes）只留最新的一行（SeenAt 最晚的）；账号已删的那几行跳过。
+	SaveUsage(ctx context.Context, us []Usage) error
+	// Usage 是全部账号每个窗口的最新用量，按账号编号、Scope、窗口长度排序。
+	Usage(ctx context.Context) ([]Usage, error)
+
+	// SaveCredits 记下几个账号的重置卡、账户余额（业务包从回复里读到的、查到的）。CardsAt 为零的不改卡，BalanceAt 为零的不改余额；
+	// 比已存的旧的不改；账号已删的跳过。
+	SaveCredits(ctx context.Context, cs []Credits) error
+	// Credits 是全部账号存下的重置卡、账户余额，按账号编号排序。没存过的账号不在里面。
+	Credits(ctx context.Context) ([]Credits, error)
+
+	// SavePlans 记下几个账号的订阅套餐（业务包从回复里读到的）。每个账号只留一行；比已存的旧的不改；账号已删的跳过。
+	SavePlans(ctx context.Context, ps []Plan) error
+	// Plans 是全部账号存下的订阅套餐，按账号编号排序。没存过的账号不在里面。
+	Plans(ctx context.Context) ([]Plan, error)
+
+	// AddRequests 加几行请求记录。Seq 由实现写。
+	AddRequests(ctx context.Context, rs []RequestRecord) error
+	// Requests 是符合 q 的请求记录，按 At 倒序（At 相同时按 Seq 倒序），最多 q.Limit 行。
+	Requests(ctx context.Context, q RequestQuery) ([]RequestRecord, error)
+	// CountRequests 把符合 q.RequestFilter 的请求按（时间段、q.By 那一列、结局、状态码）分组计数。只回有请求的组。
+	// 例子：{From: 今天 0 点, To: 明天 0 点, Origin: 今天 0 点, Step: 1 小时, By: DimPlatform} 是今天每小时每个平台的计数。
+	CountRequests(ctx context.Context, q RequestCountQuery) ([]RequestCount, error)
+
+	Close() error
+}
+
+// 三种可预期的错误。实现返回的错误用 errors.Is 认。
+var (
+	ErrNotFound = errors.New("不存在")
+	ErrExists   = errors.New("已存在")
+	ErrConflict = cred.ErrConflict // SaveTokens 时库里已被别人改过
+)
+
+// Account 是一个号：一个号一份完整配置（用户 11-26 定）。各字段的意思见 account.Account；这里存的是号自己写的值
+// （BaseURL 空表示用上层的，不是生效的地址）。插件和认证方式建号后不能改。
+type Account struct {
+	ID       string       // 号的名字，例如 cx01
+	Plugin   string       // 插件名，例 openai；迁移前的号为空（见 Legacy）
+	Auth     account.Auth // 认证方式；加号时空串当作 oauth（以前的号都是 oauth）
+	Note     string       // 备注，只给人看，例“张三的 Max 号”
+	Proxy    string       // 这个号所有请求走的代理；空表示不走
+	BaseURL  string       // 号自己写的地址；空表示用插件设置的或插件的默认地址
+	Format   string       // 几种格式的插件（例 deepseek）的号的格式（claude、responses 或 chat）；别的插件为空
+	Platform string       // 号属于插件的哪个平台，例 deepseek；插件只有一个平台时可以为空
+	Priority int          // 优先级，数小的先用，默认 0
+	Options  string       // 号的设置（第 3 层选项，YAML 或 JSON 文本）；空表示不改上层的
+	// Legacy 是迁移前的号属于的上游名（表结构第 11 版以前的 accounts.upstream）。rosetta migrate 按它换成插件后清空。
+	Legacy    string
+	Headers   map[string]string // 这个号自己的请求头；值为空串表示不发
+	Identity  map[string]string // 账号层对官方客户端身份的覆盖（见 account.Account.Identity）；nil 表示都用自动的值
+	Enabled   bool              // 为假时不挑这个号
+	CreatedAt time.Time
+	// MaxConcurrency 是这个号同时最多几个请求在上游；0 表示用配置的 limits.account_concurrency（app 的 limiter）。
+	MaxConcurrency int
+	// DisabledReason 是停用的原因：上游说号被停用（封号）时业务包自动写，例“disable: TOS_VIOLATION”；人工停用写 ReasonManualDisable。
+	// 启用时清空。
+	DisabledReason string
+}
+
+// Business 是业务各包用的样子（account.Account）。地址是号自己写的（空表示用上层的），组装根再补成生效的。
+func (a Account) Business() account.Account {
+	return account.Account{ID: a.ID, Plugin: a.Plugin, Auth: a.Auth, Format: a.Format, Platform: a.Platform, BaseURL: a.BaseURL,
+		Proxy: a.Proxy, Priority: a.Priority, Options: a.Options, Headers: a.Headers, Identity: a.Identity, Gen: uint64(a.CreatedAt.UnixMilli()),
+		MaxConcurrency: a.MaxConcurrency}
+}
+
+// AccountChange 是 UpdateAccount 要改的项：nil 的不改。插件和认证方式不在这里（建号后不能改）。
+type AccountChange struct {
+	Note     *string
+	Proxy    *string
+	BaseURL  *string
+	Format   *string
+	Platform *string
+	Priority *int
+	Options  *string
+	Headers  *map[string]string // 整个换；空映射表示没有
+}
+
+// ReasonManualDisable 是人工停用时写的原因。
+const ReasonManualDisable = "人工停用"
+
+// Store 实现执行器能用的凭据存取（cred.Store）。
+var _ cred.Store = Store(nil)
+
+// 凭据的类型在 SDK（rosetta/sdk/cred），执行器也用；这里是别名。
+type (
+	// ClientIdentity 是 SaveClientIdentity 写的几项：DeviceID 写 Credential.DeviceID，AccountID 写 Credential.AccountID，
+	// Email、OrganizationUUID、OrganizationName 写同名的项。空串的不改。
+	ClientIdentity = cred.ClientIdentity
+	Credential     = cred.Stored
+	RefreshResult  = cred.RefreshResult
+	UsageWindow    = cred.UsageWindow
+	Usage          = cred.Usage
+)
+
+// 凭据状态。
+const (
+	StateOK         = cred.StateOK
+	StateRelogin    = cred.StateRelogin
+	StateNeedsHuman = cred.StateNeedsHuman
+)
+
+// Key 是一个客户端 key，只用来发模型请求（和 /status、/sync）。只存 sha256，不存明文。
+type Key struct {
+	Name      string
+	SHA256    [32]byte
+	User      string // 主人，必填；用户停用时他的 key 回 401
+	CreatedAt time.Time
+}
+
+// UnassignedUser 是迁移时建的用户：表结构第 2 版以前就有的 key 都归它，管理员再用 rosetta key set --user 分给各人。
+const UnassignedUser = "unassigned"
+
+// User 是一个用户：key 的主人。Admin 为真的用户能用用户名加密码登录管理网页。
+type User struct {
+	Name         string
+	Admin        bool
+	Enabled      bool   // 为假时他的 key 回 401，他也不能登录
+	Note         string // 备注
+	PasswordHash string // bcrypt；只有管理员有
+	Failed       int    // 连续输错密码的次数
+	LockedUntil  time.Time
+	PasswordAt   time.Time // 最近改密码的时刻
+	CreatedAt    time.Time
+}
+
+// UserChange 是 UpdateUser 要改的字段；nil 的不改。
+type UserChange struct {
+	Admin   *bool
+	Enabled *bool
+	Note    *string
+}
+
+// Session 是一个管理员登录会话。库里只存令牌的 sha256。
+type Session struct {
+	SHA256    [32]byte
+	User      string
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+// Cooldown 是一条冷却。
+type Cooldown struct {
+	Account string
+	Until   time.Time
+	Reason  string // 例如 window_exhausted
+	Rule    string // 哪条 error 规则定的
+}
+
+// AccountModels 是一个账号的模型清单。
+type AccountModels struct {
+	Account   string
+	Models    json.RawMessage // 清单的 JSON，由使用方编码；本包不解析
+	FetchedAt time.Time       // 上次拉成功的时刻
+	Error     string          // 上次拉的错误；成功时为空
+}
+
+// Card 是一张重置卡（名字暂定，v3-credits）。例：{ID: "g1", Left: 2, ExpiresAt: 12-03 00:00, Source: "anthropic"}。
+type Card struct {
+	ID        string    // 上游的卡编号（用卡时要它）
+	Left      int       // 还能用几次
+	ExpiresAt time.Time // 到期时刻；零值表示不知道
+	Source    string    // 来源平台（号的插件）：anthropic、openai
+}
+
+// Credits 是一个账号的重置卡（订阅号）和账户余额（有余额接口的 API key 号，v4-billing）。卡按“先用哪张”排（转换器排好的）。
+// 订阅号的点数（Codex 的 credits、Antigravity 的 AI 点数）用户 11-27 定不要了，不存。
+// 例：{Account: "cc01", Cards: [g1], CardsAt: 10:02}；{Account: "ds01", Balance: 23.5, HasBalance: true, Currency: "CNY", BalanceAt: 10:03}。
+type Credits struct {
+	Account    string
+	Cards      []Card
+	CardsAt    time.Time // 卡是哪个时刻的回复里看到的；零值表示不知道（没查过卡）
+	Balance    float64   // API key 号的账户余额
+	HasBalance bool      // 查到过账户余额
+	Currency   string    // 余额的币种，例 CNY、USD；余额接口不说时为空
+	BalanceAt  time.Time // 余额是哪个时刻看到的；零值表示不知道
+}
+
+// Plan 是一个账号的订阅套餐（名字暂定，v4-plans）：插件认出的显示名。订阅到期时刻在凭据里（Credential.SubscriptionUntil）。
+// 例：{Account: "cc01", Name: "Max 20x", SeenAt: 10:02}。
+type Plan struct {
+	Account string
+	Name    string    // 显示名，例 Max 20x、Pro 5x、Ultra
+	SeenAt  time.Time // 哪个时刻的回复里看到的
+}
+
+// PluginMigration 是 MigratePlugins 的做法。
+type PluginMigration struct {
+	Rename    map[string]string // 插件旧值 → 新值
+	Platforms map[string]string // 插件（新值）→ 它唯一的平台；几个平台的插件不写
+	// Retired 是退役的插件（程序里已经没有这个类型，例 compatible，v5-deepseek）的号的去向，按顺序做。
+	Retired []RetiredPlugin
+}
+
+// RetiredPlugin 是一个退役插件的号的去向：插件是 From 的号，平台在 To 里的改挂 To[平台]（设置都在号上，照搬；请求记录跟着改）；
+// 别的平台的号停用，原因 Reason（已停用的不动）。重复跑不改东西。
+// 例：{From: "p_a00004", To: {"deepseek": "p_b00005"}, Reason: "暂无插件"}。
+type RetiredPlugin struct {
+	From   string
+	To     map[string]string // 平台 → 插件编号
+	Reason string
+}
+
+// RequestRecord 是一个请求的记录。不含请求和回复的内容，不含令牌。
+type RequestRecord struct {
+	Seq       int64     // 实现给的序号：同一个库里唯一，后写的大。AddRequests 不看它
+	At        time.Time // 收到请求的时刻
+	RequestID string
+	Key       string // 客户端 key 名
+	User      string // 请求当时 key 的主人（快照：key 后来改归别人也不变）
+	Model     string
+	Plugin    string // 最后一次尝试的号的插件编号；没尝试时为空
+	Platform  string // 最后一次尝试的号的平台（例 deepseek）；没尝试时为空
+	Account   string // 最后一次尝试的账号；没尝试时为空
+	Attempts  int
+	Status    int // 回给客户端的状态码；客户端断开时是 0
+	// StreamFailed 是回复已经开始写以后上游出了错（流被截断、流里来了错误）。这时 Status 已经是 200。
+	StreamFailed bool
+	Millis       int64
+	Outcome      Outcome // 读回时实现按 Outcome 的口径算出；AddRequests 不看它
+	// Tokens 是上游回复里的用量；nil 表示拿不到（中途断开、上游没回用量、没发出去），不当 0 记。
+	Tokens *Tokens
+	// Test 是管理员测试连接发的请求（暂定名），不是客户端的。统计照常算它（用户 11-27 定），只在请求记录上标“测试”。
+	Test bool
+}
+
+// Tokens 是 token 数，各插件从上游回复的用量换算成这一套口径（暂定名）。
+// 例：Claude 回 input_tokens 8000、cache_read_input_tokens 90000、cache_creation_input_tokens 2000、output_tokens 500
+// → {Input 8000, CacheRead 90000, CacheWrite 2000, Output 500}。
+type Tokens struct {
+	Input      int64 // 未缓存的输入
+	CacheRead  int64 // 缓存读取
+	CacheWrite int64 // 缓存写入
+	Output     int64 // 输出（含推理）
+}
+
+// Add 把 o 加进 t。
+func (t *Tokens) Add(o Tokens) {
+	t.Input += o.Input
+	t.CacheRead += o.CacheRead
+	t.CacheWrite += o.CacheWrite
+	t.Output += o.Output
+}
+
+// HitRate 是缓存命中率 = 缓存读取 ÷（未缓存输入 + 缓存读取 + 缓存写入），查询时算，不存。分母为 0 时返回 false。
+// 例：读 90000、未缓存 8000、写 2000 → 0.9。
+func (t Tokens) HitRate() (float64, bool) {
+	in := t.Input + t.CacheRead + t.CacheWrite
+	if in <= 0 {
+		return 0, false
+	}
+	return float64(t.CacheRead) / float64(in), true
+}
+
+// Outcome 是一个请求最后算成哪一种。只由记录里的状态码、尝试次数、StreamFailed 算出，按下面的先后，先中的算：
+//
+//	client_gone     状态码 0：客户端断开
+//	upstream_error  StreamFailed：回复开始后上游出错
+//	ok              状态码小于 400
+//	quota           状态码 429：号的额度用完、限流，或号都在冷却
+//	client_error    别的 4xx：请求不对、太大、上游说请求不对
+//	no_account      5xx 且一次都没试：没有号可用
+//	upstream_error  别的 5xx：上游出错、连不上
+//
+// 可用率 = ok ÷ (ok + upstream_error + no_account)；quota、client_error、client_gone 不算进去。
+// 口径照 sub2api 的 SLA（ops_repo_dashboard.go:129-131：成功 ÷ (成功 + 非“业务限制”的错误)），
+// 不同处：上游回的 429 sub2api 算错误，这里算 quota 不计（订阅号额度用完是预期的，不是上游坏了）。
+type Outcome string
+
+// 请求的结局。
+const (
+	OutcomeOK            Outcome = "ok"
+	OutcomeUpstreamError Outcome = "upstream_error"
+	OutcomeNoAccount     Outcome = "no_account"
+	OutcomeQuota         Outcome = "quota"
+	OutcomeClientError   Outcome = "client_error"
+	OutcomeClientGone    Outcome = "client_gone"
+)
+
+// Outcomes 是全部结局，按上面的顺序。
+var Outcomes = []Outcome{OutcomeOK, OutcomeUpstreamError, OutcomeNoAccount, OutcomeQuota, OutcomeClientError, OutcomeClientGone}
+
+// RequestFilter 是筛请求记录的条件。零值的字段不过滤。
+type RequestFilter struct {
+	From, To time.Time // At 在 [From, To) 里
+	Key      string
+	User     string
+	Platform string
+	Account  string
+	Model    string
+	Status   *int    // 状态码；nil 不过滤，0 是客户端断开
+	Outcome  Outcome // 空不过滤
+}
+
+// RequestQuery 是查请求记录的条件。
+// 例子：{RequestFilter{From: 今天 0 点, Account: "cx01", Status: &429}, Limit: 50} 是 cx01 今天回 429 的最近 50 行。
+type RequestQuery struct {
+	RequestFilter
+	Seq    int64          // 不为 0 时只要这一行
+	Before *RequestCursor // 翻页：只要排在它后面的（更早的）
+	Limit  int            // 最多几行；不大于 0 时用 50
+}
+
+// RequestCursor 是翻页的位置：上一页最后一行的 At 和 Seq。
+type RequestCursor struct {
+	At  time.Time
+	Seq int64
+}
+
+// Dim 是分组计数按哪一列分。
+type Dim string
+
+// 能按这几列分。空表示不分。
+const (
+	DimNone     Dim = ""
+	DimPlatform Dim = "platform"
+	DimModel    Dim = "model"
+	DimAccount  Dim = "account"
+	DimUser     Dim = "user"
+	DimKey      Dim = "key"
+)
+
+// RequestCountQuery 是分组计数的条件。
+type RequestCountQuery struct {
+	RequestFilter
+	// Step 大于 0 时按时间分段：At 在 [Origin+i*Step, Origin+(i+1)*Step) 里的算第 i 段。Origin 不能晚于 From。
+	// Step 为 0 时都算第 0 段。
+	Origin time.Time
+	Step   time.Duration
+	By     Dim
+}
+
+// RequestCount 是一组的计数。
+type RequestCount struct {
+	Slot    int    // 第几段
+	Group   string // By 那一列的值；By 为空时是空串
+	Outcome Outcome
+	Status  int
+	N       int
+	Millis  int64     // 这一组的耗时合计
+	Last    time.Time // 这一组最晚的 At
+	Tokens  Tokens    // 这一组 token 的合计（拿不到用量的请求不算）
+}

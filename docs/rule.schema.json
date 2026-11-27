@@ -1,0 +1,899 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rosetta.invalid/schema/rules-v2.json",
+  "title": "rosetta 规则文件（rules/*.yaml；数据库规则是其中一条 rule）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "rules"
+  ],
+  "properties": {
+    "rules": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/rule"
+      }
+    }
+  },
+  "$defs": {
+    "ruleName": {
+      "description": "规则名，文件和数据库之间也唯一",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "stageName": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+    },
+    "path": {
+      "description": "定位写法，语法见附录 B",
+      "type": "string",
+      "minLength": 1
+    },
+    "writePath": {
+      "description": "json.* 写的位置：只能是 JSON 部分（请求体、回复体、event.data），不能以 origin. 开头",
+      "type": "string",
+      "minLength": 1,
+      "not": {
+        "pattern": "^(origin\\.|method$|status$|url($|\\.)|header\\.|event\\.name$|(req|resp)\\.(method|status|url|header)($|\\.))"
+      }
+    },
+    "expr": {
+      "description": "条件表达式（expr-lang/expr），结果必须是布尔",
+      "type": "string",
+      "minLength": 1
+    },
+    "template": {
+      "description": "字符串值都是模板，可写 ${表达式}",
+      "type": "string"
+    },
+    "duration": {
+      "type": "string",
+      "pattern": "^([0-9]+(\\.[0-9]+)?(ms|s|m|h))+$"
+    },
+    "blockPattern": {
+      "description": "挑块写法，* 配一级，** 配多级",
+      "type": "string",
+      "pattern": "^[^/\\s]+(/[^/\\s]+)*$"
+    },
+    "blockPatterns": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/blockPattern"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/blockPattern"
+          },
+          "minItems": 1
+        }
+      ]
+    },
+    "headerName": {
+      "type": "string",
+      "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"
+    },
+    "headerGlob": {
+      "type": "string",
+      "pattern": "^[!#$%&'*+.^_`|~0-9A-Za-z?\\[\\]-]+$"
+    },
+    "matchValue": {
+      "oneOf": [
+        {
+          "type": "string",
+          "minLength": 1
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      ]
+    },
+    "match": {
+      "description": "声明式匹配：只认宿主登记的事实键；几个键都要满足，列表是任一个",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/matchValue"
+        },
+        "model": {
+          "$ref": "#/$defs/matchValue",
+          "description": "通配：* 和 ?"
+        },
+        "upstream": {
+          "$ref": "#/$defs/matchValue"
+        },
+        "group": {
+          "$ref": "#/$defs/matchValue",
+          "description": "账号组；管理网页第二版第 2 批起才有"
+        },
+        "user": {
+          "$ref": "#/$defs/matchValue"
+        },
+        "key": {
+          "$ref": "#/$defs/matchValue"
+        },
+        "account": {
+          "$ref": "#/$defs/matchValue"
+        }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "stage",
+        "do"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/ruleName"
+        },
+        "stage": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/stageName"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/stageName"
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          ]
+        },
+        "match": {
+          "$ref": "#/$defs/match"
+        },
+        "when": {
+          "$ref": "#/$defs/expr"
+        },
+        "do": {
+          "$ref": "#/$defs/opList"
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/test"
+          }
+        }
+      }
+    },
+    "opList": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/op"
+      }
+    },
+    "rewrite": {
+      "description": "文字替换：pattern（RE2，with 里 $1 是分组）和 text（字面）二选一；替换全部出现处",
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "with": {
+          "$ref": "#/$defs/template"
+        }
+      },
+      "required": [
+        "with"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "pattern"
+          ]
+        },
+        {
+          "required": [
+            "text"
+          ]
+        }
+      ]
+    },
+    "op": {
+      "description": "一项只写一个操作名",
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "additionalProperties": false,
+      "properties": {
+        "json.set": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "value"
+          ],
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/writePath"
+            },
+            "value": true,
+            "if_missing": {
+              "type": "boolean"
+            }
+          }
+        },
+        "json.add": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "value"
+          ],
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/writePath"
+            },
+            "value": true,
+            "index": {
+              "type": "integer"
+            }
+          }
+        },
+        "json.remove": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/writePath"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/writePath"
+              },
+              "minItems": 1
+            }
+          ]
+        },
+        "json.move": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to"
+          ],
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/writePath"
+            },
+            "to": {
+              "$ref": "#/$defs/writePath"
+            }
+          }
+        },
+        "json.copy": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to"
+          ],
+          "properties": {
+            "from": {
+              "$ref": "#/$defs/path"
+            },
+            "to": {
+              "$ref": "#/$defs/writePath"
+            }
+          }
+        },
+        "json.rename": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "to"
+          ],
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/writePath"
+            },
+            "to": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "json.rewrite": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/rewrite"
+            }
+          ],
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/writePath"
+            },
+            "pattern": true,
+            "text": true,
+            "with": true
+          },
+          "unevaluatedProperties": false
+        },
+        "header": {
+          "description": "照 Gateway API 的 HTTPHeaderFilter；固定先后：remove → rewrite → set → add",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "remove": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/headerGlob"
+              },
+              "minItems": 1
+            },
+            "rewrite": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {
+                "$ref": "#/$defs/headerName"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/rewrite",
+                "unevaluatedProperties": false
+              }
+            },
+            "set": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {
+                "$ref": "#/$defs/headerName"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/template"
+              }
+            },
+            "add": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {
+                "$ref": "#/$defs/headerName"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/template"
+              }
+            }
+          }
+        },
+        "url": {
+          "description": "照 Gateway API 的 URLRewrite，查询参数照 Envoy 的 query 增删改",
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "scheme": {
+              "enum": [
+                "http",
+                "https"
+              ]
+            },
+            "host": {
+              "$ref": "#/$defs/template"
+            },
+            "path": {
+              "$ref": "#/$defs/template"
+            },
+            "query": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "remove": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "minItems": 1
+                },
+                "set": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "$ref": "#/$defs/template"
+                  }
+                },
+                "add": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "$ref": "#/$defs/template"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "method": {
+          "type": "string",
+          "pattern": "^[A-Z]+$"
+        },
+        "block.remove": {
+          "$ref": "#/$defs/blockPatterns"
+        },
+        "block.replace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "blocks",
+            "value"
+          ],
+          "properties": {
+            "blocks": {
+              "$ref": "#/$defs/blockPatterns"
+            },
+            "value": {
+              "$ref": "#/$defs/template"
+            }
+          }
+        },
+        "block.rewrite": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/rewrite"
+            }
+          ],
+          "required": [
+            "blocks"
+          ],
+          "properties": {
+            "blocks": {
+              "$ref": "#/$defs/blockPatterns"
+            },
+            "pattern": true,
+            "text": true,
+            "with": true
+          },
+          "unevaluatedProperties": false
+        },
+        "block.insert_before": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "blocks",
+            "value"
+          ],
+          "properties": {
+            "blocks": {
+              "$ref": "#/$defs/blockPatterns"
+            },
+            "value": {
+              "$ref": "#/$defs/template"
+            }
+          }
+        },
+        "block.insert_after": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "blocks",
+            "value"
+          ],
+          "properties": {
+            "blocks": {
+              "$ref": "#/$defs/blockPatterns"
+            },
+            "value": {
+              "$ref": "#/$defs/template"
+            }
+          }
+        },
+        "block.keep": {
+          "$ref": "#/$defs/blockPatterns"
+        },
+        "each": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "do"
+          ],
+          "properties": {
+            "path": {
+              "$ref": "#/$defs/path"
+            },
+            "do": {
+              "$ref": "#/$defs/opList"
+            }
+          }
+        },
+        "if": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "when"
+          ],
+          "anyOf": [
+            {
+              "required": [
+                "then"
+              ]
+            },
+            {
+              "required": [
+                "else"
+              ]
+            }
+          ],
+          "properties": {
+            "when": {
+              "$ref": "#/$defs/expr"
+            },
+            "then": {
+              "$ref": "#/$defs/opList"
+            },
+            "else": {
+              "$ref": "#/$defs/opList"
+            }
+          }
+        },
+        "script": {
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "\\.js$"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "file"
+              ],
+              "properties": {
+                "file": {
+                  "type": "string",
+                  "pattern": "\\.js$"
+                },
+                "timeout": {
+                  "$ref": "#/$defs/duration"
+                },
+                "args": {
+                  "type": "object"
+                }
+              }
+            }
+          ]
+        },
+        "tool.rename": {
+          "description": "宿主操作，只在 request、upstream 阶段",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "from",
+            "to"
+          ],
+          "properties": {
+            "from": {
+              "type": "string",
+              "minLength": 1
+            },
+            "to": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "reject": {
+          "description": "宿主操作，只在 inbound、request、upstream 阶段",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "message"
+          ],
+          "properties": {
+            "status": {
+              "type": "integer",
+              "minimum": 400,
+              "maximum": 599
+            },
+            "message": {
+              "$ref": "#/$defs/template"
+            }
+          }
+        },
+        "cooldown": {
+          "description": "宿主操作，只在 error 阶段",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "reason"
+          ],
+          "properties": {
+            "reason": {
+              "enum": [
+                "window_exhausted",
+                "rate_limited",
+                "auth",
+                "capacity",
+                "manual",
+                "model_missing"
+              ]
+            },
+            "until": {
+              "$ref": "#/$defs/template"
+            },
+            "seconds": {
+              "$ref": "#/$defs/template"
+            },
+            "for": {
+              "$ref": "#/$defs/duration"
+            },
+            "min": {
+              "$ref": "#/$defs/duration"
+            },
+            "max": {
+              "$ref": "#/$defs/duration"
+            },
+            "backoff": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "base",
+                "max"
+              ],
+              "properties": {
+                "base": {
+                  "$ref": "#/$defs/duration"
+                },
+                "max": {
+                  "$ref": "#/$defs/duration"
+                }
+              }
+            },
+            "scope": {
+              "enum": [
+                "model"
+              ],
+              "description": "只冷却这个号的这个模型；不写是整个号"
+            }
+          }
+        },
+        "rebind": {
+          "type": "boolean",
+          "description": "宿主操作，只在 error 阶段"
+        },
+        "switch_account": {
+          "const": true
+        },
+        "return": {
+          "const": true
+        },
+        "retry_same": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "times": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "wait": {
+              "$ref": "#/$defs/duration"
+            },
+            "wait_header": {
+              "$ref": "#/$defs/headerName"
+            },
+            "refresh": {
+              "type": "boolean"
+            },
+            "fixes": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "strip_thinking"
+                ]
+              },
+              "uniqueItems": true
+            }
+          }
+        }
+      }
+    },
+    "headerMap": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/headerName"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": [
+              "string",
+              "number",
+              "boolean"
+            ]
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number",
+                "boolean"
+              ]
+            },
+            "minItems": 1
+          }
+        ]
+      }
+    },
+    "sampleRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "header": {
+          "$ref": "#/$defs/headerMap"
+        },
+        "body": true
+      }
+    },
+    "sampleResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 599
+        },
+        "header": {
+          "$ref": "#/$defs/headerMap"
+        },
+        "body": true
+      }
+    },
+    "sampleEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "data": true
+      }
+    },
+    "test": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "facts": {
+          "type": "object"
+        },
+        "input": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "file": {
+              "type": "string",
+              "pattern": "\\.(json|http|sse)$"
+            },
+            "request": {
+              "$ref": "#/$defs/sampleRequest"
+            },
+            "origin": {
+              "$ref": "#/$defs/sampleRequest"
+            },
+            "response": {
+              "$ref": "#/$defs/sampleResponse"
+            },
+            "event": {
+              "$ref": "#/$defs/sampleEvent"
+            }
+          },
+          "dependentSchemas": {
+            "file": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "request"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "response"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "event"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "hit": {
+          "type": "boolean"
+        },
+        "expect": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/expectation"
+          }
+        }
+      }
+    },
+    "expectation": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/path"
+        },
+        "equals": true,
+        "absent": {
+          "const": true
+        },
+        "contains": {
+          "type": "string"
+        },
+        "not_contains": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "equals"
+          ]
+        },
+        {
+          "required": [
+            "absent"
+          ]
+        },
+        {
+          "required": [
+            "contains"
+          ]
+        },
+        {
+          "required": [
+            "not_contains"
+          ]
+        }
+      ]
+    }
+  }
+}

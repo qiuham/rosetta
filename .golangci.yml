@@ -1,0 +1,38 @@
+# golangci-lint v1.64 配置。scripts/check.sh 调用它。
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  disable-all: true
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - gosimple
+    - unused
+    - ineffassign
+    - revive
+    - gocritic
+    - gocyclo
+    - funlen
+    - misspell
+    - gofmt
+    - goimports
+    - nolintlint
+
+linters-settings:
+  gocyclo:
+    min-complexity: 15
+  funlen:
+    lines: 80
+    statements: 50
+  goimports:
+    local-prefixes: rosetta
+  nolintlint:
+    require-explanation: true
+    require-specific: true
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

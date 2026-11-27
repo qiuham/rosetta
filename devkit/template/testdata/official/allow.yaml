@@ -1,0 +1,5 @@
+# 允许清单：这些项的值每次都不同（或是号自己的），不比值。每行写原因（格式见 rosetta/sdk/testkit 的 Allow：
+# 不写 compare 比形状，compare: type 只比类型）。
+- path: header.authorization
+  reason: 每个号的 key 不同，长度也不同
+  compare: type

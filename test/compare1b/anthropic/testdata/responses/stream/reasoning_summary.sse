@@ -1,0 +1,69 @@
+event: response.created
+data: {"response":{"created_at":1763600000,"id":"resp_rs","model":"gpt-5.5","object":"response","output":[],"status":"in_progress"},"sequence_number":0,"type":"response.created"}
+
+event: response.in_progress
+data: {"response":{"created_at":1763600000,"id":"resp_rs","model":"gpt-5.5","object":"response","output":[],"status":"in_progress"},"sequence_number":1,"type":"response.in_progress"}
+
+event: response.output_item.added
+data: {"item":{"id":"rs_resp_rs","summary":[],"type":"reasoning"},"output_index":0,"sequence_number":2,"type":"response.output_item.added"}
+
+event: response.reasoning_summary_part.added
+data: {"item_id":"rs_resp_rs","output_index":0,"part":{"text":"","type":"summary_text"},"sequence_number":3,"summary_index":0,"type":"response.reasoning_summary_part.added"}
+
+event: response.reasoning_summary_text.delta
+data: {"delta":"先读","item_id":"rs_resp_rs","output_index":0,"sequence_number":4,"summary_index":0,"type":"response.reasoning_summary_text.delta"}
+
+event: response.reasoning_summary_text.delta
+data: {"delta":"文件","item_id":"rs_resp_rs","output_index":0,"sequence_number":5,"summary_index":0,"type":"response.reasoning_summary_text.delta"}
+
+event: response.reasoning_summary_text.done
+data: {"item_id":"rs_resp_rs","output_index":0,"sequence_number":6,"summary_index":0,"text":"先读文件","type":"response.reasoning_summary_text.done"}
+
+event: response.reasoning_summary_part.done
+data: {"item_id":"rs_resp_rs","output_index":0,"part":{"text":"先读文件","type":"summary_text"},"sequence_number":7,"summary_index":0,"type":"response.reasoning_summary_part.done"}
+
+event: response.reasoning_summary_part.added
+data: {"item_id":"rs_resp_rs","output_index":0,"part":{"text":"","type":"summary_text"},"sequence_number":8,"summary_index":1,"type":"response.reasoning_summary_part.added"}
+
+event: response.reasoning_summary_text.delta
+data: {"delta":"再","item_id":"rs_resp_rs","output_index":0,"sequence_number":9,"summary_index":1,"type":"response.reasoning_summary_text.delta"}
+
+event: response.reasoning_summary_text.delta
+data: {"delta":"回答","item_id":"rs_resp_rs","output_index":0,"sequence_number":10,"summary_index":1,"type":"response.reasoning_summary_text.delta"}
+
+event: response.reasoning_summary_text.done
+data: {"item_id":"rs_resp_rs","output_index":0,"sequence_number":11,"summary_index":1,"text":"再回答","type":"response.reasoning_summary_text.done"}
+
+event: response.reasoning_summary_part.done
+data: {"item_id":"rs_resp_rs","output_index":0,"part":{"text":"再回答","type":"summary_text"},"sequence_number":12,"summary_index":1,"type":"response.reasoning_summary_part.done"}
+
+event: response.output_item.done
+data: {"item":{"encrypted_content":"gAAAfake-encrypted-1","id":"rs_resp_rs","summary":[{"text":"先读文件","type":"summary_text"},{"text":"再回答","type":"summary_text"}],"type":"reasoning"},"output_index":0,"sequence_number":13,"type":"response.output_item.done"}
+
+event: response.output_item.added
+data: {"item":{"content":[],"id":"msg_resp_rs","phase":"final_answer","role":"assistant","status":"in_progress","type":"message"},"output_index":1,"sequence_number":14,"type":"response.output_item.added"}
+
+event: response.content_part.added
+data: {"content_index":0,"item_id":"msg_resp_rs","output_index":1,"part":{"annotations":[],"text":"","type":"output_text"},"sequence_number":15,"type":"response.content_part.added"}
+
+event: response.output_text.delta
+data: {"content_index":0,"delta":"读完","item_id":"msg_resp_rs","output_index":1,"sequence_number":16,"type":"response.output_text.delta"}
+
+event: response.output_text.delta
+data: {"content_index":0,"delta":"了。","item_id":"msg_resp_rs","output_index":1,"sequence_number":17,"type":"response.output_text.delta"}
+
+event: response.metadata
+data: {"metadata":{"openai_chatgpt_moderation_metadata":{"prompt":{"omnimod":{"outputs":[],"protection_type":"omnimod"}}}},"response_id":"resp_rs","sequence_number":18,"type":"response.metadata"}
+
+event: response.output_text.done
+data: {"content_index":0,"item_id":"msg_resp_rs","output_index":1,"sequence_number":19,"text":"读完了。","type":"response.output_text.done"}
+
+event: response.content_part.done
+data: {"content_index":0,"item_id":"msg_resp_rs","output_index":1,"part":{"annotations":[],"text":"读完了。","type":"output_text"},"sequence_number":20,"type":"response.content_part.done"}
+
+event: response.output_item.done
+data: {"item":{"content":[{"annotations":[],"text":"读完了。","type":"output_text"}],"id":"msg_resp_rs","phase":"final_answer","role":"assistant","status":"completed","type":"message"},"output_index":1,"sequence_number":21,"type":"response.output_item.done"}
+
+event: response.completed
+data: {"response":{"created_at":1763600000,"id":"resp_rs","model":"gpt-5.5","object":"response","output":[{"encrypted_content":"gAAAfake-encrypted-1","id":"rs_resp_rs","summary":[{"text":"先读文件","type":"summary_text"},{"text":"再回答","type":"summary_text"}],"type":"reasoning"},{"content":[{"annotations":[],"text":"读完了。","type":"output_text"}],"id":"msg_resp_rs","phase":"final_answer","role":"assistant","status":"completed","type":"message"}],"status":"completed","usage":{"input_tokens":120,"input_tokens_details":{"cached_tokens":20},"output_tokens":30,"output_tokens_details":{"reasoning_tokens":10},"total_tokens":150}},"sequence_number":22,"type":"response.completed"}
+

@@ -1,0 +1,11 @@
+# anthropic-sub 第四关的允许清单（设计稿 7.4）：值不同但形状相同就算对的叶子。只许编号、时间、凭据、签名原文、随会话变的值；
+# 每行写原因。结构差异（字段有没有、顺序、类型）不许进这里。
+- {path: header.x-claude-code-prompt-id, reason: "编号：官方每个用户回合随机一个 UUIDv4；网关不取随机数，按会话号和第几个回合算（同一回合的几个请求相同）"}
+- {path: "body.system[0].text#cc_prompt_id", reason: "编号：同 x-claude-code-prompt-id（同报文内一致）"}
+- {path: header.x-client-request-id, reason: "编号：官方每个请求随机一个 UUIDv4；网关按请求编号算"}
+- {path: "body.system[0].text#cch", reason: "签名原文：请求体的散列（xxHash64 低 20 位）；请求体里有编号，值必然不同，只比 5 位十六进制的形状"}
+- {path: header.content-length, compare: type, reason: "样本的请求体打了码（令牌、账号编号换成 <REDACTED…>），长度和线上的不同"}
+- {path: header.x-claude-code-session-id, reason: "编号：会话号。Claude Code 客户端自己带（照转，值相同）；别的客户端（Responses 入口）由网关按会话值算 UUID 形状"}
+- {path: "body.metadata.user_id#session_id", reason: "编号：同 X-Claude-Code-Session-Id（同报文内一致）"}
+- {path: "body.metadata.user_id#device_id", compare: type, reason: "抓包机器的信息：来自上游号本身（业务包存的、第一次用时随机生成，或账号层覆盖），同号内一致（TestOfficialOwnIdentity 查）；样本打了码，只比类型"}
+- {path: "body.metadata.user_id#account_uuid", compare: type, reason: "凭据：上游号自己的账号编号（业务包从官方接口取，或账号层覆盖），同号内一致（TestOfficialOwnIdentity 查）；样本打了码，只比类型"}

@@ -1,0 +1,18 @@
+# 第四关的允许清单（设计稿 7.4）：值本来就不同的叶子，一行一条，路径 + 原因。结构差异（字段有没有、顺序、类型）不许进来。
+# 路径是 official_test.go 的结构骨架（agySkeleton）里的路径：requestId 拆成几段，用户回合的时间拿出来单放。
+# compare 不写：比形状（十六进制字符算一样）并查同报文内一致；type：只比类型。
+- {path: header.Authorization, compare: type, reason: 凭据（样本打了码，测试用假令牌）}
+- {path: header.Content-Length, compare: type, reason: 长度随对话内容变（两边不是同一段对话）}
+- {path: body.requestId.conversation, reason: 编号：对话编号（官方随机，网关从会话种子派生），和 labels.cascade_id 一致}
+- {path: body.requestId.trajectory, reason: 编号：轨迹编号，和 labels.trajectory_id 一致}
+- {path: body.requestId.ms, compare: type, reason: 时间：这次尝试的毫秒时刻}
+- {path: body.requestId.id, reason: 编号：起标题请求的 UUID}
+- {path: body.request.labels.cascade_id, reason: 编号：对话编号}
+- {path: body.request.labels.root_cascade_id, reason: 编号：对话编号}
+- {path: body.request.labels.trajectory_id, reason: 编号：轨迹编号}
+- {path: body.request.labels.request_id.trajectory, reason: 编号：轨迹编号（request_id 是轨迹编号加第几个模型回合，回合数比值）}
+- {path: body.request.labels.last_execution_id, reason: 编号：上一回合的执行编号（官方随机，网关派生）}
+- {path: body.request.sessionId, compare: type, reason: 编号：有符号 64 位整数，正负随编号变}
+- {path: "body.request.contents[*].parts[*].time0", compare: type, reason: 时间：这个回合的本地时间（ADDITIONAL_METADATA）、-p 重启消息的 UTC 时间}
+- {path: "body.request.systemInstruction.parts[0].workspace", compare: type, reason: 抓包机器的信息：工作目录（网关取客户端给的）}
+- {path: "body.request.systemInstruction.parts[0].home", compare: type, reason: 抓包机器的信息：HOME（网关按工作目录推）}
