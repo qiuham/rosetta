@@ -13,7 +13,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { api, AuthError, type RequestFilter, type RequestPage, type RequestRow, type Tokens } from "@/api/client"
-import { beijingMidnight, beijingStamp, formatCount, formatDuration, formatRate, formatShort, outcomeText } from "@/lib/format"
+import { beijingMidnight, beijingStamp, formatCount, formatDuration, formatRate, formatShort, outcomeText, transportText } from "@/lib/format"
 import { useStored } from "@/hooks/use-stored"
 import { href, navigate, useLocation } from "@/lib/router"
 import { useSession } from "@/lib/session"
@@ -31,7 +31,7 @@ type RangeKey = (typeof ranges)[number]["value"]
 
 /** 地址里的筛选条件（/requests?account=cx02&from=…&to=…）。地址是唯一的来源：刷新、分享链接、从别的页点进来都一样。 */
 const textKeys = ["user", "key", "account", "model", "status"] as const
-const selectKeys = ["platform", "outcome"] as const
+const selectKeys = ["platform", "outcome", "transport"] as const
 type Filters = Record<(typeof textKeys)[number] | (typeof selectKeys)[number], string> & {
   range: RangeKey
   from: string
@@ -44,7 +44,7 @@ function readFilters(q: URLSearchParams): Filters {
   return {
     range, from: get("from"), to: get("to"),
     user: get("user"), key: get("key"), account: get("account"), model: get("model"), status: get("status"),
-    platform: get("platform"), outcome: get("outcome"),
+    platform: get("platform"), outcome: get("outcome"), transport: get("transport"),
   }
 }
 
@@ -65,6 +65,7 @@ function toApi(f: Filters, admin: boolean): RequestFilter {
     key: f.key, model: f.model, status: f.status,
     ...(admin ? { user: f.user, account: f.account, platform: f.platform } : {}),
     outcome: f.outcome as RequestFilter["outcome"],
+    transport: f.transport as RequestFilter["transport"],
   }
 }
 
@@ -225,6 +226,7 @@ export function RequestsPage() {
           <FilterInput label="模型" value={f.model} onCommit={commit.model} className="w-[calc(50%-0.25rem)] sm:w-44" />
           {admin ? <FilterSelect label="平台" value={f.platform} onChange={(platform) => set({ platform })} options={platforms} /> : null}
           <FilterSelect label="结果" value={f.outcome} onChange={(outcome) => set({ outcome })} options={Object.entries(outcomeText).map(([value, label]) => ({ value, label }))} />
+          <FilterSelect label="方式" value={f.transport} onChange={(transport) => set({ transport })} options={Object.entries(transportText).map(([value, label]) => ({ value, label }))} />
           <FilterInput label="状态码" value={f.status} onCommit={commit.status} className="w-[calc(50%-0.25rem)] sm:w-28" />
           {filtered ? <Button variant="ghost" onClick={() => navigate(href("/requests"), true)}><XIcon data-icon="inline-start" />清空筛选</Button> : null}
         </Toolbar>

@@ -103,7 +103,7 @@ export const api = {
   overview: () => call<C.Overview>("GET", "/overview"),
   dashboard: (range: C.Range) => call<C.Dashboard>("GET", `/dashboard${query({ range })}`),
   stats: (q: StatsQuery) => call<C.Stats>("GET", `/stats${query(q)}`),
-  availability: (span: "90d" | "24h", platform?: string) => call<C.Availability>("GET", `/availability${query({ span, platform })}`),
+  availability: (span: "90d" | "24h", platform?: string, by?: "account") => call<C.Availability>("GET", `/availability${query({ span, platform, by })}`),
 
   accounts: () => call<C.Accounts>("GET", "/accounts"),
   /** credentials 是凭据 JSON 的原文，格式同 rosetta account add --credentials 的文件（API key 号写 {"api_key": "…"}）。 */

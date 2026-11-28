@@ -9,7 +9,7 @@ import { useToday } from "@/components/accounts/today-tokens"
 import { AccountState } from "@/components/account-state"
 import { DataTable } from "@/components/data-table"
 import { AuthTag, PlatformTag } from "@/components/plugin-tag"
-import { UsageBar } from "@/components/usage-bar"
+import { UsageMini } from "@/components/usage-bar"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -24,13 +24,18 @@ const col = columnHelper<Account>()
 /** 数值列：右对齐、不换行。 */
 const num = "text-right whitespace-nowrap"
 
-/** 用量列（5h、7d 各一列）：和卡片同一个小条组件（UsageBar，条定宽）。没有这个窗口的 API key 号写 —。 */
-function usageColumn(id: string, header: string, minutes: number, muted: (s: React.ReactNode) => React.ReactNode) {
+/** 用量列：5h、7d 上下两小行（UsageMini，11-29 照 sub2api 改紧凑）。没有这两个窗口的 API key 号写 —。 */
+function usageColumn(muted: (s: React.ReactNode) => React.ReactNode) {
   return col.display({
-    id, header,
-    cell: ({ row }) => row.original.auth !== "apikey" || usageOf(row.original, minutes)
-      ? <div className="w-max"><UsageBar minutes={minutes} usage={usageOf(row.original, minutes)} /></div>
-      : muted("—"),
+    id: "usage", header: "用量",
+    cell: ({ row }) => {
+      const a = row.original
+      const five = usageOf(a, 300)
+      const week = usageOf(a, 10080)
+      return a.auth !== "apikey" || five || week
+        ? <div className="flex w-max flex-col gap-0.5"><UsageMini minutes={300} usage={five} /><UsageMini minutes={10080} usage={week} /></div>
+        : muted("—")
+    },
   })
 }
 
@@ -68,8 +73,7 @@ function columns(act: CardActions, isSelected: (id: string) => boolean, all: { c
     col.display({ id: "plan", header: "套餐", cell: ({ row }) => row.original.plan ? <PlanTag account={row.original} /> : muted("—") }),
     col.display({ id: "state", header: "状态", cell: ({ row }) => <AccountState account={row.original} /> }),
     col.display({ id: "enabled", header: "启用", cell: ({ row }) => <Switch checked={row.original.enabled} onCheckedChange={(v) => act.toggle(row.original, v)} aria-label={`启用 ${row.original.id}`} /> }),
-    usageColumn("five", "5h 用量", 300, muted),
-    usageColumn("seven", "7d 用量", 10080, muted),
+    usageColumn(muted),
     col.display({ id: "today", header: "今日 Token", meta: { className: num }, cell: ({ row }) => <TodayCell id={row.original.id} what="tokens" /> }),
     col.display({ id: "hit", header: "缓存命中", meta: { className: num }, cell: ({ row }) => <TodayCell id={row.original.id} what="hit" /> }),
     col.display({

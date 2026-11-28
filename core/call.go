@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -41,6 +42,9 @@ type call[M, E any] struct {
 	session    []byte      // 这次尝试里读者最后给的 Step.Session
 	keep       *heldWS     // 这次尝试成功后要留下的连接（OutRequest.Keep）
 	outcome    Outcome
+	transport  string   // 这次尝试怎么连的上游（Record.Transport）；每次尝试开始时清空
+	reused     bool     // 这次尝试用的是留着的 WebSocket 连接（没新握手）
+	events     []string // 这次尝试收到的消息种类（eventType），最多 maxEvents 条
 	recorded   bool
 	side       bool    // 业务包自己发的请求（side.go）：不读不改会话状态
 	sideMeters []Meter // Send 时回复头交出的计量（放进 SideResult）
@@ -189,7 +193,8 @@ func (c *call[M, E]) handle(n *Node, f *failure) (*Node, bool) {
 		c.lastReal = f
 	}
 	sig := f.sig
-	c.s.log(LevelInfo, "上游尝试失败", "req", c.id, "node", n.ID, "status", f.f.Status, "reason", sig.Reason, "then", int(sig.Then))
+	c.s.log(LevelInfo, "上游尝试失败", "req", c.id, "node", n.ID, "status", f.f.Status, "reason", sig.Reason, "then", int(sig.Then),
+		"transport", c.transport, "reused", c.reused, "events", strings.Join(c.events, " "), "message", clip(f.f.Message, 200))
 	if !sig.EjectUntil.IsZero() {
 		c.ejectNode(n, sig.EjectUntil, sig.Reason)
 	}
@@ -317,6 +322,13 @@ func (c *call[M, E]) record() {
 	}
 	if c.node != nil {
 		rec.Node, rec.Opts = c.node.ID, c.node.Opts
+	}
+	rec.Transport = c.transport
+	if c.outcome != Completed && c.outcome != Disconnected {
+		if c.last != nil {
+			rec.Fail = c.last.sig.Reason
+		}
+		rec.Events = strings.Join(c.events, " ")
 	}
 	r.Record(rec)
 }

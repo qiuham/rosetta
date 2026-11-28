@@ -19,6 +19,7 @@ const maxErrorBody = 1 << 20
 
 // attempt 向一个节点发一次请求。成功（回复写完）返回 nil。
 func (c *call[M, E]) attempt(n *Node) *failure {
+	c.transport, c.reused, c.events = "", false, c.events[:0]
 	up := c.s.cfg.Upstreams[n.Converter]
 	c.enter()
 	mode := up.Mode(c.ins.Op, c.entry.Format(), c.ins.ClientStream)
@@ -177,6 +178,10 @@ func (c *call[M, E]) sendHTTP(ctx context.Context, n *Node, or *OutRequest, pkey
 	if err := decodeBody(res, c.s.cfg.Decoders); err != nil {
 		return c.sendFailed(n, err, wd.fired.Load())
 	}
+	c.transport = "http"
+	if strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "text/event-stream") {
+		c.transport = "sse"
+	}
 	h := HeaderOf(res.Header)
 	c.enter()
 	head := rd.ReadHead(res.StatusCode, h)
@@ -200,6 +205,7 @@ func (c *call[M, E]) sendHTTP(ctx context.Context, n *Node, or *OutRequest, pkey
 // sendWS 走 WebSocket：握手、发 Body，收到的每条消息是一个事件（TransportWebSocket）。held 不为 nil 时不握手，
 // 在这条留着的连接上发（OutRequest.Reuse）。OutRequest.Keep 且读者说读完时，连接交给 c.keep（attempt 记下会话状态后留下）。
 func (c *call[M, E]) sendWS(ctx context.Context, n *Node, or *OutRequest, rd UpstreamReader[E], mode Mode, cred Credential, wd *watchdog, held *heldWS) *failure {
+	c.transport, c.reused = "ws", held != nil
 	h := held
 	var conn *WSConn
 	var res *wsResponse
@@ -325,7 +331,7 @@ func (c *call[M, E]) logWSEnd(n *Node, fr *wsFrames, f *failure, timedOut bool) 
 	level := LevelInfo
 	if f != nil {
 		level = LevelWarn
-		kv = append(kv, "status", f.f.Status, "truncated", f.outcome == Truncated)
+		kv = append(kv, "status", f.f.Status, "truncated", f.outcome == Truncated, "events", strings.Join(c.events, " "))
 	}
 	c.s.log(level, "上游 WebSocket 断了", kv...)
 }
@@ -514,6 +520,7 @@ func (r *reading[M, E]) run(fr FrameReader) *failure {
 		if err != nil {
 			return r.broken()
 		}
+		r.c.noteEvent(ev.Frame, r.ws != nil)
 		r.step.Reset()
 		r.c.enter()
 		r.rd.Feed(ev, &r.step)

@@ -21,12 +21,12 @@ function slotClass(s: AvailabilitySlot) {
  * 一行竖条。悬停一根时显示当天（或那一小时）的明细。
  * 明细用 base-ui 的 Tooltip 画在页面最外层（Portal）：画在卡片里会被卡片的 overflow-hidden 裁掉，靠边时也能自己换方向。
  */
-function Bars({ slots, span }: { slots: AvailabilitySlot[]; span: "90d" | "24h" }) {
+export function Bars({ slots, span, className = "h-8" }: { slots: AvailabilitySlot[]; span: "90d" | "24h"; className?: string }) {
   const handle = React.useMemo(() => TooltipPrimitive.createHandle<number>(), [])
   const [hover, setHover] = React.useState<number | null>(null)
   return (
     <div className="min-w-0 flex-1 basis-full md:basis-0" onMouseLeave={() => setHover(null)}>
-      <div className="flex h-8 items-stretch gap-px md:gap-[2px]">
+      <div className={cn("flex items-stretch gap-px md:gap-[2px]", className)}>
         {slots.map((x, i) => (
           <TooltipPrimitive.Trigger key={i} handle={handle} payload={i} delay={0} closeDelay={0} render={<div />} onMouseEnter={() => setHover(i)}
             className={cn("min-w-px flex-1 rounded-[1px] transition-opacity md:min-w-[2px] md:rounded-[2px]", slotClass(x), hover !== null && hover !== i && "opacity-60")} />

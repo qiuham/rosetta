@@ -172,6 +172,9 @@ export function beijingStamp(ms: number) {
   return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}+08:00`
 }
 
+/** 上游怎么连的（contract 的 Transport）：照 sub2api 请求记录的写法（同步、流式、WS）。 */
+export const transportText: Record<string, string> = { http: "同步", sse: "流式", ws: "WS" }
+
 /** 请求结果（contract 的 Outcome）的中文。 */
 export const outcomeText: Record<string, string> = {
   ok: "成功",

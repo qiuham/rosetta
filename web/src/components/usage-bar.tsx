@@ -34,3 +34,26 @@ export function UsageBar({ minutes, usage, fill = false }: { minutes: number; us
     </div>
   )
 }
+
+/**
+ * 列表里的紧凑写法（11-29，照 sub2api 账号列表的用量格）：一个窗口一小行，窗口名不加底色、条短而细、字小。
+ * 例：5h ▇▁▁ 23% 2h13m。没看到过这个窗口：条是空的，百分比写 —。
+ */
+export function UsageMini({ minutes, usage }: { minutes: number; usage?: UsageWindow }) {
+  const percent = usage ? Math.max(0, Math.min(100, usage.used_percent)) : 0
+  const level = usageLevel(percent)
+  const name = windowName(minutes)
+  const left = usage?.reset_at ? (formatLeft(usage.reset_at) ?? "已重置") : ""
+  return (
+    <div className="grid grid-cols-[1.25rem_3rem_2rem_3rem] items-center gap-x-1.5 text-[11px] leading-4" data-slot="usage-mini"
+      title={usage?.reset_at ? `${formatShort(usage.reset_at)} 重置` : undefined}>
+      <span className="text-muted-foreground">{name}</span>
+      <Progress value={percent} aria-label={name}
+        className={cn("min-w-0 [&_[data-slot=progress-track]]:h-1 [&_[data-slot=progress-track]]:bg-foreground/10", usageBarClass[level])} />
+      <span className={cn("text-right tabular-nums", usage ? usageTextClass[level] : "text-muted-foreground")}>
+        {usage ? `${Math.round(usage.used_percent)}%` : "—"}
+      </span>
+      <span className="truncate text-muted-foreground tabular-nums">{left}</span>
+    </div>
+  )
+}

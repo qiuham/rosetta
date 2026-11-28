@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"rosetta/store"
@@ -557,6 +558,16 @@ func statsWindow(rng, from, to string, now time.Time) (window, error) {
 type availabilityBody struct {
 	Span string            `json:"span"`
 	Rows []availabilityRow `json:"rows"`
+	// Accounts 只在 by=account 时有（这时 Rows 是空的）：每个号一行，账号页的卡片画状态条（用户 11-29 定，照 CPA 账号卡片的“请求”）。
+	Accounts []accountSlots `json:"accounts,omitempty"`
+}
+
+type accountSlots struct {
+	Account string     `json:"account"`
+	Rate    *float64   `json:"rate"`
+	OK      int        `json:"ok"`     // 整段成功的请求数
+	Failed  int        `json:"failed"` // 整段算进可用率、没成功的请求数
+	Slots   []slotBody `json:"slots"`
 }
 
 type availabilityRow struct {
@@ -623,6 +634,9 @@ func (a *Admin) availabilityOf(r *http.Request) (availabilityBody, error) {
 	if err != nil {
 		return b, err
 	}
+	if v.Get("by") == "account" {
+		return a.accountAvailability(r.Context(), b, win)
+	}
 	only := v.Get("platform")
 	pfs := a.catalog()
 	if only != "" && !slices.ContainsFunc(pfs, func(p PlatformDoc) bool { return p.Name == only }) {
@@ -656,6 +670,31 @@ func (a *Admin) availabilityOf(r *http.Request) (availabilityBody, error) {
 		ms.Rate, ms.Slots = slotsBody(byModel[m], win)
 		b.Rows[0].Models = append(b.Rows[0].Models, ms)
 	}
+	return b, nil
+}
+
+// accountAvailability 是每个号的状态条（by=account）：现在有的号都列，按名字排，按请求记录里最后一次尝试的号算。
+func (a *Admin) accountAvailability(ctx context.Context, b availabilityBody, win window) (availabilityBody, error) {
+	accts, err := a.d.Store.Accounts(ctx)
+	if err != nil {
+		return b, err
+	}
+	cs, err := a.d.Store.CountRequests(ctx, win.query(store.RequestFilter{}, store.DimAccount))
+	if err != nil {
+		return b, err
+	}
+	byAccount := groupSlots(cs, win.slots())
+	b.Accounts = make([]accountSlots, 0, len(accts))
+	for _, ac := range accts {
+		row := accountSlots{Account: ac.ID}
+		row.Rate, row.Slots = slotsBody(byAccount[ac.ID], win)
+		for _, sl := range row.Slots {
+			row.OK += sl.OK
+			row.Failed += sl.Counted - sl.OK
+		}
+		b.Accounts = append(b.Accounts, row)
+	}
+	slices.SortFunc(b.Accounts, func(x, y accountSlots) int { return strings.Compare(x.Account, y.Account) })
 	return b, nil
 }
 

@@ -217,7 +217,7 @@ export type AvailabilitySlot = {
 }
 
 /**
- * GET /api/availability?span=90d|24h&platform=… —— 管理员。已实现（11-25 mvp-stats；11-27 按平台分）。
+ * GET /api/availability?span=90d|24h&platform=…&by=account —— 管理员。已实现（11-25 mvp-stats；11-27 按平台分；11-29 by=account 按号分）。
  * span=90d：每平台 90 根（每天一根，北京时间，最右边是今天）；span=24h：每根一小时，最右边是现在这个小时。
  * 平台是程序里加载了的插件的平台里、有账号或这段时间有请求的，按插件的先后排。带 platform 时只回这个平台，models 里是它这段时间用过的每个模型一行
  * （按客户端要的模型名，点开一行时网页再要）。只用真实请求算，不发探测。
@@ -234,6 +234,8 @@ export type Availability = {
     slots: AvailabilitySlot[]
     models?: Array<{ model: string; rate: number | null; slots: AvailabilitySlot[] }>
   }>
+  /** 只在 by=account 时有（rows 是空的）：每个号一行，账号卡片的状态条用（11-29，照 CPA 账号卡片的“请求”）。ok、failed 是整段的成功、失败数。 */
+  accounts?: Array<{ account: string; rate: number | null; ok: number; failed: number; slots: AvailabilitySlot[] }>
 }
 
 // ───────────────────────────── 账号 ─────────────────────────────
@@ -539,7 +541,14 @@ export type RequestRow = {
   tokens: Tokens | null
   /** 11-26 v2-test 加：管理员测试连接发的（不是客户端的）。 */
   test: boolean
+  /** 11-29 加：上游怎么连的（照 sub2api 的 request_type）：http 一次回完、sse 流式、ws WebSocket；没发出去时为空。 */
+  transport: Transport | ""
+  /** 11-29 加，只给管理员，只在没正常完成时有：失败的原因（例 empty_body）、最后一次尝试收到的消息种类（空格隔开，不含内容）。 */
+  fail: string
+  events: string
 }
+
+export type Transport = "http" | "sse" | "ws"
 
 /** 当前筛选条件下的合计（不受翻页影响），页面顶上的数字格用。 */
 export type RequestSummary = {
@@ -553,7 +562,7 @@ export type RequestSummary = {
 
 /**
  * GET /api/requests —— 登录。已实现（11-25 mvp-stats 加 user、upstream、outcome 参数和 summary；普通用户只回自己的）。
- * 参数：from、to（RFC 3339，左闭右开）、key、user、platform、account、model、status、outcome、
+ * 参数：from、to（RFC 3339，左闭右开）、key、user、platform、account、model、status、outcome、transport（http、sse、ws）、
  *       limit（默认 50，最多 200）、cursor（上一页的 next_cursor）。按时间倒序。
  * next_cursor 为 null 表示没有下一页。summary 是整个筛选结果的合计。
  * 普通用户：服务端强制 user=自己，写 account、platform 参数时忽略。错误：400 参数不对。
@@ -571,6 +580,7 @@ export type RequestFilter = {
   model?: string
   status?: string
   outcome?: Outcome | ""
+  transport?: Transport | ""
 }
 
 /**

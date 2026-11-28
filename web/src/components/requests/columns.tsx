@@ -2,7 +2,7 @@ import { Ms, OutcomeBadge, TokenCell } from "@/components/requests/cells"
 import { PlatformTag } from "@/components/plugin-tag"
 import { ToneBadge } from "@/components/tone-badge"
 import type { RequestRow } from "@/api/client"
-import { formatTime } from "@/lib/format"
+import { formatTime, transportText } from "@/lib/format"
 import { columnHelper, type Columns } from "@/lib/table"
 
 const col = columnHelper<RequestRow>()
@@ -18,6 +18,7 @@ export const requestColumns = [
   { id: "model", label: "模型" },
   { id: "duration", label: "耗时" },
   { id: "tokens", label: "Token" },
+  { id: "transport", label: "方式" },
   { id: "result", label: "结果" },
   { id: "attempts", label: "尝试次数", admin: true },
 ] as const
@@ -43,6 +44,8 @@ export function columns(): Columns<RequestRow> {
     col.accessor("duration_ms", { id: "duration", header: () => <span className="block text-right">耗时</span>, meta: { className: "text-right whitespace-nowrap" }, cell: ({ getValue }) => <Ms ms={getValue()} /> }),
     col.accessor("tokens", { id: "tokens", header: () => <span className="block text-right">Token · 缓存命中</span>, meta: { className: "text-right whitespace-nowrap" },
       cell: ({ getValue }) => <TokenCell tokens={getValue()} /> }),
+    col.accessor("transport", { id: "transport", header: "方式", meta: { className: "whitespace-nowrap" },
+      cell: ({ getValue }) => getValue() ? <ToneBadge tone="dim">{transportText[getValue()] ?? getValue()}</ToneBadge> : dim("—") }),
     col.display({ id: "result", header: "结果", cell: ({ row }) => <OutcomeBadge row={row.original} /> }),
     col.accessor("attempts", { id: "attempts", header: "尝试次数", meta: { className: "text-right tabular-nums" }, cell: ({ getValue }) => getValue() > 1 ? <span className="text-warning">{getValue()}</span> : getValue() }),
   ]

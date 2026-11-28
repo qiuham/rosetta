@@ -29,17 +29,23 @@ type requestItem struct {
 	Outcome    store.Outcome `json:"outcome"`
 	Tokens     *tokensBody   `json:"tokens"` // 拿不到用量时 null
 	Test       bool          `json:"test"`   // 管理员测试连接发的（不是客户端的）
+	// Transport 是上游怎么连的：http（一次回完）、sse（流式）、ws（WebSocket）；没发出去时为空（照 sub2api 的 request_type）。
+	Transport string `json:"transport"`
+	// Fail、Events 只在没正常完成时有，只给管理员：失败的原因（例 empty_body）、最后一次尝试收到的消息种类（空格隔开，不含内容）。
+	Fail   string `json:"fail"`
+	Events string `json:"events"`
 }
 
 func newRequestItem(x store.RequestRecord, admin bool) requestItem {
 	it := requestItem{Seq: x.Seq, At: stamp(x.At), RequestID: x.RequestID, Key: x.Key, User: x.User, Model: x.Model, Platform: x.Platform,
-		Account: x.Account, Attempts: x.Attempts, Status: x.Status, DurationMS: x.Millis, Outcome: x.Outcome, Test: x.Test}
+		Account: x.Account, Attempts: x.Attempts, Status: x.Status, DurationMS: x.Millis, Outcome: x.Outcome, Test: x.Test,
+		Transport: x.Transport, Fail: x.Fail, Events: x.Events}
 	if x.Tokens != nil {
 		tb := newTokensBody(*x.Tokens)
 		it.Tokens = &tb
 	}
 	if !admin {
-		it.Account, it.Platform = "", ""
+		it.Account, it.Platform, it.Fail, it.Events = "", "", "", ""
 	}
 	return it
 }
@@ -62,7 +68,7 @@ type requestSummary struct {
 const maxPage = 200
 
 // requests 查请求记录，按时间倒序。参数都可选：from、to（RFC 3339，左闭右开）、key、user、platform、account、model、
-// status（状态码）、outcome、limit（默认 50，最多 200）、cursor（上一页回的 next_cursor）。
+// status（状态码）、outcome、transport（http、sse、ws）、limit（默认 50，最多 200）、cursor（上一页回的 next_cursor）。
 // 普通用户只看自己的：强制 user=自己，写了 user、account、platform 也不管。
 func (a *Admin) requests(w http.ResponseWriter, r *http.Request) {
 	me, admin, ok := a.viewer(w, r)
@@ -137,7 +143,7 @@ func (a *Admin) request(w http.ResponseWriter, r *http.Request) {
 func parseRequestQuery(r *http.Request) (store.RequestQuery, error) {
 	v := r.URL.Query()
 	q := store.RequestQuery{RequestFilter: store.RequestFilter{Key: v.Get("key"), User: v.Get("user"), Platform: v.Get("platform"),
-		Account: v.Get("account"), Model: v.Get("model")}, Limit: 50}
+		Account: v.Get("account"), Model: v.Get("model"), Transport: v.Get("transport")}, Limit: 50}
 	var err error
 	if q.From, err = parseTime(v.Get("from")); err != nil {
 		return q, fmt.Errorf("from %w", err)
@@ -151,6 +157,9 @@ func parseRequestQuery(r *http.Request) (store.RequestQuery, error) {
 			return q, fmt.Errorf("status 要写状态码，例如 429，不能写 %q", s)
 		}
 		q.Status = &n
+	}
+	if t := q.Transport; t != "" && t != "http" && t != "sse" && t != "ws" {
+		return q, errors.New("transport 要写 http、sse 或 ws")
 	}
 	if q.Outcome = store.Outcome(v.Get("outcome")); q.Outcome != "" && !slices.Contains(store.Outcomes, q.Outcome) {
 		return q, errors.New("outcome 要写 ok、upstream_error、no_account、quota、client_error 或 client_gone")

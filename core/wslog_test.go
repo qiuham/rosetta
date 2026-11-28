@@ -39,7 +39,7 @@ func (r *logRec) find(msg string) []string {
 }
 
 // 上游 WebSocket 断开原因的日志（核心常开，查 502 用）：对方发关闭帧时记关闭码、原因、断在第几条消息；
-// TCP 直接断时记读错误的种类；读者说读完、核心自己关的不记。不记消息内容。
+// TCP 直接断时记读错误的种类；尝试失败时记每条消息顶层的 type（不是 JSON 的记 -）；读者说读完、核心自己关的不记。不记消息内容。
 func TestWSEndLog(t *testing.T) {
 	_, base := newWSUpstream(t, map[string]func(*WSConn, http.ResponseWriter, *http.Request) bool{
 		"close": func(c *WSConn, _ http.ResponseWriter, _ *http.Request) bool {
@@ -47,7 +47,7 @@ func TestWSEndLog(t *testing.T) {
 				// 先等客户端的消息到（读协程收走）：不然关的时候接收缓冲区里还有没读的字节，对方收到 RST 而不是关闭帧
 				// （偶发，main 上 200 次约 1 次）。
 				time.Sleep(30 * time.Millisecond)
-				_ = c.WriteMessage(WSText, []byte("ev:1"))
+				_ = c.WriteMessage(WSText, []byte(`{"type":"response.created","text":"secret-content"}`))
 				_ = c.WriteMessage(WSText, []byte("ev:2"))
 				_ = c.CloseWith(1011, "server overloaded")
 			}
@@ -73,7 +73,8 @@ func TestWSEndLog(t *testing.T) {
 		node string
 		want []string // 日志里要有的
 	}{
-		{"close", []string{"上游 WebSocket 断了", "msgs 2", "kind close", "close_code 1011", "close_reason server overloaded", "status 502", "truncated true"}},
+		{"close", []string{"上游 WebSocket 断了", "msgs 2", "kind close", "close_code 1011", "close_reason server overloaded", "status 502", "truncated true",
+			"events response.created -"}},
 		{"drop", []string{"上游 WebSocket 断了", "msgs 1", "kind eof", "truncated true"}},
 		{"ok", nil},
 	} {
@@ -104,7 +105,7 @@ func TestWSEndLog(t *testing.T) {
 			}
 		}
 		t.Logf("%s：%s", c.node, got[0])
-		if strings.Contains(got[0], "ev:") || strings.Contains(got[0], "Bearer") {
+		if strings.Contains(got[0], "ev:") || strings.Contains(got[0], "secret") || strings.Contains(got[0], "Bearer") {
 			t.Errorf("%s：日志里不许有消息内容、令牌：%q", c.node, got[0])
 		}
 	}

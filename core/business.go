@@ -78,6 +78,14 @@ type Record struct {
 	Duration  time.Duration
 	Meters    []Meter // PerRequest 的计量
 	Opts      any     // 最后一次尝试的节点选项
+	// Transport 是最后一次尝试怎么连的上游：http（一次回完）、sse（流式）、ws（WebSocket）；没发出去时为空。
+	// 照 sub2api 请求记录的 request_type（sync、stream、ws_v2），11-29 加：查 502 时要知道走的哪条路。
+	Transport string
+	// Fail、Events 只在请求没正常完成（Outcome 不是 Completed）时有：Fail 是最后一次失败的原因（Signal.Reason，例 empty_body）；
+	// Events 是最后一次尝试收到的消息种类（SSE 的 event 名或 JSON 顶层的 type，前 24 条，空格隔开），不含内容。
+	// 例：Fail empty_body、Events "response.created response.in_progress response.completed"。
+	Fail   string
+	Events string
 }
 
 // Reporter 接收核心产生的事实：摘除、计量、请求记录、日志。都不能阻塞。

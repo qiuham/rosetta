@@ -160,6 +160,19 @@ function balanceQueryOf(a: MockAccount): C.BalanceQuery | null {
   return a.auth === "apikey" && platformOfMock(a) === "deepseek" ? { warn_below: 10, low_below: 0.5 } : null
 }
 
+/** 模拟的上游连法：OpenAI 走 WebSocket，别的流式，序号逢 7 的一次回完。 */
+function transportOf(r: MockRequest): C.Transport {
+  return r.platform === "openai" ? "ws" : r.seq % 7 === 0 ? "http" : "sse"
+}
+
+/** 模拟的失败信息：上游出错的请求记空回复和收到的消息种类。 */
+function failOf(r: MockRequest) {
+  if (r.outcome !== "upstream_error") return { fail: "", events: "" }
+  return transportOf(r) === "ws"
+    ? { fail: "empty_body", events: "response.created response.in_progress response.output_item.added response.output_item.done response.completed" }
+    : { fail: "empty_body", events: "message_start ping message_stop" }
+}
+
 /** 一行请求。普通用户看不到号池：account、platform 置空。 */
 function toRequest(r: MockRequest, admin: boolean): C.RequestRow {
   return {
@@ -167,6 +180,7 @@ function toRequest(r: MockRequest, admin: boolean): C.RequestRow {
     account: admin ? r.account : "", platform: admin ? r.platform : "",
     attempts: r.attempts, status: r.status, duration_ms: r.durationMs, user: r.user, outcome: r.outcome,
     tokens: r.tokens ? tokensBody(r.tokens) : null, test: false,
+    transport: transportOf(r), ...(admin ? failOf(r) : { fail: "", events: "" }),
   }
 }
 
@@ -332,6 +346,19 @@ const impl: Record<EndpointKey, Impl> = {
     const span = url.searchParams.get("span") === "24h" ? "24h" : "90d"
     const only = url.searchParams.get("platform")
     const now = Date.now()
+    if (url.searchParams.get("by") === "account") {
+      const first = bjHour(now) - 23 * HOUR
+      return json<C.Availability>({
+        span: "24h", rows: [],
+        accounts: accounts.map((a) => {
+          const rs = requests.filter((r) => r.account === a.id)
+          const slots = Array.from({ length: 24 }, (_, i) => slot(first + i * HOUR, rs.filter((r) => r.at >= first + i * HOUR && r.at < first + (i + 1) * HOUR)))
+          const ok = slots.reduce((n, x) => n + x.ok, 0)
+          const counted = slots.reduce((n, x) => n + x.counted, 0)
+          return { account: a.id, rate: counted ? ok / counted : null, ok, failed: counted - ok, slots }
+        }),
+      })
+    }
     const used = new Set([...accounts.map(platformOfMock), ...requests.map((r) => r.platform)])
     return json<C.Availability>({
       span,
@@ -550,6 +577,7 @@ const impl: Record<EndpointKey, Impl> = {
     const model = p.get("model")
     if (model) rs = rs.filter((r) => r.model === model)
     if (p.get("status")) rs = rs.filter((r) => r.status === Number(p.get("status")))
+    if (p.get("transport")) rs = rs.filter((r) => transportOf(r) === p.get("transport"))
     if (!admin) rs = rs.filter((r) => r.user === me!.name)
     const sorted = [...rs].sort((a, b) => b.at - a.at || b.seq - a.seq)
     const offset = Number(p.get("cursor") ?? 0)

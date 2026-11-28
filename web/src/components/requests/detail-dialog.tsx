@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api, type RequestRow } from "@/api/client"
 import { useLoad } from "@/hooks/use-load"
-import { formatRate, formatTime } from "@/lib/format"
+import { formatRate, formatTime, transportText } from "@/lib/format"
 
 function Copy({ text }: { text: string }) {
   const [done, setDone] = React.useState(false)
@@ -36,7 +36,7 @@ function Item({ label, children }: { label: string; children: React.ReactNode })
 
 /**
  * 一个请求的详情（点请求记录的一行弹出）：记录里的全部字段。
- * 后端只存这些：不存对话内容、令牌，也不存上游错误正文、每次尝试。token 数拿不到用量时写“没有用量”。
+ * 后端只存这些：不存对话内容、令牌，也不存上游错误正文、每次尝试。没正常完成的请求多记失败原因和上游回的消息种类（11-29）。token 数拿不到用量时写“没有用量”。
  */
 function Detail({ row, admin }: { row: RequestRow; admin: boolean }) {
   const load = React.useCallback(() => api.request(row.seq), [row.seq])
@@ -60,12 +60,21 @@ function Detail({ row, admin }: { row: RequestRow; admin: boolean }) {
           {admin ? <Item label="账号">{r.account || "—"}</Item> : null}
           <Item label="耗时"><Ms ms={r.duration_ms} /></Item>
           <Item label="尝试次数">{r.attempts}</Item>
+          <Item label="方式">{r.transport ? transportText[r.transport] ?? r.transport : "—"}</Item>
           <Item label="输入"><Num n={r.tokens?.input} /></Item>
           <Item label="缓存读取"><Num n={r.tokens?.cache_read} /></Item>
           <Item label="缓存创建"><Num n={r.tokens?.cache_write} /></Item>
           <Item label="输出"><Num n={r.tokens?.output} /></Item>
           <Item label="缓存命中率"><span className="tabular-nums">{r.tokens ? formatRate(r.tokens.hit_rate, 1) : "无用量"}</span></Item>
         </dl>
+        {admin && (r.fail || r.events) ? (
+          <dl className="grid gap-3" data-slot="failure">
+            <Item label="失败原因"><span className="font-mono text-xs">{r.fail || "—"}</span></Item>
+            <Item label="上游回的消息（最后一次尝试，只记种类）">
+              {r.events ? <span className="font-mono text-xs break-all">{r.events}</span> : <span className="text-muted-foreground">没收到消息</span>}
+            </Item>
+          </dl>
+        ) : null}
         {error ? <LoadError message={error} onRetry={reload} /> : null}
       </div>
     </>

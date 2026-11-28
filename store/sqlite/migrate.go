@@ -279,6 +279,13 @@ ALTER TABLE credits ADD COLUMN currency TEXT NOT NULL DEFAULT '';
 	`
 UPDATE credits SET balance = NULL, currency = '', balance_at = 0 WHERE account IN (SELECT id FROM accounts WHERE auth = 'oauth');
 `,
+	// 第 24 版：请求记录记上游怎么连的（transport：http、sse、ws，照 sub2api 的 request_type）、没正常完成时失败的原因（fail）、
+	// 最后一次尝试收到的消息种类（events，不含内容）。用户 11-29 提：查 502 要知道走的哪条路、上游回了什么。
+	`
+ALTER TABLE requests ADD COLUMN transport TEXT NOT NULL DEFAULT '';
+ALTER TABLE requests ADD COLUMN fail TEXT NOT NULL DEFAULT '';
+ALTER TABLE requests ADD COLUMN events TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // migrate 把表结构升到最新。每个版本一个事务；事务一开始就拿写锁（_txlock=immediate），

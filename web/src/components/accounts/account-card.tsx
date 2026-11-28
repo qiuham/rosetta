@@ -9,6 +9,7 @@ import { useTodayTokens } from "@/components/accounts/today-tokens"
 import { ErrorLine } from "@/components/error-line"
 import { AuthTag, PlatformTag } from "@/components/plugin-tag"
 import { CardsStat, QuotaBlock } from "@/components/accounts/quota"
+import { AccountHealth } from "@/components/accounts/health"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -88,7 +89,7 @@ export type CardActions = {
 
 /**
  * 一个号的卡片（设计稿第二节），从上到下：名字、平台标签（平台图标 + 平台名）、状态（正常 / 冷却中 · 52m 后恢复 / 停用：原因 /
- * 要重新授权）和备注 → 额度（每个窗口一行）→ 今天的 token、缓存命中、重置卡（“图标 4 · 3d14h”，有卡才写）→ 属性标签（优先级、并发、代理、改了几项设置）
+ * 要重新授权）和备注 → 额度（每个窗口一行）→ 今天的 token、缓存命中、重置卡（“图标 4 · 3d14h”，有卡才写）→ 最近 24 小时的请求（成功、失败、状态条，health.tsx）→ 属性标签（优先级、并发、代理、改了几项设置）
  * → 模型清单一句话（同步失败时是一句短话，原文点“详情”看）、订阅到期（知道时）、令牌一行（TokenLine：多久后过期、几点刷过，或刷新失败的原因）。
  * 底部只有“编辑”、“更多”菜单（测试连接、查询额度、同步模型、刷新令牌、重新授权、清除冷却、删除）和启用开关。
  */
@@ -123,6 +124,8 @@ export function AccountCard({ account: a, selected, act }: { account: Account; s
           <Stat label="缓存命中" value={today && today.total > 0 ? formatRate(today.hit_rate, 1) : "—"} />
           <CardsStat account={a} />
         </div>
+
+        <AccountHealth id={a.id} />
 
         <div className="flex flex-wrap gap-1.5" data-slot="props">
           <Chip title="数值越小优先级越高">优先级 {a.priority}</Chip>

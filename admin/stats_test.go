@@ -3,6 +3,7 @@ package admin_test
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -233,6 +234,28 @@ func TestAvailability(t *testing.T) {
 	same(t, "按模型", strings.Join(models, " "), "gpt-6.1-mini=1.0000/ok gpt-6.1-sol=0.4000/down")
 	same(t, "span 写错", fmt.Sprint(e.status("/admin/api/availability?span=7d", e.admin)), "400")
 	same(t, "没有的平台", fmt.Sprint(e.status("/admin/api/availability?span=24h&platform=nope", e.admin)), "404")
+}
+
+// 按号的状态条（by=account，账号页的卡片用）：现在有的号都列、按名字排；没请求的号每根都是 none；整段的成功、失败数是各根的和。
+func TestAvailabilityByAccount(t *testing.T) {
+	e := newEnv(t, nil)
+	addStatsRecords(t, e)
+	addHourOK(t, e)
+	var a struct {
+		Rows     []json.RawMessage
+		Accounts []struct {
+			Account    string
+			Rate       *float64
+			OK, Failed int
+			Slots      []slot
+		}
+	}
+	e.get("/admin/api/availability?span=24h&by=account", &a)
+	var got []string
+	for _, r := range a.Accounts {
+		got = append(got, fmt.Sprint(r.Account, " ", pct(r.Rate), " ", r.OK, "/", r.Failed, " ", len(r.Slots), " ", r.Slots[23].Level))
+	}
+	same(t, "按号", fmt.Sprint(len(a.Rows), " ", strings.Join(got, "; ")), "0 cx01 0.6000 3/2 24 down; cx02 null 0/0 24 none")
 }
 
 type requestRow struct {
