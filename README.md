@@ -97,7 +97,7 @@ docker compose pull && docker compose up -d
 
 ### 方式三：下载程序
 
-在 [Releases](https://github.com/qiuham/rosetta/releases) 下载对应平台的程序包（Linux、macOS、Windows）。解开后用包里最小的例子配置：
+在 [Releases](https://github.com/qiuham/rosetta/releases) 下载对应平台的程序包（Linux、macOS；Windows 不支持）。解开后用包里最小的例子配置：
 
 ```sh
 ./rosetta user add examples/minimal admin --admin   # 建管理员，输两次密码

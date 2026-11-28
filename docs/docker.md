@@ -7,7 +7,7 @@
 | 推 main | `main`、`main-<提交前 7 位>` |
 | 推 `v*` 标签（例 `v0.1.0`） | `0.1.0`、`latest` |
 
-推 `v*` 标签时还会建 GitHub Release（`.github/workflows/release.yml`）：各平台的程序包（Linux、macOS 的 amd64 和 arm64，Windows amd64）和校验和。
+推 `v*` 标签时还会建 GitHub Release（`.github/workflows/release.yml`）：Linux、macOS（amd64、arm64）的程序包和校验和。Windows 不支持：主进程交接监听套接字用的是 Unix 的系统调用。
 程序包里的程序不带 Go，装插件、改插件要重新编译的，用镜像或从源码跑。
 
 镜像里有：rosetta 程序（`/usr/local/bin/rosetta`）、带管理网页的源码（`/opt/rosetta/src`）、和 `go.mod` 同版本的 Go。

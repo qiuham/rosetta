@@ -1,4 +1,4 @@
-# 发版本：推 v* 标签（例 v0.1.0）时，编出各平台的程序，建 GitHub Release，附上程序包和校验和。
+# 发版本：推 v* 标签（例 v0.1.0）时，编出 Linux、macOS（amd64、arm64）的程序，建 GitHub Release，附上程序包和校验和。
 # 镜像由 image.yml 同时构建（标签 0.1.0、latest）。标签由 scripts/publish.sh 打，说明（这一版改了什么）写在标签里，原样当 Release 的说明。
 # 程序包里的程序带管理网页；装插件、改插件要在运行的机器上重新编译，要用 Docker 镜像或从源码跑（docs/compile.md）。
 name: release
@@ -43,19 +43,15 @@ jobs:
           set -euo pipefail
           printf '%s\n' "$TAG" > cmd/rosetta/version.txt
           mkdir -p dist
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64; do
+          # 没有 Windows：主进程起工作进程、交接监听套接字用的是 Unix 的系统调用（core/master），Windows 编不过。
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             os=${target%/*}; arch=${target#*/}
             name="rosetta_${TAG#v}_${os}_${arch}"
-            ext=""; [ "$os" = windows ] && ext=".exe"
             mkdir -p "build/$name"
-            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o "build/$name/rosetta$ext" ./cmd/rosetta
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o "build/$name/rosetta" ./cmd/rosetta
             cp README.md "build/$name/"
             cp -r examples "build/$name/"
-            if [ "$os" = windows ]; then
-              (cd build && zip -qr "../dist/$name.zip" "$name")
-            else
-              tar -C build -czf "dist/$name.tar.gz" "$name"
-            fi
+            tar -C build -czf "dist/$name.tar.gz" "$name"
           done
           (cd dist && sha256sum * > checksums.txt)
           ls -l dist
