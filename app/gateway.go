@@ -364,12 +364,13 @@ func (g *Gateway) Close() error {
 	return g.Store.Close()
 }
 
-// Run 起后台的事，直到 ctx 结束：配置热加载、给还没有模型清单的号自动补拉（catalog.Run）、主动刷新令牌（refresh.go）、每秒重拼一次快照
+// Run 起后台的事，直到 ctx 结束：配置热加载、给还没有模型清单的号自动补拉（catalog.Run）、主动刷新令牌（refresh.go）、定时查余额（balance.go）、每秒重拼一次快照
 // （冷却、账号、配置、模型清单的变化 1 秒内生效，设计稿 5.6）。
 func (g *Gateway) Run(ctx context.Context) {
 	go func() { _ = g.Loader.Watch(ctx, g.poll) }()
 	go g.Catalog.Run(ctx)
 	go g.refreshTokens(ctx)
+	go g.checkBalances(ctx)
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {

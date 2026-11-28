@@ -32,7 +32,8 @@ func newStore(t *testing.T) (store.Store, cred.Account) {
 }
 
 // DeepSeek 的两种格式（号上选格式）：claude 格式的凭据槽是 X-Api-Key，responses 格式是 Authorization: Bearer。
-// 模型清单分别是 {base}/anthropic/v1/models 和 {base}/models。发请求归转换器，见 test/compare*。
+// 模型清单两种格式都拉 {base}/models（claude 格式的地址去掉 /anthropic），鉴权头都是 Authorization: Bearer：
+// DeepSeek 的 Anthropic 接口没有 /v1/models（11-29 实测回 404）。发请求归转换器，见 test/compare*。
 func TestTwoFormats(t *testing.T) {
 	fa := fakeapi.New(t, "test-ds-key")
 	st, a := newStore(t)
@@ -41,7 +42,7 @@ func TestTwoFormats(t *testing.T) {
 		base, models string
 		auth, value  string
 	}{
-		{llm.FormatClaude, fa.URL + "/anthropic/", "/anthropic/v1/models?limit=1000", "X-Api-Key", "test-ds-key"},
+		{llm.FormatClaude, fa.URL + "/anthropic/", "/models", "X-Api-Key", "test-ds-key"},
 		{llm.FormatResponses, fa.URL, "/models", "Authorization", "Bearer test-ds-key"},
 	} {
 		ex := deepseek.New(deepseek.Options{Creds: st})
@@ -65,8 +66,8 @@ func TestTwoFormats(t *testing.T) {
 		if last.Path != c.models {
 			t.Errorf("%s：模型清单地址 %s", c.format, last.Path)
 		}
-		if (c.format == llm.FormatClaude) != (last.Header.Get("Anthropic-Version") != "") {
-			t.Errorf("%s：anthropic-version 只在 claude 格式写", c.format)
+		if last.Header.Get("Authorization") != "Bearer test-ds-key" || last.Header.Get("X-Api-Key") != "" {
+			t.Errorf("%s：模型清单的鉴权头要是 Authorization: Bearer", c.format)
 		}
 	}
 }

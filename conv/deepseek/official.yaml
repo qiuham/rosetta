@@ -5,7 +5,8 @@
 # 余额查询照 DeepSeek 官方文档（api-docs.deepseek.com/api/get-user-balance）：GET /user/balance，鉴权 Bearer；
 # 回复 balance_infos[] 每项 currency（CNY 或 USD）、total_balance（字符串，赠送加充值）；取第一项
 # （同 sub2api cn_provider_balance_service.go 第 215 行）。界线：余额不足 0.5 照 sub2api（config.go 第 1229、2577 行
-# gateway.cn_providers.balance_threshold），余额偏低 10 两家都没有（暂定）。
+# gateway.cn_providers.balance_threshold），余额偏低 10 两家都没有（暂定）。自动查的间隔 600 秒照 sub2api
+# （cn_provider_balance_check_service.go，默认 10 分钟）。
 balance:
   path: /user/balance
   field: balance_infos.0.total_balance
@@ -13,3 +14,4 @@ balance:
   currency: CNY
   warn_below: 10
   low_below: 0.5
+  every: 600

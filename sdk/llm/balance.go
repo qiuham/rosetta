@@ -30,6 +30,9 @@ type BalanceQuery struct {
 	// WarnBelow、LowBelow 是余额偏低（标黄）、余额不足（标红）的界线：余额低于它时标色。0 不标。
 	WarnBelow float64 `yaml:"warn_below" jsonschema:"title=余额偏低,description=低于此值标黄"`
 	LowBelow  float64 `yaml:"low_below" jsonschema:"title=余额不足,description=低于此值标红"`
+	// Every 是后台自动查余额的间隔（秒）：存的余额比这旧就再查一次，新加、新导入的号没存过，半分钟内查（app/balance.go）。
+	// 0 不自动查，只手动查。上游的回复里没有余额（DeepSeek 两种接口的回复头和正文 11-29 实测都没有），只能定时查。
+	Every int `yaml:"every" jsonschema:"title=自动查询间隔（秒）,description=0 表示只手动查"`
 }
 
 // BalanceOptions 由带余额查询的选项结构实现（例 插件 deepseek 的三个转换器）。

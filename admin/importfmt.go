@@ -331,7 +331,7 @@ var (
 		"concurrency"}
 	sub2apiQuietCred = []string{"access_token", "refresh_token", "id_token", "expires_at", "expires_in", "token_type", "scope",
 		"email", "chatgpt_account_id", "project_id", "api_key", "base_url", "plan_type", "subscription_expires_at", "_token_version",
-		"model_mapping"}
+		"model_mapping", "api_protocol"}
 	sub2apiQuietExtra = []string{"account_uuid", "org_uuid", "email_address", "email"}
 )
 
@@ -470,11 +470,29 @@ func sub2apiKey(it *importItem, platform string, cred map[string]any) {
 	case "antigravity", "gemini":
 		it.Fail = fmt.Sprintf("不支持 sub2api 的 %s API Key 账号", platform)
 	default:
-		if base != "" {
-			base = openAIBase(base)
-		}
-		it.Acct = store.Account{Auth: account.AuthAPIKey, BaseURL: base, Platform: platform, Format: "chat"}
+		it.Acct = store.Account{Auth: account.AuthAPIKey, Platform: platform}
+		it.Acct.Format, it.Acct.BaseURL = sub2apiProtocol(str(cred, "api_protocol"), base)
 	}
+}
+
+// sub2apiProtocol 按 sub2api 号的上游协议（credentials.api_protocol）定格式和地址。照 sub2api
+// backend/internal/domain/constants.go 第 53 到 60 行（四种协议）、service/account.go 第 1571 到 1660 行（GetAPIProtocol、
+// GetAnthropicProtocolBaseURL：anthropic 协议的地址是 base_url，上游路径 {base}/v1/messages；responses 协议用供应商默认端点，
+// 不看 base_url；base_url 是 Chat Completions 的地址）：
+//   - anthropic：格式 claude，地址照写（例 https://api.deepseek.com/anthropic）。
+//   - responses：格式 responses，地址空着（用插件的默认地址）。
+//   - chat_completions、adaptive、没写：格式 chat，地址照 openAIBase 补 /v1（adaptive 的 base_url 也是 Chat Completions 地址）。
+func sub2apiProtocol(protocol, base string) (format, baseURL string) {
+	switch strings.TrimSpace(protocol) {
+	case "anthropic":
+		return "claude", strings.TrimRight(strings.TrimSpace(base), "/")
+	case "responses":
+		return "responses", ""
+	}
+	if base != "" {
+		base = openAIBase(base)
+	}
+	return "chat", base
 }
 
 // NoPlugin 是号的平台没有插件适用时的原因（导入时不导入；迁移时停用）。

@@ -2168,7 +2168,7 @@ rules:
 | `responses` | `{base_url}/responses` | `Authorization: Bearer` | 没有 | `GET {base_url}/models` |
 | `chat`（11-26 加） | `{base_url}/chat/completions` | `Authorization: Bearer` | 没有 | `GET {base_url}/models` |
 
-例子：DeepSeek 的 Anthropic 地址 `base_url: https://api.deepseek.com/anthropic`、`format: claude`，Claude Code 的请求直接转发；Responses 地址 `base_url: https://api.deepseek.com`、`format: responses`，Claude Code 的请求经中间格式转换。DeepSeek 的路径拼法、`/anthropic/v1/models` 有没有，没核实（plan-features.md 3.11）。各家要删的字段、要改的头写规则，不进代码。
+例子：DeepSeek 的 Anthropic 地址 `base_url: https://api.deepseek.com/anthropic`、`format: claude`，Claude Code 的请求直接转发；Responses 地址 `base_url: https://api.deepseek.com`、`format: responses`，Claude Code 的请求经中间格式转换。DeepSeek 没有 `/anthropic/v1/models`（11-29 实测回 404），三种格式都拉 `https://api.deepseek.com/models` 这一份清单（claude 格式的地址去掉结尾的 `/anthropic`）。各家要删的字段、要改的头写规则，不进代码。
 
 ### 21.5 Claude 订阅号怎么加（网页登录本批不做）
 

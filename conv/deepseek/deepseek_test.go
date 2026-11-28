@@ -56,7 +56,7 @@ func TestFormats(t *testing.T) {
 // 余额查询是插件的选项：三个转换器的默认值一样（official.yaml），号、插件设置能改。
 func TestBalanceDefaults(t *testing.T) {
 	want := llm.BalanceQuery{Path: "/user/balance", Field: "balance_infos.0.total_balance", CurrencyField: "balance_infos.0.currency",
-		Currency: "CNY", WarnBelow: 10, LowBelow: 0.5}
+		Currency: "CNY", WarnBelow: 10, LowBelow: 0.5, Every: 600}
 	for name, q := range map[string]llm.BalanceQuery{"claude": deepseek.ClaudeDefaults().Balance, "chat": deepseek.ChatDefaults().Balance,
 		"responses": deepseek.ResponsesDefaults().Balance} {
 		if q != want {

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
 
 	"rosetta/account"
 	"rosetta/admin"
@@ -168,4 +169,56 @@ func TestBalanceError(t *testing.T) {
 	if got := storedBalance(t, e, "d01"); got.HasBalance {
 		t.Fatalf("不该存：%+v", got)
 	}
+}
+
+// 后台定时查余额（用户 11-29 定，照 sub2api 默认 10 分钟）：新号没存过余额，这一轮就查；存的余额比 balance.every 新时不查，
+// 旧了再查；查失败时这个进程隔开 every 再试；every 为 0 不自动查。
+func TestBalancesDue(t *testing.T) {
+	body := `{"balance_infos":[{"currency":"CNY","total_balance":"86.45"}]}`
+	t.Run("默认 600 秒", func(t *testing.T) {
+		up := newBalanceUpstream(t, 200, body)
+		e := newAPIEnv(t, `deepseek: {base_url: "`+up.srv.URL+`", models: ["x-*"]}`, "",
+			apiAccount{id: "d01", auth: account.AuthAPIKey, format: "chat", platform: "deepseek"})
+		e.gw.BalancesDue(context.Background(), map[string]time.Time{})
+		checkBalanceRequest(t, up, "/user/balance")
+		if got := storedBalance(t, e, "d01"); !got.HasBalance || got.Balance != 86.45 {
+			t.Fatalf("存下的：%+v", got)
+		}
+		e.gw.BalancesDue(context.Background(), map[string]time.Time{}) // 换了进程（tried 是空的），存的余额还新
+		if n := len(up.requests()); n != 1 {
+			t.Fatalf("余额还新，不该再查：发了 %d 个请求", n)
+		}
+	})
+	t.Run("到时候了再查", func(t *testing.T) {
+		up := newBalanceUpstream(t, 200, body)
+		e := newAPIEnv(t, `deepseek: {base_url: "`+up.srv.URL+`", models: ["x-*"]}`, `{balance: {every: 1}}`,
+			apiAccount{id: "d01", auth: account.AuthAPIKey, format: "chat", platform: "deepseek"})
+		tried := map[string]time.Time{}
+		e.gw.BalancesDue(context.Background(), tried)
+		time.Sleep(1100 * time.Millisecond)
+		e.gw.BalancesDue(context.Background(), tried)
+		if n := len(up.requests()); n != 2 {
+			t.Fatalf("过了 1 秒要再查：发了 %d 个请求", n)
+		}
+	})
+	t.Run("查失败隔开再试", func(t *testing.T) {
+		up := newBalanceUpstream(t, 401, `{"error":{"message":"Authentication Fails"}}`)
+		e := newAPIEnv(t, `deepseek: {base_url: "`+up.srv.URL+`", models: ["x-*"]}`, "",
+			apiAccount{id: "d01", auth: account.AuthAPIKey, format: "chat", platform: "deepseek"})
+		tried := map[string]time.Time{}
+		e.gw.BalancesDue(context.Background(), tried)
+		e.gw.BalancesDue(context.Background(), tried)
+		if n := len(up.requests()); n != 1 {
+			t.Fatalf("查失败后 600 秒内不该再试：发了 %d 个请求", n)
+		}
+	})
+	t.Run("every 为 0 不自动查", func(t *testing.T) {
+		up := newBalanceUpstream(t, 200, body)
+		e := newAPIEnv(t, `deepseek: {base_url: "`+up.srv.URL+`", models: ["x-*"]}`, `{balance: {every: 0}}`,
+			apiAccount{id: "d01", auth: account.AuthAPIKey, format: "chat", platform: "deepseek"})
+		e.gw.BalancesDue(context.Background(), map[string]time.Time{})
+		if n := len(up.requests()); n != 0 {
+			t.Fatalf("发了 %d 个请求", n)
+		}
+	})
 }

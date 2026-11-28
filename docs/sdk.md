@@ -105,7 +105,7 @@
 2. `sdk/go.mod` 不许 `require rosetta`。
 3. `sdk/plugin` 只许导入标准库。
 4. 插件包直接导入的 rosetta 包只许是 `rosetta/sdk/...`。插件包是：`conv/{anthropic,codex,antigravity,deepseek}`、`executor/{anthropic,openai,google,deepseek}`。
-5. 暂时允许 4 对：`executor/anthropic → conv/anthropic`、`executor/google → conv/antigravity`、`executor/openai → conv/codex`（v4-options 起执行器读转换器的选项结构）、`executor/deepseek → executor/anthropic`（claude 格式拉模型清单的翻页）。执行器和转换器合成一个插件包以后删掉。
+5. 暂时允许 3 对：`executor/anthropic → conv/anthropic`、`executor/google → conv/antigravity`、`executor/openai → conv/codex`（v4-options 起执行器读转换器的选项结构）。执行器和转换器合成一个插件包以后删掉。
 6. `conv/*` 另有标准库白名单（设计稿 9.2），不许第三方包。
 7. `conv/` 下多了包，要先加进脚本的插件清单。
 
