@@ -61,6 +61,7 @@ function Detail({ row, admin }: { row: RequestRow; admin: boolean }) {
           <Item label="耗时"><Ms ms={r.duration_ms} /></Item>
           <Item label="尝试次数">{r.attempts}</Item>
           <Item label="方式">{r.transport ? transportText[r.transport] ?? r.transport : "—"}</Item>
+          {admin ? <Item label="上游方式">{r.upstream_transport ? transportText[r.upstream_transport] ?? r.upstream_transport : "—"}</Item> : null}
           <Item label="输入"><Num n={r.tokens?.input} /></Item>
           <Item label="缓存读取"><Num n={r.tokens?.cache_read} /></Item>
           <Item label="缓存创建"><Num n={r.tokens?.cache_write} /></Item>

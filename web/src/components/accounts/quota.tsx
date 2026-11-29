@@ -34,6 +34,8 @@ export function CardsStat({ account: a }: { account: Account }) {
  *     （用户 11-29 定：Antigravity 号外面只显示 Gemini 的 5h、7d，别的收起来）。
  *   - 别的组和不知道窗口长度的（Google 号拉清单时顺路读到的每个模型）：收起来，“更多 · 1 组 · 40 个模型”，点开先是别的组，再一行一个模型。
  *   - API 密钥的号：有余额查询的写余额（BalanceRow，v4-billing），没有的写“按量计费”。
+ *   - 框最低高度定成两行额度（3.875rem = 两行 1.25rem + 行距 0.375rem + 上下各 0.5rem）：只有一行余额的框和 5h、7d 的框一样高，
+ *     一排卡片对齐（用户 11-29 提）。
  * 例：[5 小时] ▇▁▁ 25% 3h20m / [每周] ▁▁▁ 10% 4d2h；按模型 · 40 个。
  */
 export function QuotaBlock({ account: a }: { account: Account }) {
@@ -51,13 +53,13 @@ export function QuotaBlock({ account: a }: { account: Account }) {
   const oauth = a.auth !== "apikey"
   if (!oauth && !a.usage.length) {
     return (
-      <div className="flex min-h-11 flex-col justify-center gap-1.5 rounded-md bg-muted/50 px-3 py-2" data-slot="quota">
+      <div className="flex min-h-[3.875rem] flex-col justify-center gap-1.5 rounded-md bg-muted/50 px-3 py-2" data-slot="quota">
         {a.balance_query ? <BalanceRow account={a} /> : <span className="text-xs text-muted-foreground">按量计费</span>}
       </div>
     )
   }
   return (
-    <div className="flex min-h-11 flex-col justify-center gap-1.5 rounded-md bg-muted/50 px-3 py-2" data-slot="quota"
+    <div className="flex min-h-[3.875rem] flex-col justify-center gap-1.5 rounded-md bg-muted/50 px-3 py-2" data-slot="quota"
       title={seen ? `${formatShort(seen)} 更新` : undefined}>
       {own.length || !groups.size ? (
         <>

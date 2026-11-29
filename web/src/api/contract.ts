@@ -541,8 +541,10 @@ export type RequestRow = {
   tokens: Tokens | null
   /** 11-26 v2-test 加：管理员测试连接发的（不是客户端的）。 */
   test: boolean
-  /** 11-29 加：上游怎么连的（照 sub2api 的 request_type）：http 一次回完、sse 流式、ws WebSocket；没发出去时为空。 */
+  /** 11-29 加：客户端要的回复方式（照 sub2api 的 request_type）：http 一次回完、sse 流式。 */
   transport: Transport | ""
+  /** 11-29 加：最后一次尝试怎么连的上游：http、sse、ws；没发出去时为空。 */
+  upstream_transport: Transport | ""
   /** 11-29 加，只给管理员，只在没正常完成时有：失败的原因（例 empty_body）、最后一次尝试收到的消息种类（空格隔开，不含内容）。 */
   fail: string
   events: string

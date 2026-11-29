@@ -89,7 +89,7 @@ func TestNoContentRetriesOther(t *testing.T) {
 	})
 }
 
-// TestNoContentRecord：都空回复、最后回 502 时，请求记录写上最后一次尝试的连法（sse）、失败原因（empty_body）、
+// TestNoContentRecord：都空回复、最后回 502 时，请求记录写上最后一次尝试连上游的方式（sse）、失败原因（empty_body）、
 // 收到的消息种类（没收到时为空）。11-29：查 502 要知道走的哪条路、为什么失败。
 func TestNoContentRecord(t *testing.T) {
 	sse := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -104,7 +104,7 @@ func TestNoContentRecord(t *testing.T) {
 	}
 	rep.mu.Lock()
 	defer rep.mu.Unlock()
-	if len(rep.recs) != 1 || rep.recs[0].Transport != "sse" || rep.recs[0].Fail != "empty_body" || rep.recs[0].Events != "" {
+	if len(rep.recs) != 1 || rep.recs[0].UpstreamTransport != "sse" || rep.recs[0].Fail != "empty_body" || rep.recs[0].Events != "" {
 		t.Fatalf("记录：%+v", rep.recs)
 	}
 }

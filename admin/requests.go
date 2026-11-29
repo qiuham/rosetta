@@ -29,8 +29,10 @@ type requestItem struct {
 	Outcome    store.Outcome `json:"outcome"`
 	Tokens     *tokensBody   `json:"tokens"` // 拿不到用量时 null
 	Test       bool          `json:"test"`   // 管理员测试连接发的（不是客户端的）
-	// Transport 是上游怎么连的：http（一次回完）、sse（流式）、ws（WebSocket）；没发出去时为空（照 sub2api 的 request_type）。
-	Transport string `json:"transport"`
+	// Transport 是客户端要的回复方式：http（一次回完）、sse（流式）（照 sub2api 的 request_type）。
+	// UpstreamTransport 是最后一次尝试怎么连的上游：http、sse、ws；没发出去时为空；只给管理员。
+	Transport         string `json:"transport"`
+	UpstreamTransport string `json:"upstream_transport"`
 	// Fail、Events 只在没正常完成时有，只给管理员：失败的原因（例 empty_body）、最后一次尝试收到的消息种类（空格隔开，不含内容）。
 	Fail   string `json:"fail"`
 	Events string `json:"events"`
@@ -39,13 +41,13 @@ type requestItem struct {
 func newRequestItem(x store.RequestRecord, admin bool) requestItem {
 	it := requestItem{Seq: x.Seq, At: stamp(x.At), RequestID: x.RequestID, Key: x.Key, User: x.User, Model: x.Model, Platform: x.Platform,
 		Account: x.Account, Attempts: x.Attempts, Status: x.Status, DurationMS: x.Millis, Outcome: x.Outcome, Test: x.Test,
-		Transport: x.Transport, Fail: x.Fail, Events: x.Events}
+		Transport: x.Transport, UpstreamTransport: x.UpstreamTransport, Fail: x.Fail, Events: x.Events}
 	if x.Tokens != nil {
 		tb := newTokensBody(*x.Tokens)
 		it.Tokens = &tb
 	}
 	if !admin {
-		it.Account, it.Platform, it.Fail, it.Events = "", "", "", ""
+		it.Account, it.Platform, it.UpstreamTransport, it.Fail, it.Events = "", "", "", "", ""
 	}
 	return it
 }

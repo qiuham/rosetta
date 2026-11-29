@@ -160,15 +160,20 @@ function balanceQueryOf(a: MockAccount): C.BalanceQuery | null {
   return a.auth === "apikey" && platformOfMock(a) === "deepseek" ? { warn_below: 10, low_below: 0.5 } : null
 }
 
-/** 模拟的上游连法：OpenAI 走 WebSocket，别的流式，序号逢 7 的一次回完。 */
+/** 模拟的客户端回复方式：序号逢 7 的一次回完，别的流式。 */
 function transportOf(r: MockRequest): C.Transport {
-  return r.platform === "openai" ? "ws" : r.seq % 7 === 0 ? "http" : "sse"
+  return r.seq % 7 === 0 ? "http" : "sse"
+}
+
+/** 模拟的上游连法：OpenAI 走 WebSocket，别的同客户端。 */
+function upstreamOf(r: MockRequest): C.Transport {
+  return r.platform === "openai" ? "ws" : transportOf(r)
 }
 
 /** 模拟的失败信息：上游出错的请求记空回复和收到的消息种类。 */
 function failOf(r: MockRequest) {
   if (r.outcome !== "upstream_error") return { fail: "", events: "" }
-  return transportOf(r) === "ws"
+  return upstreamOf(r) === "ws"
     ? { fail: "empty_body", events: "response.created response.in_progress response.output_item.added response.output_item.done response.completed" }
     : { fail: "empty_body", events: "message_start ping message_stop" }
 }
@@ -180,7 +185,7 @@ function toRequest(r: MockRequest, admin: boolean): C.RequestRow {
     account: admin ? r.account : "", platform: admin ? r.platform : "",
     attempts: r.attempts, status: r.status, duration_ms: r.durationMs, user: r.user, outcome: r.outcome,
     tokens: r.tokens ? tokensBody(r.tokens) : null, test: false,
-    transport: transportOf(r), ...(admin ? failOf(r) : { fail: "", events: "" }),
+    transport: transportOf(r), upstream_transport: admin ? upstreamOf(r) : "", ...(admin ? failOf(r) : { fail: "", events: "" }),
   }
 }
 

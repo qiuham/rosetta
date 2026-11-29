@@ -677,21 +677,22 @@ func requests(t *testing.T, s store.Store) {
 	requestTransport(t, s)
 }
 
-// requestTransport：上游怎么连的（transport）、失败原因（fail）、消息种类（events）原样读回；能按 transport 筛（11-29 加，查 502 用）。
+// requestTransport：客户端要的回复方式（transport）、上游怎么连的（upstream_transport）、失败原因（fail）、消息种类（events）原样读回；
+// 能按 transport 筛（11-29 加，查 502 用）。
 func requestTransport(t *testing.T, s store.Store) {
 	t.Helper()
 	must(t, s.AddRequests(ctx, []store.RequestRecord{{At: at.Add(3 * time.Second), RequestID: "w1", Account: "cx01", Attempts: 2, Status: 502,
-		Transport: "ws", Fail: "empty_body", Events: "response.created response.in_progress response.completed"}}))
-	got, err := s.Requests(ctx, store.RequestQuery{RequestFilter: store.RequestFilter{Transport: "ws"}, Limit: 10})
+		Transport: "sse", UpstreamTransport: "ws", Fail: "empty_body", Events: "response.created response.in_progress response.completed"}}))
+	got, err := s.Requests(ctx, store.RequestQuery{RequestFilter: store.RequestFilter{Transport: "sse"}, Limit: 10})
 	must(t, err)
-	if len(got) != 1 || got[0].RequestID != "w1" || got[0].Transport != "ws" || got[0].Fail != "empty_body" ||
+	if len(got) != 1 || got[0].RequestID != "w1" || got[0].Transport != "sse" || got[0].UpstreamTransport != "ws" || got[0].Fail != "empty_body" ||
 		got[0].Events != "response.created response.in_progress response.completed" {
 		t.Fatalf("按 transport 筛、读回：%+v", got)
 	}
-	got, err = s.Requests(ctx, store.RequestQuery{RequestFilter: store.RequestFilter{Transport: "sse"}, Limit: 10})
+	got, err = s.Requests(ctx, store.RequestQuery{RequestFilter: store.RequestFilter{Transport: "http"}, Limit: 10})
 	must(t, err)
 	if len(got) != 0 {
-		t.Fatalf("筛 sse 不该有 ws 的：%+v", got)
+		t.Fatalf("筛 http 不该有 sse 的：%+v", got)
 	}
 }
 

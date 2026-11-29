@@ -120,13 +120,13 @@ func (r reporter) Record(rec core.Record) {
 		r.log.Info("请求结束：客户端断开", "req", rec.RequestID, "key", rec.Caller.Name, "model", model, "account", rec.Node, "attempts", rec.Attempts, "ms", ms)
 	} else {
 		r.log.Info("请求结束", "req", rec.RequestID, "key", rec.Caller.Name, "model", model, "account", rec.Node, "attempts", rec.Attempts,
-			"status", rec.Status, "outcome", int(rec.Outcome), "ms", ms, "transport", rec.Transport, "fail", rec.Fail)
+			"status", rec.Status, "outcome", int(rec.Outcome), "ms", ms, "transport", rec.Transport, "upstream_transport", rec.UpstreamTransport, "fail", rec.Fail)
 	}
 	if rec.Caller.Name != "" {
 		r.g.recorder.Record(store.RequestRecord{At: rec.Start, RequestID: rec.RequestID, Key: rec.Caller.Name, User: rec.Caller.User,
 			Model: model, Plugin: plugin, Platform: platform, Account: rec.Node, Attempts: rec.Attempts, Status: rec.Status,
 			StreamFailed: rec.Outcome == core.Truncated || rec.Outcome == core.StreamFailed, Millis: ms, Tokens: tokensOf(rec.Meters),
-			Transport: rec.Transport, Fail: rec.Fail, Events: rec.Events})
+			Transport: rec.Transport, UpstreamTransport: rec.UpstreamTransport, Fail: rec.Fail, Events: rec.Events})
 	}
 }
 

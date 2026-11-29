@@ -2,7 +2,7 @@ import { formatLeft, formatShort, windowName } from "@/lib/format"
 import type { UsageWindow } from "@/api/client"
 import { Badge } from "@/components/ui/badge"
 import { Progress } from "@/components/ui/progress"
-import { usageBarClass, usageLevel, usageTextClass } from "@/lib/billing"
+import { usageBarClass, usageLevel, usageTextClass, windowTone } from "@/lib/billing"
 import { cn } from "@/lib/utils"
 
 /**
@@ -24,7 +24,7 @@ export function UsageBar({ minutes, usage, fill = false }: { minutes: number; us
   const left = usage?.reset_at ? (formatLeft(usage.reset_at) ?? "已重置") : ""
   return (
     <div className={usageGrid(fill)} data-slot="usage-row" title={usage?.reset_at ? `${formatShort(usage.reset_at)} 重置` : undefined}>
-      <Badge variant="secondary" className="w-full justify-center rounded px-1 text-[11px] text-muted-foreground">{name}</Badge>
+      <Badge variant="secondary" className={cn("w-full justify-center rounded px-1 text-[11px]", windowTone(minutes).badge)}>{name}</Badge>
       <Progress value={percent} aria-label={name}
         className={cn("min-w-0 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-foreground/10", usageBarClass[level])} />
       <span className={cn("text-right font-medium tabular-nums", usage ? usageTextClass[level] : "text-muted-foreground")}>
@@ -47,7 +47,7 @@ export function UsageMini({ minutes, usage }: { minutes: number; usage?: UsageWi
   return (
     <div className="grid grid-cols-[1.25rem_3rem_2rem_3rem] items-center gap-x-1.5 text-[11px] leading-4" data-slot="usage-mini"
       title={usage?.reset_at ? `${formatShort(usage.reset_at)} 重置` : undefined}>
-      <span className="text-muted-foreground">{name}</span>
+      <span className={cn("font-medium", windowTone(minutes).text)}>{name}</span>
       <Progress value={percent} aria-label={name}
         className={cn("min-w-0 [&_[data-slot=progress-track]]:h-1 [&_[data-slot=progress-track]]:bg-foreground/10", usageBarClass[level])} />
       <span className={cn("text-right tabular-nums", usage ? usageTextClass[level] : "text-muted-foreground")}>

@@ -286,6 +286,12 @@ ALTER TABLE requests ADD COLUMN transport TEXT NOT NULL DEFAULT '';
 ALTER TABLE requests ADD COLUMN fail TEXT NOT NULL DEFAULT '';
 ALTER TABLE requests ADD COLUMN events TEXT NOT NULL DEFAULT '';
 `,
+	// 第 25 版：transport 改记客户端要的回复方式（照 sub2api，用户 11-29 定）；上游怎么连的挪到 upstream_transport。
+	// 旧记录的 transport 是上游的，搬到 upstream_transport，transport 留空。
+	`
+ALTER TABLE requests ADD COLUMN upstream_transport TEXT NOT NULL DEFAULT '';
+UPDATE requests SET upstream_transport = transport, transport = '';
+`,
 }
 
 // migrate 把表结构升到最新。每个版本一个事务；事务一开始就拿写锁（_txlock=immediate），

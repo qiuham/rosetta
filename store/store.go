@@ -344,8 +344,9 @@ type RequestRecord struct {
 	Tokens *Tokens
 	// Test 是管理员测试连接发的请求（暂定名），不是客户端的。统计照常算它（用户 11-27 定），只在请求记录上标“测试”。
 	Test bool
-	// Transport 是最后一次尝试怎么连的上游：http、sse、ws；没发出去时为空（core.Record.Transport）。
-	Transport string
+	// Transport 是客户端要的回复方式：http、sse（core.Record.Transport）。UpstreamTransport 是最后一次尝试怎么连的上游：http、sse、ws；没发出去时为空。
+	Transport         string
+	UpstreamTransport string
 	// Fail、Events 只在没正常完成时有：最后一次失败的原因（例 empty_body）、最后一次尝试收到的消息种类（空格隔开，不含内容）。
 	Fail   string
 	Events string
@@ -417,7 +418,7 @@ type RequestFilter struct {
 	Model    string
 	Status   *int    // 状态码；nil 不过滤，0 是客户端断开
 	Outcome  Outcome // 空不过滤
-	// Transport 是上游怎么连的（http、sse、ws）；空不过滤。
+	// Transport 是客户端要的回复方式（http、sse、ws）；空不过滤。
 	Transport string
 }
 

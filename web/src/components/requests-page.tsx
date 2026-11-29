@@ -226,7 +226,7 @@ export function RequestsPage() {
           <FilterInput label="模型" value={f.model} onCommit={commit.model} className="w-[calc(50%-0.25rem)] sm:w-44" />
           {admin ? <FilterSelect label="平台" value={f.platform} onChange={(platform) => set({ platform })} options={platforms} /> : null}
           <FilterSelect label="结果" value={f.outcome} onChange={(outcome) => set({ outcome })} options={Object.entries(outcomeText).map(([value, label]) => ({ value, label }))} />
-          <FilterSelect label="方式" value={f.transport} onChange={(transport) => set({ transport })} options={Object.entries(transportText).map(([value, label]) => ({ value, label }))} />
+          <FilterSelect label="方式" value={f.transport} onChange={(transport) => set({ transport })} options={(["http", "sse"] as const).map((value) => ({ value, label: transportText[value] }))} />
           <FilterInput label="状态码" value={f.status} onCommit={commit.status} className="w-[calc(50%-0.25rem)] sm:w-28" />
           {filtered ? <Button variant="ghost" onClick={() => navigate(href("/requests"), true)}><XIcon data-icon="inline-start" />清空筛选</Button> : null}
         </Toolbar>

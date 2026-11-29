@@ -42,7 +42,7 @@ type call[M, E any] struct {
 	session    []byte      // 这次尝试里读者最后给的 Step.Session
 	keep       *heldWS     // 这次尝试成功后要留下的连接（OutRequest.Keep）
 	outcome    Outcome
-	transport  string   // 这次尝试怎么连的上游（Record.Transport）；每次尝试开始时清空
+	transport  string   // 这次尝试怎么连的上游（Record.UpstreamTransport）；每次尝试开始时清空
 	reused     bool     // 这次尝试用的是留着的 WebSocket 连接（没新握手）
 	events     []string // 这次尝试收到的消息种类（eventType），最多 maxEvents 条
 	recorded   bool
@@ -323,7 +323,10 @@ func (c *call[M, E]) record() {
 	if c.node != nil {
 		rec.Node, rec.Opts = c.node.ID, c.node.Opts
 	}
-	rec.Transport = c.transport
+	rec.Transport, rec.UpstreamTransport = "http", c.transport
+	if c.ins.ClientStream {
+		rec.Transport = "sse"
+	}
 	if c.outcome != Completed && c.outcome != Disconnected {
 		if c.last != nil {
 			rec.Fail = c.last.sig.Reason
