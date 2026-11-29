@@ -14,12 +14,12 @@ import (
 // 一个请求从头到尾用同一份。
 type Roster struct {
 	Revision int64
-	accounts []account.Account // 只有启用的，按加入的先后
+	accounts []account.Account // 启用的和暂停的（Account.Paused），按加入的先后
 	keys     []Key
 	enabled  map[string]bool // 用户名 → 启用没有
 }
 
-// Accounts 是启用的号，按加入的先后。地址（BaseURL）是号自己写的，不是生效的（组装根按配置补）。
+// Accounts 是启用的号和暂停的号（account.Account.Paused 为真），按加入的先后。上游停用的号不在里面。地址（BaseURL）是号自己写的，不是生效的（组装根按配置补）。
 // 返回的切片是共用的，调用方不能改。nil 的 Roster 没有号。
 func (r *Roster) Accounts() []account.Account {
 	if r == nil {
@@ -122,7 +122,7 @@ func loadRoster(ctx context.Context, st Store, rev int64) (*Roster, error) {
 		r.enabled[u.Name] = u.Enabled
 	}
 	for _, a := range accts {
-		if a.Enabled {
+		if a.Enabled || a.Paused() {
 			r.accounts = append(r.accounts, a.Business())
 		}
 	}

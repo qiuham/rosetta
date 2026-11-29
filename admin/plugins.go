@@ -123,7 +123,7 @@ func (a *Admin) plugins(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, ac := range accts {
-		if ac.Enabled && ac.Plugin != "" {
+		if (ac.Enabled || ac.Paused()) && ac.Plugin != "" {
 			body.InUse[ac.Plugin] = append(body.InUse[ac.Plugin], ac.ID)
 		}
 	}

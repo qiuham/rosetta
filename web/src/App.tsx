@@ -16,6 +16,7 @@ import { Toaster } from "@/components/ui/sonner"
 import { Spinner } from "@/components/ui/spinner"
 import { api, AuthError } from "@/api/client"
 import { adminNav, homeOf, pageOf, userNav } from "@/lib/routes"
+import { statusOf } from "@/components/accounts/model"
 import { href, navigate, useLinkInterception, useLocation } from "@/lib/router"
 import { SessionContext, type Session } from "@/lib/session"
 import { setAccounts, setPlugins } from "@/lib/vendor"
@@ -45,7 +46,7 @@ function useAccountBadge(admin: boolean, refresh: number): NavBadges {
     let live = true
     api.accounts().then((a) => {
       if (!live) return
-      const alert = a.accounts.some((x) => x.enabled && (x.credential_state !== "ok" || x.cooldown !== null))
+      const alert = a.accounts.some((x) => statusOf(x) === "error" || statusOf(x) === "limited")
       setBadges({ accounts: { count: a.accounts.length, alert } })
     }).catch(() => undefined)
     return () => { live = false }

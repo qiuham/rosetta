@@ -177,7 +177,7 @@ func (a *Admin) uploadPlugin(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, v)
 }
 
-// inUse 是还在用插件 name 的启用的号（停用的号不算：设计稿“先删或停用这些号”）。
+// inUse 是还在用插件 name 的启用和暂停的号（暂停的号还要刷新令牌、拉清单；上游停用的号不算）。
 func (a *Admin) inUse(ctx context.Context, name string) ([]string, error) {
 	accts, err := a.d.Store.Accounts(ctx)
 	if err != nil {
@@ -185,7 +185,7 @@ func (a *Admin) inUse(ctx context.Context, name string) ([]string, error) {
 	}
 	var out []string
 	for _, ac := range accts {
-		if ac.Plugin == name && ac.Enabled {
+		if ac.Plugin == name && (ac.Enabled || ac.Paused()) {
 			out = append(out, ac.ID)
 		}
 	}
@@ -229,7 +229,7 @@ func (a *Admin) removable(w http.ResponseWriter, r *http.Request, name string) b
 	if len(ids) > 0 || settings {
 		var why []string
 		if len(ids) > 0 {
-			why = append(why, "请先删除或停用这些账号："+strings.Join(ids, "、"))
+			why = append(why, "请先删除这些账号："+strings.Join(ids, "、"))
 		}
 		if settings {
 			why = append(why, "请先清空插件设置 plugin_settings."+name)

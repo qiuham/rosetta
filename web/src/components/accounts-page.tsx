@@ -7,7 +7,7 @@ import type { JSONSchema } from "@/components/options-form"
 import { AccountList } from "@/components/accounts/account-list"
 import { BatchBar } from "@/components/accounts/batch-bar"
 import { AddDialog } from "@/components/accounts/add-dialog"
-import { allPlans, fixView, hasProblem, planMatches, listColumns, matches, sortAccounts, sortOptions, viewDefaults, viewKey, type View } from "@/components/accounts/model"
+import { allPlans, fixView, planMatches, statusOf, statusText, listColumns, matches, sortAccounts, sortOptions, viewDefaults, viewKey, type View } from "@/components/accounts/model"
 import { SettingsDialog, type SettingsTab } from "@/components/accounts/settings-dialog"
 import { TestDialog } from "@/components/accounts/test-dialog"
 import { PlanFilter } from "@/components/accounts/plan"
@@ -92,8 +92,9 @@ export function AccountsPage() {
     matches(a, q.trim())
     && planMatches(a, planOn)
     && (view.auth === "all" || a.auth === view.auth)
-    && (view.status === "all" || (view.status === "enabled" ? a.enabled : view.status === "disabled" ? !a.enabled : hasProblem(a)))), view.sort)
-  const problems = accounts.filter(hasProblem).length
+    && (view.status === "all" || statusOf(a) === view.status)), view.sort)
+  const counts = { active: 0, limited: 0, error: 0, paused: 0 }
+  for (const a of accounts) counts[statusOf(a)]++
   const settingsAccount = settings ? accounts.find((a) => a.id === settings.id) ?? null : null
 
   const { data: convData } = useLoad(api.converters)
@@ -131,7 +132,7 @@ export function AccountsPage() {
     toggle: async (a, on) => {
       try {
         await guard(() => api.updateAccount(a.id, { enabled: on }))
-        toast.success(on ? (a.cooldown ? `已清除 ${a.id} 的冷却` : `已启用 ${a.id}`) : `已停用 ${a.id}`)
+        toast.success(on ? (a.cooldown ? `已清除 ${a.id} 的冷却` : `已启用 ${a.id}`) : `已暂停 ${a.id}`)
         reload()
       } catch (err) {
         toast.error(err instanceof Error ? err.message : String(err))
@@ -171,7 +172,7 @@ export function AccountsPage() {
     try {
       const r = await guard(() => api.batchAccounts(b))
       const bad = r.results.filter((x) => !x.ok)
-      const verb = { enable: "启用", disable: "停用", delete: "删除", priority: "修改优先级", proxy: "修改代理", refresh: "刷新令牌" }[action]
+      const verb = { enable: "启用", disable: "暂停", delete: "删除", priority: "修改优先级", proxy: "修改代理", refresh: "刷新令牌" }[action]
       if (bad.length) toast.warning(`已${verb} ${ids.length - bad.length} 个账号；${bad.map((x) => `${x.id}：${x.error}`).join("；")}`)
       else toast.success(`已${verb} ${ids.length} 个账号`)
       if (action === "delete") setSelected(new Set())
@@ -214,7 +215,7 @@ export function AccountsPage() {
     <>
       <PageHeader
         title="账号"
-        description={data ? `${accounts.length} 个账号 · ${accounts.filter((a) => a.enabled).length} 个启用 · ${problems} 个异常` : null}
+        description={data ? `${accounts.length} 个账号 · ${counts.active} 个正常 · ${counts.limited + counts.error} 个异常 · ${counts.paused} 个暂停` : null}
         actions={
           <>
             <Button variant="outline" size="sm" disabled={busy || !data} onClick={() => void syncAll()}>
@@ -248,7 +249,7 @@ export function AccountsPage() {
             <InputGroupInput aria-label="搜索账号" placeholder="搜索" value={q} onChange={(e) => setQ(e.target.value)} />
           </InputGroup>
           <Segmented label="状态" value={view.status} onChange={(status) => setView({ status })}
-            options={[{ value: "all", label: "全部" }, { value: "enabled", label: "启用" }, { value: "disabled", label: "停用" }, { value: "problem", label: "异常", count: problems }]} />
+            options={[{ value: "all", label: "全部" }, ...(["active", "limited", "error", "paused"] as const).map((s) => ({ value: s, label: statusText[s], count: counts[s] }))]} />
           <Segmented label="类型" value={view.auth} onChange={(auth) => setView({ auth })}
             options={[{ value: "all", label: "全部" }, { value: "oauth", label: "OAuth" }, { value: "apikey", label: "API Key" }]} />
           <PlanFilter accounts={inTab} value={planOn} onChange={setPlan} />

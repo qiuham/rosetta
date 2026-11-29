@@ -30,6 +30,8 @@ type accountItem struct {
 	Options  string            `json:"options"`  // 号的设置（第 3 层，YAML 或 JSON 文本）
 	Headers  map[string]string `json:"headers"`  // 号的请求头；值为空串表示不发
 	Enabled  bool              `json:"enabled"`
+	// Paused 是人工暂停的号（store.Account.Paused）：enabled 为假，不接请求，令牌刷新、查额度、拉清单照做。
+	Paused bool `json:"paused"`
 	// 下面是状态。
 	CreatedAt       *string `json:"created_at"`
 	CredentialState string  `json:"credential_state"` // ok、relogin、needs_human；读不了凭据时为空
@@ -56,7 +58,7 @@ type accountItem struct {
 	Models int     `json:"models"` // 模型清单里几个模型；没同步过是 0
 	// MaxConcurrency 是这个号同时最多几个请求：号自己写了用号的，否则是配置的 limits.max_concurrency；0 表示不限。
 	MaxConcurrency int `json:"max_concurrency"`
-	// DisabledReason 是停用的原因（上游说号被停用时自动写，例“disable: TOS_VIOLATION”；人工停用写“人工停用”）；启用着时为空。
+	// DisabledReason 是上游停用这个号的原因（例“disable: TOS_VIOLATION”）；启用着、暂停着时为空。
 	DisabledReason string `json:"disabled_reason"`
 	// ModelsFetchedAt 是上次拉成模型清单的时刻；没拉到过是 null。ModelsError 是上次拉的错误（清单还是上次拉成功的）。
 	ModelsFetchedAt *string `json:"models_fetched_at"`
@@ -105,9 +107,12 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 		it := accountItem{ID: s.ID, Plugin: s.Plugin, Legacy: s.Legacy, Auth: s.Auth, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
 			Format: s.Format, Platform: s.Platform, Priority: s.Priority, Options: s.Options, Headers: s.Headers, Enabled: s.Enabled, CreatedAt: stamp(s.CreatedAt),
 			CredentialState: s.CredState, Email: s.Email, KeyHint: s.KeyHint, ExpiresAt: stamp(s.ExpiresAt), Usage: []usageItem{}, Models: models[s.ID].Count,
-			MaxConcurrency: s.MaxConcurrency, DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),
+			MaxConcurrency: s.MaxConcurrency, Paused: s.Paused(), DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),
 			ModelsError: models[s.ID].Error, Overrides: overrides(s), Credits: creditsOf(s.Credits, a.d.Now()), SubscriptionUntil: stamp(s.SubscriptionUntil),
 			Plan: s.Plan.Name, PlanAt: stamp(s.Plan.SeenAt)}
+		if it.Paused {
+			it.DisabledReason = ""
+		}
 		it.Settings, _ = parseOptions(s.Options)
 		if a.d.BalanceQuery != nil && s.Auth == account.AuthAPIKey {
 			if q, ok := a.d.BalanceQuery(s.Business()); ok {

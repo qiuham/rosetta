@@ -55,7 +55,7 @@ func (g *Gateway) nodeIDs() []string {
 const manualRefreshTimeout = time.Minute
 
 // RefreshToken 马上刷新号 id 的令牌（管理员手动刷新）。成功返回 nil；刷新失败返回给人看的原因（oauth.Why 的中文），
-// 不能刷新（停用了、不是登录的号）时返回包着 admin.ErrCannotRefresh 的错误。
+// 不能刷新（被上游停用了、不是登录的号；暂停的号能刷）时返回包着 admin.ErrCannotRefresh 的错误。
 func (g *Gateway) RefreshToken(ctx context.Context, id string) error {
 	ctx, cancel := context.WithTimeout(ctx, manualRefreshTimeout)
 	defer cancel()

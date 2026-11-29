@@ -2,11 +2,13 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,6 +18,7 @@ import (
 	"rosetta/account"
 	"rosetta/admin"
 	"rosetta/auth"
+	"rosetta/buildinfo"
 	"rosetta/catalog"
 	"rosetta/config"
 	"rosetta/core"
@@ -27,6 +30,7 @@ import (
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/zstd"
+	"rosetta/selfupdate"
 	"rosetta/store"
 )
 
@@ -55,6 +59,9 @@ type Gateway struct {
 	poll      time.Duration                                     // 配置热加载的兜底轮询间隔
 	compile   *builder                                          // 后台编译（rosetta serve 的工作进程里才跑）
 	stuck     atomic.Pointer[func(req string, d time.Duration)] // 转换器卡死时报主进程（工作进程里才有）
+	update    *selfupdate.Updater                               // 查新版本、换程序（管理网页的版本号和更新）
+	restart   chan built                                        // 网页上点重启：工作进程的循环交给主进程换（serve.go）
+	worker    atomic.Bool                                       // 是主进程起的工作进程、已报就绪：能在网页上重启
 	executors map[string]cred.Executor                          // 插件名 → 执行器（凭据、模型清单、版本号）；启动时建
 	recorder  *store.Recorder
 	creds     *auth.Credentials
@@ -154,12 +161,13 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 		return err
 	}
 	pd := g.newCompile(l, o)
+	g.update, g.restart = selfupdate.New(buildinfo.Version(), selfupdate.Options{}), make(chan built)
 	docs, err := converterDocs(cfg)
 	if err != nil {
 		return err
 	}
 	adm := admin.New(admin.Deps{Converters: docs, Plugins: gatewayDocs(l, pd, o.Log), Platforms: platformDocs, Loader: l, Store: st, Catalog: cat, Now: o.Now, Log: o.Log,
-		Files: o.AdminFiles, Compile: func() any { return g.compile.Status() }, Manage: pd, Probe: g.Probe, BalanceQuery: g.BalanceQuery, UseCard: g.UseCard, Login: g.login, Relogin: g.Relogin,
+		Files: o.AdminFiles, Updater: g.update, Restart: g.Restart, Compile: func() any { return g.compile.Status() }, Manage: pd, Probe: g.Probe, BalanceQuery: g.BalanceQuery, UseCard: g.UseCard, Login: g.login, Relogin: g.Relogin,
 		AddAccount: func(ctx context.Context, a store.Account, c store.Credential) error {
 			return AddAccount(ctx, st, l.Current(), a, c)
 		},
@@ -202,6 +210,24 @@ func (g *Gateway) newCompile(l *config.Loader, o Options) *pluginDir {
 		pd.log(e)
 	}
 	return pd
+}
+
+// Restart 请主进程用程序文件（网页上更新、退回换上的）起新工作进程，新的就绪后旧的交班（core/master），连接不断。
+// 新的没起来时旧的接着干（日志里有原因）。不是主进程起的工作进程、上一次重启还在等时返回错误。
+func (g *Gateway) Restart() error {
+	if !g.worker.Load() {
+		return errors.New("这个进程不是 rosetta serve 起的工作进程，请手动重启")
+	}
+	bin, err := g.update.Program()
+	if err != nil {
+		return fmt.Errorf("找不到程序文件：%w", err)
+	}
+	select {
+	case g.restart <- built{bin: bin, tag: "restart-" + strconv.FormatInt(g.now().UnixMilli(), 10), restart: true}:
+		return nil
+	case <-time.After(5 * time.Second):
+		return errors.New("正在换工作进程，稍后再试")
+	}
 }
 
 // CompileStatus 是后台编译的状态。
@@ -322,7 +348,7 @@ func (g *Gateway) lookup(node string) (account.Account, auth.Provider, *http.Cli
 }
 
 // accountByID 给执行器的号设置（accountSettings）：按编号在当前快照里找号（一个号一个节点，节点编号就是账号编号）。
-// 不在快照里（还没拼快照、号停用了）时找不到。
+// 不在快照里（还没拼快照、号被上游停用了）时找不到。
 func (g *Gateway) accountByID(id string) (account.Account, bool) {
 	m := g.nodes.Load()
 	if m == nil {
@@ -332,7 +358,7 @@ func (g *Gateway) accountByID(id string) (account.Account, bool) {
 	return n.acct, ok
 }
 
-// migrated 给 catalog：当前启用、已迁移的号，地址补成生效的。
+// migrated 给 catalog：当前启用和暂停的、已迁移的号，地址补成生效的（暂停的号也拉清单）。
 func migrated(cfg *config.Config, ros *store.Roster) []account.Account {
 	var out []account.Account
 	for _, a := range ros.Accounts() {

@@ -140,7 +140,12 @@ type builder struct {
 }
 
 // built 是编好、自检过的新程序。
-type built struct{ bin, tag string }
+// built 是要交给主进程换上的程序：tag 是构建标识（主进程不认识，只用来记哪一版崩溃过）。
+// restart 为真是网页上点的重启（Gateway.Restart），不是后台编译编出来的。
+type built struct {
+	bin, tag string
+	restart  bool
+}
 
 func newBuilder(cfg func() *config.Config, dir string, log *slog.Logger) *builder {
 	b := &builder{cfg: cfg, dir: dir, log: log, ready: make(chan built), keep: master.KeepBins(), bad: map[string]bool{},
@@ -280,7 +285,7 @@ func (b *builder) once(ctx context.Context) bool {
 		"total", time.Since(t0).Round(time.Millisecond), "bin", m.Program.Path)
 	b.set(func(st *CompileStatus) { st.State = "handoff" })
 	select {
-	case b.ready <- built{m.Program.Path, tag}:
+	case b.ready <- built{bin: m.Program.Path, tag: tag}:
 	case <-ctx.Done():
 		return true
 	}

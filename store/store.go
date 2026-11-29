@@ -179,11 +179,15 @@ type Account struct {
 	DisabledReason string
 }
 
+// Paused 报告号是不是人工暂停的：不接请求，但令牌刷新、查额度、查余额、拉模型清单照做（照 sub2api 的 schedulable=false、
+// CPA 的 Disabled：auto_refresh_loop.go 照样刷新）。上游停用的号（DisabledReason 是别的）不算，什么都不做（用户 11-29 定）。
+func (a Account) Paused() bool { return !a.Enabled && a.DisabledReason == ReasonManualDisable }
+
 // Business 是业务各包用的样子（account.Account）。地址是号自己写的（空表示用上层的），组装根再补成生效的。
 func (a Account) Business() account.Account {
 	return account.Account{ID: a.ID, Plugin: a.Plugin, Auth: a.Auth, Format: a.Format, Platform: a.Platform, BaseURL: a.BaseURL,
 		Proxy: a.Proxy, Priority: a.Priority, Options: a.Options, Headers: a.Headers, Identity: a.Identity, Gen: uint64(a.CreatedAt.UnixMilli()),
-		MaxConcurrency: a.MaxConcurrency}
+		MaxConcurrency: a.MaxConcurrency, Paused: a.Paused()}
 }
 
 // AccountChange 是 UpdateAccount 要改的项：nil 的不改。插件和认证方式不在这里（建号后不能改）。
@@ -198,7 +202,7 @@ type AccountChange struct {
 	Headers  *map[string]string // 整个换；空映射表示没有
 }
 
-// ReasonManualDisable 是人工停用时写的原因。
+// ReasonManualDisable 是人工停用（暂停，见 Account.Paused）时写的原因。
 const ReasonManualDisable = "人工停用"
 
 // Store 实现执行器能用的凭据存取（cred.Store）。

@@ -157,18 +157,27 @@ export const api = {
   config: () => call<C.ConfigStatus>("GET", "/config"),
   converters: () => call<C.Converters>("GET", "/converters"),
   compile: () => call<C.CompileStatus>("GET", "/compile"),
+
+  version: () => call<C.SystemVersion>("GET", "/system/version"),
+  checkVersion: (force = false) => call<C.VersionCheck>("GET", `/system/check-updates${force ? "?force=true" : ""}`),
+  updateProgram: () => call<C.UpdateResult>("POST", "/system/update"),
+  rollbackVersions: () => call<C.RollbackVersions>("GET", "/system/rollback-versions"),
+  rollback: (version: string) => call<C.UpdateResult>("POST", "/system/rollback", { version }),
+  restart: () => call<void>("POST", "/system/restart"),
 }
 
 /** 迁移时建的用户：以前的 key 都归它，等管理员分给各人。 */
 export const unassignedUser = "unassigned"
 
 /**
- * 一个号某个长度的窗口的用量：管整个号的那个；没有时取管一组模型的里面用得最多的（Google 号按组分）。没看到过时是 undefined。
- * 例：Google 号 Gemini 组 5 小时 25%、Claude 组 5 小时 60% → 5 小时取 60% 那个。
+ * 一个号某个长度的窗口的用量：管整个号的那个；没有时取 Gemini 那一组的（Google 号按组分：组名带 Gemini 的，没有就第一组）。
+ * 别的组不看（用户 11-29 定：Antigravity 号只显示 Gemini）。没看到过时是 undefined。
+ * 例：Google 号 Gemini 组 5 小时 25%、Claude 组 5 小时 60% → 5 小时取 25%。
  */
 export function usageOf(account: C.Account, minutes: number) {
   const own = account.usage.find((u) => !u.scope && u.window_minutes === minutes)
   if (own) return own
-  return account.usage.filter((u) => u.window_minutes === minutes).reduce<C.UsageWindow | undefined>(
-    (max, u) => (!max || u.used_percent > max.used_percent ? u : max), undefined)
+  const grouped = account.usage.filter((u) => u.scope && u.window_minutes > 0)
+  const scope = grouped.find((u) => /gemini/i.test(u.scope))?.scope ?? grouped[0]?.scope
+  return grouped.find((u) => u.scope === scope && u.window_minutes === minutes)
 }

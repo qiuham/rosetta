@@ -3,6 +3,7 @@ import { EllipsisVerticalIcon, LockKeyholeIcon, LogOutIcon, WaypointsIcon } from
 import { toast } from "sonner"
 
 import { PasswordDialog } from "@/components/password-dialog"
+import { VersionBadge } from "@/components/version-badge"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import {
   DropdownMenu,
@@ -36,7 +37,7 @@ import { useSession } from "@/lib/session"
 export type NavBadges = Record<string, { count?: number; alert?: boolean }>
 
 /**
- * 侧边栏（shadcn sidebar-07 的样子）：顶上产品名；按组列页面（管理员：运行、网关、观测、控制；普通用户：我的）；
+ * 侧边栏（shadcn sidebar-07 的样子）：顶上产品名和版本号（VersionBadge，点开看更新）；按组列页面（管理员：运行、网关、观测、控制；普通用户：我的）；
  * 左下角是当前用户，菜单里有改密码、登出。内容区顶上的按钮收起成只剩图标。
  */
 export function AppSidebar({ nav, active, badges, onSignOut, ...props }: React.ComponentProps<typeof Sidebar> & {
@@ -61,7 +62,10 @@ export function AppSidebar({ nav, active, badges, onSignOut, ...props }: React.C
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" render={<a href={href(`/${nav[0].pages[0].id}`)} />}>
               <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground"><WaypointsIcon className="size-4" /></span>
-              <span className="truncate font-semibold">Rosetta</span>
+              <span className="grid flex-1 leading-tight">
+                <span className="truncate font-semibold">Rosetta</span>
+                <VersionBadge admin={admin} />
+              </span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

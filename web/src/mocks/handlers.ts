@@ -98,7 +98,7 @@ function accountProblem(a: MockAccount, now: number) {
   return last.length > 0 && bad * 2 > last.length
 }
 
-/** 启用（同服务端 store.EnableAccount：清停用原因、撤冷却）或人工停用。 */
+/** 启用（同服务端 store.EnableAccount：清停用原因、撤冷却）或暂停（人工停用）。 */
 function setEnabled(a: MockAccount, on: boolean) {
   a.enabled = on
   a.disabledReason = on ? "" : "人工停用"
@@ -121,7 +121,7 @@ function parseSettings(text: string | undefined): Record<string, unknown> | null
 
 /** 模拟刷新令牌：凭据正常就换一个 8 小时后过期的；要重新登录的号失败。 */
 function refreshMock(a: MockAccount): C.RefreshResult {
-  if (!a.enabled || a.auth !== "oauth") return { ok: false, error: "账号已停用或不是 OAuth 账号" }
+  if (!a.enabled && a.disabledReason !== "人工停用" || a.auth !== "oauth") return { ok: false, error: "账号被上游停用，或不是 OAuth 账号" }
   if (a.credentialState !== "ok") return { ok: false, error: "需要重新授权" }
   a.refreshedAt = Date.now()
   a.refreshError = ""
@@ -138,12 +138,13 @@ function toAccount(a: MockAccount, now: number): C.Account {
     id: a.id, plugin: a.plugin, legacy: "", note: s.note ?? "", proxy: s.proxy ?? "", base_url: s.base_url ?? "",
     format: a.plugin === "deepseek" || a.plugin === "compatible" ? "claude" : "", platform: s.platform ?? platformOfMock(a), priority: s.priority ?? 0, options: s.options ?? "", headers: s.headers ?? {},
     models_fetched_at: a.credentialState === "relogin" ? null : stamp(a.fetchedAt), models_error: a.modelsError, settings: parsed, overrides,
-    auth: a.auth, enabled: a.enabled, disabled_reason: a.enabled ? "" : a.disabledReason,
+    auth: a.auth, enabled: a.enabled, paused: !a.enabled && a.disabledReason === "人工停用",
+    disabled_reason: a.enabled || a.disabledReason === "人工停用" ? "" : a.disabledReason,
     created_at: stamp(a.createdAt), credential_state: a.credentialState, email: a.email, key_hint: a.keyHint, expires_at: stamp(a.expiresAt),
     subscription_until: stamp(a.subscriptionUntil ?? null),
     plan: a.plan ?? "", plan_at: a.plan ? stamp(a.fetchedAt) : null,
     refreshed_at: stamp(a.refreshedAt), refresh_error: a.refreshError,
-    next_refresh_at: a.auth === "oauth" && a.enabled && a.credentialState === "ok" && a.expiresAt
+    next_refresh_at: a.auth === "oauth" && (a.enabled || a.disabledReason === "人工停用") && a.credentialState === "ok" && a.expiresAt
       ? stamp(a.refreshError ? now + 5 * 60_000 : a.expiresAt - 5 * 60_000) : null,
     cooldown: a.cooldown && a.cooldown.until > now ? { until: stamp(a.cooldown.until), reason: a.cooldown.reason, rule: a.cooldown.rule } : null,
     usage: a.usage.map((u) => ({ scope: u.scope ?? "", window_minutes: u.minutes, used_percent: u.percent, reset_at: stamp(u.resetAt), seen_at: stamp(a.fetchedAt) })),
@@ -255,6 +256,14 @@ function groupBy(rs: readonly MockRequest[], by: C.StatsBy): Map<string, MockReq
   }
   return g
 }
+
+// ───────────── 版本号和更新（模拟：现在 v0.1.5，最新 v0.1.6；更新后点重启才变） ─────────────
+
+const sys = { version: "v0.1.5", install: "release" as C.Install, pending: "" }
+const mockReleases: C.ReleaseInfo[] = ["v0.1.6", "v0.1.5", "v0.1.4", "v0.1.3", "v0.1.2"].map((v, i) => ({
+  version: v, name: `rosetta ${v}`, published_at: stamp(Date.now() - i * 3 * DAY)!, url: `https://github.com/qiuham/rosetta/releases/tag/${v}`,
+  notes: i === 0 ? "- 账号状态照 sub2api 分四种：正常、限流、错误、暂停\n- Antigravity 号卡片只显示 Gemini 组的 5h、7d 两行\n- 侧栏显示版本号，有新版本时提示，能一键更新" : `- ${v} 的改动`,
+}))
 
 // ───────────── 每个接口 ─────────────
 
@@ -746,6 +755,30 @@ const impl: Record<EndpointKey, Impl> = {
     ],
   }),
   "GET /compile": () => json<C.CompileStatus>({ enabled: false, state: "off", running: "3f9a0c1e", manifest: null, pid: 4242 }),
+  "GET /system/version": () => json<C.SystemVersion>({ version: sys.version, install: sys.install }),
+  "GET /system/check-updates": () => json<C.VersionCheck>({ current: sys.version, latest: mockReleases[0].version, has_update: sys.version !== mockReleases[0].version,
+    release: mockReleases[0], checked_at: stamp(Date.now())!, install: sys.install }),
+  "POST /system/update": async () => {
+    if (sys.install !== "release") return fail(400, sys.install === "docker" ? "Docker 部署请在服务器上运行 docker compose pull && docker compose up -d" : "源码构建请使用 git pull 更新")
+    await delay(1500)
+    if (sys.pending === mockReleases[0].version || sys.version === mockReleases[0].version) return json<C.UpdateResult>({ version: sys.version, need_restart: false, up_to_date: true })
+    sys.pending = mockReleases[0].version
+    return json<C.UpdateResult>({ version: sys.pending, need_restart: true })
+  },
+  "GET /system/rollback-versions": () => json<C.RollbackVersions>({ versions: mockReleases.filter((r) => r.version < sys.version).slice(0, 3) }),
+  "POST /system/rollback": async (c) => {
+    const b = await body<{ version: string }>(c)
+    if (!mockReleases.some((r) => r.version === b?.version && r.version < sys.version)) return fail(400, "回退失败：只能回退到比当前旧的最近 3 个版本")
+    await delay(1500)
+    sys.pending = b!.version
+    return json<C.UpdateResult>({ version: sys.pending, need_restart: true })
+  },
+  "POST /system/restart": async () => {
+    await delay(800)
+    if (sys.pending) sys.version = sys.pending
+    sys.pending = ""
+    return new HttpResponse(null, { status: 202 })
+  },
 }
 
 /** 模拟的选项 Schema（照 sdk/opt.Schema 生成的写法，只留几项）。 */

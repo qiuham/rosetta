@@ -81,17 +81,32 @@ func (sv *serving) loop(ctx context.Context, errc chan error, mc *master.Conn, s
 			defer cancel()
 			return sv.hs.Shutdown(sctx)
 		case b := <-sv.g.compile.ready:
-			sv.pending.Store(&b)
-			if err := mc.Replace(b.tag, b.bin); err != nil {
-				sv.pending.Store(nil)
-				sv.g.compile.handoffFailed(b.bin, err)
-			}
+			sv.replace(mc, b)
+		case b := <-sv.g.restart:
+			sv.replace(mc, b)
 		case <-sv.drainc:
 			stopBuild()
 			sv.drain(ctx)
 			return nil
 		}
 	}
+}
+
+// replace 请主进程用 b 换掉这个工作进程；没换成时记下（后台编译的写进编译状态）。
+func (sv *serving) replace(mc *master.Conn, b built) {
+	sv.pending.Store(&b)
+	if err := mc.Replace(b.tag, b.bin); err != nil {
+		sv.pending.Store(nil)
+		sv.handoffFailed(b, err)
+	}
+}
+
+func (sv *serving) handoffFailed(b built, err error) {
+	if b.restart {
+		sv.log.Error("网页上要求的重启没成，接着用这个进程", "bin", b.bin, "err", err)
+		return
+	}
+	sv.g.compile.handoffFailed(b.bin, err)
 }
 
 // listen 取监听的套接字：主进程起的工作进程用主进程给的（先自查程序和构建清单）；不是工作进程时（测试）自己监听。
@@ -141,10 +156,11 @@ func (sv *serving) ready(ctx context.Context, mc *master.Conn) error {
 	}
 	go mc.Recv(func() { close(sv.drainc) }, func(reason string) {
 		if b := sv.pending.Swap(nil); b != nil {
-			sv.g.compile.handoffFailed(b.bin, errors.New(reason))
+			sv.handoffFailed(*b, errors.New(reason))
 		}
 	})
 	go sv.g.compile.run(ctx, 2*time.Second)
+	sv.g.worker.Store(true)
 	return nil
 }
 

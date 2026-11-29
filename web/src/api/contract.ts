@@ -272,7 +272,9 @@ export type Account = {
   auth: AuthKind
   /** 为假时不挑这个号。 */
   enabled: boolean
-  /** 停用的原因：上游说号被停用时自动写（例如 "disable: TOS_VIOLATION"），人工停用写“人工停用”；启用着时为空。 */
+  /** 人工暂停的号（enabled 为假）：不接请求，令牌刷新、查额度、同步模型照做。 */
+  paused: boolean
+  /** 上游停用这个号的原因（例如 "disable: TOS_VIOLATION"）；启用着、暂停着时为空。 */
   disabled_reason: string
   created_at: Stamp
   /** ok、relogin（要重新登录）、needs_human（要人工处理）；读不了凭据时为空。 */
@@ -926,6 +928,29 @@ export type Endpoint = {
 }
 
 /** 全部接口。后端照这张表实现；模拟数据（src/mocks/handlers.ts）也照它：少实现一个，类型检查就过不了。 */
+/**
+ * 版本号和更新（admin/system.go，照 sub2api 的 /admin/system/...）。
+ * GET /api/system/version —— 登录的人都能调：版本号和装法。
+ * install：release（GitHub Release 的程序包，能一键更新、回退）、docker（镜像，用 docker compose pull）、source（源码编的，用 git pull）。
+ */
+export type Install = "release" | "docker" | "source"
+export type SystemVersion = { version: string; install: Install }
+/** 一个 GitHub Release。version 带 v（例 v0.1.6）；notes 是这一版改了什么（每行“- 提交标题”）。 */
+export type ReleaseInfo = { version: string; name: string; notes: string; published_at: string; url: string }
+/** GET /api/system/check-updates[?force=true] —— 管理员。查最新版本，服务端记 20 分钟；查不成时 warning 写原因、回上次记的。 */
+export type VersionCheck = {
+  current: string
+  latest: string
+  has_update: boolean
+  release: ReleaseInfo | null
+  checked_at: string
+  warning?: string
+  install: Install
+}
+/** POST /api/system/update、POST /api/system/rollback {version} —— 管理员。换完程序要重启；已是最新时 up_to_date 为真。 */
+export type UpdateResult = { version: string; need_restart: boolean; up_to_date?: boolean }
+export type RollbackVersions = { versions: ReleaseInfo[] }
+
 export const endpoints = [
   { method: "GET", path: "/setup", who: "公开", status: "已实现", returns: "Setup" },
   { method: "POST", path: "/login", who: "公开", status: "改动", body: "LoginRequest", returns: "204", batch: "普通用户能登录" },
@@ -987,6 +1012,12 @@ export const endpoints = [
   { method: "GET", path: "/config", who: "管理员", status: "已实现", returns: "ConfigStatus" },
   { method: "GET", path: "/converters", who: "管理员", status: "已实现", returns: "Converters" },
   { method: "GET", path: "/compile", who: "管理员", status: "已实现", returns: "CompileStatus" },
+  { method: "GET", path: "/system/version", who: "登录", status: "已实现", returns: "SystemVersion" },
+  { method: "GET", path: "/system/check-updates", who: "管理员", status: "已实现", returns: "VersionCheck" },
+  { method: "POST", path: "/system/update", who: "管理员", status: "已实现", returns: "UpdateResult" },
+  { method: "GET", path: "/system/rollback-versions", who: "管理员", status: "已实现", returns: "RollbackVersions" },
+  { method: "POST", path: "/system/rollback", who: "管理员", status: "已实现", body: "{version}", returns: "UpdateResult" },
+  { method: "POST", path: "/system/restart", who: "管理员", status: "已实现", returns: "202" },
 ] as const satisfies readonly Endpoint[]
 
 /** 一个接口的键，例如 "GET /accounts"。 */

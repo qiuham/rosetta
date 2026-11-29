@@ -22,6 +22,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0 # 要全部提交和标签：版本号用 git describe
+
+      # 版本号：推标签时是标签（例 v0.1.5）；推 main 时是 git describe（例 v0.1.5，或标签后又有提交时 v0.1.5-3-g1a2b3c4）。
+      # publish.sh 一次推提交和标签，推 main 触发的这次也看得到标签。
+      - name: 版本号
+        id: ver
+        run: echo "version=$(git describe --tags --always)" >> "$GITHUB_OUTPUT"
 
       - name: 镜像名和标签
         id: meta
@@ -48,7 +56,7 @@ jobs:
           platforms: linux/amd64
           push: true
           build-args: |
-            VERSION=${{ github.ref_type == 'tag' && github.ref_name || format('{0}-{1}', github.ref_name, github.sha) }}
+            VERSION=${{ github.ref_type == 'tag' && github.ref_name || steps.ver.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha

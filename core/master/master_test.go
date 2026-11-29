@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -231,5 +233,16 @@ func TestListen(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte("plugin_settings: {}\n"), 0o600)
 	if l, err := Listen(dir, "127.0.0.1:1"); err != nil || l != "127.0.0.1:1" { // 没写 listen：用给的默认值
 		t.Fatalf("%q %v", l, err)
+	}
+}
+
+// 主进程自己的程序：Linux 上是 /proc/<pid>/exe（程序文件被网页上的一键更新换掉以后，退回的还是正在跑的这一份）。
+func TestOwnProgram(t *testing.T) {
+	p, err := ownProgram()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "linux" && p != "/proc/"+strconv.Itoa(os.Getpid())+"/exe" {
+		t.Fatalf("Linux 上要用 /proc/<pid>/exe：%s", p)
 	}
 }

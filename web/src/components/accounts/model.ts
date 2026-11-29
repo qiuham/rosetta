@@ -4,15 +4,22 @@ import type { Layout } from "@/components/collection"
 import { balanceLevel, balanceTextClass, formatMoney, subscriptionSoon } from "@/lib/billing"
 import { formatDay, formatLeft, formatShort } from "@/lib/format"
 
-/** 有问题：启用着，并且凭据不是 ok（要重新登录、要人工处理）或在冷却。 */
-export function hasProblem(a: Account) {
-  return a.enabled && (a.credential_state !== "ok" || a.cooldown !== null)
+/**
+ * 号的状态，照 sub2api 的四种（用户 11-29 定）：
+ * 暂停（人工关的，不接请求，令牌刷新、查额度照做）> 错误（上游停用了，或凭据不能用）> 限流（在冷却）> 正常。
+ */
+export type AccountStatus = "active" | "limited" | "error" | "paused"
+export const statusText: Record<AccountStatus, string> = { active: "正常", limited: "限流", error: "错误", paused: "暂停" }
+export function statusOf(a: Account): AccountStatus {
+  if (a.paused) return "paused"
+  if (!a.enabled || a.credential_state !== "ok") return "error"
+  return a.cooldown ? "limited" : "active"
 }
 
 /** 能查额度的号：平台 anthropic、openai、antigravity 的 OAuth 号，和有余额接口的 API key 号（v4-billing）。服务端对别的号回 400。 */
 export const canProbe = (a: Account) => a.auth === "oauth" && ["anthropic", "openai", "antigravity"].includes(a.platform) || a.balance_query !== null
 
-export type StatusFilter = "all" | "enabled" | "disabled" | "problem"
+export type StatusFilter = "all" | AccountStatus
 export type AuthFilter = "all" | AuthKind
 export type SortKey = "id" | "weekly" | "five" | "expires"
 
@@ -55,8 +62,12 @@ export const viewDefaults: View = {
   hidden: ["hit", "priority", "concurrency", "proxy", "custom", "models", "expires", "last", "created"],
 }
 
-/** 以前存的排序方式现在没有了（例如按优先级）就用默认的。 */
-export const fixView = (v: View): View => sortOptions.some((o) => o.value === v.sort) ? v : { ...v, sort: viewDefaults.sort }
+/** 以前存的排序方式、状态筛选现在没有了（例如按优先级排、“启用”“异常”筛选）就用默认的。 */
+export const fixView = (v: View): View => ({
+  ...v,
+  sort: sortOptions.some((o) => o.value === v.sort) ? v.sort : viewDefaults.sort,
+  status: v.status === "all" || v.status in statusText ? v.status : viewDefaults.status,
+})
 
 /** 套餐筛选的“全部”（v4-plans）。 */
 export const allPlans = "all"
@@ -72,7 +83,7 @@ export const listColumns = [
   { id: "platform", label: "平台" },
   { id: "plan", label: "套餐" },
   { id: "state", label: "状态" },
-  { id: "enabled", label: "启用" },
+  { id: "enabled", label: "调度" },
   { id: "usage", label: "用量" },
   { id: "today", label: "今日 Token" },
   { id: "hit", label: "缓存命中" },
@@ -92,7 +103,7 @@ export const listColumns = [
 /** 模型清单一句话：“清单 23 个模型，11-26 10:02 拉的” / “没拉到：401 令牌过期” / “还没拉到清单”。 */
 export function modelsLine(a: Account) {
   if (a.models_error) return { bad: true, text: `同步失败：${a.models_error}` }
-  if (!a.models_fetched_at) return { bad: a.enabled, text: "未同步模型" }
+  if (!a.models_fetched_at) return { bad: a.enabled || a.paused, text: "未同步模型" }
   return { bad: false, text: `${a.models} 个模型 · ${formatShort(a.models_fetched_at)}` }
 }
 

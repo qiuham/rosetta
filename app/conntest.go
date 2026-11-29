@@ -50,8 +50,8 @@ func (g *Gateway) TestAccount(ctx context.Context, id, model string) (admin.Test
 	switch {
 	case i < 0:
 		return admin.TestResult{}, fmt.Errorf("号 %s：%w", id, store.ErrNotFound)
-	case !accts[i].Enabled:
-		return admin.TestResult{}, fmt.Errorf("%w：号 %s 停用了，启用后再测", admin.ErrCannotTest, id)
+	case !accts[i].Enabled && !accts[i].Paused():
+		return admin.TestResult{}, fmt.Errorf("%w：号 %s 被上游停用了，启用后再测", admin.ErrCannotTest, id)
 	}
 	g.catchUp(g.Rosters.Current(ctx)) // 刚加、刚改的号先进快照
 	var info nodeInfo

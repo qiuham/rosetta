@@ -72,7 +72,7 @@ function columns(act: CardActions, isSelected: (id: string) => boolean, all: { c
     col.display({ id: "platform", header: "平台", cell: ({ row }) => <div className="flex items-center gap-1.5"><PlatformTag platform={row.original.platform} /><AuthTag auth={row.original.auth} /></div> }),
     col.display({ id: "plan", header: "套餐", cell: ({ row }) => row.original.plan ? <PlanTag account={row.original} /> : muted("—") }),
     col.display({ id: "state", header: "状态", cell: ({ row }) => <AccountState account={row.original} /> }),
-    col.display({ id: "enabled", header: "启用", cell: ({ row }) => <Switch checked={row.original.enabled} onCheckedChange={(v) => act.toggle(row.original, v)} aria-label={`启用 ${row.original.id}`} /> }),
+    col.display({ id: "enabled", header: "调度", cell: ({ row }) => <Switch checked={row.original.enabled} onCheckedChange={(v) => act.toggle(row.original, v)} aria-label={`调度 ${row.original.id}`} /> }),
     usageColumn(muted),
     col.display({ id: "today", header: "今日 Token", meta: { className: num }, cell: ({ row }) => <TodayCell id={row.original.id} what="tokens" /> }),
     col.display({ id: "hit", header: "缓存命中", meta: { className: num }, cell: ({ row }) => <TodayCell id={row.original.id} what="hit" /> }),

@@ -41,7 +41,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          printf '%s\n' "$TAG" > cmd/rosetta/version.txt
+          printf '%s\n' "$TAG" > buildinfo/version.txt
           mkdir -p dist
           # 没有 Windows：主进程起工作进程、交接监听套接字用的是 Unix 的系统调用（core/master），Windows 编不过。
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do

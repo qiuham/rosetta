@@ -122,7 +122,7 @@ func TestPluginRemove(t *testing.T) {
 		Settings bool     `json:"settings"`
 	}
 	_ = json.Unmarshal([]byte(b), &cf)
-	if code != http.StatusConflict || strings.Join(cf.Accounts, ",") != "cx01,cx02" || !cf.Settings || !strings.Contains(cf.Error, "请先删除或停用这些账号：cx01、cx02") {
+	if code != http.StatusConflict || strings.Join(cf.Accounts, ",") != "cx01,cx02" || !cf.Settings || !strings.Contains(cf.Error, "请先删除这些账号：cx01、cx02") {
 		t.Fatalf("卸载在用的插件：%d %s", code, b)
 	}
 	if code, b := e.do(http.MethodDelete, "/admin/api/plugins/p_a00003", e.admin, ""); code != http.StatusAccepted {

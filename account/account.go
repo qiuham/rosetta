@@ -41,6 +41,8 @@ type Account struct {
 	Gen uint64
 	// MaxConcurrency 是这个号自己的并发上限（数据库，rosetta account set --max-concurrency）；0 表示用配置的默认值。
 	MaxConcurrency int
+	// Paused 是人工暂停的号（store.Account.Paused）：在快照里，但不挑它接请求；刷新、查额度、拉清单照做。
+	Paused bool
 }
 
 // View 是交给执行器的号（cred.Account）：执行器要的几项，按值抄。

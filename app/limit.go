@@ -177,7 +177,7 @@ func (g *Gateway) othersFree(ctx context.Context, self account.Account) bool {
 		}
 	}
 	for _, a := range g.roster(ctx).Accounts() {
-		if a.ID == self.ID || a.Plugin != self.Plugin || cooling[a.ID] {
+		if a.ID == self.ID || a.Plugin != self.Plugin || a.Paused || cooling[a.ID] {
 			continue
 		}
 		if limit := g.maxConcurrency(a); limit <= 0 || g.slots.inUse(slotKey{a.ID, a.Gen}) < limit {

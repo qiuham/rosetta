@@ -11,7 +11,7 @@ import (
 	"rosetta/store"
 )
 
-// newRefreshEnv 建假 Anthropic 和 5 个号，每个登录的号换一对自己的令牌：cc01 快过期；cc02 快过期但停用；
+// newRefreshEnv 建假 Anthropic 和 5 个号，每个登录的号换一对自己的令牌：cc01 快过期；cc02 快过期但被上游停用；
 // cc03 还有 1 小时；cc04 还有 1 小时，refresh token 上游不认；ak01 是 api key 号。令牌全是假值。
 func newRefreshEnv(t *testing.T) *apiEnv {
 	t.Helper()
@@ -30,7 +30,7 @@ func newRefreshEnv(t *testing.T) *apiEnv {
 			e.fa.AddOAuth(c.AccessToken, c.RefreshToken)
 		}
 	}
-	must(t, st.SetAccountEnabled(ctx, "cc02", false, store.ReasonManualDisable))
+	must(t, st.SetAccountEnabled(ctx, "cc02", false, "disable: TOS_VIOLATION"))
 	must(t, e.gw.Refresh())
 	return e
 }
@@ -43,7 +43,7 @@ func (e *apiEnv) refreshed(id string) store.RefreshResult {
 	return c.Refreshed
 }
 
-// 后台主动刷新的一轮（Gateway.RefreshDue）：只刷快照里到时候了的 cc01；停用的 cc02、不快过期的 cc03、cc04 不刷。
+// 后台主动刷新的一轮（Gateway.RefreshDue）：只刷快照里到时候了的 cc01；被上游停用的 cc02、不快过期的 cc03、cc04 不刷。
 func TestRefreshTokensBackground(t *testing.T) {
 	e := newRefreshEnv(t)
 	e.gw.RefreshDue(context.Background())
@@ -61,6 +61,27 @@ func TestRefreshTokensBackground(t *testing.T) {
 	}
 	if c, _ := e.gw.Store.Credential(context.Background(), "cc02"); c.AccessToken != "test-oauth-access-cc02" {
 		t.Error("停用的 cc02 的令牌被换了")
+	}
+}
+
+// 暂停的号（人工停用，store.Account.Paused）照样在后台刷新令牌，但不接请求（快照里的节点权重是 0）（用户 11-29 定，照 CPA、sub2api）。
+func TestRefreshPaused(t *testing.T) {
+	e := newRefreshEnv(t)
+	ctx := context.Background()
+	must(t, e.gw.Store.SetAccountEnabled(ctx, "cc01", false, store.ReasonManualDisable))
+	must(t, e.gw.Refresh())
+	if _, ok := e.gw.Core.NodeClient("cc01"); !ok {
+		t.Fatal("暂停的 cc01 要在快照里")
+	}
+	if _, ok := e.gw.Core.NodeClient("cc02"); ok {
+		t.Fatal("被上游停用的 cc02 不在快照里")
+	}
+	e.gw.RefreshDue(ctx)
+	for end := time.Now().Add(5 * time.Second); e.refreshed("cc01").At.IsZero() && time.Now().Before(end); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if r := e.refreshed("cc01"); r.At.IsZero() || r.Error != "" {
+		t.Fatalf("暂停的 cc01 也要在后台刷：%+v", r)
 	}
 }
 

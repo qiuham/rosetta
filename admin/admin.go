@@ -24,6 +24,7 @@ import (
 	"rosetta/account"
 	"rosetta/catalog"
 	"rosetta/config"
+	"rosetta/selfupdate"
 	"rosetta/store"
 )
 
@@ -84,6 +85,13 @@ type Deps struct {
 	Refresh func(ctx context.Context, id string) error
 	// NextRefresh 是号 id 下次刷新令牌的时刻（号卡片显示）；不会自动刷新时返回 false。组装根给 auth.Credentials.NextRefresh。
 	NextRefresh func(ctx context.Context, id string) (time.Time, bool)
+	// Updater 查新版本、换程序、退回（system.go，照 sub2api）。组装根给 selfupdate.New；nil 时检查更新这几个接口回 404。
+	Updater *selfupdate.Updater
+	// Install 是装法（buildinfo.Install 的值）；空时用 buildinfo.Install()。测试注入。
+	Install string
+	// Restart 请主进程用程序文件起新工作进程、旧的交班（POST /admin/api/system/restart）。不是主进程起的工作进程时
+	// 返回错误（说给人听）。组装根给 app 的 Gateway.Restart；nil 时这个接口回 404。
+	Restart func() error
 }
 
 // ErrProbeUnsupported 是这个号不能查额度（不在用、没有查额度的请求：没有余额查询的 API key 号）：接口回 400。
@@ -216,6 +224,7 @@ func (a *Admin) Handler() http.Handler {
 	api("GET /admin/api/stats", a.stats)
 	api("GET /admin/api/availability", a.availability)
 	a.pluginRoutes(api)
+	a.systemRoutes(api)
 	api("GET /admin/api/users", a.users)
 	api("POST /admin/api/users", a.addUser)
 	api("PATCH /admin/api/users/{name}", a.updateUser)

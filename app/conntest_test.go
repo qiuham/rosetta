@@ -106,14 +106,14 @@ func TestConnTestAnthropic(t *testing.T) {
 	}
 }
 
-// 号不存在、停用了时不能测。
+// 号不存在、被上游停用了时不能测。
 func TestConnTestRefused(t *testing.T) {
 	e := newConnAnthropic(t)
 	ctx := context.Background()
 	if _, err := e.gw.TestAccount(ctx, "nope", "claude-t1"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("没有的号：%v", err)
 	}
-	must(t, e.gw.Store.SetAccountEnabled(ctx, "cc01", false, store.ReasonManualDisable))
+	must(t, e.gw.Store.SetAccountEnabled(ctx, "cc01", false, "disable: TOS_VIOLATION"))
 	if _, err := e.gw.TestAccount(ctx, "cc01", "claude-t1"); !errors.Is(err, admin.ErrCannotTest) || !strings.Contains(err.Error(), "停用") {
 		t.Fatalf("停用的号：%v", err)
 	}

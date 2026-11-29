@@ -265,6 +265,15 @@ func (g *Gateway) refresh(in *inputs) error {
 	return err
 }
 
+// weight 是号的节点的挑选权重：不接任何模型（例：新号的清单还没拉到）或暂停了是 0（不挑它），
+// 节点照样在快照里，拉清单、刷新令牌、查额度用它的客户端；别的是 1。
+func weight(a account.Account, keys []core.KeyMatch) uint32 {
+	if len(keys) == 0 || a.Paused {
+		return 0
+	}
+	return 1
+}
+
 // snapshot 拼一份快照：一个号一个节点，全在一个池里。节点接哪些模型（Keys、Except）由号的模型清单、白名单、别名、
 // 排除模型算（keysOf），挑选的层（Tier）是号的优先级。号没迁移、插件或选项不对时这个号先不用（记 Warn）。
 // 路由（照 CPA）：对话的两个入口各一条，接全部模型；数 token 的入口两条：先找能转给上游数的节点（count=upstream），
@@ -305,9 +314,7 @@ func (g *Gateway) snapshot() (*core.Snapshot, map[string]nodeInfo) {
 		if c, ok := o.(interface{ CommonOptions() *llm.Common }); ok {
 			n.Keys, n.Except = g.keysOf(a, c.CommonOptions())
 		}
-		if len(n.Keys) == 0 {
-			n.Weight = 0 // 不接任何模型（例：新号的清单还没拉到）：节点照样在快照里，拉清单、刷新用它的客户端
-		}
+		n.Weight = weight(a, n.Keys)
 		if cfg.SettingsOf(a.Plugin).CountTokens == config.CountUpstream && e.Format == llm.FormatClaude {
 			n.Attrs = core.Attrs{"count": config.CountUpstream}
 		}

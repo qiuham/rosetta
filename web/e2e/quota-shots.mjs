@@ -43,10 +43,6 @@ try {
     await card.screenshot({ path: `${out}/${name}-${id}.png` })
     console.log("截图", `${out}/${name}-${id}.png`)
   }
-  const ag = page.locator('[data-account="ag02"]')
-  await ag.locator('[data-slot="quota-models"] button').click()
-  await ag.screenshot({ path: `${out}/google-ag02-models.png` })
-  console.log("截图", `${out}/google-ag02-models.png`)
 } finally {
   await b.close().catch(() => {})
   p?.kill()

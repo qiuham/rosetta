@@ -1,6 +1,7 @@
 package admin_test
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -60,20 +61,18 @@ func TestRefreshEndpoint(t *testing.T) {
 	}
 }
 
-// 批量 action refresh：停用的号不能刷（单个回 400）；要重新登录的号写原因；没有的号写“没有这个号”。
+// 批量 action refresh：被上游停用的号不能刷（单个回 400；暂停的号能刷）；要重新登录的号写原因；没有的号写“没有这个号”。
 func TestRefreshBatch(t *testing.T) {
 	e := newEnv(t, nil)
 	if code, b := e.do(http.MethodPost, "/admin/api/accounts/cx01/refresh", e.admin, ""); code != http.StatusOK {
 		t.Fatalf("先让 cx01 刷失败一次：%d %s", code, b)
 	}
-	if code, b := e.do(http.MethodPatch, "/admin/api/accounts/cx02", e.admin, `{"enabled":false}`); code != http.StatusNoContent {
-		t.Fatalf("停用：%d %s", code, b)
-	}
+	must(t, e.st.SetAccountEnabled(context.Background(), "cx02", false, "disable: TOS_VIOLATION"))
 	if code, b := e.do(http.MethodPost, "/admin/api/accounts/cx02/refresh", e.admin, ""); code != http.StatusBadRequest {
 		t.Fatalf("停用的号：%d %s", code, b)
 	}
 	rs := e.batch(`{"ids":["cx02","cx01","nope"],"action":"refresh"}`)
-	want := map[string]string{"cx02": "账号已停用或不是 OAuth 账号", "cx01": "需要重新授权", "nope": "账号不存在"}
+	want := map[string]string{"cx02": "账号被上游停用，或不是 OAuth 账号", "cx01": "需要重新授权", "nope": "账号不存在"}
 	if len(rs) != 3 {
 		t.Fatalf("批量结果：%+v", rs)
 	}

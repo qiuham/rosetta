@@ -387,6 +387,7 @@ func TestUpdateAccount(t *testing.T) {
 		ID             string
 		Enabled        bool
 		MaxConcurrency int    `json:"max_concurrency"`
+		Paused         bool   `json:"paused"`
 		DisabledReason string `json:"disabled_reason"`
 		Cooldown       *struct{ Until string }
 	}
@@ -402,13 +403,13 @@ func TestUpdateAccount(t *testing.T) {
 	if code, b := e.do(http.MethodPatch, "/admin/api/accounts/cx02", e.admin, `{"enabled":false,"max_concurrency":2}`); code != http.StatusNoContent {
 		t.Fatalf("停用：%d %s", code, b)
 	}
-	if a := list()["cx02"]; a.Enabled || a.DisabledReason != "人工停用" || a.MaxConcurrency != 2 {
+	if a := list()["cx02"]; a.Enabled || !a.Paused || a.DisabledReason != "" || a.MaxConcurrency != 2 {
 		t.Fatalf("停用以后：%+v", a)
 	}
 	if code, b := e.do(http.MethodPatch, "/admin/api/accounts/cx02", e.admin, `{"enabled":true}`); code != http.StatusNoContent {
 		t.Fatalf("启用：%d %s", code, b)
 	}
-	if a := list()["cx02"]; !a.Enabled || a.DisabledReason != "" || a.Cooldown != nil {
+	if a := list()["cx02"]; !a.Enabled || a.Paused || a.DisabledReason != "" || a.Cooldown != nil {
 		t.Fatalf("启用以后原因、冷却都清掉：%+v", a)
 	}
 	for body, want := range map[string]int{`{"max_concurrency":-1}`: http.StatusBadRequest, `not json`: http.StatusBadRequest} {

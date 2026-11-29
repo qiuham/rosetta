@@ -73,7 +73,7 @@ export type CardActions = {
   relogin: (a: Account) => void
   settings: (a: Account) => void
   remove: (a: Account) => void
-  /** on 为真是手动启用：一起撤掉冷却、清掉停用原因（同 rosetta account set --enabled true）。 */
+  /** on 为真是手动启用：一起撤掉冷却、清掉停用原因（同 rosetta account set --enabled true）；为假是暂停。 */
   toggle: (a: Account, on: boolean) => void
   probe: (a: Account) => void
   /** 使用重置卡（POST /accounts/{id}/use-card）：先确认。只在号有卡时出现。 */
@@ -88,10 +88,10 @@ export type CardActions = {
 
 
 /**
- * 一个号的卡片（设计稿第二节），从上到下：名字、平台标签（平台图标 + 平台名）、状态（正常 / 冷却中 · 52m 后恢复 / 停用：原因 /
- * 要重新授权）和备注 → 额度（每个窗口一行）→ 今天的 token、缓存命中、重置卡（“图标 4 · 3d14h”，有卡才写）→ 最近 24 小时的请求（成功、失败、状态条，health.tsx）→ 属性标签（优先级、并发、代理、改了几项设置）
+ * 一个号的卡片（设计稿第二节），从上到下：名字、平台标签（平台图标 + 平台名）、状态（正常 / 限流 · 52m 后恢复 / 错误 / 暂停，
+ * AccountState）和备注 → 额度（每个窗口一行）→ 今天的 token、缓存命中、重置卡（“图标 4 · 3d14h”，有卡才写）→ 最近 24 小时的请求（成功、失败、状态条，health.tsx）→ 属性标签（优先级、并发、代理、改了几项设置）
  * → 模型清单一句话（同步失败时是一句短话，原文点“详情”看）、订阅到期（知道时）、令牌一行（TokenLine：多久后过期、几点刷过，或刷新失败的原因）。
- * 底部只有“编辑”、“更多”菜单（测试连接、查询额度、同步模型、刷新令牌、重新授权、清除冷却、删除）和启用开关。
+ * 底部只有“编辑”、“更多”菜单（测试连接、查询额度、同步模型、刷新令牌、重新授权、清除冷却、删除）和调度开关（关掉是暂停）。
  */
 export function AccountCard({ account: a, selected, act }: { account: Account; selected: boolean; act: CardActions }) {
   const oauth = a.auth !== "apikey"
@@ -149,8 +149,8 @@ export function AccountCard({ account: a, selected, act }: { account: Account; s
         <Button variant="outline" size="sm" onClick={() => act.settings(a)}><SettingsIcon data-icon="inline-start" />编辑</Button>
         <AccountMenu account={a} act={act} />
         <Label className="ml-auto shrink-0 text-xs font-normal whitespace-nowrap text-muted-foreground">
-          启用
-          <Switch checked={a.enabled} onCheckedChange={(v) => act.toggle(a, v)} aria-label={`启用 ${a.id}`} />
+          调度
+          <Switch checked={a.enabled} onCheckedChange={(v) => act.toggle(a, v)} aria-label={`调度 ${a.id}`} />
         </Label>
       </CardFooter>
     </Card>

@@ -7,7 +7,7 @@ import type { AccountBatch } from "@/api/client"
 
 /**
  * 批量操作条（照 sub2api 的 AccountBulkActionsBar）：勾选以后从底部浮出。
- * 已选几个、全选当前筛选结果、清空；测试连接、启用（一起撤冷却）、停用、改优先级、改代理（这两个先问新值）、刷新令牌、删除（删除要确认）。
+ * 已选几个、全选当前筛选结果、清空；测试连接、启用（一起撤冷却）、暂停、改优先级、改代理（这两个先问新值）、刷新令牌、删除（删除要确认）。
  */
 export function BatchBar({ count, total, busy, onAll, onClear, onAction, onTest }: {
   count: number
@@ -30,7 +30,7 @@ export function BatchBar({ count, total, busy, onAll, onClear, onAction, onTest 
         {busy ? <Spinner className="mx-2" /> : null}
         <Button variant="ghost" size="sm" disabled={busy} onClick={onTest}><PlugZapIcon data-icon="inline-start" />测试连接</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAction("enable")}><PowerIcon data-icon="inline-start" />启用</Button>
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAction("disable")}><PowerOffIcon data-icon="inline-start" />停用</Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAction("disable")}><PowerOffIcon data-icon="inline-start" />暂停</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAction("priority")}><ArrowUpDownIcon data-icon="inline-start" />修改优先级</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAction("proxy")}><GlobeIcon data-icon="inline-start" />修改代理</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAction("refresh")}><KeyRoundIcon data-icon="inline-start" />刷新令牌</Button>

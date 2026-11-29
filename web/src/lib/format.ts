@@ -100,7 +100,7 @@ export function reasonText(reason: string) {
     rate_limited: "限流",
     auth: "授权无效",
     capacity: "过载中",
-    manual: "手动停用",
+    manual: "手动解除",
   }
   return map[reason] ?? reason
 }

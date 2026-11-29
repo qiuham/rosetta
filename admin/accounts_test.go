@@ -38,6 +38,7 @@ func TestAccountModels(t *testing.T) {
 type batchItem struct {
 	ID             string
 	Enabled        bool
+	Paused         bool   `json:"paused"`
 	DisabledReason string `json:"disabled_reason"`
 	Cooldown       *struct{ Until string }
 }
@@ -71,14 +72,14 @@ func (e *env) accountMap() map[string]batchItem {
 	return out
 }
 
-// 批量停用：每个号的结果分开回；没有的号只让它自己失败；重复的编号只做一次；停用写“人工停用”。
+// 批量停用：每个号的结果分开回；没有的号只让它自己失败；重复的编号只做一次；人工停用的号是暂停（paused），不回停用原因。
 func TestBatchAccounts(t *testing.T) {
 	e := newEnv(t, nil)
 	rs := e.batch(`{"ids":["cx01","cx02","cx09","cx01"],"action":"disable"}`)
 	if len(rs) != 3 || !rs[0].OK || !rs[1].OK || rs[2].OK || rs[2].ID != "cx09" || !strings.Contains(rs[2].Error, "不存在") {
 		t.Fatalf("停用：%+v", rs)
 	}
-	if l := e.accountMap(); l["cx01"].Enabled || l["cx02"].Enabled || l["cx01"].DisabledReason != "人工停用" {
+	if l := e.accountMap(); l["cx01"].Enabled || l["cx02"].Enabled || !l["cx01"].Paused || l["cx01"].DisabledReason != "" {
 		t.Fatalf("停用以后：%+v", l)
 	}
 }

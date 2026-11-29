@@ -23,9 +23,9 @@ COPY sdk/go.mod sdk/go.sum ./sdk/
 RUN go mod download
 COPY . .
 COPY --from=web /src/admin/dist/app/ ./admin/dist/app/
-# 版本号写进源码（cmd/rosetta/version.go）：容器里重新编译出来的程序也带着它。
+# 版本号写进源码（buildinfo/version.txt）：容器里重新编译出来的程序也带着它。
 ARG VERSION=dev
-RUN printf '%s\n' "$VERSION" > cmd/rosetta/version.txt \
+RUN printf '%s\n' "$VERSION" > buildinfo/version.txt \
  && CGO_ENABLED=0 go build -trimpath -o /out/rosetta ./cmd/rosetta
 
 FROM golang:${GO_VERSION}-bookworm
@@ -34,7 +34,8 @@ RUN useradd --system --uid 10001 --home-dir /data --shell /usr/sbin/nologin rose
 COPY --from=build /src /opt/rosetta/src
 COPY --from=build /out/rosetta /usr/local/bin/rosetta
 # 后台编译只带 PATH、HOME、TMPDIR、GOCACHE 进 go（docs/compile.md 第一节）；GOTOOLCHAIN=local，不去下别的版本。
-ENV HOME=/data GOTOOLCHAIN=local
+# ROSETTA_INSTALL=docker：管理网页按镜像的装法提示更新（docker compose pull），不在容器里换程序（buildinfo.Install）。
+ENV HOME=/data GOTOOLCHAIN=local ROSETTA_INSTALL=docker
 USER rosetta
 WORKDIR /data
 VOLUME ["/data"]

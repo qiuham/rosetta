@@ -29,6 +29,7 @@ import (
 	"syscall"
 
 	"rosetta/app"
+	"rosetta/buildinfo"
 	"rosetta/config"
 	"rosetta/core/master"
 )
@@ -77,7 +78,7 @@ func dispatch(args []string) error {
 	case "plugin":
 		return pluginCmd(rest)
 	case "version":
-		fmt.Println("rosetta", version())
+		fmt.Println("rosetta", buildinfo.Version())
 		return nil
 	}
 	return errUsage
@@ -125,7 +126,7 @@ func serve(dir string) error {
 	if master.IsWorker() {
 		return app.Serve(ctx, dir, log.With("role", "worker"))
 	}
-	log.Info("rosetta 启动", "version", version())
+	log.Info("rosetta 启动", "version", buildinfo.Version())
 	listen, err := master.Listen(dir, config.DefaultListen)
 	if err != nil {
 		return err

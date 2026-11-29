@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -60,7 +61,7 @@ const heartbeatEvery = time.Second
 // Options 是 Run 的选项。
 type Options struct {
 	Listen    string        // 监听地址
-	Bin       string        // 第一个工作进程用的程序；空时用主进程自己的程序
+	Bin       string        // 第一个工作进程用的程序；空时用主进程自己的程序（ownProgram）
 	Args      []string      // 工作进程的命令行参数（不含程序名）
 	Log       *slog.Logger  // nil 时不写日志
 	ReadyWait time.Duration // 新工作进程最多等多久报就绪，默认 1 分钟
@@ -129,7 +130,7 @@ type master struct {
 // 第一个工作进程没起来返回错误。
 func Run(ctx context.Context, o Options) error {
 	if o.Bin == "" {
-		exe, err := os.Executable()
+		exe, err := ownProgram()
 		if err != nil {
 			return err
 		}
@@ -163,6 +164,18 @@ func Run(ctx context.Context, o Options) error {
 	}
 	m.cand = w
 	return m.loop(ctx)
+}
+
+// ownProgram 是主进程自己的程序。Linux 上用 /proc/<pid>/exe：程序文件被换掉（网页上一键更新，selfupdate）以后，
+// 它还指着主进程正在跑的那一份，新程序崩溃时退回的还是旧的。别的系统用 os.Executable。
+func ownProgram() (string, error) {
+	if runtime.GOOS == "linux" {
+		p := "/proc/" + strconv.Itoa(os.Getpid()) + "/exe"
+		if _, err := os.Stat(p); err == nil {
+			return p, nil
+		}
+	}
+	return os.Executable()
 }
 
 func (m *master) loop(ctx context.Context) error {
