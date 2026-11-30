@@ -1471,8 +1471,8 @@ func (d *pluginDir) runningVersions() map[string]string {
 		}
 	}
 	out := map[string]string{}
-	for n := range plugins {
-		out[n] = presetVersion
+	for _, p := range pluginMeta { // 上游插件和客户端插件都算（以前只算上游插件，客户端插件一直显示“安装中”）
+		out[p.Name] = presetVersion
 	}
 	return out
 }

@@ -114,3 +114,18 @@ func TestKeyOf(t *testing.T) {
 		t.Errorf("去掉的头：%v", strip)
 	}
 }
+
+// 发布的程序（没有构建清单）里，客户端插件和上游插件一样算“在跑”：插件页显示生效中，不是安装中。
+func TestRunningVersionsHasClients(t *testing.T) {
+	got := (&pluginDir{}).runningVersions()
+	for typ := range clientPlugins {
+		if got[typ] != presetVersion {
+			t.Errorf("客户端插件 %s 不在正在跑的程序里：%v", typ, got)
+		}
+	}
+	for typ := range plugins {
+		if got[typ] != presetVersion {
+			t.Errorf("上游插件 %s 不在正在跑的程序里：%v", typ, got)
+		}
+	}
+}
