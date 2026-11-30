@@ -15,32 +15,56 @@ type Req struct {
 	Method, Path, RawQuery string
 	Header                 Header
 	Body                   []byte
-	// Memo 是入口转换器自己的缓存：Inspect 里放、Decode 里取（例：解析好的 JSON 树，免得整个请求体解析两遍）。
-	// 只有入口转换器读写，核心不看；别的东西都不改。
+	// Opts 是这个入口的客户端转换器的选项（客户端插件的默认值加插件设置，合好、校验过）；只读。
+	// 和上游转换器从 Attempt.Opts 读选项对称。核心只转交。
+	Opts any
+	// Memo 是客户端转换器自己的缓存：Inspect 里放、Decode 里取（例：解析好的 JSON 树，免得整个请求体解析两遍）。
+	// 只有客户端转换器读写，核心不看；别的东西都不改。
 	Memo any
 }
 
-// Inspect 是入口转换器从请求里只读出的几样东西。
+// Inspect 是客户端转换器从请求里只读出的几样东西。
 type Inspect struct {
 	RouteKey     string // 例：model 字段的值
 	StickyKey    string // 例：会话标识；空表示不粘
 	Op           string // 操作：空串是对话；例："count_tokens"。核心只转交
 	ClientStream bool   // 客户端回复方式：要流式
 	Class        string // 请求类别：业务层认的（名字业务层定），核心只转交给上游转换器
-	// Reply 是入口转换器给自己的写者留的回复写法（名字入口转换器定），核心只转交给 Writer。
+	// Reply 是客户端转换器给自己的写者留的回复写法（名字客户端转换器定），核心只转交给 Writer。
 	// 例：chat 入口客户端写了 stream_options.include_usage 时是 "usage"（流尾多写一块用量）。
 	Reply string
 }
 
-// Entry 是入口转换器：读客户端请求，写客户端回复。
-type Entry[M, E any] interface {
-	Format() string // 格式名，例："claude"；用来判断入口和上游是不是同一种格式
+// Client 是客户端转换器（客户端插件登记它）：读客户端请求，写客户端回复。和 Upstream（上游转换器）对称。
+type Client[M, E any] interface {
+	Format() string // 格式名，例："claude"；用来判断客户端和上游是不是同一种格式
 	// Inspect 只读几个字段，不建中间值。返回 error 表示客户端的错（回 400），错误文字给客户端看。
 	Inspect(r *Req) (Inspect, error)
 	// Decode 建中间值。一个请求最多调一次；返回 error 同 Inspect。
 	Decode(r *Req) (*M, error)
 	// Writer 每次尝试新建一个（上一次尝试没提交时，核心丢掉旧的写者）。ins 是 Inspect 的结果（操作、回复方式、Reply）。
-	Writer(ins Inspect) EntryWriter[E]
+	Writer(ins Inspect) ClientWriter[E]
+}
+
+// Operator 是客户端转换器可选实现的：按请求的路径说这是哪种操作（同 Inspect.Op），没实现时都是对话。
+// 网关拼路由时用它（例：Claude 的 …/messages/count_tokens 是数 token，能在本地估），所以要只看路径、不看请求体。
+type Operator interface {
+	Op(path string) string
+}
+
+// Model 是模型列表里的一个模型。
+type Model struct {
+	ID      string
+	Created time.Time // 上次拉到它的时刻；没拉过（配置里直接写的模型名）是零值
+}
+
+// ModelLister 是客户端转换器可选实现的：把模型清单写成本客户端要的模型列表（客户端插件设置的 models_paths 上回它）。
+type ModelLister interface {
+	// ModelList 是模型列表的回复体（JSON）。
+	ModelList(models []Model) []byte
+	// Match 报告请求头 h 是不是本客户端发的。几个客户端插件写了同一个模型列表地址时（例 GET /v1/models），
+	// 网关用第一个认的；都不认用第一个。
+	Match(h Header) bool
 }
 
 // Out 是写者往客户端写的出口。
@@ -52,8 +76,8 @@ type Out interface {
 	Write(p []byte) error
 }
 
-// EntryWriter 写客户端回复。每个方法返回写错误：客户端断开时核心停止这次请求。
-type EntryWriter[E any] interface {
+// ClientWriter 写客户端回复。每个方法返回写错误：客户端断开时核心停止这次请求。
+type ClientWriter[E any] interface {
 	// Head 只在回复直通时调，在第一个 WriteRaw 之前：h 是上游的回复头，已去掉逐跳的头。
 	Head(o Out, status int, h Header) error
 	Write(o Out, evs []E) error        // 回复走转换
@@ -66,7 +90,7 @@ type EntryWriter[E any] interface {
 // Upstream 是上游转换器。
 type Upstream[M, E any] interface {
 	Format() string // 格式名，例："responses"
-	// Mode 说这次尝试的请求、回复各自直通还是转换。entryFormat 是入口转换器的 Format()。
+	// Mode 说这次尝试的请求、回复各自直通还是转换。clientFormat 是客户端转换器的 Format()。
 	Mode(op, entryFormat string, clientStream bool) Mode
 	// Build 生成上游请求和这次尝试专用的读者。返回 error 表示请求在这种上游表示不了（回客户端 400，不重试）。
 	Build(in Input[M], a *Attempt) (*OutRequest, UpstreamReader[E], error)
@@ -95,7 +119,7 @@ type Attempt struct {
 	Op           string    // 同 Inspect.Op
 	Class        string    // 同 Inspect.Class
 	ClientStream bool      // 客户端回复方式
-	Entry        string    // 入口转换器的格式名
+	ClientFormat string    // 客户端转换器的格式名
 	Caller       string    // 调用方
 	StickyKey    string    // 同 Inspect.StickyKey（原值，没拼调用方）
 	N            int       // 第几次尝试，从 1 起
@@ -253,7 +277,7 @@ type Failure struct {
 	// Header、Body 不为空时照原状态、原文回（回复直通时上游的错误回复）。
 	Header Header
 	Body   []byte
-	Detail any // 上游转换器给入口转换器的错误值（例：ir.ErrorInfo），核心不看
+	Detail any // 上游转换器给客户端转换器的错误值（例：ir.ErrorInfo），核心不看
 }
 
 // 核心自己产生的错误的种类。

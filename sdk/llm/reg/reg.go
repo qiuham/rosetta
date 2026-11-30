@@ -1,9 +1,13 @@
-// Package reg 是上游转换器的登记约定（设计稿 plan-core-sdk.md 第十一节 1C）。
+// Package reg 是转换器的登记约定（设计稿 plan-core-sdk.md 第十一节 1C；客户端插件见 docs/plan-inbound.md）。
+//
+// 插件分两种，两边对称：
+//   - 上游插件：一种上游号的连法（Anthropic、OpenAI、DeepSeek…），登记上游转换器 reg.Upstream；
+//   - 客户端插件：一种客户端的接法（Claude Code、Codex…），登记客户端转换器 reg.Client（见 Client）。
 //
 // 约定：转换器包（仓库里的 conv/*，编译工作区里源码目录的 conv/*）在包级用一个导出的变量登记每个转换器，
-// 写成 reg.Def 的字面量：
+// 上游转换器写成 reg.Upstream 的字面量：
 //
-//	var Codex = reg.Def[Options]{
+//	var Codex = reg.Upstream[Options]{
 //		Name:      Name,        // 实现名（快照里节点的 Converter），字符串常量；全程序不许重复
 //		Converter: Converter{}, // 实现 plugin.Upstream[ir.Request, ir.Event]
 //		Defaults:  Defaults,    // 第 1 层默认值：func() 选项结构
@@ -14,7 +18,7 @@
 //		BaseURL:   "https://chatgpt.com/backend-api/codex", // 号和插件设置都没写地址时用的地址（这个格式的）
 //	}
 //
-// 插件是号的类型：同一个插件的转换器按认证方式和格式分。例：插件 anthropic 有 anthropic-sub（oauth）和 anthropic-key（apikey）；
+// 上游插件是号的类型：同一个插件的转换器按认证方式和格式分。例：插件 anthropic 有 anthropic-sub（oauth）和 anthropic-key（apikey）；
 // 插件 deepseek 有 deepseek-claude、deepseek-chat、deepseek-responses（号上选格式）。格式通用的转换器（claude、chat、responses 格式的
 // Upstream）在 SDK 的 rosetta/sdk/format/*，插件登记它们、自己只写选项默认值。
 // 每个插件在某个转换器包里用 reg.Plugin 字面量登记一次元数据（显示名、适用平台）：
@@ -27,11 +31,11 @@
 //
 // 同一个插件的转换器 Executor 要相同。
 //
-// 必填：Name、Converter、Defaults、Plugin、Executor、Auth；reg.Plugin 必填 Name、Title、Version、Platforms。上游格式不另写，取 Converter.Format()。
+// 必填：reg.Upstream 必填 Name、Converter、Defaults、Plugin、Executor、Auth；reg.Client 必填 Name、Client、Defaults、Plugin；reg.Plugin 必填 Name、Title、Version、Platforms。上游格式不另写，取 Converter.Format()。
 // 版本号来源也不另写：Defaults 里的 client_version 就是照的官方客户端版本（选项能盖）；空的不带版本号。业务包不另查、不另写版本号（11-25）。
 //
 // 登记表在编译时生成，不用 init() 注册：生成器 convgen（go run ./cmd/convgen）扫 conv/*，按上面的约定检查
-// （缺必填项、Name 不是字符串常量、名字重复、变量没导出都报错，报出哪个包哪个变量），写 app/registry_gen.go。
+// （缺必填项、Name 不是字符串常量、名字重复、变量没导出、一个插件两种转换器都登记了都报错，报出哪个包哪个变量），写 app/registry_gen.go。
 // 类型对不对（例：Converter 没实现 plugin.Upstream、Defaults 不是函数）由编译器查这个字面量。
 package reg
 
@@ -45,14 +49,14 @@ import (
 	"rosetta/sdk/plugin"
 )
 
-// 认证方式（值就是 cred.Auth 的；登记表 convgen 按这两个名字认，暂时留着，以后 Def.Auth 改成 cred.Auth）。
+// 认证方式（值就是 cred.Auth 的；登记表 convgen 按这两个名字认，暂时留着，以后 Upstream.Auth 改成 cred.Auth）。
 const (
 	OAuth  = string(cred.AuthOAuth)  // 登录得到的令牌，会过期、要刷新
 	APIKey = string(cred.AuthAPIKey) // 固定的 api key，不刷新
 )
 
-// Def 是一个上游转换器的登记。O 是它的选项结构。
-type Def[O any] struct {
+// Upstream 是一个上游转换器的登记（上游插件登记它）。O 是它的选项结构。
+type Upstream[O any] struct {
 	Name      string
 	Converter plugin.Upstream[ir.Request, ir.Event]
 	Defaults  func() O
@@ -64,8 +68,8 @@ type Def[O any] struct {
 	BaseURL   string // 号和插件设置都没写地址时用的地址；同一个插件不同格式的转换器可以不同（例 DeepSeek 的 Anthropic 地址带 /anthropic）
 }
 
-// Entry 是登记表里的一项：Def 去掉选项类型以后的样子，业务包只认它。
-type Entry struct {
+// UpstreamConv 是登记表里的一项上游转换器：Upstream 去掉选项类型以后的样子，业务包只认它。
+type UpstreamConv struct {
 	Name      string
 	Converter plugin.Upstream[ir.Request, ir.Event]
 	Format    llm.Format // 上游格式：Converter.Format()
@@ -85,9 +89,9 @@ type Entry struct {
 	Defaults func() ([]byte, error)
 }
 
-// Of 把 Def 换成 Entry。生成的登记表调它。
-func Of[O any](d Def[O]) Entry {
-	e := Entry{Name: d.Name, Converter: d.Converter, Format: llm.Format(d.Converter.Format()), Plugin: d.Plugin, Executor: d.Executor, Auth: d.Auth,
+// OfUpstream 把 Upstream 换成 UpstreamConv。生成的登记表调它。
+func OfUpstream[O any](d Upstream[O]) UpstreamConv {
+	e := UpstreamConv{Name: d.Name, Converter: d.Converter, Format: llm.Format(d.Converter.Format()), Plugin: d.Plugin, Executor: d.Executor, Auth: d.Auth,
 		Fixed: d.Fixed, HTTP1: d.HTTP1, BaseURL: d.BaseURL,
 		Load:     func(layers ...[]byte) (any, error) { return opt.Load(d.Defaults(), layers...) },
 		Schema:   func() ([]byte, error) { return schemaOf(d.Defaults) },
@@ -144,6 +148,11 @@ type Plugin struct {
 	// NewPlatforms 是插件带来的、平台目录里没有的平台（名称、图标、颜色）：装上以后加进目录（上传的插件用；预置插件不写）。
 	// 名字要写进 Platforms 才算适用；和目录里已有的平台重名时报错。
 	NewPlatforms []Platform
+	// Harnesses 是客户端插件适用的客户端（客户端目录里的名字，例 "cursor"；和上游插件的 Platforms 对称，用户 11-30 定）。
+	// 上游插件不写。请求进来时网关按客户端目录里写的 User-Agent 认出是哪个客户端，记进请求记录；只有一个时认不出也记它。
+	Harnesses []string
+	// NewHarnesses 是客户端插件带来的、客户端目录里没有的客户端：装上以后加进目录（同 NewPlatforms）。
+	NewHarnesses []Harness
 }
 
 // Platform 是一个平台（暂定名）：只管网页怎么显示（名称、图标、颜色）。默认地址、余额查询这些行为归插件（v5-deepseek 起）。
@@ -156,4 +165,55 @@ type Platform struct {
 	Icon     string
 	IconDark string
 	Color    string // 主色，#rrggbb：选平台的卡片、平台标签用它
+}
+
+// Harness 是客户端目录里的一个客户端（harness，例 Claude Code、Codex、Cursor），和平台目录的 Platform 对称。
+type Harness struct {
+	Name  string // 客户端名，请求记录记它；全程序不重复。小写字母开头，只用小写字母、数字、下划线
+	Title string // 显示名，例 "Claude Code"
+	// Icon、IconDark 同 Platform：SVG 原文，空时网页显示显示名的第一个字。
+	Icon     string
+	IconDark string
+	Color    string // 主色，#rrggbb
+	// UserAgents 是认这个客户端的 User-Agent 前缀（不分大小写），例 "claude-cli/"。空时只能靠插件只适用它一个来认。
+	UserAgents []string
+}
+
+// Client 是一个客户端转换器的登记（客户端插件登记它），和 Upstream 对称。O 是它的选项结构，要嵌 llm.ClientCommon
+// （地址 paths、读密钥的 key_from 等，网关按它们拼入口）。例：
+//
+//	var Codex = reg.Client[Options]{
+//		Name:     "codex_cli",        // 实现名（快照里入口的 Client），全程序的客户端转换器里不许重复
+//		Client:   responses.Client{}, // 实现 plugin.Client[ir.Request, ir.Event]
+//		Defaults: Defaults,           // 第 1 层默认值：func() 选项结构（official.yaml）
+//		Plugin:   "codex",            // 它属于哪个客户端插件；插件的元数据另用 reg.Plugin 登记
+//	}
+//
+// 一个插件要么只登记上游转换器（上游插件），要么只登记客户端转换器（客户端插件），不混着登记（convgen 查）。
+type Client[O any] struct {
+	Name     string
+	Client   plugin.Client[ir.Request, ir.Event]
+	Defaults func() O
+	Plugin   string
+}
+
+// ClientConv 是登记表里的一项客户端转换器：Client 去掉选项类型以后的样子，业务包只认它。
+type ClientConv struct {
+	Name   string
+	Client plugin.Client[ir.Request, ir.Event]
+	Format llm.Format // 客户端格式：Client.Format()
+	Plugin string
+	// Load 按层加载选项（opt.Load），返回选项结构的指针。选项结构嵌 llm.ClientCommon（ClientCommon() 取到它）。
+	Load func(layers ...[]byte) (any, error)
+	// Schema 是选项的 JSON Schema；Defaults 是第 1 层默认值，写成 JSON。
+	Schema   func() ([]byte, error)
+	Defaults func() ([]byte, error)
+}
+
+// OfClient 把 Client 换成 ClientConv。生成的登记表调它。
+func OfClient[O any](d Client[O]) ClientConv {
+	return ClientConv{Name: d.Name, Client: d.Client, Format: llm.Format(d.Client.Format()), Plugin: d.Plugin,
+		Load:     func(layers ...[]byte) (any, error) { return opt.Load(d.Defaults(), layers...) },
+		Schema:   func() ([]byte, error) { return opt.Schema(d.Defaults()) },
+		Defaults: func() ([]byte, error) { return opt.JSON(d.Defaults()) }}
 }

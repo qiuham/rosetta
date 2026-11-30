@@ -37,7 +37,7 @@ func private(t *testing.T, rel string) []byte {
 
 func systemTexts(t *testing.T, body []byte) []string {
 	t.Helper()
-	r, err := claude.Entry{}.Decode(&core.Req{Method: "POST", Path: "/v1/messages", Body: body})
+	r, err := claude.Client{}.Decode(&core.Req{Method: "POST", Path: "/v1/messages", Body: body})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func systemTexts(t *testing.T, body []byte) []string {
 
 func stripped(t *testing.T, body []byte) []string {
 	t.Helper()
-	r, err := claude.Entry{}.Decode(&core.Req{Method: "POST", Path: "/v1/messages", Body: body})
+	r, err := claude.Client{}.Decode(&core.Req{Method: "POST", Path: "/v1/messages", Body: body})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestStrip429Private(t *testing.T) {
 	n := 0
 	for _, f := range files {
 		body, _ := os.ReadFile(f)
-		if _, err := (claude.Entry{}).Decode(&core.Req{Method: "POST", Body: body}); err != nil {
+		if _, err := (claude.Client{}).Decode(&core.Req{Method: "POST", Body: body}); err != nil {
 			continue
 		}
 		if sameTexts(t, filepath.Base(f), stripped(t, body), byRegex(systemTexts(t, body))) {

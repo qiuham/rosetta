@@ -22,12 +22,14 @@ import (
 
 type callers struct{ g *Gateway }
 
-func (c callers) Lookup(r *http.Request) (core.Caller, *core.Failure) {
-	k, msg, ok := authorizedKey(c.g.roster(r.Context()), r.Header)
+// Lookup 按入口 e 的密钥位置（客户端插件设置的 key_from）读密钥、找 key；转给上游前去掉放密钥的请求头。
+func (c callers) Lookup(r *http.Request, e *core.Entry) (core.Caller, *core.Failure) {
+	key, strip := keyOf(r, clientCommon(e.Opts))
+	k, msg, ok := authorized(c.g.roster(r.Context()), key)
 	if !ok {
 		return core.Caller{}, &core.Failure{Status: http.StatusUnauthorized, Code: core.CodeAuth, Message: msg}
 	}
-	return core.Caller{Name: k.Name, User: k.User, Strip: []string{"X-Api-Key", "Authorization"}}, nil
+	return core.Caller{Name: k.Name, User: k.User, Strip: strip, Harness: c.g.harnessOf(e.Path, r)}, nil
 }
 
 // ---- 摘除、计量、记录、日志 ----
@@ -123,7 +125,7 @@ func (r reporter) Record(rec core.Record) {
 			"status", rec.Status, "outcome", int(rec.Outcome), "ms", ms, "transport", rec.Transport, "upstream_transport", rec.UpstreamTransport, "fail", rec.Fail)
 	}
 	if rec.Caller.Name != "" {
-		r.g.recorder.Record(store.RequestRecord{At: rec.Start, RequestID: rec.RequestID, Key: rec.Caller.Name, User: rec.Caller.User,
+		r.g.recorder.Record(store.RequestRecord{At: rec.Start, RequestID: rec.RequestID, Key: rec.Caller.Name, User: rec.Caller.User, Harness: rec.Caller.Harness,
 			Model: model, Plugin: plugin, Platform: platform, Account: rec.Node, Attempts: rec.Attempts, Status: rec.Status,
 			StreamFailed: rec.Outcome == core.Truncated || rec.Outcome == core.StreamFailed, Millis: ms, Tokens: tokensOf(rec.Meters),
 			Transport: rec.Transport, UpstreamTransport: rec.UpstreamTransport, Fail: rec.Fail, Events: rec.Events})
@@ -210,14 +212,8 @@ func (g *Gateway) noRoute(model string) string {
 	return msg
 }
 
-// authorizedKey 按 X-Api-Key 或 Authorization: Bearer 找 key，用户要启用。不通过时 msg 说原因：key 不对，或 key 的用户已停用。
-func authorizedKey(r *store.Roster, h http.Header) (store.Key, string, bool) {
-	key := h.Get("X-Api-Key")
-	if key == "" {
-		if a := h.Get("Authorization"); len(a) > 7 && strings.EqualFold(a[:7], "bearer ") {
-			key = strings.TrimSpace(a[7:])
-		}
-	}
+// authorized 找密钥 key（读法见 keyOf），用户要启用。不通过时 msg 说原因：key 不对，或 key 的用户已停用。
+func authorized(r *store.Roster, key string) (store.Key, string, bool) {
 	k, ok := r.KeyBySHA256(sha256.Sum256([]byte(key)))
 	switch {
 	case !ok:
@@ -226,6 +222,12 @@ func authorizedKey(r *store.Roster, h http.Header) (store.Key, string, bool) {
 		return k, "用户 " + k.User + " 已停用", false
 	}
 	return k, "", true
+}
+
+// defaultKey 是网关自己的地址（状态、同步）读的密钥：X-Api-Key，或 Authorization: Bearer。
+func defaultKey(r *http.Request) string {
+	key, _ := keyOf(r, nil)
+	return key
 }
 
 var beijing = time.FixedZone("北京时间", 8*3600)

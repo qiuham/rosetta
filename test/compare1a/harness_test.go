@@ -11,6 +11,7 @@ import (
 
 	"rosetta/conv/codex"
 	"rosetta/core"
+	"rosetta/core/coretest"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm/ir"
@@ -36,7 +37,7 @@ func (replayConv) Mode(op, entry string, stream bool) core.Mode {
 }
 
 func (c replayConv) Build(in core.Input[ir.Request], a *core.Attempt) (*core.OutRequest, core.UpstreamReader[ir.Event], error) {
-	if (codex.Converter{}).Mode(a.Op, a.Entry, a.ClientStream).RawReply {
+	if (codex.Converter{}).Mode(a.Op, a.ClientFormat, a.ClientStream).RawReply {
 		return codex.Converter{}.Build(in, a) // 回复直通：照 codex 转换器原样做
 	}
 	out := &core.OutRequest{Transport: core.TransportHTTP, Method: http.MethodPost, Path: "/responses", Body: []byte(`{}`),
@@ -46,7 +47,7 @@ func (c replayConv) Build(in core.Input[ir.Request], a *core.Attempt) (*core.Out
 
 type fakeCallers struct{}
 
-func (fakeCallers) Lookup(*http.Request) (core.Caller, *core.Failure) {
+func (fakeCallers) Lookup(*http.Request, *core.Entry) (core.Caller, *core.Failure) {
 	return core.Caller{Name: caller, Strip: []string{"X-Api-Key", "Authorization"}}, nil
 }
 
@@ -110,9 +111,9 @@ func (u *upstream) set(status int, ctype string, body []byte) {
 // newCore 建一个核心：入口 Claude、Responses，上游转换器 up，一个节点指向假上游。
 func newCore(t testing.TB, up core.Upstream[ir.Request, ir.Event], base string, maxAttempts int) *core.Server[ir.Request, ir.Event] {
 	s := core.New(core.Config[ir.Request, ir.Event]{
-		Entries: map[string]core.Entry[ir.Request, ir.Event]{
-			"POST /v1/messages":  claude.Entry{},
-			"POST /v1/responses": responses.Entry{},
+		Clients: map[string]core.Client[ir.Request, ir.Event]{
+			"POST /v1/messages":  claude.Client{},
+			"POST /v1/responses": responses.Client{},
 		},
 		Upstreams:   map[string]core.Upstream[ir.Request, ir.Event]{"codex": up},
 		Callers:     fakeCallers{},
@@ -122,8 +123,9 @@ func newCore(t testing.TB, up core.Upstream[ir.Request, ir.Event], base string, 
 		Now:         func() time.Time { return testStart },
 	})
 	err := s.Apply(&core.Snapshot{Version: 1,
-		Pools: []core.Pool{{Name: "codex", Retry: core.RetryPolicy{MaxAttempts: maxAttempts}}},
-		Nodes: []core.Node{{ID: node, Pool: "codex", Endpoint: core.Endpoint{BaseURL: base}, Converter: "codex", Weight: 1}},
+		Pools:   []core.Pool{{Name: "codex", Retry: core.RetryPolicy{MaxAttempts: maxAttempts}}},
+		Nodes:   []core.Node{{ID: node, Pool: "codex", Endpoint: core.Endpoint{BaseURL: base}, Converter: "codex", Weight: 1}},
+		Entries: coretest.EntriesFor("POST /v1/messages", "POST /v1/responses"),
 		Routes: []core.Route{{EntryPath: "POST /v1/messages", Pool: "codex"},
 			{EntryPath: "POST /v1/responses", Pool: "codex"}}})
 	if err != nil {

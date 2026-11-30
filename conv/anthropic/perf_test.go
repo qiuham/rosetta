@@ -39,7 +39,7 @@ func TestBuildPerf(t *testing.T) {
 	}
 	var mids []*ir.Request
 	for _, b := range bodies {
-		r, err := claude.Entry{}.Decode(&plugin.Req{Body: b})
+		r, err := claude.Client{}.Decode(&plugin.Req{Body: b})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +51,7 @@ func TestBuildPerf(t *testing.T) {
 		{Name: "X-Stainless-Lang", Value: "js"}, {Name: "Anthropic-Beta", Value: "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14"},
 		{Name: "Anthropic-Version", Value: "2023-06-01"}, {Name: "X-App", Value: "cli"}}
 	for _, entry := range []string{string(llm.FormatClaude), "responses"} {
-		a := &plugin.Attempt{Node: "cc01", Opts: &o, Entry: entry, Caller: "k1", StickyKey: "0123456789abcdef", N: 1,
+		a := &plugin.Attempt{Node: "cc01", Opts: &o, ClientFormat: entry, Caller: "k1", StickyKey: "0123456789abcdef", N: 1,
 			RequestID: "req0123456789abc", Start: at, Now: at}
 		per := make([]time.Duration, len(bodies))
 		sizes := make([]int, len(bodies))

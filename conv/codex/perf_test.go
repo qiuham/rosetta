@@ -29,14 +29,14 @@ func TestBuildPerf(t *testing.T) {
 	}
 	var mids []*ir.Request
 	for _, c := range perfcap.Load(t) {
-		r, err := claude.Entry{}.Decode(&plugin.Req{Body: c.Body})
+		r, err := claude.Client{}.Decode(&plugin.Req{Body: c.Body})
 		if err != nil {
 			t.Fatal(err)
 		}
 		mids = append(mids, r)
 	}
 	for _, s := range perfcap.Shapes() {
-		r, err := claude.Entry{}.Decode(&plugin.Req{Body: s.Body})
+		r, err := claude.Client{}.Decode(&plugin.Req{Body: s.Body})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,7 +47,7 @@ func TestBuildPerf(t *testing.T) {
 	_ = o.Validate()
 	at := time.Unix(1795491000, 123456789)
 	for _, base := range []string{"https://chatgpt.com/backend-api/codex", "https://relay.example.com/codex"} {
-		a := &plugin.Attempt{Node: "cx01", Opts: &o, Entry: string(llm.FormatClaude), Caller: "k1", StickyKey: "0123456789abcdef", N: 1,
+		a := &plugin.Attempt{Node: "cx01", Opts: &o, ClientFormat: string(llm.FormatClaude), Caller: "k1", StickyKey: "0123456789abcdef", N: 1,
 			RequestID: "req0123456789abc", Start: at, Now: at, BaseURL: base}
 		buildPerf(t, mids, a, passes)
 	}

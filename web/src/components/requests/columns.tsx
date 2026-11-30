@@ -1,5 +1,5 @@
 import { Ms, OutcomeBadge, TokenCell } from "@/components/requests/cells"
-import { PlatformTag } from "@/components/plugin-tag"
+import { HarnessTag, PlatformTag } from "@/components/plugin-tag"
 import { ToneBadge } from "@/components/tone-badge"
 import type { RequestRow } from "@/api/client"
 import { formatTime, transportText } from "@/lib/format"
@@ -14,6 +14,7 @@ export const requestColumns = [
   { id: "at", label: "时间" },
   { id: "user", label: "用户", admin: true },
   { id: "key", label: "API 密钥" },
+  { id: "harness", label: "客户端" },
   { id: "account", label: "账号", admin: true },
   { id: "model", label: "模型" },
   { id: "duration", label: "耗时" },
@@ -30,6 +31,9 @@ export function columns(): Columns<RequestRow> {
     col.accessor("key", { id: "key", header: "API 密钥", meta: { className: "max-w-36" },
       // 测试连接发的请求没有 key，标“测试”
       cell: ({ row, getValue }) => row.original.test ? <ToneBadge tone="cyan">测试</ToneBadge> : <span className="block truncate" title={getValue()}>{getValue()}</span> }),
+    // 发请求的客户端（11-30 加，按 User-Agent 认；认不出写“-”）
+    col.accessor("harness", { id: "harness", header: "客户端", meta: { className: "whitespace-nowrap" },
+      cell: ({ getValue }) => <HarnessTag harness={getValue()} className="h-5 px-2" /> }),
     col.display({
       id: "account", header: "账号",
       cell: ({ row }) => row.original.account ? (

@@ -32,7 +32,7 @@ var Plugin = reg.Plugin{Name: Name, Title: "<% .Title %>", Version: "1.0.0",
 
 // Chat 是转换器的登记（约定见 rosetta/sdk/llm/reg）。Executor 写 rosetta 现有的执行器：api key 号用 deepseek（插件还不能带自己的执行器）。
 // BaseURL 是号和插件设置都没写地址时用的默认地址。
-var Chat = reg.Def[Options]{Name: "<% .Name %>-chat", Converter: Converter{}, Defaults: Defaults, Plugin: Name, Executor: "deepseek",
+var Chat = reg.Upstream[Options]{Name: "<% .Name %>-chat", Converter: Converter{}, Defaults: Defaults, Plugin: Name, Executor: "deepseek",
 	Auth: reg.APIKey, Fixed: fixed, BaseURL: "https://api.example.com/v1"}
 
 // Options 是插件的选项。嵌 llm.Common 和 opt.Base 就自动有公共选项（模型映射、系统提示、错误表、请求头、TLS 档案……），

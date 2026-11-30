@@ -118,8 +118,10 @@ type pluginState struct {
 	Platforms []string `json:"platforms,omitempty"`
 	// Auths 是勾上的认证方式（暂定名，例 ["apikey"]）：只能从插件实现了的里选；nil 时是实现了的全部。
 	// 改成和实现了的一样时记 nil（插件升级多实现了一种时跟着多）。没勾的认证方式，添加账号时不列这个插件。
-	Auths   []string `json:"auths,omitempty"`
-	Version string   `json:"version"` // preset 或上传的版本号
+	Auths []string `json:"auths,omitempty"`
+	// Harnesses 是客户端插件适用的客户端（能改，从客户端目录里选，同 Platforms）；nil 时用插件声明的（reg.Plugin.Harnesses）。
+	Harnesses []string `json:"harnesses,omitempty"`
+	Version   string   `json:"version"` // preset 或上传的版本号
 	// PluginVersion 是装的这一版插件自己声明的版本（reg.Plugin.Version，例 1.0.0）。随程序带的跟着源码目录、程序里的走。
 	PluginVersion string `json:"plugin_version,omitempty"`
 	Removed       bool   `json:"removed"`
@@ -164,6 +166,8 @@ type pluginDir struct {
 	cfg     func() *config.Config
 	builder *builder // 后台编译：读正在跑的程序里每个插件的版本；nil 时（测试）程序里的插件都算预置
 	now     func() time.Time
+	// changed 在插件页改了元数据（Update）以后调：网关重拼快照（客户端插件的适用客户端在快照里）。nil 时不调。
+	changed func()
 }
 
 var errNoCompile = &admin.PluginError{Status: http.StatusConflict,
@@ -239,7 +243,7 @@ func presetPluginVersion(typ string, pre map[string]*presetInfo) string {
 	if p := pre[typ]; p != nil && p.version != "" {
 		return p.version
 	}
-	if p, ok := plugins[typ]; ok {
+	if p := metaOf(typ); p != nil {
 		return p.Version
 	}
 	return ""
@@ -269,9 +273,9 @@ func bindIDs(root string) (map[string]string, error) {
 		return nil, err
 	}
 	added := false
-	for _, t := range slices.Sorted(maps.Keys(plugins)) {
-		if id, _ := st.byType(t); id == "" {
-			st.add(t, plugins[t].Title)
+	for _, p := range pluginMeta {
+		if id, _ := st.byType(p.Name); id == "" {
+			st.add(p.Name, p.Title)
 			added = true
 		}
 	}
@@ -285,7 +289,7 @@ func bindIDs(root string) (map[string]string, error) {
 	}
 	out := map[string]string{}
 	for id, s := range st.Plugins {
-		if _, ok := plugins[s.Type]; ok {
+		if metaOf(s.Type) != nil {
 			out[id] = s.Type
 		}
 	}
@@ -357,6 +361,7 @@ type presetInfo struct {
 	order      int      // reg.Plugin 的 Order
 	dir        string   // 包目录，例 conv/anthropic
 	converters []string // 它的转换器
+	isClient   bool     // 是客户端插件（登记的是客户端转换器）
 }
 
 // presets 扫源码目录 conv/*：插件名 → 预置的插件。
@@ -378,7 +383,7 @@ func presets(source string) (map[string]*presetInfo, error) {
 			p.version, p.client = c.Fields["Version"], c.Fields["Client"]
 			p.order, _ = strconv.Atoi(c.Fields["Order"]) // 不写或写的不是整数常量时是 0
 		} else {
-			p.converters = append(p.converters, c.Name)
+			p.converters, p.isClient = append(p.converters, c.Name), p.isClient || c.Client
 			if p.dir == "" {
 				p.dir = rel
 			}
@@ -822,7 +827,7 @@ func stage(tmp string, files []srcFile, mod string, deps []string) (admin.Plugin
 	if err != nil {
 		return v, err
 	}
-	v = admin.PluginVersion{ID: versionID(files), Plugin: m.Name, Package: pkg, Title: m.Fields["Title"], Converters: convs, Files: len(files),
+	v = admin.PluginVersion{ID: versionID(files), Plugin: m.Name, Kind: kindOfConvs(cs), Package: pkg, Title: m.Fields["Title"], Converters: convs, Files: len(files),
 		PluginVersion: m.Fields["Version"], Client: m.Fields["Client"]}
 	for _, f := range files {
 		v.Bytes += int64(len(f.data))
@@ -855,8 +860,8 @@ func nameOf(id string, s *pluginState, p *presetInfo) string {
 	switch {
 	case s != nil && s.Name != "":
 		return s.Name
-	case s != nil && plugins[s.Type] != nil:
-		return plugins[s.Type].Title
+	case s != nil && metaOf(s.Type) != nil:
+		return metaOf(s.Type).Title
 	case p != nil && p.title != "":
 		return p.title
 	}
@@ -876,7 +881,7 @@ func checkMeta(cs []convgen.Conv) (convgen.Conv, []string, error) {
 		}
 	}
 	if len(meta) != 1 {
-		return convgen.Conv{}, nil, badPkg("缺插件元数据：要正好一个 var X = reg.Plugin{Name, Title（显示名）, Platforms（适用平台）}，现在有 %d 个", len(meta))
+		return convgen.Conv{}, nil, badPkg("缺插件元数据：要正好一个 var X = reg.Plugin{Name, Title（显示名）…}，现在有 %d 个", len(meta))
 	}
 	m := meta[0]
 	if !pluginName.MatchString(m.Name) {
@@ -886,20 +891,38 @@ func checkMeta(cs []convgen.Conv) (convgen.Conv, []string, error) {
 		return m, nil, badPkg("缺插件元数据：reg.Plugin 的 Title（显示名）要写成不空的字符串")
 	}
 	if len(convs) == 0 {
-		return m, nil, badPkg("包里没有转换器（reg.Def）")
+		return m, nil, badPkg("包里没有转换器：上游插件登记 reg.Upstream，客户端插件登记 reg.Client")
+	}
+	if err := checkConvs(m, convs); err != nil {
+		return m, nil, err
 	}
 	var names []string
 	for _, c := range convs {
-		if c.Owner != m.Name {
-			return m, nil, badPkg("转换器 %s 属于插件 %s，不是这个包的插件 %s：一个包只放一个插件", c.Name, c.Owner, m.Name)
-		}
-		if _, ok := c.Fields["BaseURL"]; !ok {
-			return m, nil, badPkg("缺插件元数据：转换器 %s 没写默认地址 BaseURL（没有默认地址的写 BaseURL: \"\"，号上必填）", c.Name)
-		}
 		names = append(names, c.Name)
 	}
 	sort.Strings(names)
 	return m, names, nil
+}
+
+// checkConvs 查上传包的转换器：都属于这个包的插件；只有一种（上游插件只登记 reg.Upstream，客户端插件只登记 reg.Client）；
+// 上游插件要写适用平台，上游转换器要写默认地址。
+func checkConvs(m convgen.Conv, convs []convgen.Conv) error {
+	client := convs[0].Client
+	for _, c := range convs {
+		switch {
+		case c.Owner != m.Name:
+			return badPkg("转换器 %s 属于插件 %s，不是这个包的插件 %s：一个包只放一个插件", c.Name, c.Owner, m.Name)
+		case c.Client != client:
+			return badPkg("插件 %s 既登记了上游转换器又登记了客户端转换器：一个插件只做一种，分成两个插件", m.Name)
+		}
+		if _, ok := c.Fields["BaseURL"]; !ok && !c.Client {
+			return badPkg("缺插件元数据：转换器 %s 没写默认地址 BaseURL（没有默认地址的写 BaseURL: \"\"，号上必填）", c.Name)
+		}
+	}
+	if _, ok := m.Fields["Platforms"]; !ok && !client {
+		return badPkg("缺插件元数据：上游插件的 reg.Plugin 要写 Platforms（适用平台）")
+	}
+	return nil
 }
 
 // convOwners 是现在生效的转换器名 → 插件类型（预置的，加上上传后在用的版本）。
@@ -1024,7 +1047,18 @@ const (
 //   - 适用平台：至少一个，不重复，都在平台目录里；插件要在程序里（声明的平台读得到）。和声明的一样时记 nil。
 //
 // 有没有号用着要去掉的平台由调用方先查（admin 有数据库）。
-func (d *pluginDir) Update(_ context.Context, by, id string, ch admin.PluginChange) (err error) {
+func (d *pluginDir) Update(ctx context.Context, by, id string, ch admin.PluginChange) error {
+	if err := d.update(ctx, by, id, ch); err != nil {
+		return err
+	}
+	if d.changed != nil {
+		d.changed() // 放了 stateMu 再调：重拼快照要读 state.json（harnessesOf）
+	}
+	return nil
+}
+
+// update 是 Update 改 state.json 的那一半，拿着 stateMu。
+func (d *pluginDir) update(_ context.Context, by, id string, ch admin.PluginChange) (err error) {
 	stateMu.Lock()
 	defer stateMu.Unlock()
 	defer func() {
@@ -1047,6 +1081,7 @@ func (d *pluginDir) Update(_ context.Context, by, id string, ch admin.PluginChan
 		func() error { return applyNote(s, ch.Note) },
 		func() error { return applyPlatforms(id, s, ch.Platforms) },
 		func() error { return applyAuths(id, s, ch.Auths) },
+		func() error { return applyHarnesses(id, s, ch.Harnesses) },
 	} {
 		if err := apply(); err != nil {
 			return err
@@ -1145,6 +1180,27 @@ func applyPlatforms(id string, s *pluginState, pfs *[]string) error {
 	return nil
 }
 
+// applyHarnesses 改客户端插件的适用客户端（nil 不改）：插件要在程序里、是客户端插件；客户端要在客户端目录里、不重复、至少一个；
+// 和声明的一样时记 nil。
+func applyHarnesses(id string, s *pluginState, hs *[]string) error {
+	if hs == nil {
+		return nil
+	}
+	p := clientPlugins[s.Type]
+	if p == nil {
+		return conflict("插件 %s 不是客户端插件，或还没安装完成：不能改适用客户端", nameOf(id, s, nil))
+	}
+	names, err := checkHarnesses(*hs)
+	if err != nil {
+		return badChange("%v", err)
+	}
+	if slices.Equal(names, p.Harnesses) {
+		names = nil
+	}
+	s.Harnesses = names
+	return nil
+}
+
 // changeText 是改元数据的操作日志：改了哪几项。
 func changeText(ch admin.PluginChange) string {
 	var parts []string
@@ -1156,6 +1212,9 @@ func changeText(ch admin.PluginChange) string {
 	}
 	if ch.Platforms != nil {
 		parts = append(parts, "适用平台改成 "+strings.Join(*ch.Platforms, "、"))
+	}
+	if ch.Harnesses != nil {
+		parts = append(parts, "适用客户端改成 "+strings.Join(*ch.Harnesses, "、"))
 	}
 	if ch.Auths != nil {
 		parts = append(parts, "认证方式改成 "+strings.Join(*ch.Auths, "、"))
@@ -1267,7 +1326,18 @@ func (d *pluginDir) States() ([]admin.PluginState, error) {
 
 // stateOf 是插件 id 的状态：s 是插件目录里记的，p 是源码目录里的（没有是 nil），running 是程序里的版本。
 func (d *pluginDir) stateOf(id string, s *pluginState, p *presetInfo, running string, latest official.Saved) admin.PluginState {
-	ps := admin.PluginState{ID: id, Name: nameOf(id, s, p), Note: s.Note, Origin: "upload", Version: s.Version, Removed: s.Removed, Running: running}
+	var v admin.PluginVersion
+	if s.Version != presetVersion && s.Version != "" {
+		v, _ = readVersion(d.root(), s.Type, s.Version) // 读不到时是零值：算上游插件
+	}
+	ps := admin.PluginState{ID: id, Kind: kindOf(s.Type, p, v), Name: nameOf(id, s, p), Note: s.Note, Origin: "upload", Version: s.Version,
+		Removed: s.Removed, Running: running, Harnesses: []string{}}
+	if c := clientPlugins[s.Type]; c != nil {
+		ps.Harnesses = append(ps.Harnesses, c.Harnesses...)
+		if len(s.Harnesses) > 0 {
+			ps.Harnesses = append([]string{}, s.Harnesses...) // 插件页改过的
+		}
+	}
 	if p != nil || running == presetVersion { // 没开后台编译时没有源码目录：程序里的预置插件也算预置
 		ps.Origin = "preset"
 	}
@@ -1280,6 +1350,29 @@ func (d *pluginDir) stateOf(id string, s *pluginState, p *presetInfo, running st
 	return ps
 }
 
+// kindOf 是插件类型 typ 的种类：程序里有的照程序，没有的照源码目录 p，再没有的照上传的这一版 v（零值时算上游插件）。
+func kindOf(typ string, p *presetInfo, v admin.PluginVersion) string {
+	switch {
+	case clientPlugins[typ] != nil:
+		return admin.KindClient
+	case plugins[typ] != nil:
+		return admin.KindUpstream
+	case p != nil && p.isClient, p == nil && v.Kind == admin.KindClient:
+		return admin.KindClient
+	}
+	return admin.KindUpstream
+}
+
+// kindOfConvs 是上传包的种类：登记的是客户端转换器就是客户端插件（checkMeta 查过只有一种）。
+func kindOfConvs(cs []convgen.Conv) string {
+	for _, c := range cs {
+		if c.Client {
+			return admin.KindClient
+		}
+	}
+	return admin.KindUpstream
+}
+
 // versionOf 填插件自己的版本（state.json 记的；没记时照声明的）和模拟的官方客户端名（程序里没有时照源码目录、上传的这一版）。
 // 上传了还没编进程序的，显示名（没改过时）也取这一版的信息。
 func (d *pluginDir) versionOf(ps *admin.PluginState, s *pluginState, p *presetInfo) {
@@ -1290,7 +1383,7 @@ func (d *pluginDir) versionOf(ps *admin.PluginState, s *pluginState, p *presetIn
 	if ps.Client == "" && p != nil {
 		ps.Client = p.client
 	}
-	if plugins[s.Type] != nil || p != nil || s.Version == presetVersion {
+	if metaOf(s.Type) != nil || p != nil || s.Version == presetVersion {
 		return
 	}
 	if v, err := readVersion(d.root(), s.Type, s.Version); err == nil {
@@ -1303,7 +1396,7 @@ func (d *pluginDir) versionOf(ps *admin.PluginState, s *pluginState, p *presetIn
 
 // orderOf 是插件类型 typ 的 Order：程序里有的照程序；没有的照源码目录 pre；都没有（上传了还没编进来）是 0。
 func orderOf(typ string, pre map[string]*presetInfo) int {
-	if p, ok := plugins[typ]; ok {
+	if p := metaOf(typ); p != nil {
 		return p.Order
 	}
 	if p := pre[typ]; p != nil {

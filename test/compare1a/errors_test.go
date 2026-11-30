@@ -227,7 +227,7 @@ func newClaudeReply(c streamCase, stream bool, x *ir.ErrorInfo) reply {
 	o := &recCore{}
 	a := &core.Attempt{RequestID: testReqID, Start: testStart, Now: testStart}
 	rd := codex.Replay(&ir.Request{Model: c.model, Account: c.account, ToolNames: c.names}, a)
-	w := claude.Entry{}.Writer(core.Inspect{ClientStream: stream})
+	w := claude.Client{}.Writer(core.Inspect{ClientStream: stream})
 	var pending []ir.Event
 	flushed := false
 	var fail *core.Failure
@@ -324,7 +324,7 @@ func TestClaudeErrorsCompare(t *testing.T) {
 	for xi, x := range claudeErrs {
 		n++
 		no := &recCore{}
-		_ = claude.Entry{}.Writer(core.Inspect{ClientStream: false}).Fail(no, core.Failure{Status: x.Status, Code: string(x.Type), Message: x.Message, Detail: x})
+		_ = claude.Client{}.Writer(core.Inspect{ClientStream: false}).Fail(no, core.Failure{Status: x.Status, Code: string(x.Type), Message: x.Message, Detail: x})
 		if check(claudeFailKey(xi), no.reply()) {
 			pass++
 		}

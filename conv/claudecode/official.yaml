@@ -1,0 +1,10 @@
+# Claude Code 的默认值。Claude Code 的 ANTHROPIC_BASE_URL 只写根地址，它自己补 /v1/messages（官方 SDK 的写法）。
+paths:
+  - POST /v1/messages
+  - POST /v1/messages/count_tokens # 数 token：claude.Client.Op 按路径认
+key_from: # 照 Anthropic：x-api-key；ANTHROPIC_AUTH_TOKEN 发 Authorization: Bearer
+  - header: X-Api-Key
+  - header: Authorization
+    scheme: Bearer
+models_paths:
+  - GET /v1/models

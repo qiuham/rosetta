@@ -3,6 +3,7 @@ import { KeyRoundIcon, ShieldCheckIcon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import type { AuthKind, PlatformDoc } from "@/api/client"
 import { cn } from "@/lib/utils"
+import { harnessDoc, useHarnesses } from "@/lib/harness"
 import { accountPlatform, platformColor, platformDoc, platformLabel, usePlugins } from "@/lib/vendor"
 
 const svgURL = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
@@ -50,6 +51,22 @@ export function PlatformTag({ platform, className }: { platform: string | undefi
     <Badge variant="secondary" className={cn("h-6 gap-1.5 px-2.5 text-foreground/80", className)} data-platform-tag={platform || undefined}>
       <PlatformIcon platform={platformDoc(platform)} className="size-3.5" />
       {platformLabel(platform)}
+    </Badge>
+  )
+}
+
+/**
+ * 客户端的标签（客户端目录，和平台标签对称）：图标加显示名。例子：<HarnessTag harness="claude_code" /> 显示 Claude Code。
+ * 空串（认不出的请求）显示“-”。
+ */
+export function HarnessTag({ harness, className }: { harness: string | undefined; className?: string }) {
+  useHarnesses()
+  if (!harness) return <span className="text-muted-foreground">-</span>
+  const h = harnessDoc(harness)
+  return (
+    <Badge variant="secondary" className={cn("h-6 gap-1.5 px-2.5 text-foreground/80", className)} data-harness-tag={harness}>
+      <PlatformIcon platform={h} className="size-3.5" />
+      {h?.title || harness}
     </Badge>
   )
 }

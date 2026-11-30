@@ -46,7 +46,7 @@ func TestCaptures(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, err := claude.Entry{}.Decode(&core.Req{Method: http.MethodPost, Body: b})
+		r, err := claude.Client{}.Decode(&core.Req{Method: http.MethodPost, Body: b})
 		if err != nil {
 			t.Fatal(err)
 		}

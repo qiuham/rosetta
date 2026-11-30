@@ -11,6 +11,7 @@ import (
 
 	"rosetta/conv/antigravity"
 	"rosetta/core"
+	"rosetta/core/coretest"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm/ir"
@@ -44,7 +45,7 @@ func newSide(t testing.TB) side {
 		t.Fatal(err)
 	}
 	s := core.New(core.Config[ir.Request, ir.Event]{
-		Entries:     map[string]core.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{}, "POST /v1/responses": responses.Entry{}},
+		Clients:     map[string]core.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}, "POST /v1/responses": responses.Client{}},
 		Upstreams:   map[string]core.Upstream[ir.Request, ir.Event]{antigravity.Name: antigravity.Converter{}},
 		Callers:     callers{},
 		Credentials: &creds{fa: e.fa},
@@ -56,7 +57,8 @@ func newSide(t testing.TB) side {
 			Timeouts: core.Timeouts{FirstByte: 5 * time.Second, Idle: 5 * time.Second}}},
 		Nodes: []core.Node{{ID: "ag01", Gen: 1, Pool: "antigravity", Endpoint: core.Endpoint{BaseURL: e.fa.URL, HTTP1Only: true},
 			Converter: antigravity.Name, Opts: o, Weight: 1}},
-		Routes: []core.Route{{EntryPath: "POST /v1/messages", Pool: "antigravity"}, {EntryPath: "POST /v1/responses", Pool: "antigravity"}},
+		Entries: coretest.EntriesFor("POST /v1/messages", "POST /v1/responses"),
+		Routes:  []core.Route{{EntryPath: "POST /v1/messages", Pool: "antigravity"}, {EntryPath: "POST /v1/responses", Pool: "antigravity"}},
 	}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)
@@ -68,7 +70,7 @@ func newSide(t testing.TB) side {
 
 type callers struct{}
 
-func (callers) Lookup(r *http.Request) (core.Caller, *core.Failure) {
+func (callers) Lookup(r *http.Request, _ *core.Entry) (core.Caller, *core.Failure) {
 	if r.Header.Get("X-Api-Key") != testKey {
 		return core.Caller{}, &core.Failure{Status: http.StatusUnauthorized, Code: core.CodeAuth, Message: "key 不对"}
 	}

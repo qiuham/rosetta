@@ -24,7 +24,7 @@ func TestRawHeadContentType(t *testing.T) {
 		{false, "application/json", "application/json"},
 	} {
 		o := &headOut{}
-		w := Entry{}.Writer(plugin.Inspect{ClientStream: c.stream})
+		w := Client{}.Writer(plugin.Inspect{ClientStream: c.stream})
 		if err := w.Head(o, 200, plugin.Header{{Name: "Content-Type", Value: c.up}, {Name: "X-Request-Id", Value: "r1"}}); err != nil {
 			t.Fatal(err)
 		}

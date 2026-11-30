@@ -1,0 +1,17 @@
+# <% .Title %> 客户端插件
+
+rosetta 的客户端插件 `<% .Name %>`，由 `rosetta plugin new --client <% .Name %>` 生成。客户端插件是一种客户端（harness）的接法，
+和上游插件对称：上游插件管 rosetta 往外连的那一头，客户端插件管客户端连进来的这一头。说明见 rosetta 的 `docs/plan-inbound.md`、`docs/plugin-dev.md`。
+
+| 文件 | 内容 |
+|---|---|
+| `plugin.go` | 插件的元数据、客户端转换器的登记、选项结构 |
+| `official.yaml` | 默认值：地址（paths）、密钥位置（key_from）、模型列表地址（models_paths） |
+| `plugin_test.go` | 默认值能加载、地址写了 |
+| `go.mod`、`go.sum` | 开发用，指向本机的 SDK。不打包 |
+
+常用命令：
+
+1. `go test ./...`：跑测试。
+2. `rosetta plugin pack .`：打成能上传的 zip（去掉 go.mod、go.sum，照上传的规矩查一遍）。
+3. 在 rosetta 的插件页“安装插件”上传 zip。装好以后它在“客户端”一栏，详情页能改地址。

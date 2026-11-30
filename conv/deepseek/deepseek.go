@@ -32,7 +32,7 @@ const (
 	NameResponses = "deepseek-responses"
 )
 
-// 默认地址（reg.Def.BaseURL，按格式）。
+// 默认地址（reg.Upstream.BaseURL，按格式）。
 const (
 	anthropicURL = "https://api.deepseek.com/anthropic"
 	openaiURL    = "https://api.deepseek.com"
@@ -95,10 +95,10 @@ func ResponsesDefaults() ResponsesOptions {
 
 // 三个转换器的登记（约定见 rosetta/sdk/llm/reg）。
 var (
-	Claude = reg.Def[ClaudeOptions]{Name: NameClaude, Converter: claude.Upstream{}, Defaults: ClaudeDefaults, Plugin: Plugin,
+	Claude = reg.Upstream[ClaudeOptions]{Name: NameClaude, Converter: claude.Upstream{}, Defaults: ClaudeDefaults, Plugin: Plugin,
 		Executor: Plugin, Auth: reg.APIKey, Fixed: claude.Fixed, BaseURL: anthropicURL}
-	Chat = reg.Def[ChatOptions]{Name: NameChat, Converter: chat.Upstream{}, Defaults: ChatDefaults, Plugin: Plugin,
+	Chat = reg.Upstream[ChatOptions]{Name: NameChat, Converter: chat.Upstream{}, Defaults: ChatDefaults, Plugin: Plugin,
 		Executor: Plugin, Auth: reg.APIKey, Fixed: chat.Fixed, BaseURL: openaiURL}
-	Responses = reg.Def[ResponsesOptions]{Name: NameResponses, Converter: responses.Upstream{}, Defaults: ResponsesDefaults, Plugin: Plugin,
+	Responses = reg.Upstream[ResponsesOptions]{Name: NameResponses, Converter: responses.Upstream{}, Defaults: ResponsesDefaults, Plugin: Plugin,
 		Executor: Plugin, Auth: reg.APIKey, Fixed: responses.Fixed, BaseURL: openaiURL}
 )

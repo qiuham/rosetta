@@ -18,13 +18,13 @@ func (nopUp) Build(Input[int], *Attempt) (*OutRequest, UpstreamReader[int], erro
 
 type nopEntry struct{}
 
-func (nopEntry) Format() string                  { return "x" }
-func (nopEntry) Inspect(*Req) (Inspect, error)   { return Inspect{}, nil }
-func (nopEntry) Decode(*Req) (*int, error)       { return nil, nil }
-func (nopEntry) Writer(Inspect) EntryWriter[int] { return nil }
+func (nopEntry) Format() string                   { return "x" }
+func (nopEntry) Inspect(*Req) (Inspect, error)    { return Inspect{}, nil }
+func (nopEntry) Decode(*Req) (*int, error)        { return nil, nil }
+func (nopEntry) Writer(Inspect) ClientWriter[int] { return nil }
 
 func newTestServer() *Server[int, int] {
-	return New(Config[int, int]{Entries: map[string]Entry[int, int]{"POST /x": nopEntry{}},
+	return New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": nopEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": nopUp{}}})
 }
 
@@ -32,7 +32,7 @@ func newTestServer() *Server[int, int] {
 func TestApplyRejects(t *testing.T) {
 	s := newTestServer()
 	good := &Snapshot{Pools: []Pool{{Name: "p"}}, Nodes: []Node{{ID: "a", Pool: "p", Converter: "conv", Weight: 1}},
-		Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}
+		Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}
 	if err := s.Apply(good); err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestApplyRejects(t *testing.T) {
 // Apply 一份 1,000 个节点的快照不超过 100 毫秒（10.2）。
 func TestApply1000(t *testing.T) {
 	s := newTestServer()
-	snap := &Snapshot{Pools: []Pool{{Name: "p"}}}
+	snap := &Snapshot{Pools: []Pool{{Name: "p"}}, Entries: entriesFor("POST /x")}
 	for i := range 1000 {
 		snap.Nodes = append(snap.Nodes, Node{ID: "n" + strconv.Itoa(i), Pool: "p", Converter: "conv", Weight: 1})
 		snap.Routes = append(snap.Routes, Route{EntryPath: "POST /x", Key: KeyMatch{Exact: "m" + strconv.Itoa(i)}, Pool: "p"})
@@ -123,16 +123,16 @@ func TestTiersAndKeys(t *testing.T) {
 	c := Node{ID: "c", Pool: "p", Converter: "x", Weight: 1, Keys: []KeyMatch{{Exact: "claude-1"}}, Attrs: Attrs{"count": "upstream"}}
 	d := Node{ID: "d", Pool: "p", Converter: "x", Weight: 1, Tier: 2, Keys: []KeyMatch{{Glob: "*"}}}
 	idle := Node{ID: "idle", Pool: "p", Converter: "x", Weight: 0} // 不参加挑选：Keys 为 nil（都接）也不算
-	snap := &Snapshot{Pools: []Pool{{Name: "p"}}, Nodes: []Node{a, b, c, d, idle},
-		Routes: []Route{{EntryPath: "E", Pool: "p", Need: Attrs{"count": "upstream"}, Attrs: Attrs{"count": "upstream"}},
-			{EntryPath: "E", Pool: "p", Attrs: Attrs{"count": "local"}}}}
-	cp, err := compile(snap, map[string]bool{"x": true}, map[string]bool{"E": true})
+	snap := &Snapshot{Pools: []Pool{{Name: "p"}}, Nodes: []Node{a, b, c, d, idle}, Entries: entriesFor("POST /e"),
+		Routes: []Route{{EntryPath: "POST /e", Pool: "p", Need: Attrs{"count": "upstream"}, Attrs: Attrs{"count": "upstream"}},
+			{EntryPath: "POST /e", Pool: "p", Attrs: Attrs{"count": "local"}}}}
+	cp, err := compile(snap, map[string]bool{"x": true}, map[string]bool{"POST /e": true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	p, now := newPicker(), time.Now()
 	pick := func(key string) string {
-		r, ok := cp.route("E", key)
+		r, ok := cp.route("POST /e", key)
 		if !ok {
 			return "-"
 		}
@@ -159,10 +159,10 @@ func TestTiersAndKeys(t *testing.T) {
 			t.Errorf("%s：挑到 %s，要 %s", c.key, got, c.want)
 		}
 	}
-	if r, _ := cp.route("E", "claude-1"); r.Attrs["count"] != "upstream" {
+	if r, _ := cp.route("POST /e", "claude-1"); r.Attrs["count"] != "upstream" {
 		t.Errorf("claude-1 要走带 Need 的路由：%+v", r)
 	}
-	if r, _ := cp.route("E", "gpt-5"); r.Attrs["count"] != "local" {
+	if r, _ := cp.route("POST /e", "gpt-5"); r.Attrs["count"] != "local" {
 		t.Errorf("gpt-5 没有带属性的节点，要走第二条路由：%+v", r)
 	}
 	for _, n := range []*Node{cp.nodes["a"], cp.nodes["b"]} {
@@ -172,11 +172,11 @@ func TestTiersAndKeys(t *testing.T) {
 		t.Errorf("第 1 层都摘除了，要用第 2 层的 d：%s", got)
 	}
 	snap.Nodes = []Node{a, idle}
-	cp, err = compile(snap, map[string]bool{"x": true}, map[string]bool{"E": true})
+	cp, err = compile(snap, map[string]bool{"x": true}, map[string]bool{"POST /e": true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := cp.route("E", "claude-1"); ok {
+	if _, ok := cp.route("POST /e", "claude-1"); ok {
 		t.Error("没有节点接 claude-1，路由不该匹配（不参加挑选的节点不算）")
 	}
 }

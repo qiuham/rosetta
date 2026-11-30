@@ -179,9 +179,17 @@ function failOf(r: MockRequest) {
     : { fail: "empty_body", events: "message_start ping message_stop" }
 }
 
+/** 模拟的客户端：按平台猜（Anthropic 的是 Claude Code，OpenAI 的是 Codex，别的轮流是 Cursor、OpenCode、认不出）。 */
+function harnessOf(r: MockRequest): string {
+  if (r.platform === "anthropic") return "claude_code"
+  if (r.platform === "openai") return "codex"
+  return ["cursor", "opencode", ""][r.seq % 3]
+}
+
 /** 一行请求。普通用户看不到号池：account、platform 置空。 */
 function toRequest(r: MockRequest, admin: boolean): C.RequestRow {
   return {
+    harness: harnessOf(r),
     seq: r.seq, at: stamp(r.at), request_id: r.requestId, key: r.key, model: r.model,
     account: admin ? r.account : "", platform: admin ? r.platform : "",
     attempts: r.attempts, status: r.status, duration_ms: r.durationMs, user: r.user, outcome: r.outcome,
@@ -619,6 +627,16 @@ const impl: Record<EndpointKey, Impl> = {
   "POST /plugins": () => fail(409, "安装插件失败：模拟数据不支持在线安装"),
   "GET /plugins/log": () => json({ entries: [] }),
   "GET /plugins/{name}": ({ params }) => {
+    const c = clientDefs.find((x) => x.id === params.name)
+    if (c) {
+      return json<C.PluginDetail>({
+        plugin: null, state: pluginStates().find((s) => s.id === c.id) ?? null,
+        converters: [{ name: c.id, plugin: c.id, auth: "", format: c.format, schema: clientSchema, defaults: { paths: c.paths, key_from: c.key_from, models_paths: c.models_paths } }],
+        host_schema: { type: "object", properties: {} },
+        settings: { value: clientSettings.get(c.id) ?? null, base: configState.hash },
+        accounts: 0, compile: null,
+      })
+    }
     const p = plugins().find((x) => x.id === params.name)
     if (!p) return fail(404, `插件 ${String(params.name)} 不存在`)
     return json<C.PluginDetail>({
@@ -637,8 +655,29 @@ const impl: Record<EndpointKey, Impl> = {
   },
   "POST /plugins/{name}/install": ({ params }) => fail(409, `插件 ${String(params.name)} 已安装`),
   "GET /platforms": () => json<C.Platforms>({ platforms: catalog }),
-  "PUT /plugins/{name}/settings": () => fail(400, "保存失败：模拟数据不支持保存"),
+  "GET /harnesses": () => json<C.Harnesses>({ harnesses: harnessCatalog() }),
+  "PUT /plugins/{name}/settings": async (c) => {
+    const id = param(c, "name")
+    const b = await body<C.SettingsSave>(c)
+    if (!clientDefs.some((x) => x.id === id) || !b) return fail(400, "保存失败：模拟数据只能保存客户端插件的设置")
+    const value = (b.settings ?? {}) as Record<string, unknown>
+    const before = clientSettings.get(id) ?? null
+    const diff = JSON.stringify(before ?? {}) === JSON.stringify(value) ? "" : `@@ plugin_settings.${id} @@`
+    if (b.confirm && diff) clientSettings.set(id, value)
+    return json<C.SettingsSaved>({ diff, before: JSON.stringify(before), after: JSON.stringify(value), written: Boolean(b.confirm && diff), base: configState.hash })
+  },
   "PATCH /plugins/{name}": async (c) => {
+    const cl = clientDefs.find((x) => x.id === param(c, "name"))
+    if (cl) {
+      const b = await body<C.PluginChange>(c)
+      if (b?.name !== undefined) cl.title = b.name.trim()
+      if (b?.note !== undefined) cl.note = b.note.trim()
+      if (b?.harnesses !== undefined) {
+        if (!b.harnesses.length) return fail(400, "保存 失败：请选择至少一个客户端")
+        clientHarnesses.set(cl.id, b.harnesses)
+      }
+      return json(pluginStates().find((s) => s.id === cl.id))
+    }
     const u = pluginDefs.find((x) => x.name === param(c, "name"))
     const b = await body<C.PluginChange>(c)
     if (!u) return fail(404, `插件 ${param(c, "name")} 不存在`)
@@ -822,20 +861,81 @@ const mockClients: Record<string, [string, string, string]> = {
   anthropic: ["Claude Code", "2.1.331", ""], openai: ["Codex", "0.172.0", "0.173.0"], google: ["agy", "1.5.16", ""],
 }
 
+/** 模拟的客户端插件（照内置的三个：conv/claudecode、conv/codexcli、conv/openaicompat）。 */
+const clientDefs = [
+  { id: "claude_code", title: "Claude Code", note: "", format: "claude", paths: ["POST /v1/messages", "POST /v1/messages/count_tokens"], models_paths: ["GET /v1/models"],
+    key_from: [{ header: "X-Api-Key" }, { header: "Authorization", scheme: "Bearer" }], harnesses: ["claude_code"] },
+  { id: "codex_cli", title: "Codex", note: "", format: "responses", paths: ["POST /v1/responses", "POST /responses"], models_paths: ["GET /v1/models", "GET /models"],
+    key_from: [{ header: "Authorization", scheme: "Bearer" }, { header: "X-Api-Key" }], harnesses: ["codex"] },
+  { id: "openai_compatible", title: "OpenAI 兼容", note: "", format: "chat", paths: ["POST /v1/chat/completions", "POST /chat/completions"],
+    models_paths: ["GET /v1/models", "GET /models"], key_from: [{ header: "Authorization", scheme: "Bearer" }, { header: "X-Api-Key" }],
+    harnesses: ["cursor", "opencode", "pi"] },
+]
+/** 客户端目录（照 harness.Catalog）。图标借平台目录里同一家的。 */
+const harnessDefs = [
+  { name: "claude_code", title: "Claude Code", color: "#d97757", same: "anthropic" },
+  { name: "codex", title: "Codex", color: "#10b981", same: "openai" },
+  { name: "gemini_cli", title: "Gemini CLI", color: "#4285f4", same: "" },
+  { name: "agy", title: "agy", color: "#a855f7", same: "antigravity" },
+  { name: "cursor", title: "Cursor", color: "#000000", same: "" },
+  { name: "opencode", title: "OpenCode", color: "#6b7280", same: "" },
+  { name: "pi", title: "pi", color: "#0ea5e9", same: "" },
+]
+/** 客户端插件改过的适用客户端（插件编号 → 名字）。 */
+const clientHarnesses = new Map<string, string[]>()
+
+function harnessCatalog(): C.HarnessDoc[] {
+  return harnessDefs.map((h) => {
+    const pf = catalog.find((p) => p.name === h.same)
+    const plugin = clientDefs.find((c) => (clientHarnesses.get(c.id) ?? c.harnesses).includes(h.name))
+    return { name: h.name, title: h.title, color: h.color, icon: pf?.icon ?? "", icon_dark: pf?.icon_dark ?? "", format: (plugin?.format ?? "") as C.HarnessDoc["format"] }
+  })
+}
+
+/** 客户端插件的设置（插件编号 → 改过的值），模拟数据能保存。 */
+const clientSettings = new Map<string, Record<string, unknown>>()
+
+/** 客户端插件的选项（llm.ClientCommon 的 Schema，照 opt.Schema 的写法）。 */
+const clientSchema = {
+  type: "object", "x-order": ["paths", "key_from", "models_paths"], "x-sections": [{ key: "connection", title: "连接" }, { key: "model", title: "模型" }],
+  properties: {
+    paths: { type: "array", title: "地址", description: "例 POST /v1/responses", items: { type: "string" }, "x-section": "connection", "x-section-order": 10, "x-ordered": true },
+    key_from: {
+      type: "array", title: "密钥位置", description: "读 rosetta 密钥的位置，按先后找", "x-section": "connection", "x-section-order": 20,
+      items: { type: "object", "x-order": ["header", "scheme", "query"], properties: {
+        header: { type: "string", title: "请求头", description: "例 X-Api-Key" },
+        scheme: { type: "string", title: "前缀", description: "例 Bearer；空是整个头" },
+        query: { type: "string", title: "查询参数", description: "例 key" },
+      } },
+    },
+    models_paths: { type: "array", title: "模型列表地址", description: "例 GET /v1/models", items: { type: "string" }, "x-section": "model", "x-section-order": 10, "x-ordered": true },
+  },
+}
+
+function clientPaths(id: string): string[] {
+  const d = clientDefs.find((c) => c.id === id)
+  return (clientSettings.get(id)?.paths as string[] | undefined) ?? d?.paths ?? []
+}
+
 function pluginStates(): C.PluginState[] {
-  return pluginDefs.map((u) => {
+  const ups: C.PluginState[] = pluginDefs.map((u) => {
     const [client, client_version, latest] = mockClients[u.name] ?? ["", "", ""]
     return {
-      id: u.name, name: u.title, note: u.note, version: "preset", running: "preset", removed: false, status: "active",
+      id: u.name, kind: "upstream", harnesses: [], name: u.title, note: u.note, version: "preset", running: "preset", removed: false, status: "active",
       plugin_version: "1.0.0", client, client_version, latest,
     }
   })
+  const cls: C.PluginState[] = clientDefs.map((c) => ({
+    id: c.id, kind: "client", harnesses: clientHarnesses.get(c.id) ?? c.harnesses, name: c.title, note: c.note, version: "preset", running: "preset", removed: false, status: "active",
+    plugin_version: "1.0.0", client: "", client_version: "", latest: "",
+  }))
+  return [...cls, ...ups]
 }
 
 function pluginsBody(): C.Plugins {
   const inUse: Record<string, string[]> = {}
   for (const a of accounts) if (a.enabled) (inUse[a.plugin] ??= []).push(a.id)
-  return { plugins: plugins(), states: pluginStates(), in_use: inUse, platforms: catalog }
+  return { plugins: plugins(), states: pluginStates(), in_use: inUse, platforms: catalog, paths: Object.fromEntries(clientDefs.map((c) => [c.id, clientPaths(c.id)])) }
 }
 
 /** 平台目录：全部插件声明的平台（模拟数据里就是一开始的适用平台）。 */

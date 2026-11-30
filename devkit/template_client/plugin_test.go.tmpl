@@ -1,0 +1,30 @@
+package <% .Pkg %>
+
+import (
+	"testing"
+
+	"rosetta/sdk/llm/reg"
+)
+
+// TestDefaults：默认值能加载、校验（official.yaml 没写错），地址写了；转换器的格式对。
+func TestDefaults(t *testing.T) {
+	o := Defaults()
+	if err := o.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if len(o.Paths) == 0 {
+		t.Fatal("没写地址：客户端从哪里进来")
+	}
+	c := reg.OfClient(<% .Title %>)
+	if c.Format != "responses" { // 嵌的 responses.Client 的 Format
+		t.Fatalf("格式：%s", c.Format)
+	}
+	if got := o.Key(func(h string) string {
+		if h == "Authorization" {
+			return "Bearer sk-test"
+		}
+		return ""
+	}, func(string) string { return "" }); got != "sk-test" {
+		t.Fatalf("读密钥：%q", got)
+	}
+}

@@ -118,15 +118,15 @@ func newEncode(c encCase) encResult {
 	case c.ir != nil:
 		r, err = ir.Unmarshal(c.ir)
 	case c.claude != nil:
-		r, err = claude.Entry{}.Decode(&core.Req{Body: c.claude})
+		r, err = claude.Client{}.Decode(&core.Req{Body: c.claude})
 	default:
-		r, err = responses.Entry{}.Decode(&core.Req{Body: c.resp})
+		r, err = responses.Client{}.Decode(&core.Req{Body: c.resp})
 	}
 	if err == nil {
 		var out *core.OutRequest
 		now := time.Unix(1763600000, 0)
 		out, _, err = anthropic.Key{}.Build(core.Input[ir.Request]{Mid: r, Raw: &core.Req{}},
-			&core.Attempt{Node: acctID, Entry: "responses", Caller: callerKey, StickyKey: sticky, N: 1, RequestID: "req0123456789abc", Start: now, Now: now})
+			&core.Attempt{Node: acctID, ClientFormat: "responses", Caller: callerKey, StickyKey: sticky, N: 1, RequestID: "req0123456789abc", Start: now, Now: now})
 		if err == nil {
 			return encResult{Name: c.name, Body: bodyText(out.Body, c.digest)}
 		}

@@ -13,6 +13,7 @@ import (
 
 	"rosetta/conv/anthropic"
 	"rosetta/core"
+	"rosetta/core/coretest"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/testkit/perfcap"
@@ -29,14 +30,15 @@ func TestPipelinePerf(t *testing.T) {
 	o := anthropic.SubDefaults()
 	o.TLS = nil
 	s := core.New(core.Config[ir.Request, ir.Event]{
-		Entries:   map[string]core.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{}},
+		Clients:   map[string]core.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
 		Upstreams: map[string]core.Upstream[ir.Request, ir.Event]{"sub": anthropic.Sub{}},
 		Callers:   perfCallers{}, Credentials: perfCreds{}, Reporter: perfQuiet{},
-		Client: func(core.Endpoint) *http.Client { return &http.Client{Transport: memRT{}} },
+		HTTPClient: func(core.Endpoint) *http.Client { return &http.Client{Transport: memRT{}} },
 	})
 	snap := &core.Snapshot{Version: 1, Pools: []core.Pool{{Name: "p", Retry: core.RetryPolicy{MaxAttempts: 1}}},
-		Routes: []core.Route{{EntryPath: "POST /v1/messages", Pool: "p"}},
-		Nodes:  []core.Node{{ID: "cc01", Pool: "p", Converter: "sub", Weight: 1, Opts: &o, Endpoint: core.Endpoint{BaseURL: "http://up.invalid"}}}}
+		Entries: coretest.EntriesFor("POST /v1/messages"),
+		Routes:  []core.Route{{EntryPath: "POST /v1/messages", Pool: "p"}},
+		Nodes:   []core.Node{{ID: "cc01", Pool: "p", Converter: "sub", Weight: 1, Opts: &o, Endpoint: core.Endpoint{BaseURL: "http://up.invalid"}}}}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +92,7 @@ func (memRT) RoundTrip(r *http.Request) (*http.Response, error) {
 
 type perfCallers struct{}
 
-func (perfCallers) Lookup(*http.Request) (core.Caller, *core.Failure) {
+func (perfCallers) Lookup(*http.Request, *core.Entry) (core.Caller, *core.Failure) {
 	return core.Caller{Name: "perf"}, nil
 }
 

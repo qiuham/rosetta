@@ -366,12 +366,13 @@ async function main() {
   await usage(`"ANTHROPIC_AUTH_TOKEN": "${secret}"`)
   await page.waitForTimeout(300)
   await page.screenshot({ path: path.join(shots, "v3keys-usage-claude.png") })
-  await dialog.getByRole("button", { name: "Codex CLI", exact: true }).click()
-  await usage(`base_url = "${base}/v1"`)
+  await dialog.getByRole("button", { name: "Codex", exact: true }).click()
+  await usage(`base_url = "${base}"`) // 根地址：Codex 客户端插件 /responses、/v1/responses 都接
+
   await usage(`GATEWAY_API_KEY="${secret}"`)
   await page.waitForTimeout(300) // 标签的底色有动画
   await page.screenshot({ path: path.join(shots, "v3keys-usage-codex.png") })
-  await dialog.getByRole("button", { name: "OpenAI 兼容", exact: true }).click()
+  await dialog.getByRole("button", { name: "Cursor", exact: true }).click() // 客户端目录里的，OpenAI 兼容插件接它（chat 的通用写法）
   await usage(`Authorization: Bearer ${secret}`)
   await page.waitForTimeout(300) // 标签的底色有动画
   await page.screenshot({ path: path.join(shots, "v3keys-usage-openai.png") })

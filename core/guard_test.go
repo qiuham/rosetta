@@ -29,10 +29,10 @@ func (u slowUp) Build(Input[int], *Attempt) (*OutRequest, UpstreamReader[int], e
 
 type okEntry struct{}
 
-func (okEntry) Format() string                  { return "x" }
-func (okEntry) Inspect(*Req) (Inspect, error)   { return Inspect{}, nil }
-func (okEntry) Decode(*Req) (*int, error)       { v := 1; return &v, nil }
-func (okEntry) Writer(Inspect) EntryWriter[int] { return failWriter{} }
+func (okEntry) Format() string                   { return "x" }
+func (okEntry) Inspect(*Req) (Inspect, error)    { return Inspect{}, nil }
+func (okEntry) Decode(*Req) (*int, error)        { v := 1; return &v, nil }
+func (okEntry) Writer(Inspect) ClientWriter[int] { return failWriter{} }
 
 type failWriter struct{}
 
@@ -48,7 +48,7 @@ func (failWriter) Finish(Out) error               { return nil }
 
 type anyCaller struct{}
 
-func (anyCaller) Lookup(*http.Request) (Caller, *Failure) { return Caller{Name: "c"}, nil }
+func (anyCaller) Lookup(*http.Request, *Entry) (Caller, *Failure) { return Caller{Name: "c"}, nil }
 
 type emptyCreds struct{}
 
@@ -58,12 +58,12 @@ func (emptyCreds) Invalid(context.Context, string, uint64, uint64) InvalidResult
 }
 
 func guardServer(t *testing.T, up Upstream[int, int], stuck func(string, time.Duration)) *httptest.Server {
-	s := New(Config[int, int]{Entries: map[string]Entry[int, int]{"POST /x": okEntry{}},
+	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": okEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": up}, Callers: anyCaller{}, Credentials: emptyCreds{},
 		Stuck: stuck, ConverterLimit: 300 * time.Millisecond})
 	if err := s.Apply(&Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}},
-		Nodes:  []Node{{ID: "a", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: "http://127.0.0.1:1"}}},
-		Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}); err != nil {
+		Nodes:   []Node{{ID: "a", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: "http://127.0.0.1:1"}}},
+		Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.Handler())

@@ -5,6 +5,17 @@
 插件只依赖 SDK（`rosetta/sdk`，见 `docs/sdk.md`）。日常开发不需要 rosetta 的框架主体：写代码、跑测试、接客户端调试都在插件自己的目录里做。
 最后用发布好的 rosetta 上传、联调。
 
+插件分两种，两边对称（docs/plan-inbound.md）：
+
+| | 客户端插件 | 上游插件 |
+|---|---|---|
+| 对应什么 | 一种客户端（harness），例 Claude Code、Codex、pi | 一种上游号的连法，例 Anthropic、OpenAI、DeepSeek |
+| 登记 | `reg.Client`：客户端转换器 | `reg.Upstream`：上游转换器 |
+| 设置 | 地址、密钥位置、模型列表地址（`llm.ClientCommon`） | 模型、请求头、错误表……（`llm.Common`、`opt.Base`） |
+| 生成骨架 | `rosetta plugin new <名字> --kind client` | `rosetta plugin new <名字>` |
+
+一个插件包只放一种。下面一到八节讲上游插件；客户端插件见第九节。
+
 ## 一、快速上手
 
 下面用插件 `echo` 做例子。全程只连本机的假上游，不发真实请求。
@@ -28,7 +39,7 @@
 
 | 文件 | 内容 | 打进包 |
 |---|---|---|
-| `plugin.go` | 插件元数据 `reg.Plugin`、转换器登记 `reg.Def`、选项结构 `Options`、`Defaults`、`Validate` | 是 |
+| `plugin.go` | 插件元数据 `reg.Plugin`、转换器登记 `reg.Upstream`、选项结构 `Options`、`Defaults`、`Validate` | 是 |
 | `conv.go` | 转换器：`Mode`、`Build`（组装上游请求）、读者（`ReadHead`、`Feed`、`Finish`、`Classify`） | 是 |
 | `official.yaml` | 选项的默认值：照官方客户端的值都写在这里 | 是 |
 | `plugin_test.go`、`testdata/` | 对照官方样本的测试、样本 | 是 |
@@ -45,7 +56,7 @@
 
 | 要做的事 | 用什么 |
 |---|---|
-| 登记转换器、插件 | `sdk/llm/reg`：`reg.Def[O]`、`reg.Plugin` |
+| 登记转换器、插件 | `sdk/llm/reg`：`reg.Upstream[O]`、`reg.Plugin` |
 | 转换器的接口 | `sdk/plugin`：`Upstream`、`UpstreamReader`、`OutRequest`、`Header`、`Field`（凭据槽 `SlotRequired`）、`Signal` |
 | 中间格式 | `sdk/llm/ir`：`ir.Request`、`ir.Event`、`ApplySystem`、`HasContent`、`UsageMeters` |
 | 选项 | `sdk/opt`（`opt.Base`、`opt.Load`、`opt.Of`）、`sdk/llm`（`llm.Common`、错误表的信号 `llm.Presets`） |
@@ -63,7 +74,7 @@
 插件页分两栏显示：“版本”是 `Version`；“模拟客户端”是 `Client` 加选项 `client_version` 现在的值（默认值加插件设置），例 `Claude Code 2.1.331`。
 `rosetta official check --save` 查到官方有新版时，“模拟客户端”旁边写“官方已到 x”。没有 `Client` 的插件不显示“模拟客户端”。
 
-插件的执行器（号的凭据、模型清单）现在用 rosetta 已有的 4 种：`anthropic`、`openai`、`google`、`deepseek`，写在 `reg.Def.Executor`。
+插件的执行器（号的凭据、模型清单）现在用 rosetta 已有的 4 种：`anthropic`、`openai`、`google`、`deepseek`，写在 `reg.Upstream.Executor`。
 api key 号用 `deepseek`（现在唯一的 API key 执行器：凭据、按格式拉模型清单、余额）。上传的插件还不能带自己的执行器。
 
 适用平台（`reg.Plugin.Platforms`）写平台目录里的平台名（框架预置：anthropic、openai、antigravity、deepseek、kimi、zhipu、minimax、openrouter）；
@@ -176,3 +187,17 @@ api key 号用 `deepseek`（现在唯一的 API key 执行器：凭据、按格�
 5. 用客户端 key 发请求。
 
 `scripts/e2e-plugin.sh` 把第一节和这一节自动走一遍（假上游、合成数据，端口默认 18972、18973）。
+
+## 九、客户端插件
+
+客户端插件是一种客户端（harness）的接法：客户端从哪些地址进来、rosetta 的密钥从哪里读、模型列表在哪个地址，
+以后还有工具转换（例 Codex 的 `apply_patch` 和 Claude Code 的 `Edit` 互换）。rosetta 内置三个：Claude Code、Codex、OpenAI 兼容。
+
+1. 生成骨架：`rosetta plugin new pi --kind client`。生成 `plugin.go`、`official.yaml`、`plugin_test.go`、`README.md`、`go.mod`、`go.sum`。
+2. 选格式：`plugin.go` 的 `Client` 嵌 SDK 里这个客户端用的格式的客户端转换器（`responses.Client`、`claude.Client`、`chat.Client`），
+   哪里和标准格式不同就改写那个方法（`docs/sdk.md` 2.1“继承再改写”）。
+3. 写默认值：`official.yaml` 的 `paths`（写法“方法 路径”）、`key_from`、`models_paths`。
+   地址不能和别的客户端插件重复，不能在 `/api/` 下，不能是 `/healthz`、`/status`、`/sync`。撞了的地址先不用，插件页能改。
+4. `go test ./...`，`rosetta plugin pack .`，在插件页“安装插件”上传。装好以后在“客户端”一栏，详情页能改设置，改了不用重启。
+
+客户端插件不写 `Platforms`（平台是上游插件的），没有号，不能带执行器。

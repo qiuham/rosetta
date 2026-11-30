@@ -19,6 +19,7 @@ type pluginDetail struct {
 	State      *PluginState `json:"state"`  // 插件目录里的状态；没有插件管理时是 null
 	Converters []Converter  `json:"converters"`
 	// HostSchema 是插件设置里宿主的键（地址、令牌地址、数 token）的 JSON Schema（config.HostSettings），网页和转换器的选项画在一起。
+	// 客户端插件没有这些键，是空的 Schema。
 	HostSchema json.RawMessage `json:"host_schema"`
 	Settings   settingsDoc     `json:"settings"`
 	Accounts   int             `json:"accounts"` // 几个号在用它（含停用的）
@@ -30,6 +31,9 @@ type settingsDoc struct {
 	Value any    `json:"value"` // 没写是 null
 	Base  string `json:"base"`
 }
+
+// emptySchema 是没有键的 JSON Schema。
+var emptySchema = json.RawMessage(`{"type":"object","properties":{}}`)
 
 // hostSchema 是 config.HostSettings 的 JSON Schema；default 是没写时的值（数 token 默认本地估，地址默认照插件，网页另填）。
 var hostSchema = func() json.RawMessage {
@@ -50,6 +54,14 @@ func (a *Admin) pluginDoc(id string) (*PluginDoc, bool) {
 	return nil, false
 }
 
+// compiledIn 是插件 id 编进了本程序：上游插件有插件说明（PluginDoc），客户端插件有客户端转换器的说明。
+func (a *Admin) compiledIn(id string) bool {
+	if _, ok := a.pluginDoc(id); ok {
+		return true
+	}
+	return slices.ContainsFunc(a.d.Converters, func(c Converter) bool { return c.Plugin == id })
+}
+
 // pluginDetailGet 是 GET /api/plugins/{name}。
 func (a *Admin) pluginDetailGet(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
@@ -62,6 +74,9 @@ func (a *Admin) pluginDetailGet(w http.ResponseWriter, r *http.Request) {
 	if body.Plugin == nil && body.State == nil {
 		writeError(w, http.StatusNotFound, noPlugin(name))
 		return
+	}
+	if body.State != nil && body.State.Kind == KindClient {
+		body.HostSchema = emptySchema // 客户端插件没有地址、数 token 这些宿主的键：设置只有它的转换器的选项
 	}
 	text, base, err := a.d.Loader.Text()
 	if err != nil {
@@ -150,7 +165,7 @@ func (a *Admin) putSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Admin) saveSettings(w http.ResponseWriter, name string, value []byte, base string, confirm bool) {
-	if _, ok := a.pluginDoc(name); !ok {
+	if !a.compiledIn(name) {
 		writeError(w, http.StatusNotFound, noPlugin(name))
 		return
 	}

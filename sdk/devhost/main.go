@@ -19,21 +19,21 @@ import (
 	"rosetta/sdk/llm/reg"
 )
 
-// Main 是插件 dev/main.go 调的入口：读命令行参数，起调试宿主，Ctrl+C 退出。convs 是插件登记的转换器（reg.Of(…)），
+// Main 是插件 dev/main.go 调的入口：读命令行参数，起调试宿主，Ctrl+C 退出。convs 是插件登记的转换器（reg.OfUpstream(…)），
 // 几个时用 -conv 选。例（插件目录里）：
 //
 //	go run ./dev                                   # 监听 127.0.0.1:8790，凭据 dev/cred.json，选项 dev/options.yaml
 //	go run ./dev -base-url http://127.0.0.1:9000   # 换上游地址（例：本机的假上游）
 //
 // 然后让客户端连它：ANTHROPIC_BASE_URL=http://127.0.0.1:8790 claude；Codex 在 config.toml 里把 base_url 写成 http://127.0.0.1:8790/v1。
-func Main(convs ...reg.Entry) {
+func Main(convs ...reg.UpstreamConv) {
 	if err := run(context.Background(), os.Args[1:], convs); err != nil {
 		fmt.Fprintln(os.Stderr, "devhost:", err)
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, args []string, convs []reg.Entry) error {
+func run(ctx context.Context, args []string, convs []reg.UpstreamConv) error {
 	fl := flag.NewFlagSet("dev", flag.ContinueOnError)
 	listen := fl.String("listen", "127.0.0.1:8790", "监听地址")
 	credPath := fl.String("cred", "dev/cred.json", "号的凭据 JSON（同 rosetta account add --credentials 的格式）")
@@ -87,7 +87,7 @@ func run(ctx context.Context, args []string, convs []reg.Entry) error {
 }
 
 // pick 按名字选转换器；只有一个时不用写名字。
-func pick(convs []reg.Entry, name string) (reg.Entry, error) {
+func pick(convs []reg.UpstreamConv, name string) (reg.UpstreamConv, error) {
 	var names []string
 	for _, c := range convs {
 		if c.Name == name || (name == "" && len(convs) == 1) {
@@ -96,7 +96,7 @@ func pick(convs []reg.Entry, name string) (reg.Entry, error) {
 		names = append(names, c.Name)
 	}
 	if len(convs) == 0 {
-		return reg.Entry{}, errors.New("没给转换器：dev/main.go 写 devhost.Main(reg.Of(插件包.登记变量))")
+		return reg.UpstreamConv{}, errors.New("没给转换器：dev/main.go 写 devhost.Main(reg.OfUpstream(插件包.登记变量))")
 	}
-	return reg.Entry{}, fmt.Errorf("用 -conv 选一个转换器：%s", strings.Join(names, "、"))
+	return reg.UpstreamConv{}, fmt.Errorf("用 -conv 选一个转换器：%s", strings.Join(names, "、"))
 }

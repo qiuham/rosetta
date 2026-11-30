@@ -16,24 +16,17 @@ import (
 	"rosetta/catalog"
 	"rosetta/config"
 	"rosetta/core"
-	"rosetta/sdk/format/claude"
-	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
+	"rosetta/sdk/plugin"
 	"rosetta/store"
 	"rosetta/tokens"
 )
 
-// routes 是网关的全部路由：对话的三个入口（claude、responses、chat）走新核心；数 token 先看路由属性，本地估就在这里答，转上游就交给新核心；
-// 模型清单、healthz、status、sync 是应用路由（不发上游，不走尝试循环）。
+// routes 是网关自己的地址：healthz、status、sync（应用路由：不发上游，不走尝试循环）。模型的入口、模型列表的地址由客户端插件
+// 设置，在当前快照里（site）。这几个地址客户端插件不能占（reservedPaths）。
 func (g *Gateway) routes() *http.ServeMux {
 	mux := http.NewServeMux()
-	h := g.Core.Handler()
-	mux.Handle(pathMessages, h)
-	mux.Handle(pathResponses, h)
-	mux.Handle(pathChat, h)
-	mux.HandleFunc(pathCount, func(w http.ResponseWriter, r *http.Request) { g.count(w, r, h) })
-	mux.HandleFunc("GET /v1/models", g.models)
 	mux.HandleFunc("GET /healthz", g.healthz)
 	mux.HandleFunc("GET /status", g.status)
 	mux.HandleFunc("POST /sync", g.sync)
@@ -41,20 +34,22 @@ func (g *Gateway) routes() *http.ServeMux {
 }
 
 // reject 用入口格式写一个错误回复（鉴权失败、请求不对）。
-func reject(w http.ResponseWriter, en core.Entry[ir.Request, ir.Event], f core.Failure) {
+func reject(w http.ResponseWriter, en core.Client[ir.Request, ir.Event], f core.Failure) {
 	o := &respOut{w: w}
 	_ = en.Writer(core.Inspect{}).Fail(o, f)
 	o.finish()
 }
 
-// count 答 POST /v1/messages/count_tokens（docs/plan-features.md 7.5）：有号能转给上游数（插件设置 count_tokens: upstream、
-// 吃 claude 格式的号）、且它接这个模型时交给新核心转给上游（操作 count_tokens，只挑这些号），否则本地用 o200k 估。
+// count 答数 token 的入口 e（客户端转换器说是 count_tokens 操作的，例 Claude Code 的 POST /v1/messages/count_tokens；
+// docs/plan-features.md 7.5）：有号能转给上游数（插件设置 count_tokens: upstream、吃 claude 格式的号）、且它接这个模型时
+// 交给新核心转给上游（操作 count_tokens，只挑这些号），否则本地用 o200k 估。
 // 本地估时先按排在最前的号（优先级最小）的选项换模型名、删系统提示（以前的入口规则）。
 // 本地估记一行请求记录（账号为空）。
-func (g *Gateway) count(w http.ResponseWriter, r *http.Request, coreH http.Handler) {
+func (g *Gateway) count(w http.ResponseWriter, r *http.Request, e *core.Entry, coreH http.Handler) {
 	start := time.Now()
-	en := claude.Entry{}
-	k, msg, ok := authorizedKey(g.roster(r.Context()), r.Header)
+	en := clientConvByName[e.Client].Client
+	key, _ := keyOf(r, clientCommon(e.Opts))
+	k, msg, ok := authorized(g.roster(r.Context()), key)
 	if !ok {
 		reject(w, en, core.Failure{Status: http.StatusUnauthorized, Code: core.CodeAuth, Message: msg})
 		return
@@ -69,13 +64,13 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, coreH http.Handl
 		g.log.Info("读请求体失败", "key", k.Name, "err", err)
 		return
 	}
-	req := &core.Req{Method: r.Method, Path: r.URL.Path, RawQuery: r.URL.RawQuery, Header: core.HeaderOf(r.Header), Body: body}
+	req := &core.Req{Method: r.Method, Path: r.URL.Path, RawQuery: r.URL.RawQuery, Header: core.HeaderOf(r.Header), Body: body, Opts: e.Opts}
 	ins, err := en.Inspect(req)
 	if err != nil {
 		reject(w, en, core.Failure{Status: http.StatusBadRequest, Code: core.CodeInvalidRequest, Message: err.Error()})
 		return
 	}
-	rt, ok := g.Core.Route(pathCount, ins.RouteKey)
+	rt, ok := g.Core.Route(e.Path, ins.RouteKey)
 	if !ok {
 		reject(w, en, core.Failure{Status: http.StatusBadRequest, Code: core.CodeInvalidRequest, Message: g.noRoute(ins.RouteKey)})
 		return
@@ -88,7 +83,8 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, coreH http.Handl
 	model, status := g.localCount(w, en, req, ins.RouteKey)
 	ms := time.Since(start).Milliseconds()
 	g.log.Info("数 token 结束", "model", model, "account", "", "status", status, "ms", ms)
-	g.recorder.Record(store.RequestRecord{At: start, RequestID: newID(), Key: k.Name, User: k.User, Model: model, Status: status, Millis: ms})
+	g.recorder.Record(store.RequestRecord{At: start, RequestID: newID(), Key: k.Name, User: k.User, Harness: g.harnessOf(e.Path, r), Model: model,
+		Status: status, Millis: ms})
 }
 
 // newID 是请求编号：随机 16 个十六进制字符（同新核心的写法）。
@@ -99,7 +95,7 @@ func newID() string {
 }
 
 // localCount 本地估，回 {"input_tokens":N}。返回换名以后的模型名和回给客户端的状态码。
-func (g *Gateway) localCount(w http.ResponseWriter, en claude.Entry, req *core.Req, model string) (string, int) {
+func (g *Gateway) localCount(w http.ResponseWriter, en core.Client[ir.Request, ir.Event], req *core.Req, model string) (string, int) {
 	m, err := en.Decode(req)
 	if err != nil {
 		reject(w, en, core.Failure{Status: http.StatusBadRequest, Code: core.CodeInvalidRequest, Message: err.Error()})
@@ -126,18 +122,23 @@ func (g *Gateway) localCount(w http.ResponseWriter, en claude.Entry, req *core.R
 	return model, http.StatusOK
 }
 
-// models 是 GET /v1/models（两个入口共用，docs/plan-features.md 7.6）：要 key，不发上游。
-// 请求像 Claude Code（anthropic-version 头或 claude-cli 的 User-Agent）时按 Anthropic 的写法，否则按 OpenAI 的。
+// models 是模型列表的地址（客户端插件设置的 models_paths，例 GET /v1/models；docs/plan-features.md 7.6）：要 key，不发上游。
+// 几个客户端插件写了同一个地址时，按请求认是哪个客户端（plugin.ModelLister.Match，例：带 anthropic-version 头是 Claude Code），
+// 都不认用第一个；写法、读密钥的位置都照它。
 // 清单是每个号能接的模型名，去重、按名字排：没写模型白名单的号取它的清单（含 hide 的，去掉排除的）；
 // 写了白名单的只列不带通配符的名字。
-func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
-	claudeStyle := wantsClaudeModels(r.Header)
-	if _, msg, ok := authorizedKey(g.roster(r.Context()), r.Header); !ok {
-		var en core.Entry[ir.Request, ir.Event] = responses.Entry{}
-		if claudeStyle {
-			en = claude.Entry{}
+func (g *Gateway) models(w http.ResponseWriter, r *http.Request, mcs []modelClient) {
+	mc := mcs[0]
+	h := core.HeaderOf(r.Header)
+	for _, c := range mcs {
+		if c.lister.Match(h) {
+			mc = c
+			break
 		}
-		reject(w, en, core.Failure{Status: http.StatusUnauthorized, Code: core.CodeAuth, Message: msg})
+	}
+	key, _ := keyOf(r, mc.common)
+	if _, msg, ok := authorized(g.roster(r.Context()), key); !ok {
+		reject(w, mc.client, core.Failure{Status: http.StatusUnauthorized, Code: core.CodeAuth, Message: msg})
 		return
 	}
 	seen := map[string]time.Time{}
@@ -163,17 +164,13 @@ func (g *Gateway) models(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	list := make([]modelInfo, 0, len(seen))
+	list := make([]plugin.Model, 0, len(seen))
 	for id, at := range seen {
-		list = append(list, modelInfo{ID: id, Created: at})
+		list = append(list, plugin.Model{ID: id, Created: at})
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	w.Header().Set("Content-Type", "application/json")
-	if claudeStyle {
-		_, _ = w.Write(claudeModelList(list))
-		return
-	}
-	_, _ = w.Write(openAIModelList(list))
+	_, _ = w.Write(mc.lister.ModelList(list))
 }
 
 // health 是 /healthz 的正文。
@@ -223,7 +220,7 @@ func beijingTime(t time.Time) string {
 }
 
 func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
-	if _, msg, ok := authorizedKey(g.roster(r.Context()), r.Header); !ok {
+	if _, msg, ok := authorized(g.roster(r.Context()), defaultKey(r)); !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": msg})
 		return
 	}
@@ -251,7 +248,7 @@ type syncBody struct {
 }
 
 func (g *Gateway) sync(w http.ResponseWriter, r *http.Request) {
-	if _, msg, ok := authorizedKey(g.roster(r.Context()), r.Header); !ok {
+	if _, msg, ok := authorized(g.roster(r.Context()), defaultKey(r)); !ok {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": msg})
 		return
 	}

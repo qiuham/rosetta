@@ -17,7 +17,7 @@ import (
 func build(t *testing.T, up plugin.Upstream[ir.Request, ir.Event], o any, client plugin.Header) plugin.Header {
 	t.Helper()
 	out, _, err := up.Build(plugin.Input[ir.Request]{Raw: &plugin.Req{Header: client, Body: []byte(`{}`)}},
-		&plugin.Attempt{Opts: o, Entry: "claude", Class: llm.ClassSummary})
+		&plugin.Attempt{Opts: o, ClientFormat: "claude", Class: llm.ClassSummary})
 	if err != nil {
 		t.Fatal(err)
 	}

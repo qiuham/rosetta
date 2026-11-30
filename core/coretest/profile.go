@@ -31,14 +31,15 @@ func SendProfile(t *testing.T, srv *testkit.TLSServer, r ProfileRequest) *testki
 	cl := srv.Client()
 	up := profileUp{r: r}
 	s := core.New(core.Config[struct{}, struct{}]{
-		Entries:   map[string]core.Entry[struct{}, struct{}]{"POST /x": profileEntry{}},
+		Clients:   map[string]core.Client[struct{}, struct{}]{"POST /x": profileEntry{}},
 		Upstreams: map[string]core.Upstream[struct{}, struct{}]{"p": up},
 		Callers:   callers{}, Credentials: fixedCreds(nil), Reporter: quiet{},
-		Client: func(core.Endpoint) *http.Client { return cl }})
+		HTTPClient: func(core.Endpoint) *http.Client { return cl }})
 	defer s.CloseIdle()
 	err := s.Apply(&core.Snapshot{Version: 1, Pools: []core.Pool{{Name: "p", Retry: core.RetryPolicy{MaxAttempts: 1}}},
-		Routes: []core.Route{{EntryPath: "POST /x", Pool: "p"}},
-		Nodes:  []core.Node{{ID: "n1", Pool: "p", Converter: "p", Weight: 1, Endpoint: core.Endpoint{BaseURL: "https://" + srv.Host}}}})
+		Routes:  []core.Route{{EntryPath: "POST /x", Pool: "p"}},
+		Entries: EntriesFor("POST /x"),
+		Nodes:   []core.Node{{ID: "n1", Pool: "p", Converter: "p", Weight: 1, Endpoint: core.Endpoint{BaseURL: "https://" + srv.Host}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,13 +58,13 @@ func SendProfile(t *testing.T, srv *testkit.TLSServer, r ProfileRequest) *testki
 
 type profileEntry struct{}
 
-func (profileEntry) Format() string                                 { return "x" }
-func (profileEntry) Inspect(*core.Req) (core.Inspect, error)        { return core.Inspect{}, nil }
-func (profileEntry) Decode(*core.Req) (*struct{}, error)            { return &struct{}{}, nil }
-func (profileEntry) Writer(core.Inspect) core.EntryWriter[struct{}] { return profileWriter{} }
-func (profileWriter) Head(core.Out, int, core.Header) error         { return nil }
-func (profileWriter) Write(core.Out, []struct{}) error              { return nil }
-func (profileWriter) WriteRaw(core.Out, core.RawEvent) error        { return nil }
+func (profileEntry) Format() string                                  { return "x" }
+func (profileEntry) Inspect(*core.Req) (core.Inspect, error)         { return core.Inspect{}, nil }
+func (profileEntry) Decode(*core.Req) (*struct{}, error)             { return &struct{}{}, nil }
+func (profileEntry) Writer(core.Inspect) core.ClientWriter[struct{}] { return profileWriter{} }
+func (profileWriter) Head(core.Out, int, core.Header) error          { return nil }
+func (profileWriter) Write(core.Out, []struct{}) error               { return nil }
+func (profileWriter) WriteRaw(core.Out, core.RawEvent) error         { return nil }
 func (profileWriter) Fail(o core.Out, f core.Failure) error {
 	o.Head(f.Status, nil)
 	return o.Write([]byte(f.Message))

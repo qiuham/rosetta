@@ -30,7 +30,7 @@ func TestBindIDs(t *testing.T) {
 		types = append(types, typ)
 	}
 	slices.Sort(types)
-	if strings.Join(types, ",") != "anthropic,deepseek,google,openai" {
+	if strings.Join(types, ",") != "anthropic,claude_code,codex_cli,deepseek,google,openai,openai_compatible" { // 上游插件和客户端插件都有编号
 		t.Fatalf("类型：%v", ids)
 	}
 	before, err := os.ReadFile(filepath.Join(root, "state.json"))

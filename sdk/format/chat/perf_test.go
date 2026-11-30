@@ -20,7 +20,7 @@ func TestEntryAllocs(t *testing.T) {
 		t.Skip("-race 下分配次数不准")
 	}
 	for _, s := range perfcap.Shapes() {
-		mid, err := claude.Entry{}.Decode(&plugin.Req{Body: s.Body})
+		mid, err := claude.Client{}.Decode(&plugin.Req{Body: s.Body})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -28,7 +28,7 @@ func TestEntryAllocs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		measure := func(e plugin.Entry[ir.Request, ir.Event], body []byte) func() {
+		measure := func(e plugin.Client[ir.Request, ir.Event], body []byte) func() {
 			return func() {
 				r := &plugin.Req{Body: body}
 				if _, err := e.Inspect(r); err != nil {
@@ -39,7 +39,7 @@ func TestEntryAllocs(t *testing.T) {
 				}
 			}
 		}
-		cl, ch := measure(claude.Entry{}, s.Body), measure(Entry{}, chatBody)
+		cl, ch := measure(claude.Client{}, s.Body), measure(Client{}, chatBody)
 		nc, nh := testing.AllocsPerRun(5, cl), testing.AllocsPerRun(5, ch)
 		t.Logf("%s：解码 claude %.0f 次 %s 毫秒，chat %.0f 次 %s 毫秒（请求体 %d、%d 字节）", s.Name,
 			nc, perfcap.Ms(perfcap.Best(5, cl)), nh, perfcap.Ms(perfcap.Best(5, ch)), len(s.Body), len(chatBody))
@@ -51,7 +51,7 @@ func TestEntryAllocs(t *testing.T) {
 		}
 	}
 	evs := replyEvents()
-	write := func(e plugin.Entry[ir.Request, ir.Event]) func() {
+	write := func(e plugin.Client[ir.Request, ir.Event]) func() {
 		return func() {
 			w := e.Writer(plugin.Inspect{ClientStream: true, Reply: replyUsage})
 			o := &discard{}
@@ -59,7 +59,7 @@ func TestEntryAllocs(t *testing.T) {
 			_ = w.Finish(o)
 		}
 	}
-	cl, ch := write(claude.Entry{}), write(Entry{})
+	cl, ch := write(claude.Client{}), write(Client{})
 	nc, nh := testing.AllocsPerRun(5, cl), testing.AllocsPerRun(5, ch)
 	t.Logf("回复：claude %.0f 次 %s 毫秒，chat %.0f 次 %s 毫秒", nc, perfcap.Ms(perfcap.Best(5, cl)), nh, perfcap.Ms(perfcap.Best(5, ch)))
 	if nh > chatLimits["reply"] {

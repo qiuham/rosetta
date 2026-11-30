@@ -367,10 +367,10 @@ func (r *wsTestReader) Classify(e *ErrReply) Verdict {
 // lineEntry 的写者把事件写成一行一个数；失败写状态码和文字。
 type lineEntry struct{}
 
-func (lineEntry) Format() string                  { return "x" }
-func (lineEntry) Inspect(*Req) (Inspect, error)   { return Inspect{ClientStream: true}, nil }
-func (lineEntry) Decode(*Req) (*int, error)       { v := 1; return &v, nil }
-func (lineEntry) Writer(Inspect) EntryWriter[int] { return lineWriter{} }
+func (lineEntry) Format() string                   { return "x" }
+func (lineEntry) Inspect(*Req) (Inspect, error)    { return Inspect{ClientStream: true}, nil }
+func (lineEntry) Decode(*Req) (*int, error)        { v := 1; return &v, nil }
+func (lineEntry) Writer(Inspect) ClientWriter[int] { return lineWriter{} }
 
 type lineWriter struct{}
 
@@ -453,9 +453,9 @@ func (u *wsUpstream) messages(node string) []string {
 }
 
 func wsCoreServer(t *testing.T, base string, nodes []string, to Timeouts) *httptest.Server {
-	s := New(Config[int, int]{Entries: map[string]Entry[int, int]{"POST /x": lineEntry{}},
+	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": lineEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": wsTestUp{}}, Callers: anyCaller{}, Credentials: tokenCreds{}})
-	snap := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 3}, Timeouts: to}}, Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}
+	snap := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 3}, Timeouts: to}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}
 	for _, n := range nodes {
 		snap.Nodes = append(snap.Nodes, Node{ID: n, Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: base}})
 	}

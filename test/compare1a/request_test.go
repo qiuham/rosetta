@@ -120,7 +120,7 @@ func newBuild(c reqCase, marks ...string) (*core.OutRequest, error) {
 	var r *ir.Request
 	var err error
 	if c.body != nil {
-		r, err = claude.Entry{}.Decode(&core.Req{Body: c.body})
+		r, err = claude.Client{}.Decode(&core.Req{Body: c.body})
 		o.ModelMap = map[string]string{"*": perfModel}
 	} else {
 		r, err = ir.Unmarshal(c.ir)
@@ -161,7 +161,7 @@ func options() codex.Options {
 
 func attempt(o *codex.Options) *core.Attempt {
 	t := time.Unix(1763600000, 0)
-	return &core.Attempt{Node: node, Opts: o, Entry: string(llm.FormatClaude), Caller: caller, StickyKey: sticky, N: 1,
+	return &core.Attempt{Node: node, Opts: o, ClientFormat: string(llm.FormatClaude), Caller: caller, StickyKey: sticky, N: 1,
 		RequestID: "req0123456789abc", Start: t, Now: t, BaseURL: "https://chatgpt.com/backend-api/codex"}
 }
 

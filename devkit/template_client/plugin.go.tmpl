@@ -1,0 +1,47 @@
+// Package <% .Pkg %> 是客户端插件 <% .Name %>：一种客户端（harness）的接法。客户端从哪些地址进来、密钥从哪里读、
+// 模型列表在哪个地址都写在 official.yaml，装上以后在 rosetta 的插件页能改。约定见 rosetta 的 docs/plan-inbound.md、sdk/llm/reg。
+package <% .Pkg %>
+
+import (
+	_ "embed"
+
+	"rosetta/sdk/format/responses"
+	"rosetta/sdk/llm"
+	"rosetta/sdk/llm/reg"
+	"rosetta/sdk/opt"
+)
+
+// Name 是插件名，也是客户端转换器的实现名。
+const Name = "<% .Name %>"
+
+// <% .Title %>Plugin 是插件的元数据。客户端插件不写 Platforms（平台是上游插件的）。
+var <% .Title %>Plugin = reg.Plugin{Name: Name, Title: "<% .Title %>", Version: "0.1.0"}
+
+// <% .Title %> 是客户端转换器的登记。
+var <% .Title %> = reg.Client[Options]{Name: Name, Client: Client{}, Defaults: Defaults, Plugin: Name}
+
+// Client 是客户端转换器（实现 plugin.Client）。写法（docs/plugin-dev.md“继承再改写”）：嵌 SDK 里这个客户端用的格式的
+// 客户端转换器，读请求、写回复、模型列表都用它的；哪里和标准格式不同，就写一个同名方法改写那一个，别的不动。
+//   - 这个客户端发 Responses 格式就嵌 responses.Client；发 Claude 格式嵌 claude.Client；发 Chat Completions 嵌 chat.Client。
+//   - 例：要把客户端的工具换成别的写法，改写 Decode（读请求）和 Writer（写回复）。
+//   - 插件自己的选项从请求里取：o, _ := r.Opts.(*Options)（r 是 *plugin.Req）。
+type Client struct {
+	responses.Client
+}
+
+// Options 是插件的选项：客户端插件都有的那几项（llm.ClientCommon：地址、密钥位置、模型列表地址），可以再加自己的。
+type Options struct {
+	llm.ClientCommon `yaml:",inline"`
+}
+
+//go:embed official.yaml
+var officialYAML []byte
+
+// Defaults 是第 1 层默认值（official.yaml）。official.yaml 写错了测试报错（plugin_test.go）。
+func Defaults() Options {
+	o, err := opt.Load(Options{}, officialYAML)
+	if err != nil {
+		panic(err)
+	}
+	return *o
+}

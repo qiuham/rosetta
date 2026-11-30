@@ -248,12 +248,12 @@ func checkMessages(t *testing.T, r *ir.Request) {
 // Inspect 读出路由键、粘性键、流式、Reply；坏请求报错。
 func TestInspect(t *testing.T) {
 	body := `{"model":"m","stream":true,"stream_options":{"include_usage":true},"messages":[]}`
-	ins, err := Entry{}.Inspect(&plugin.Req{Body: []byte(body), Header: plugin.Header{{Name: "Session_id", Value: "s1"}}})
+	ins, err := Client{}.Inspect(&plugin.Req{Body: []byte(body), Header: plugin.Header{{Name: "Session_id", Value: "s1"}}})
 	if err != nil || ins.Reply != replyUsage || !ins.ClientStream || ins.StickyKey != "s1" || ins.RouteKey != "m" {
 		t.Errorf("Inspect：%+v %v", ins, err)
 	}
 	for _, bad := range []string{`[]`, `{"messages":[]}`, `{"model":"m","messages":[{"role":"bot"}]}`, `{"model":"m","stream":"yes","messages":[]}`} {
-		if _, err := (Entry{}).Inspect(&plugin.Req{Body: []byte(bad)}); err == nil {
+		if _, err := (Client{}).Inspect(&plugin.Req{Body: []byte(bad)}); err == nil {
 			if _, err := (Codec{}).DecodeRequest(jsonv.ParseBody([]byte(bad)), nil); err == nil {
 				t.Errorf("%s 要报错", bad)
 			}
@@ -274,7 +274,7 @@ func (o *out) Write(p []byte) error             { o.b.Write(p); return nil }
 // 写过内容以后出错：流里写一块 {"error":…}，不写 [DONE]；没写过内容时回状态码和错误体。
 func TestReplyErrors(t *testing.T) {
 	o := &out{}
-	w := Entry{}.Writer(plugin.Inspect{ClientStream: true})
+	w := Client{}.Writer(plugin.Inspect{ClientStream: true})
 	_ = w.Write(o, []ir.Event{{Kind: ir.EvMessageStart, Message: &ir.MessageInfo{ID: "x", Model: "m", Created: 1}},
 		{Kind: ir.EvBlockStart, Block: &ir.Block{Kind: ir.KindText}}, {Kind: ir.EvBlockDelta, Delta: ir.Delta{Text: "半"}}})
 	_ = w.StreamError(o, plugin.Failure{Status: 502, Code: plugin.CodeAPI, Message: "断了"})
@@ -285,7 +285,7 @@ func TestReplyErrors(t *testing.T) {
 		t.Fatalf("%d\n%s", o.status, got)
 	}
 	o = &out{}
-	w = Entry{}.Writer(plugin.Inspect{ClientStream: true})
+	w = Client{}.Writer(plugin.Inspect{ClientStream: true})
 	_ = w.Write(o, []ir.Event{{Kind: ir.EvMessageStart, Message: &ir.MessageInfo{ID: "x"}}})
 	_ = w.Fail(o, plugin.Failure{Status: 503, Code: string(ir.ErrOverloaded), Message: "忙"})
 	if o.status != 503 || o.b.String() != `{"error":{"message":"忙","type":"server_error","param":null,"code":"server_is_overloaded"}}` {

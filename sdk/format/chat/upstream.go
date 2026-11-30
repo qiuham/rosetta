@@ -66,7 +66,7 @@ func DefaultOptions() Options { return Options{ChatPath: "/chat/completions", Ma
 var presets = llm.Presets(llm.PresetUsageLimit, llm.PresetUsageWindow, llm.PresetRetryAfter, llm.PresetRetryOther,
 	llm.PresetCredentialInvalid, llm.PresetStripThinking, llm.PresetReturn, llm.PresetCooldown, llm.PresetDisable)
 
-// Fixed 是 Upstream 自己写的固定头：headers、pass_headers 选项里写了就报错（登记时写进 reg.Def.Fixed）。
+// Fixed 是 Upstream 自己写的固定头：headers、pass_headers 选项里写了就报错（登记时写进 reg.Upstream.Fixed）。
 var Fixed = []string{"X-Api-Key", "Authorization", "Content-Type", "Accept"}
 
 // Validate 查选项。

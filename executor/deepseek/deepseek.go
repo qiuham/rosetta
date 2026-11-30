@@ -10,7 +10,7 @@
 // 默认地址归插件（conv/deepseek）：claude 格式 https://api.deepseek.com/anthropic，另两种 https://api.deepseek.com。
 // 路径拼法和 OpenAI、Anthropic 官方 SDK 一致（11-25 核实）。余额查询见 balance.go。本包从不打印 key。
 //
-// 上传的插件现在还不能带自己的执行器：只有 API key 的号用这个执行器（reg.Def.Executor 写 "deepseek"，docs/plugin-dev.md）。
+// 上传的插件现在还不能带自己的执行器：只有 API key 的号用这个执行器（reg.Upstream.Executor 写 "deepseek"，docs/plugin-dev.md）。
 package deepseek
 
 import (

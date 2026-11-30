@@ -37,7 +37,7 @@ func TestValuesSubCloaked(t *testing.T) {
 	body := []byte(`{"model":"claude-x","messages":[{"role":"user","content":"hi"}],"max_tokens":5,"stream":true}`)
 	run := func(o *SubOptions) *plugin.OutRequest {
 		out, _, err := Sub{}.Build(plugin.Input[ir.Request]{Raw: &plugin.Req{Header: plugin.Header{{Name: "User-Agent", Value: "curl/8"}}, Body: body}},
-			&plugin.Attempt{Opts: o, Entry: "claude", RequestID: "r", Class: llm.ClassMain})
+			&plugin.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -85,7 +85,7 @@ claude_code:
   advisor_type: advisor_29990101
 `)
 	out, _, err := Sub{}.Build(plugin.Input[ir.Request]{Raw: &plugin.Req{Header: client, Body: []byte(body)}},
-		&plugin.Attempt{Opts: o, Entry: "claude", RequestID: "r", Class: llm.ClassMain})
+		&plugin.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ forward_prefixes: []
 		t.Fatal(err)
 	}
 	client := plugin.Header{{Name: "X-Mine", Value: "1"}, {Name: "User-Agent", Value: "ua"}, {Name: "Anthropic-Beta", Value: "b"}}
-	out, _, err := Key{}.Build(plugin.Input[ir.Request]{Raw: &plugin.Req{Header: client, Body: []byte(`{}`)}}, &plugin.Attempt{Opts: o, Entry: "claude"})
+	out, _, err := Key{}.Build(plugin.Input[ir.Request]{Raw: &plugin.Req{Header: client, Body: []byte(`{}`)}}, &plugin.Attempt{Opts: o, ClientFormat: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ forward_prefixes: []
 	}
 	// 转换来的请求（中间格式）没有 max_tokens：写选项的值
 	mid := &ir.Request{Model: "m", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}}
-	out, _, err = Key{}.Build(plugin.Input[ir.Request]{Raw: &plugin.Req{}, Mid: mid}, &plugin.Attempt{Opts: o, Entry: "responses"})
+	out, _, err = Key{}.Build(plugin.Input[ir.Request]{Raw: &plugin.Req{}, Mid: mid}, &plugin.Attempt{Opts: o, ClientFormat: "responses"})
 	if err != nil {
 		t.Fatal(err)
 	}

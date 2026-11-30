@@ -35,7 +35,7 @@ func TestFormats(t *testing.T) {
 		if !c.raw {
 			in.Mid = mid.Clone()
 		}
-		out, _, err := c.conv.Build(in, &plugin.Attempt{Opts: c.opts, Entry: c.entry})
+		out, _, err := c.conv.Build(in, &plugin.Attempt{Opts: c.opts, ClientFormat: c.entry})
 		if err != nil {
 			t.Fatalf("%s：%v", c.format, err)
 		}

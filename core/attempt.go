@@ -22,7 +22,7 @@ func (c *call[M, E]) attempt(n *Node) *failure {
 	c.transport, c.reused, c.events = "", false, c.events[:0]
 	up := c.s.cfg.Upstreams[n.Converter]
 	c.enter()
-	mode := up.Mode(c.ins.Op, c.entry.Format(), c.ins.ClientStream)
+	mode := up.Mode(c.ins.Op, c.client.Format(), c.ins.ClientStream)
 	c.leave()
 	in, f := c.input(mode)
 	if f != nil {
@@ -36,7 +36,7 @@ func (c *call[M, E]) attempt(n *Node) *failure {
 		return f
 	}
 	a := &Attempt{Node: n.ID, NodeAttrs: mergeAttrs(n.Attrs, cred.Attrs), RouteAttrs: c.route.Attrs, Opts: n.Opts, Op: c.ins.Op, Class: c.ins.Class,
-		ClientStream: c.ins.ClientStream, Entry: c.entry.Format(), Caller: c.caller.Name, StickyKey: c.ins.StickyKey, N: c.attempts,
+		ClientStream: c.ins.ClientStream, ClientFormat: c.client.Format(), Caller: c.caller.Name, StickyKey: c.ins.StickyKey, N: c.attempts,
 		RequestID: c.id, Start: c.start, Now: c.s.cfg.Now(), BaseURL: n.Endpoint.BaseURL}
 	if !c.side && c.s.cfg.BeforeAttempt != nil {
 		c.s.cfg.BeforeAttempt(c.ctx, a)
@@ -386,7 +386,7 @@ func (c *call[M, E]) input(mode Mode) (Input[M], *failure) {
 	}
 	if c.mid == nil {
 		c.enter()
-		m, err := c.entry.Decode(c.req)
+		m, err := c.client.Decode(c.req)
 		c.leave()
 		if err != nil {
 			return in, &failure{fatal: true, f: Failure{Status: http.StatusBadRequest, Code: CodeInvalidRequest, Message: err.Error()}}

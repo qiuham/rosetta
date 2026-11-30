@@ -36,7 +36,7 @@ func sendConn(t *testing.T, opts *antigravity.Options) *testkit.Conn {
 		t.Fatal(err)
 	}
 	r := &coretest.Official[ir.Request, ir.Event]{
-		Entries:  map[string]plugin.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{}},
+		Entries:  map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
 		Upstream: antigravity.Converter{}, Opts: opts, Host: officialHost, Attrs: plugin.Attrs{antigravity.AttrProject: "p-1"}}
 	w, _, _ := r.Send(t, "POST /v1/messages", nil,
 		[]byte(`{"model":"claude-x","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"hi"}]}`))

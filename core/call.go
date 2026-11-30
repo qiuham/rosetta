@@ -9,13 +9,13 @@ import (
 
 // call 是一个请求从头到尾的状态。只在处理它的协程里用。
 type call[M, E any] struct {
-	s     *Server[M, E]
-	entry Entry[M, E]
-	path  string
-	ctx   context.Context
-	id    string
-	start time.Time
-	snap  *compiled
+	s      *Server[M, E]
+	client Client[M, E]
+	path   string
+	ctx    context.Context
+	id     string
+	start  time.Time
+	snap   *compiled
 
 	caller Caller
 	req    *Req
@@ -25,8 +25,8 @@ type call[M, E any] struct {
 	mid    *M // 中间值：要转换时解一次，之后复用
 
 	out  *out
-	w    EntryWriter[E] // 当前尝试的写者；没提交时每次尝试新建
-	slot *slot          // 转换器看门狗的格子；看门狗没开时为 nil
+	w    ClientWriter[E] // 当前尝试的写者；没提交时每次尝试新建
+	slot *slot           // 转换器看门狗的格子；看门狗没开时为 nil
 
 	exclude    map[nodeKey]bool
 	sameCount  map[string]int // RetrySame 按 Reason 数
@@ -53,7 +53,7 @@ type call[M, E any] struct {
 // serve 处理请求：看请求 → 选路由 → 尝试循环。
 func (c *call[M, E]) serve() {
 	c.enter()
-	ins, err := c.entry.Inspect(c.req)
+	ins, err := c.client.Inspect(c.req)
 	c.leave()
 	if err != nil {
 		c.failNow(Failure{Status: http.StatusBadRequest, Code: CodeInvalidRequest, Message: err.Error()})
@@ -74,10 +74,10 @@ func (c *call[M, E]) serve() {
 }
 
 // writer 返回这次尝试用的写者：没提交时新建（丢掉上一次尝试攒的状态）。
-func (c *call[M, E]) writer(fresh bool) EntryWriter[E] {
+func (c *call[M, E]) writer(fresh bool) ClientWriter[E] {
 	if c.w == nil || (fresh && !c.out.committed()) {
 		c.enter()
-		c.w = c.entry.Writer(c.ins)
+		c.w = c.client.Writer(c.ins)
 		c.leave()
 	}
 	return c.w

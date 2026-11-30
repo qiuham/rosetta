@@ -292,6 +292,10 @@ ALTER TABLE requests ADD COLUMN events TEXT NOT NULL DEFAULT '';
 ALTER TABLE requests ADD COLUMN upstream_transport TEXT NOT NULL DEFAULT '';
 UPDATE requests SET upstream_transport = transport, transport = '';
 `,
+	// 第 26 版：请求记录记发请求的客户端（store.RequestRecord.Harness，客户端目录里的名字；用户 11-30 定）。旧记录空着。
+	`
+ALTER TABLE requests ADD COLUMN harness TEXT NOT NULL DEFAULT '';
+`,
 }
 
 // migrate 把表结构升到最新。每个版本一个事务；事务一开始就拿写锁（_txlock=immediate），

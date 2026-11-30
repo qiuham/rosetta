@@ -13,15 +13,16 @@
 
 | 包 | 管什么 | 例子 |
 |---|---|---|
-| `sdk/plugin` | 插件和核心之间的协议：转换器要实现的接口、交换的值、发请求的小工具。只导入标准库 | `plugin.Upstream`、`plugin.OutRequest`、`plugin.Signal`、`plugin.SendHTTP` |
+| `sdk/plugin` | 插件和核心之间的协议：转换器要实现的接口（客户端那一侧 `Client`，上游那一侧 `Upstream`）、交换的值、发请求的小工具。只导入标准库 | `plugin.Client`、`plugin.Upstream`、`plugin.OutRequest`、`plugin.Signal`、`plugin.SendHTTP` |
 | `sdk/cred` | 执行器那一半：执行器要实现的接口、它看到的号、它能读写的凭据、刷新回复的分类；凭据 JSON 的读法 | `cred.Executor`、`cred.Account`、`cred.Store`、`cred.Tokens`、`cred.Parse` |
 | `sdk/opt` | 选项的声明、三层加载、校验、生成 JSON Schema；公共选项 `opt.Base`（请求头、TLS 档案） | `opt.Load`、`opt.Of[T]` |
-| `sdk/llm` | 大模型的通用选项 `llm.Common`、格式名、请求类别、额度和重置卡、错误预设 | `llm.Common`、`llm.ClassQuotaQuery` |
+| `sdk/llm` | 大模型的通用选项：上游插件的 `llm.Common`，客户端插件的 `llm.ClientCommon`（地址、密钥位置、模型列表地址）；格式名、请求类别、额度和重置卡、错误预设 | `llm.Common`、`llm.ClientCommon`、`llm.ClassQuotaQuery` |
 | `sdk/llm/ir` | 中间格式：请求、事件 | `ir.Request`、`ir.Event` |
-| `sdk/llm/reg` | 转换器和插件的登记约定（convgen 按它生成登记表） | `reg.Def`、`reg.Plugin` |
+| `sdk/llm/reg` | 转换器和插件的登记约定（convgen 按它生成登记表）：上游插件登记 `reg.Upstream`，客户端插件登记 `reg.Client`，一个插件只登记一种 | `reg.Upstream`、`reg.Client`、`reg.Plugin` |
 | `sdk/llm/session`、`toolname`、`schema` | 会话值、工具名缩短、工具 schema 清洗 | `toolname.ShortToolNames` |
-| `sdk/format/claude`、`sdk/format/responses`、`sdk/format/chat` | 三种格式的编解码：入口转换器（`Entry`），和上游方向的编码、解码、错误体、格式通用的上游转换器（`Upstream`，选项 `Options`，插件的选项结构嵌它再加自己的项；v5-deepseek 从 `conv/anthropic`、`conv/codex`、`conv/chat` 搬来）。插件 openai 照官方 Codex 组装时用 responses 的导出编码器（`responses.Encoder`） | `claude.Entry`、`chat.Upstream`、`responses.NewDecoder` |
-| `sdk/devhost` | 调试宿主（v4-devkit，名字暂定）：不要框架主体，把一个转换器接到本机端口上调试；`Prepare` 只生成上游请求不发 | `devhost.Main(reg.Of(echo.Chat))` |
+| `sdk/format/claude`、`sdk/format/responses`、`sdk/format/chat` | 三种格式的编解码：客户端转换器（`Client`，带模型列表 `ModelList` 等可选接口），和上游方向的编码、解码、错误体、格式通用的上游转换器（`Upstream`，选项 `Options`，插件的选项结构嵌它再加自己的项；v5-deepseek 从 `conv/anthropic`、`conv/codex`、`conv/chat` 搬来）。插件 openai 照官方 Codex 组装时用 responses 的导出编码器（`responses.Encoder`） | `claude.Client`、`chat.Upstream`、`responses.NewDecoder` |
+| `sdk/format/openai` | Responses、Chat 两种格式共用的 OpenAI 写法（现在只有模型列表） | `openai.ModelList` |
+| `sdk/devhost` | 调试宿主（v4-devkit，名字暂定）：不要框架主体，把一个转换器接到本机端口上调试；`Prepare` 只生成上游请求不发 | `devhost.Main(reg.OfUpstream(echo.Chat))` |
 | `sdk/errtab` | 错误表：状态码 + 错误码 → 信号预设 | `errtab.Table` |
 | `sdk/sse`、`jsonv`、`jsonw`、`zstd` | SSE 分帧和写出、JSON 只读树和写出器、zstd 编码 | `sse.Framer` |
 | `sdk/netguard` | 拨上游连接的唯一入口，兼“测试只准连本机”的保护（v4-guard，名字暂定）：测试程序里或 `ROSETTA_TEST_LOOPBACK_ONLY=1` 时只准连回环地址、不查 DNS；`sdk/plugin` 导入它，所以每个插件的测试都受保护（`scripts/check-netguard.sh` 逐包查） | `netguard.Dial`、`netguard.NewTransport()` |
@@ -36,10 +37,23 @@
 |---|---|---|
 | `Upstream[M, E]` | 上游转换器 | `Mode` 定直通还是转换；`Build` 生成上游请求和这次尝试的读者 |
 | `UpstreamReader[E]` | `Build` 交出的读者 | `ReadHead`、`Feed`、`Finish` 读回复；`Classify` 把错误回复翻成信号 |
-| `Entry[M, E]`、`EntryWriter[E]` | 入口转换器 | 读客户端请求、写客户端回复（`sdk/format/*` 已有两个） |
+| `Client[M, E]`、`ClientWriter[E]` | 客户端转换器（客户端插件登记） | 读客户端请求、写客户端回复（`sdk/format/*` 已有三个：`claude.Client`、`responses.Client`、`chat.Client`） |
+| `Operator`（可选） | 客户端转换器 | 按路径说是哪种操作，例 Claude 的 `…/count_tokens` 是数 token |
+| `ModelLister`（可选） | 客户端转换器 | 把模型清单写成本客户端的写法（`ModelList`），认请求是不是本客户端发的（`Match`） |
 
 大模型插件里 `M`、`E` 是 `ir.Request`、`ir.Event`。
 转换器的方法是同步的纯函数：不读时钟、不做 IO、不开协程。
+
+**继承再改写（标准写法，用户 11-30 定）。** Go 没有类继承，用嵌入：插件的转换器嵌 SDK 里同一种格式的转换器，自动有它的全部方法；
+哪里和标准格式不同，就写一个同名方法改写那一个，别的照用。例：
+
+```go
+type Client struct{ claude.Client } // 读请求、模型列表、数 token 的判断都用 SDK 的
+func (c Client) Writer(ins plugin.Inspect) plugin.ClientWriter[ir.Event] { ... } // 只改写回复的写法
+```
+
+完全照标准格式的不用嵌，直接登记 SDK 的（例：内置的三个客户端插件、DeepSeek 上游插件）。
+Anthropic、Codex、Antigravity 三个上游插件还是自己从头写、调 SDK 的工具函数，以后单独改成这个写法。
 
 ### 2.2 选项（`sdk/opt`、`sdk/llm`）
 
@@ -53,7 +67,7 @@
 
 ### 2.3 登记（`sdk/llm/reg`）
 
-插件包里写导出的 `reg.Def[O]` 和 `reg.Plugin` 字面量。`go run ./cmd/convgen` 扫 `conv/*` 生成 `app/registry_gen.go`。
+插件包里写导出的 `reg.Upstream[O]`（上游插件）或 `reg.Client[O]`（客户端插件）和 `reg.Plugin` 字面量。`go run ./cmd/convgen` 扫 `conv/*` 生成 `app/registry_gen.go`。
 不用 `init()` 注册。
 
 ### 2.4 执行器（`sdk/cred`）

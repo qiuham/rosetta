@@ -13,9 +13,9 @@ import "rosetta/sdk/plugin"
 type (
 	Req                   = plugin.Req
 	Inspect               = plugin.Inspect
-	Entry[M, E any]       = plugin.Entry[M, E]
+	Client[M, E any]      = plugin.Client[M, E]
 	Out                   = plugin.Out
-	EntryWriter[E any]    = plugin.EntryWriter[E]
+	ClientWriter[E any]   = plugin.ClientWriter[E]
 	Upstream[M, E any]    = plugin.Upstream[M, E]
 	Mode                  = plugin.Mode
 	Input[M any]          = plugin.Input[M]

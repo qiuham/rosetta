@@ -1,0 +1,12 @@
+# Codex 的默认值。Codex 只在 base_url 后面补 /responses：base_url 填到 /v1（官方写法）发 /v1/responses，
+# 填根地址（照 sub2api、CRS 的配置）发 /responses，两个都接（照 sub2api routes/gateway.go 第 378 行、LiteLLM）。
+paths:
+  - POST /v1/responses
+  - POST /responses
+key_from:
+  - header: Authorization
+    scheme: Bearer
+  - header: X-Api-Key
+models_paths:
+  - GET /v1/models
+  - GET /models

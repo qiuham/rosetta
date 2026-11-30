@@ -10,7 +10,8 @@ import (
 
 // Callers 认调用方。认不出时返回 *Failure（例：401），核心用入口转换器写出。
 type Callers interface {
-	Lookup(r *http.Request) (Caller, *Failure)
+	// Lookup 认出调用方。e 是请求进来的入口：业务包按它的选项读密钥（例：客户端插件设置的 key_from）。
+	Lookup(r *http.Request, e *Entry) (Caller, *Failure)
 }
 
 // Credentials 给节点的凭据（设计稿 5.6）。

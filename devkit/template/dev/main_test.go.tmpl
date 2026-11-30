@@ -22,7 +22,7 @@ func TestRoundTrip(t *testing.T) {
 		fakeHandler().ServeHTTP(w, r)
 	}))
 	defer up.Close()
-	h, err := devhost.New(devhost.Config{Conv: reg.Of(p.Chat), Stored: cred.Stored{AccessToken: "sk-test"}, Auth: cred.AuthAPIKey,
+	h, err := devhost.New(devhost.Config{Conv: reg.OfUpstream(p.Chat), Stored: cred.Stored{AccessToken: "sk-test"}, Auth: cred.AuthAPIKey,
 		BaseURL: up.URL})
 	if err != nil {
 		t.Fatal(err)

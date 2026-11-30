@@ -227,6 +227,7 @@ func TestConverters(t *testing.T) {
 	var body struct {
 		Converters []struct {
 			Name   string `json:"name"`
+			Auth   string `json:"auth"`
 			Schema struct {
 				Properties map[string]struct {
 					Default any `json:"default"`
@@ -249,13 +250,16 @@ func TestConverters(t *testing.T) {
 				t.Errorf("codex 默认的 tls：%v", c.Defaults["tls"])
 			}
 		}
+		if c.Auth == "" {
+			continue // 客户端转换器（客户端插件的）：没有 tls 这些上游的选项
+		}
 		// Schema 都有 tls（通用选项）；照官方客户端的转换器默认写了档案，deepseek 的三个不写（Go 默认握手）。
 		wantTLS := !strings.HasPrefix(c.Name, "deepseek-")
 		if _, ok := c.Schema.Properties["tls"]; !ok || (c.Defaults["tls"] != nil) != wantTLS {
 			t.Errorf("%s：Schema 要有 tls；默认值写没写档案 %v（要 %v）", c.Name, c.Defaults["tls"] != nil, wantTLS)
 		}
 	}
-	if got := strings.Join(names, " "); got != "anthropic-key anthropic-sub antigravity codex deepseek-chat deepseek-claude deepseek-responses" {
+	if got := strings.Join(names, " "); got != "anthropic-key anthropic-sub antigravity codex deepseek-chat deepseek-claude deepseek-responses claude_code codex_cli openai_compatible" {
 		t.Errorf("转换器：%s", got)
 	}
 	if strings.Contains(raw, "test-access") || strings.Contains(raw, "test-refresh") {

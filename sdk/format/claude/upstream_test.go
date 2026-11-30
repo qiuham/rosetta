@@ -16,7 +16,7 @@ func TestUpstreamOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, _, err := Upstream{}.Build(plugin.Input[ir.Request]{Raw: &plugin.Req{Body: []byte(`{}`)}}, &plugin.Attempt{Opts: c, Entry: "claude", Op: llm.OpCountTokens})
+	out, _, err := Upstream{}.Build(plugin.Input[ir.Request]{Raw: &plugin.Req{Body: []byte(`{}`)}}, &plugin.Attempt{Opts: c, ClientFormat: "claude", Op: llm.OpCountTokens})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestUpstreamPassThrough(t *testing.T) {
 	}
 	raw := &plugin.Req{Body: []byte(`{"model":"claude-opus-5-5","messages":[]}`),
 		Header: plugin.Header{{Name: "Anthropic-Beta", Value: "x"}, {Name: "User-Agent", Value: "claude-cli"}}}
-	out, _, err := Upstream{}.Build(plugin.Input[ir.Request]{Raw: raw}, &plugin.Attempt{Opts: o, Entry: "claude"})
+	out, _, err := Upstream{}.Build(plugin.Input[ir.Request]{Raw: raw}, &plugin.Attempt{Opts: o, ClientFormat: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}

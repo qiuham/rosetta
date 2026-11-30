@@ -23,7 +23,7 @@ import (
 type replayWS struct{ replayConv }
 
 func (c replayWS) Build(_ core.Input[ir.Request], a *core.Attempt) (*core.OutRequest, core.UpstreamReader[ir.Event], error) {
-	raw := codex.Converter{}.Mode(a.Op, a.Entry, a.ClientStream).RawReply
+	raw := codex.Converter{}.Mode(a.Op, a.ClientFormat, a.ClientStream).RawReply
 	h := core.Header{{Name: "Authorization", Slot: core.SlotRequired}, {Name: "Chatgpt-Account-Id", Slot: core.SlotOptional},
 		{Name: "sec-websocket-extensions", Value: "permessage-deflate; client_max_window_bits"}}
 	out := &core.OutRequest{Transport: core.TransportWebSocket, Path: "/responses", Header: h, Body: []byte(`{"generate":false}`)}

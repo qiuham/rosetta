@@ -67,12 +67,12 @@ const n = 10
 func drainKeeps(t *testing.T, up *httptest.Server, conv drainUp) {
 	t.Helper()
 	cl := up.Client()
-	s := core.New(core.Config[int, int]{Entries: map[string]core.Entry[int, int]{"POST /x": drainEntry{}},
+	s := core.New(core.Config[int, int]{Clients: map[string]core.Client[int, int]{"x": drainEntry{}},
 		Upstreams: map[string]core.Upstream[int, int]{"ws": conv}, Callers: drainCaller{}, Credentials: drainCreds{},
-		Client: func(core.Endpoint) *http.Client { return cl }})
+		HTTPClient: func(core.Endpoint) *http.Client { return cl }})
 	if err := s.Apply(&core.Snapshot{Pools: []core.Pool{{Name: "p", Retry: core.RetryPolicy{MaxAttempts: 1}}},
-		Nodes:  []core.Node{{ID: "a", Pool: "p", Converter: "ws", Weight: 1, Endpoint: core.Endpoint{BaseURL: up.URL}}},
-		Routes: []core.Route{{EntryPath: "POST /x", Pool: "p"}}}); err != nil {
+		Nodes:   []core.Node{{ID: "a", Pool: "p", Converter: "ws", Weight: 1, Endpoint: core.Endpoint{BaseURL: up.URL}}},
+		Entries: []core.Entry{{Path: "POST /x", Client: "x"}}, Routes: []core.Route{{EntryPath: "POST /x", Pool: "p"}}}); err != nil {
 		t.Fatal(err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -177,8 +177,8 @@ func (drainEntry) Format() string { return "x" }
 func (drainEntry) Inspect(*core.Req) (core.Inspect, error) {
 	return core.Inspect{ClientStream: true}, nil
 }
-func (drainEntry) Decode(*core.Req) (*int, error)            { v := 0; return &v, nil }
-func (drainEntry) Writer(core.Inspect) core.EntryWriter[int] { return drainWriter{} }
+func (drainEntry) Decode(*core.Req) (*int, error)             { v := 0; return &v, nil }
+func (drainEntry) Writer(core.Inspect) core.ClientWriter[int] { return drainWriter{} }
 
 type drainWriter struct{}
 
@@ -202,7 +202,7 @@ func (drainWriter) Finish(core.Out) error { return nil }
 
 type drainCaller struct{}
 
-func (drainCaller) Lookup(*http.Request) (core.Caller, *core.Failure) {
+func (drainCaller) Lookup(*http.Request, *core.Entry) (core.Caller, *core.Failure) {
 	return core.Caller{Name: "c"}, nil
 }
 

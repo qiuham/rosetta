@@ -14,6 +14,7 @@ import (
 
 	"rosetta/conv/antigravity"
 	"rosetta/core"
+	"rosetta/core/coretest"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/testkit/perfcap"
@@ -66,14 +67,14 @@ func TestBuildPerf(t *testing.T) {
 	o := perfOpts(t)
 	var mids []*ir.Request
 	for _, c := range perfcap.Load(t) {
-		r, err := claude.Entry{}.Decode(&core.Req{Body: c.Body})
+		r, err := claude.Client{}.Decode(&core.Req{Body: c.Body})
 		if err != nil {
 			t.Fatal(err)
 		}
 		mids = append(mids, r)
 	}
 	at := time.Unix(1795491000, 0)
-	a := &core.Attempt{Node: "ag01", NodeAttrs: core.Attrs{antigravity.AttrProject: "aicode-consumers"}, Opts: o, Entry: "claude",
+	a := &core.Attempt{Node: "ag01", NodeAttrs: core.Attrs{antigravity.AttrProject: "aicode-consumers"}, Opts: o, ClientFormat: "claude",
 		Caller: "k1", StickyKey: "0123456789abcdef", N: 1, RequestID: "req0123456789abc", Start: at, Now: at}
 	per := make([]time.Duration, len(mids))
 	sizes := make([]int, len(mids))
@@ -113,13 +114,14 @@ func TestPipelinePerf(t *testing.T) {
 	}
 	o := perfOpts(t)
 	s := core.New(core.Config[ir.Request, ir.Event]{
-		Entries:   map[string]core.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{}},
+		Clients:   map[string]core.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
 		Upstreams: map[string]core.Upstream[ir.Request, ir.Event]{"ag": antigravity.Converter{}},
 		Callers:   perfCallers{}, Credentials: perfCreds{}, Reporter: perfQuiet{},
-		Client: func(core.Endpoint) *http.Client { return &http.Client{Transport: memRT{}} },
+		HTTPClient: func(core.Endpoint) *http.Client { return &http.Client{Transport: memRT{}} },
 	})
 	snap := &core.Snapshot{Version: 1, Pools: []core.Pool{{Name: "p", Retry: core.RetryPolicy{MaxAttempts: 1}}},
-		Routes: []core.Route{{EntryPath: "POST /v1/messages", Pool: "p"}},
+		Entries: coretest.EntriesFor("POST /v1/messages"),
+		Routes:  []core.Route{{EntryPath: "POST /v1/messages", Pool: "p"}},
 		Nodes: []core.Node{{ID: "ag01", Pool: "p", Converter: "ag", Weight: 1, Opts: o, Endpoint: core.Endpoint{BaseURL: "http://up.invalid"},
 			Attrs: core.Attrs{antigravity.AttrProject: "aicode-consumers"}}}}
 	if err := s.Apply(snap); err != nil {
@@ -168,7 +170,7 @@ func (memRT) RoundTrip(r *http.Request) (*http.Response, error) {
 
 type perfCallers struct{}
 
-func (perfCallers) Lookup(*http.Request) (core.Caller, *core.Failure) {
+func (perfCallers) Lookup(*http.Request, *core.Entry) (core.Caller, *core.Failure) {
 	return core.Caller{Name: "perf"}, nil
 }
 

@@ -120,7 +120,7 @@ func (w *KeyWire) AddFixed(h plugin.Header) plugin.Header {
 	return h
 }
 
-// Fixed 是 claude 格式上游自己写的固定头：headers、pass_headers 选项里写了就报错（登记时写进 reg.Def.Fixed）。
+// Fixed 是 claude 格式上游自己写的固定头：headers、pass_headers 选项里写了就报错（登记时写进 reg.Upstream.Fixed）。
 var Fixed = []string{"X-Api-Key", "Authorization", "Content-Type", "Accept"}
 
 // Options 是 Upstream 的选项。插件的选项结构嵌它（yaml:",inline"），可以再加自己的项（例 conv/deepseek 加余额查询）；
@@ -210,7 +210,7 @@ func (Upstream) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.O
 		return out, &rawReader{sig: sig}, nil
 	}
 	r := in.Mid.Clone()
-	r.SessionID, r.UpstreamSession, r.Account = a.StickyKey, session.Upstream(session.Key(a.Caller, a.Entry, a.StickyKey), a.Node), a.Node
+	r.SessionID, r.UpstreamSession, r.Account = a.StickyKey, session.Upstream(session.Key(a.Caller, a.ClientFormat, a.StickyKey), a.Node), a.Node
 	r.Model = o.MapModel(r.Model)
 	ir.ApplySystem(r, &o.Common)
 	if slices.Contains(a.Marks, llm.MarkStripThinking) {

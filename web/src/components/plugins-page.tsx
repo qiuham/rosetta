@@ -31,8 +31,9 @@ export function PluginsPage() {
 /**
  * 第一级：插件管理（参考 VS Code 扩展、Grafana 插件页的信息结构：已安装 + 可安装），和账号页同一套布局：
  * 页顶右边“安装插件”（上传），工具条右边卡片 / 列表切换（记在浏览器里 rosetta.plugins.view，默认卡片）。
- * 顶上只在出错时有提示条。
- *   - 已安装：每个插件名称、Plugin ID、描述、适用平台、版本、账号数、状态；详情、“更多”里卸载。
+ * 顶上只在出错时有提示条。已安装的分两栏，按一个请求的先后（docs/plan-inbound.md）：
+ *   - 客户端：一种客户端一个（Claude Code、Codex……），名称、Plugin ID、描述、接的地址、版本、状态；
+ *   - 上游：一种上游号一个（Anthropic、OpenAI……），名称、Plugin ID、描述、适用平台、版本、账号数、状态；详情、“更多”里卸载。
  *   - 可安装：卸载了的、随程序带的插件，点“安装”装上（同上传，等后台安装）。上传的卸载了就没了，要再上传。
  * 随程序带的和上传的一视同仁，不标来源（用户 11-27 定）。更新插件也用“安装插件”：同类型的插件已装时问“替换 X？”。
  */
@@ -68,7 +69,8 @@ function PluginList() {
     install: (r) => setAction({ kind: "install", id: r.id, name: r.name }),
   }), [])
   const all = data ? rowsOf(data) : []
-  const rows = all.filter((r) => !installable(r))
+  const clients = all.filter((r) => !installable(r) && r.kind === "client")
+  const upstreams = all.filter((r) => !installable(r) && r.kind !== "client")
   const available = all.filter(installable)
   const loading = plugins.loading && !data
   return (
@@ -81,13 +83,22 @@ function PluginList() {
       {plugins.error ? <LoadError message={plugins.error} onRetry={reload} /> : null}
       <div className="flex flex-col gap-4">
         <Toolbar end={<LayoutToggle value={view.layout} onChange={(layout) => setView({ layout })} />} />
-        {view.layout === "cards" ? (
-          <CardGrid loading={loading}>
-            {rows.map((r) => <PluginCard key={r.id} row={r} act={act} />)}
-          </CardGrid>
-        ) : (
-          <PluginTable rows={rows} loading={loading} act={act} />
-        )}
+        <section className="flex flex-col gap-4" data-section="client">
+          <SectionTitle title="客户端" />
+          {view.layout === "cards" ? (
+            <CardGrid loading={loading}>{clients.map((r) => <PluginCard key={r.id} row={r} act={act} />)}</CardGrid>
+          ) : (
+            <PluginTable kind="client" rows={clients} loading={loading} act={act} />
+          )}
+        </section>
+        <section className="flex flex-col gap-4" data-section="upstream">
+          <SectionTitle title="上游" />
+          {view.layout === "cards" ? (
+            <CardGrid loading={loading}>{upstreams.map((r) => <PluginCard key={r.id} row={r} act={act} />)}</CardGrid>
+          ) : (
+            <PluginTable kind="upstream" rows={upstreams} loading={loading} act={act} />
+          )}
+        </section>
       </div>
       {available.length ? (
         <section className="flex flex-col gap-4" data-section="installable">
@@ -95,7 +106,7 @@ function PluginList() {
           {view.layout === "cards" ? (
             <CardGrid>{available.map((r) => <PluginCard key={r.id} row={r} act={act} />)}</CardGrid>
           ) : (
-            <PluginTable rows={available} loading={false} act={act} />
+            <PluginTable kind="upstream" rows={available} loading={false} act={act} />
           )}
         </section>
       ) : null}
@@ -144,11 +155,13 @@ function PluginList() {
   )
 }
 
-/** 列表的行：插件目录的状态为主（没有插件管理时按编进程序的插件列），加上适用平台和在用的账号。 */
+/** 列表的行：插件目录的状态为主（没有插件管理时按编进程序的上游插件列），加上适用平台、在用的账号（上游插件）和接的地址（客户端插件）。 */
 function rowsOf(d: Plugins): PluginRow[] {
   const states = d.states.length > 0 ? d.states : d.plugins.map((p) => ({
-    id: p.id, name: p.name, note: p.note, version: "preset", running: "preset", removed: false, status: "active" as const,
+    id: p.id, kind: "upstream" as const, harnesses: [], name: p.name, note: p.note, version: "preset", running: "preset", removed: false, status: "active" as const,
     plugin_version: "1.0.0", client: "", client_version: "", latest: "",
   }))
-  return states.map((s) => ({ ...s, platforms: d.plugins.find((p) => p.id === s.id)?.platforms ?? [], users: d.in_use[s.id] ?? [] }))
+  return states.map((s) => ({
+    ...s, platforms: d.plugins.find((p) => p.id === s.id)?.platforms ?? [], users: d.in_use[s.id] ?? [], paths: d.paths?.[s.id] ?? [],
+  }))
 }

@@ -42,6 +42,17 @@ type PlatformDoc struct {
 	Color    string `json:"color"`     // #rrggbb
 }
 
+// HarnessDoc 是客户端目录里的一个客户端（GET /api/harnesses），和 PlatformDoc 对称。
+type HarnessDoc struct {
+	Name     string `json:"name"`
+	Title    string `json:"title"`
+	Icon     string `json:"icon"`
+	IconDark string `json:"icon_dark"`
+	Color    string `json:"color"`
+	// Format 是接它的客户端插件吃的格式（claude、responses、chat；“使用密钥”按它给配置写法）；没有客户端插件接它时是空串。
+	Format string `json:"format"`
+}
+
 // GuessPlatform 是导入、迁移时给插件 d 的号认平台：插件只有一个平台时就是它；hint（例 sub2api 号的 platform）是插件的某个平台名
 // 时用它；都不是时空串（号上要选）。
 func GuessPlatform(d PluginDoc, hint string) string {
@@ -75,6 +86,7 @@ type pluginsBody struct {
 	States    []PluginState       `json:"states"`
 	InUse     map[string][]string `json:"in_use"`
 	Platforms []PlatformDoc       `json:"platforms"`
+	Paths     map[string][]string `json:"paths"` // 客户端插件现在接的地址：插件编号 → 地址（Deps.ClientPaths）
 }
 
 // catalog 是平台目录；没给时是空的。
@@ -108,7 +120,10 @@ type pluginAccount struct {
 // plugins 是 GET /api/plugins：本程序加载了的全部插件（动态，登记表里有哪些就列哪些），带插件设置和每个号的模型清单。
 func (a *Admin) plugins(w http.ResponseWriter, r *http.Request) {
 	body := pluginsBody{Plugins: a.items(a.d.Catalog.Reports(true), a.d.Plugins()), States: []PluginState{}, InUse: map[string][]string{},
-		Platforms: a.catalog()}
+		Platforms: a.catalog(), Paths: map[string][]string{}}
+	if a.d.ClientPaths != nil {
+		body.Paths = a.d.ClientPaths()
+	}
 	if a.d.Manage != nil {
 		sts, err := a.d.Manage.States()
 		if err != nil {
@@ -258,4 +273,15 @@ func ResolvePlugin(docs []PluginDoc, s string) (PluginDoc, error) {
 		ids = append(ids, d.ID)
 	}
 	return PluginDoc{}, fmt.Errorf("插件 %s 对上几个插件（%s），请写插件编号", s, strings.Join(ids, "、"))
+}
+
+// harnesses 是 GET /api/harnesses：客户端目录，登录的人都能看（“使用密钥”按它列客户端、给配置写法）。
+func (a *Admin) harnesses(w http.ResponseWriter, _ *http.Request) {
+	out := []HarnessDoc{}
+	if a.d.Harnesses != nil {
+		out = append(out, a.d.Harnesses()...)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Harnesses []HarnessDoc `json:"harnesses"`
+	}{out})
 }

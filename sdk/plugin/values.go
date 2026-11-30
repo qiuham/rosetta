@@ -10,6 +10,8 @@ type Caller struct {
 	Name  string // 例："alice-laptop"；记录、粘性、会话都用它
 	User  string
 	Strip []string // 带着调用方密钥的请求头名字，核心不转给转换器，例：["X-Api-Key", "Authorization"]
+	// Harness 是业务包认出的客户端（客户端目录里的名字，例 claude_code）；认不出是空串。核心只转交给 Record。
+	Harness string
 }
 
 // Credential 是一个节点的一版凭据。

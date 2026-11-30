@@ -52,7 +52,7 @@ func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*p
 		raw = in.Raw.Body
 	} else {
 		r := in.Mid.Clone()
-		r.SessionID, r.UpstreamSession, r.Account = a.StickyKey, session.Upstream(session.Key(a.Caller, a.Entry, a.StickyKey), a.Node), a.Node
+		r.SessionID, r.UpstreamSession, r.Account = a.StickyKey, session.Upstream(session.Key(a.Caller, a.ClientFormat, a.StickyKey), a.Node), a.Node
 		r.Model = o.MapModel(r.Model)
 		ir.ApplySystem(r, &o.Common)
 		if slices.Contains(a.Marks, llm.MarkStripThinking) {

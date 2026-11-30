@@ -6,26 +6,39 @@ package app
 import (
 	"rosetta/conv/anthropic"
 	"rosetta/conv/antigravity"
+	"rosetta/conv/claudecode"
 	"rosetta/conv/codex"
+	"rosetta/conv/codexcli"
 	"rosetta/conv/deepseek"
+	"rosetta/conv/openaicompat"
 	"rosetta/sdk/llm/reg"
 )
 
 // registry 是编进本程序的上游转换器，按名字排序。
-var registry = []reg.Entry{
-	reg.Of(anthropic.AnthropicKey),  // anthropic-key
-	reg.Of(anthropic.AnthropicSub),  // anthropic-sub
-	reg.Of(antigravity.Antigravity), // antigravity
-	reg.Of(codex.Codex),             // codex
-	reg.Of(deepseek.Chat),           // deepseek-chat
-	reg.Of(deepseek.Claude),         // deepseek-claude
-	reg.Of(deepseek.Responses),      // deepseek-responses
+var registry = []reg.UpstreamConv{
+	reg.OfUpstream(anthropic.AnthropicKey),  // anthropic-key
+	reg.OfUpstream(anthropic.AnthropicSub),  // anthropic-sub
+	reg.OfUpstream(antigravity.Antigravity), // antigravity
+	reg.OfUpstream(codex.Codex),             // codex
+	reg.OfUpstream(deepseek.Chat),           // deepseek-chat
+	reg.OfUpstream(deepseek.Claude),         // deepseek-claude
+	reg.OfUpstream(deepseek.Responses),      // deepseek-responses
+}
+
+// clientRegistry 是编进本程序的客户端转换器，按名字排序。
+var clientRegistry = []reg.ClientConv{
+	reg.OfClient(claudecode.ClaudeCode),         // claude_code
+	reg.OfClient(codexcli.Codex),                // codex_cli
+	reg.OfClient(openaicompat.OpenAICompatible), // openai_compatible
 }
 
 // pluginMeta 是编进本程序的插件的元数据，按名字排序。
 var pluginMeta = []reg.Plugin{
-	anthropic.AnthropicPlugin, // anthropic
-	deepseek.DeepSeekPlugin,   // deepseek
-	antigravity.GooglePlugin,  // google
-	codex.OpenAIPlugin,        // openai
+	anthropic.AnthropicPlugin,           // anthropic
+	claudecode.ClaudeCodePlugin,         // claude_code
+	codexcli.CodexPlugin,                // codex_cli
+	deepseek.DeepSeekPlugin,             // deepseek
+	antigravity.GooglePlugin,            // google
+	codex.OpenAIPlugin,                  // openai
+	openaicompat.OpenAICompatiblePlugin, // openai_compatible
 }

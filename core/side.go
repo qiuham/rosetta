@@ -18,7 +18,7 @@ type Side[M, E any] struct {
 	StickyKey string
 	Header    Header // 当作客户端请求头交给转换器（Input.Raw.Header）；可以空
 	// Writer 收回复（例：管理员测试连接要看回复的文字、第一个字什么时候到）；nil 时回复丢掉。
-	Writer EntryWriter[E]
+	Writer ClientWriter[E]
 	// Attrs 是业务包交给转换器的属性（Attempt.RouteAttrs，同路由给的属性）；可以是 nil。核心不看。
 	// 例：用重置卡时卡的编号、这次的编号。
 	Attrs Attrs
@@ -48,7 +48,7 @@ func (s *Server[M, E]) Send(ctx context.Context, r Side[M, E]) (SideResult, erro
 	if n == nil {
 		return SideResult{}, ErrNoNode
 	}
-	c := &call[M, E]{s: s, entry: sideEntry[M, E]{w: r.Writer}, ctx: ctx, start: s.cfg.Now(), id: s.cfg.NewID(), snap: snap, side: true,
+	c := &call[M, E]{s: s, client: sideEntry[M, E]{w: r.Writer}, ctx: ctx, start: s.cfg.Now(), id: s.cfg.NewID(), snap: snap, side: true,
 		caller: r.Caller, req: &Req{Header: r.Header}, ins: Inspect{StickyKey: r.StickyKey, Class: r.Class}, mid: r.Mid, route: Route{Attrs: r.Attrs},
 		pool: snap.pools[n.Pool], out: &out{w: &sideOut{}, g: s.guard}, exclude: map[nodeKey]bool{}, sameCount: map[string]int{}}
 	c.slot = s.guard.open(c.id)
@@ -71,14 +71,14 @@ func (s *Server[M, E]) Send(ctx context.Context, r Side[M, E]) (SideResult, erro
 }
 
 // sideEntry 是 Send 用的入口：没有客户端，请求是业务包给的中间值，回复交给 w（nil 时丢掉）。格式名是空串（上游转换器按“转换”处理）。
-type sideEntry[M, E any] struct{ w EntryWriter[E] }
+type sideEntry[M, E any] struct{ w ClientWriter[E] }
 
 func (sideEntry[M, E]) Format() string                { return "" }
 func (sideEntry[M, E]) Inspect(*Req) (Inspect, error) { return Inspect{}, nil }
 func (sideEntry[M, E]) Decode(*Req) (*M, error) {
 	return nil, errors.New("业务包的请求没有原文")
 }
-func (e sideEntry[M, E]) Writer(Inspect) EntryWriter[E] {
+func (e sideEntry[M, E]) Writer(Inspect) ClientWriter[E] {
 	if e.w != nil {
 		return e.w
 	}

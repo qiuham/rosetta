@@ -81,13 +81,13 @@ func (*ejectLog) Log(int, string, ...any) {}
 
 func nodeServer(t *testing.T, up Upstream[int, int], rep Reporter, pool Pool, nodes ...Node) *httptest.Server {
 	t.Helper()
-	s := New(Config[int, int]{Entries: map[string]Entry[int, int]{"POST /x": lineEntry{}},
+	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": lineEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": up}, Callers: anyCaller{}, Credentials: tokenCreds{}, Reporter: rep})
 	for i := range nodes {
 		nodes[i].Pool, nodes[i].Converter, nodes[i].Weight = "p", "conv", 1
 	}
 	pool.Name = "p"
-	if err := s.Apply(&Snapshot{Pools: []Pool{pool}, Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}, Nodes: nodes}); err != nil {
+	if err := s.Apply(&Snapshot{Pools: []Pool{pool}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}, Nodes: nodes}); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.Handler())
@@ -160,10 +160,10 @@ func TestNodeGoneClosesConns(t *testing.T) {
 	}
 	up.Start()
 	defer up.Close()
-	s := New(Config[int, int]{Entries: map[string]Entry[int, int]{"POST /x": lineEntry{}},
+	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": lineEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": nodeUp{}}, Callers: anyCaller{}, Credentials: tokenCreds{}})
 	snap := func(gen uint64) *Snapshot {
-		return &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
+		return &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
 			Nodes: []Node{{ID: "a", Gen: gen, Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: up.URL}}}}
 	}
 	if err := s.Apply(snap(1)); err != nil {
@@ -269,12 +269,12 @@ func TestNodeClientGone(t *testing.T) {
 }
 
 func newNodeClientServer() *Server[int, int] {
-	return New(Config[int, int]{Entries: map[string]Entry[int, int]{"POST /x": lineEntry{}},
+	return New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": lineEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": nodeUp{}}, Callers: anyCaller{}, Credentials: tokenCreds{}})
 }
 
 func nodeClientSnap(base string, gen uint64, ids ...string) *Snapshot {
-	sn := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}
+	sn := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}
 	for _, id := range ids {
 		sn.Nodes = append(sn.Nodes, Node{ID: id, Gen: gen, Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: base}})
 	}

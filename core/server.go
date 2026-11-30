@@ -17,15 +17,15 @@ import (
 
 // Config 是建 Server 用的东西。转换器按名字登记；节点、调用方、凭据由业务包给。
 type Config[M, E any] struct {
-	Entries     map[string]Entry[M, E]    // 入口路径（http.ServeMux 的写法，例："POST /v1/messages"）→ 入口转换器
+	Clients     map[string]Client[M, E]   // 实现名 → 客户端转换器，例："codex_cli"；哪个地址用哪个由快照的 Entries 定
 	Upstreams   map[string]Upstream[M, E] // 实现名 → 上游转换器，例："codex"
 	Callers     Callers
 	Credentials Credentials
 	Reporter    Reporter
 	Explainer   Explainer // 可选
-	// Client 可选：按节点地址给客户端（代理、拨号、根证书、连接池的参数）；nil 时用默认的。核心按节点 + 世代各复制一份
+	// HTTPClient 可选：按节点地址给 HTTP 客户端（代理、拨号、根证书、连接池的参数）；nil 时用默认的。核心按节点 + 世代各复制一份
 	// （Transport 是 *http.Transport 时 Clone，别的 RoundTripper 原样用），所以不同节点不共用上游连接（Server.client）。
-	Client func(e Endpoint) *http.Client
+	HTTPClient func(e Endpoint) *http.Client
 	// Decoders 是回复体解码器：Content-Encoding 的值（小写）→ 解码。gzip、deflate（标准库）、br（andybalholm/brotli）核心自带；别的由业务包接进来（例：zstd）。
 	Decoders   map[string]func(io.Reader) (io.Reader, error)
 	MaxBody    int64            // 请求体上限；0 表示 32 MB
@@ -99,13 +99,17 @@ func (s *Server[M, E]) Apply(snap *Snapshot) error {
 	for k := range s.cfg.Upstreams {
 		ups[k] = true
 	}
-	ens := make(map[string]bool, len(s.cfg.Entries))
-	for k := range s.cfg.Entries {
-		ens[k] = true
+	cls := make(map[string]bool, len(s.cfg.Clients))
+	for k := range s.cfg.Clients {
+		cls[k] = true
 	}
-	c, err := compile(snap, ups, ens)
+	c, err := compile(snap, ups, cls)
 	if err != nil {
 		return err
+	}
+	c.mux = http.NewServeMux() // compile 查过写法、不重复，这里不会 panic
+	for _, e := range c.entries {
+		c.mux.Handle(e.Path, &entryHandler[M, E]{s: s, entry: e, client: s.cfg.Clients[e.Client]})
 	}
 	s.snap.Store(c)
 	s.picker.reset(c)
@@ -134,13 +138,29 @@ func (s *Server[M, E]) Converters() []string {
 	return out
 }
 
-// Handler 返回按入口路径分发的 http.Handler。
+// Handler 返回按当前快照的入口分发的 http.Handler：换快照时入口跟着换，不用重建。没有快照、没有这个入口时回 404。
 func (s *Server[M, E]) Handler() http.Handler {
-	mux := http.NewServeMux()
-	for path, en := range s.cfg.Entries {
-		mux.Handle(path, &entryHandler[M, E]{s: s, path: path, entry: en})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c := s.snap.Load()
+		if c == nil {
+			http.NotFound(w, r)
+			return
+		}
+		c.mux.ServeHTTP(w, r)
+	})
+}
+
+// Entry 报告当前快照里谁接请求 r：入口和它的路径写法。业务包分开模型入口和别的地址、给入口包一层（例：本地数 token）时用它。
+func (s *Server[M, E]) Entry(r *http.Request) (*Entry, bool) {
+	c := s.snap.Load()
+	if c == nil {
+		return nil, false
 	}
-	return mux
+	if _, pattern := c.mux.Handler(r); pattern != "" {
+		e := c.entries[pattern]
+		return e, e != nil
+	}
+	return nil, false
 }
 
 // client 是节点 n 自己的客户端：第一次用时从 Config.Client（没给时用默认的）复制一份，按节点 + 世代记下。
@@ -154,8 +174,8 @@ func (s *Server[M, E]) client(n *Node) *http.Client {
 		return c
 	}
 	var base *http.Client
-	if s.cfg.Client != nil {
-		base = s.cfg.Client(n.Endpoint)
+	if s.cfg.HTTPClient != nil {
+		base = s.cfg.HTTPClient(n.Endpoint)
 	} else {
 		base = defaultClient(n.Endpoint)
 	}
@@ -235,14 +255,14 @@ func (s *Server[M, E]) log(level int, msg string, kv ...any) {
 }
 
 type entryHandler[M, E any] struct {
-	s     *Server[M, E]
-	path  string
-	entry Entry[M, E]
+	s      *Server[M, E]
+	entry  *Entry
+	client Client[M, E]
 }
 
 func (h *entryHandler[M, E]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s := h.s
-	c := &call[M, E]{s: s, entry: h.entry, path: h.path, start: s.cfg.Now(), id: s.cfg.NewID(),
+	c := &call[M, E]{s: s, client: h.client, path: h.entry.Path, start: s.cfg.Now(), id: s.cfg.NewID(),
 		ctx: r.Context(), out: &out{w: w, g: s.guard}, exclude: map[nodeKey]bool{}, sameCount: map[string]int{}}
 	c.meters = c.meterBuf[:0]
 	c.slot = s.guard.open(c.id)
@@ -255,7 +275,7 @@ func (h *entryHandler[M, E]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.failNow(Failure{Status: http.StatusServiceUnavailable, Code: CodeAPI, Message: "还没有配置快照"})
 		return
 	}
-	caller, f := s.cfg.Callers.Lookup(r)
+	caller, f := s.cfg.Callers.Lookup(r, h.entry)
 	if f != nil {
 		c.failNow(*f)
 		return
@@ -276,7 +296,7 @@ func (h *entryHandler[M, E]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	for _, k := range caller.Strip {
 		hdr.Del(k)
 	}
-	c.req = &Req{Method: r.Method, Path: r.URL.Path, RawQuery: r.URL.RawQuery, Header: HeaderOf(hdr), Body: body}
+	c.req = &Req{Method: r.Method, Path: r.URL.Path, RawQuery: r.URL.RawQuery, Header: HeaderOf(hdr), Body: body, Opts: h.entry.Opts}
 	c.serve()
 }
 
@@ -331,8 +351,8 @@ func (c *call[M, E]) recoverPanic() {
 	}
 	defer func() { _ = recover() }() // 写错误时再 panic 就不写了
 	f := Failure{Status: http.StatusInternalServerError, Code: CodeAPI, Message: "网关内部错误（请求编号 " + c.id + "）"}
-	if c.w == nil && c.entry != nil {
-		c.w = c.entry.Writer(c.ins)
+	if c.w == nil && c.client != nil {
+		c.w = c.client.Writer(c.ins)
 	}
 	_ = c.w.Fail(c.out, f)
 }

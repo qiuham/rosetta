@@ -25,22 +25,11 @@ import (
 	"rosetta/core"
 	"rosetta/executor"
 	"rosetta/pool"
-	"rosetta/sdk/format/chat"
-	"rosetta/sdk/format/claude"
-	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/zstd"
 	"rosetta/selfupdate"
 	"rosetta/store"
-)
-
-// 新核心的入口路径。
-const (
-	pathMessages  = "POST /v1/messages"
-	pathCount     = "POST /v1/messages/count_tokens"
-	pathResponses = "POST /v1/responses"
-	pathChat      = "POST /v1/chat/completions"
 )
 
 // Gateway 是组装好的网关。用完调 Close。
@@ -71,10 +60,11 @@ type Gateway struct {
 	refreshMu sync.Mutex
 	inputs    atomic.Pointer[inputs] // 拼上一份快照时的输入版本
 	nodes     atomic.Pointer[map[string]nodeInfo]
-	probes    probeTimes // 每个号最近一次额度探测的时刻（probe.go）
-	slots     *limiter   // 每个号正在用的并发名额（limit.go）
-	probeMu   sync.Map   // 每个号的自动探测串行锁
-	cardUses  cardUses   // 结果不明的用卡（credits.go）：同一张卡 10 分钟内再用时拿同一个编号
+	entries   atomic.Pointer[entryTable] // 当前快照的入口（clients.go）：哪个地址是什么操作、模型列表的地址
+	probes    probeTimes                 // 每个号最近一次额度探测的时刻（probe.go）
+	slots     *limiter                   // 每个号正在用的并发名额（limit.go）
+	probeMu   sync.Map                   // 每个号的自动探测串行锁
+	cardUses  cardUses                   // 结果不明的用卡（credits.go）：同一张卡 10 分钟内再用时拿同一个编号
 }
 
 // inputs 是拼快照的输入的版本：配置、账号和 key、模型清单和版本号。有一个变了，下一个请求先重拼快照
@@ -144,14 +134,13 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 	clients := newClients(cfg, o.Client)
 	g.clients = clients
 	g.Core = core.New(core.Config[ir.Request, ir.Event]{
-		Entries: map[string]core.Entry[ir.Request, ir.Event]{pathMessages: claude.Entry{}, pathResponses: responses.Entry{},
-			pathChat: chat.Entry{}, pathCount: claude.Entry{Op: llm.OpCountTokens}},
+		Clients:       clientConvs(),
 		Upstreams:     upstreams(),
 		Callers:       callers{g},
 		Credentials:   limitedCreds{Credentials: g.creds, g: g},
 		Reporter:      reporter{g: g, log: o.Log},
 		Explainer:     explainer{g},
-		Client:        clients,
+		HTTPClient:    clients,
 		Decoders:      map[string]func(io.Reader) (io.Reader, error){zstd.Name: zstd.Reader},
 		MaxBody:       cfg.Limits.MaxBodyBytes,
 		Now:           o.Now,
@@ -167,7 +156,7 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 	if err != nil {
 		return err
 	}
-	adm := admin.New(admin.Deps{Converters: docs, Plugins: gatewayDocs(l, pd, o.Log), Platforms: platformDocs, Loader: l, Store: st, Catalog: cat, Now: o.Now, Log: o.Log,
+	adm := admin.New(admin.Deps{Converters: docs, ClientPaths: g.ClientPaths, Harnesses: harnessDocs(l.Current), Plugins: gatewayDocs(l, pd, o.Log), Platforms: platformDocs, Loader: l, Store: st, Catalog: cat, Now: o.Now, Log: o.Log,
 		Files: o.AdminFiles, Updater: g.update, Restart: g.Restart, Compile: func() any { return g.compile.Status() }, Manage: pd, Probe: g.Probe, BalanceQuery: g.BalanceQuery, UseCard: g.UseCard, Login: g.login, Relogin: g.Relogin,
 		AddAccount: func(ctx context.Context, a store.Account, c store.Credential) error {
 			return AddAccount(ctx, st, l.Current(), a, c)
@@ -189,20 +178,36 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 		Updates: updateDeps(l.Current, o.Now)})
 	mux, ah := http.NewServeMux(), adm.Handler()
 	mux.Handle("/api/", ah)
-	mux.Handle("/", site(g.routes(), g.fresh, ah))
+	mux.Handle("/", g.fresh(g.site(ah)))
 	g.Handler = mux
 	return nil
 }
 
-// site 分开模型入口和管理网页（照 sub2api 的 shouldBypassEmbeddedFrontend，internal/web/embed_on.go 第 355 行）：
-// 网关路由认得的地址、/v1/ 开头的地址、不是 GET、HEAD 的请求交给网关路由（认不得时它回 404、405）；其余的 GET 是网页，
-// 交给 page（admin.Handler 里没有对应文件的地址给 index.html）。例：GET /accounts 是网页，POST /v1/messages 是模型入口。
-func site(routes *http.ServeMux, fresh func(http.Handler) http.Handler, page http.Handler) http.Handler {
-	relay := fresh(routes)
+// site 分开模型入口和管理网页（照 sub2api 的 shouldBypassEmbeddedFrontend，internal/web/embed_on.go 第 355 行），按这个先后：
+//  1. 当前快照的入口（客户端插件设置的地址）：交给核心；数 token 的入口先看能不能本地估（count）；
+//  2. 模型列表的地址（客户端插件设置的 models_paths）：models；
+//  3. 网关自己的地址（healthz、status、sync）；
+//  4. 别的不是 GET、HEAD 的请求，和 /v1/ 开头的地址：回 404；
+//  5. 其余的 GET 是网页，交给 page（admin.Handler 里没有对应文件的地址给 index.html）。
+//
+// 例：POST /responses 是 Codex 的入口，GET /models 是模型列表，GET /accounts 是网页。
+func (g *Gateway) site(page http.Handler) http.Handler {
+	coreH, own := g.Core.Handler(), g.routes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, pattern := routes.Handler(r)
-		if pattern != "" || strings.HasPrefix(r.URL.Path, "/v1/") || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
-			relay.ServeHTTP(w, r)
+		if e, ok := g.Core.Entry(r); ok {
+			if t := g.entries.Load(); t != nil && t.ops[e.Path] == llm.OpCountTokens {
+				g.count(w, r, e, coreH)
+				return
+			}
+			coreH.ServeHTTP(w, r)
+			return
+		}
+		if mcs := g.modelsAt(r); mcs != nil {
+			g.models(w, r, mcs)
+			return
+		}
+		if _, pattern := own.Handler(r); pattern != "" || strings.HasPrefix(r.URL.Path, "/v1/") || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+			own.ServeHTTP(w, r)
 			return
 		}
 		page.ServeHTTP(w, r)
@@ -216,7 +221,7 @@ func (g *Gateway) newCompile(l *config.Loader, o Options) *pluginDir {
 	if now == nil {
 		now = time.Now
 	}
-	pd := &pluginDir{cfg: l.Current, builder: g.compile, now: now}
+	pd := &pluginDir{cfg: l.Current, builder: g.compile, now: now, changed: func() { _ = g.Refresh() }}
 	g.compile.onBuilt = func(tag string, err error) {
 		e := logEntry{Action: "build", By: "后台编译", Version: tag[:16], OK: err == nil, Result: "编好了，自检通过，换工作进程"}
 		if err != nil {

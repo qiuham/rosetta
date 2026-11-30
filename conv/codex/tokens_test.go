@@ -79,7 +79,7 @@ func TestTokenMeters(t *testing.T) {
 func TestTokenMetersWS(t *testing.T) {
 	o := Defaults()
 	at := time.Unix(1795491000, 0)
-	a := &plugin.Attempt{Node: "cx01", Opts: &o, Entry: string(llm.FormatClaude), Caller: "k", StickyKey: "s1", N: 1, RequestID: "req1",
+	a := &plugin.Attempt{Node: "cx01", Opts: &o, ClientFormat: string(llm.FormatClaude), Caller: "k", StickyKey: "s1", N: 1, RequestID: "req1",
 		Start: at, Now: at, BaseURL: "https://chatgpt.com/backend-api/codex"}
 	r := &ir.Request{Model: "gpt-6.2-sol", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}}
 	out, rd, err := Converter{}.Build(plugin.Input[ir.Request]{Mid: r}, a)

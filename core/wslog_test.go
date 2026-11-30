@@ -79,9 +79,9 @@ func TestWSEndLog(t *testing.T) {
 		{"ok", nil},
 	} {
 		rec := &logRec{}
-		s := New(Config[int, int]{Entries: map[string]Entry[int, int]{"POST /x": lineEntry{}},
+		s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": lineEntry{}},
 			Upstreams: map[string]Upstream[int, int]{"conv": wsTestUp{}}, Callers: anyCaller{}, Credentials: tokenCreds{}, Reporter: rec})
-		snap := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
+		snap := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
 			Nodes: []Node{{ID: c.node, Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: base}}}}
 		if err := s.Apply(snap); err != nil {
 			t.Fatal(err)

@@ -15,7 +15,7 @@ import (
 	"text/template"
 )
 
-//go:embed all:template
+//go:embed all:template all:template_client
 var tmplFS embed.FS
 
 // nameRe 是插件名的写法（同上传的规矩）：小写字母开头，小写字母、数字、下划线，最多 32 个字符。
@@ -32,9 +32,16 @@ type vars struct {
 	Requires []string // SDK 的依赖（“模块 版本”），写成 indirect
 }
 
-// New 在 dir 生成插件 name 的骨架。sdk 是本机的 SDK 目录（有 go.mod，module rosetta/sdk）。dir 已有文件时不写。
+// New 在 dir 生成上游插件 name 的骨架。sdk 是本机的 SDK 目录（有 go.mod，module rosetta/sdk）。dir 已有文件时不写。
 // 生成的文件：plugin.go、conv.go、official.yaml、plugin_test.go、testdata/、dev/、README.md、go.mod、go.sum（抄 SDK 的）。
-func New(dir, name, sdk string) error {
+func New(dir, name, sdk string) error { return generate(dir, name, sdk, "template") }
+
+// NewClient 在 dir 生成客户端插件 name 的骨架（docs/plan-inbound.md）：plugin.go、official.yaml、plugin_test.go、README.md、
+// go.mod、go.sum。其余同 New。
+func NewClient(dir, name, sdk string) error { return generate(dir, name, sdk, "template_client") }
+
+// generate 照模板目录 root 生成骨架；go.mod 两种插件共用（template/go.mod.tmpl）。
+func generate(dir, name, sdk, root string) error {
 	if !nameRe.MatchString(name) {
 		return fmt.Errorf("插件名 %q 不合规矩：小写字母开头，只用小写字母、数字、下划线，最多 32 个字符", name)
 	}
@@ -58,33 +65,40 @@ func New(dir, name, sdk string) error {
 		return fmt.Errorf("读 SDK 的 go.sum：%w", err)
 	}
 	v := vars{Name: name, Pkg: name, Title: strings.ToUpper(name[:1]) + name[1:], Module: "rosetta-plugin/" + name, Go: goVer, SDK: sdk, Requires: reqs}
-	err = fs.WalkDir(tmplFS, "template", func(p string, d fs.DirEntry, err error) error {
+	err = fs.WalkDir(tmplFS, root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		b, err := tmplFS.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		rel := strings.TrimPrefix(p, "template/")
-		if strings.HasSuffix(rel, ".tmpl") {
-			rel = strings.TrimSuffix(rel, ".tmpl")
-			t, err := template.New(rel).Delims("<%", "%>").Option("missingkey=error").Parse(string(b))
-			if err != nil {
-				return fmt.Errorf("模板 %s：%w", rel, err)
-			}
-			var buf bytes.Buffer
-			if err := t.Execute(&buf, v); err != nil {
-				return fmt.Errorf("模板 %s：%w", rel, err)
-			}
-			b = buf.Bytes()
-		}
-		return write(filepath.Join(dir, filepath.FromSlash(rel)), b)
+		return render(dir, p, strings.TrimPrefix(p, root+"/"), v)
 	})
+	if err == nil && root != "template" {
+		err = render(dir, "template/go.mod.tmpl", "go.mod.tmpl", v)
+	}
 	if err != nil {
 		return err
 	}
 	return write(filepath.Join(dir, "go.sum"), gosum)
+}
+
+// render 把模板文件 p 写成 dir 下的 rel（.tmpl 结尾的按 v 填好、去掉后缀，别的原样抄）。
+func render(dir, p, rel string, v vars) error {
+	b, err := tmplFS.ReadFile(p)
+	if err != nil {
+		return err
+	}
+	if strings.HasSuffix(rel, ".tmpl") {
+		rel = strings.TrimSuffix(rel, ".tmpl")
+		t, err := template.New(rel).Delims("<%", "%>").Option("missingkey=error").Parse(string(b))
+		if err != nil {
+			return fmt.Errorf("模板 %s：%w", rel, err)
+		}
+		var buf bytes.Buffer
+		if err := t.Execute(&buf, v); err != nil {
+			return fmt.Errorf("模板 %s：%w", rel, err)
+		}
+		b = buf.Bytes()
+	}
+	return write(filepath.Join(dir, filepath.FromSlash(rel)), b)
 }
 
 func write(p string, b []byte) error {

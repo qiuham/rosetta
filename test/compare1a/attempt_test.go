@@ -116,7 +116,7 @@ func want200(ctype string) func(t *testing.T, r *coretest.AttemptResult) {
 }
 
 func TestAttemptContract(t *testing.T) {
-	entries := map[string]core.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{}, "POST /v1/responses": responses.Entry{}}
+	entries := map[string]core.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}, "POST /v1/responses": responses.Client{}}
 	opts := func(string) any { o := options(); return &o }
 	ok := sseOf(fakecodex.Text("resp_1", "你好呀"))
 	cases := []coretest.AttemptCase{

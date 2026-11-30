@@ -111,7 +111,7 @@ func usage() {
   rosetta key set <配置目录> <名字> --user <用户>
   rosetta key list <配置目录>
   rosetta key del <配置目录> <名字>
-  rosetta plugin new <名字> [--dir 目录] [--sdk SDK 目录]   （生成插件骨架；SDK 目录不写时从当前目录往上找，或读环境变量 ROSETTA_SDK）
+  rosetta plugin new <名字> [--kind upstream|client] [--dir 目录] [--sdk SDK 目录]   （生成插件骨架，默认上游插件，client 是客户端插件；SDK 目录不写时从当前目录往上找，或读环境变量 ROSETTA_SDK）
   rosetta plugin pack <插件目录> [-o 输出的 zip]           （打成能上传的 zip：去掉 go.mod、go.sum、dev/，照上传的规矩查）`)
 }
 

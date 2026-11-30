@@ -484,7 +484,7 @@ func runner(off *testkit.Wire, ws bool, opts *codex.Options) *coretest.Official[
 	}
 	start := time.Date(2026, 11, 24, 3, 30, 0, 123456789, time.UTC)
 	return &coretest.Official[ir.Request, ir.Event]{
-		Entries:  map[string]core.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{}, "POST /v1/responses": responses.Entry{}},
+		Entries:  map[string]core.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}, "POST /v1/responses": responses.Client{}},
 		Upstream: codex.Converter{}, Opts: &o,
 		Host: "chatgpt.com", Endpoint: core.Endpoint{BaseURL: "/backend-api/codex"},
 		Cred: core.Header{{Name: "Authorization", Value: off.Header.Get("authorization")},

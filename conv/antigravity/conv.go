@@ -171,7 +171,7 @@ var startMap = map[string]string{
 
 // Antigravity 是 antigravity 转换器的登记（约定见 rosetta/sdk/llm/reg）。只用 HTTP/1.1（agy 连 cloudcode-pa 只报 http/1.1）。
 // 版本号跟 official.yaml 走（结构和版本号照同一份官方样本）。
-var Antigravity = reg.Def[Options]{Name: Name, Converter: Converter{}, Defaults: Defaults, Plugin: Plugin, Executor: "google", Auth: reg.OAuth,
+var Antigravity = reg.Upstream[Options]{Name: Name, Converter: Converter{}, Defaults: Defaults, Plugin: Plugin, Executor: "google", Auth: reg.OAuth,
 	Fixed: fixed, HTTP1: true, BaseURL: "https://daily-cloudcode-pa.googleapis.com"}
 
 var _ plugin.Upstream[ir.Request, ir.Event] = Converter{}
@@ -207,9 +207,9 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 		client = in.Raw.Header
 		orig = in.Raw.Header.Get("originator")
 	}
-	tui := ir.Interactive(r, llm.Format(a.Entry), orig, tuiOriginator)
+	tui := ir.Interactive(r, llm.Format(a.ClientFormat), orig, tuiOriginator)
 	r.SessionID = a.StickyKey
-	r.UpstreamSession = session.Upstream(session.Key(a.Caller, a.Entry, a.StickyKey), a.Node)
+	r.UpstreamSession = session.Upstream(session.Key(a.Caller, a.ClientFormat, a.StickyKey), a.Node)
 	r.Account = a.Node
 	ir.ApplySystem(r, &o.Common)
 	seed := r.UpstreamSession

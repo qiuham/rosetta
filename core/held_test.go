@@ -138,9 +138,9 @@ func heldCore(t *testing.T, base string, idle time.Duration, limit int, nodes ..
 	if len(nodes) == 0 {
 		nodes = []string{"n1"}
 	}
-	s := New(Config[int, int]{Entries: map[string]Entry[int, int]{"POST /x": stickyEntry{}},
+	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": stickyEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": heldUp{}}, Callers: anyCaller{}, Credentials: tokenCreds{}, HeldIdle: idle, HeldMax: limit, Reporter: &logRec{}})
-	snap := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}
+	snap := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}
 	for _, n := range nodes {
 		snap.Nodes = append(snap.Nodes, Node{ID: n, Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: base}})
 	}
@@ -341,7 +341,7 @@ func TestHeldNodes(t *testing.T) {
 	s, ts := heldCore(t, up.URL, time.Minute, 0, "n1")
 	heldSend(t, ts.URL, "a", "", "1")
 	waitHeld(t, s, 1)
-	snap := &Snapshot{Version: 2, Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
+	snap := &Snapshot{Version: 2, Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
 		Nodes: []Node{{ID: "n2", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: up.URL}}}}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)

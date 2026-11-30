@@ -12,6 +12,7 @@ import (
 
 	"rosetta/conv/antigravity"
 	"rosetta/core"
+	"rosetta/core/coretest"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm/ir"
 )
@@ -20,13 +21,14 @@ import (
 func tokenServer(t *testing.T, rep core.Reporter, sse string) http.Handler {
 	t.Helper()
 	s := core.New(core.Config[ir.Request, ir.Event]{
-		Entries:   map[string]core.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{}},
+		Clients:   map[string]core.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
 		Upstreams: map[string]core.Upstream[ir.Request, ir.Event]{"ag": antigravity.Converter{}},
 		Callers:   perfCallers{}, Credentials: perfCreds{}, Reporter: rep,
-		Client: func(core.Endpoint) *http.Client { return &http.Client{Transport: fixedRT(sse)} },
+		HTTPClient: func(core.Endpoint) *http.Client { return &http.Client{Transport: fixedRT(sse)} },
 	})
 	snap := &core.Snapshot{Version: 1, Pools: []core.Pool{{Name: "p", Retry: core.RetryPolicy{MaxAttempts: 1}}},
-		Routes: []core.Route{{EntryPath: "POST /v1/messages", Pool: "p"}},
+		Entries: coretest.EntriesFor("POST /v1/messages"),
+		Routes:  []core.Route{{EntryPath: "POST /v1/messages", Pool: "p"}},
 		Nodes: []core.Node{{ID: "ag01", Pool: "p", Converter: "ag", Weight: 1, Opts: perfOpts(t), Endpoint: core.Endpoint{BaseURL: "http://up.invalid"},
 			Attrs: core.Attrs{antigravity.AttrProject: "aicode-consumers"}}}}
 	if err := s.Apply(snap); err != nil {

@@ -13,7 +13,6 @@ import (
 	"rosetta/sdk/errtab"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
-	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 )
 
@@ -21,10 +20,10 @@ import (
 // 所以这里跑用 Authorization 的 anthropic-sub 和 deepseek-responses；anthropic-key、deepseek-claude 的鉴权槽是 X-Api-Key，
 // 它们和 anthropic-sub 共用同一段 build 代码，端到端对照（harness_test.go）跑过。
 
-var entries = map[string]core.Entry[ir.Request, ir.Event]{
-	"POST /v1/messages":              claude.Entry{},
-	"POST /v1/messages/count_tokens": claude.Entry{Op: llm.OpCountTokens},
-	"POST /v1/responses":             responses.Entry{},
+var entries = map[string]core.Client[ir.Request, ir.Event]{
+	"POST /v1/messages":              claude.Client{},
+	"POST /v1/messages/count_tokens": claude.Client{},
+	"POST /v1/responses":             responses.Client{},
 }
 
 func tkReply(r upReply) coretest.Reply {

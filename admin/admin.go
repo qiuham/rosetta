@@ -41,8 +41,12 @@ type Deps struct {
 	Now           func() time.Time // nil 用 time.Now
 	Log           *slog.Logger     // nil 时不写日志
 	Compile       func() any       // 后台编译的状态（GET /api/compile）；nil 时这个接口回 404
-	// Converters 是编进本程序的上游转换器（GET /api/converters），组装根按登记表给。
+	// Converters 是编进本程序的转换器（GET /api/converters）：上游转换器，和客户端转换器（Auth 是空的），组装根按登记表给。
 	Converters []Converter
+	// Harnesses 是客户端目录（GET /api/harnesses），组装根给；nil 时是空的。
+	Harnesses func() []HarnessDoc
+	// ClientPaths 是每个客户端插件现在接的地址（插件编号 → 地址，例 "POST /v1/responses"）：当前快照的入口，插件页显示。nil 时是空的。
+	ClientPaths func() map[string][]string
 	// Plugins 是编进本程序的插件（GET /api/plugins），按插件的 Order 排（一样的按类型），组装根按登记表和插件目录给。
 	// 每次调都读插件目录：改了名称、描述、适用平台马上生效。
 	Plugins func() []PluginDoc
@@ -263,6 +267,7 @@ func (a *Admin) pluginRoutes(api func(pattern string, h http.HandlerFunc)) {
 	api("POST /api/plugins/{name}/install", a.installPlugin)
 	api("PATCH /api/plugins/{name}", a.updatePlugin)
 	api("GET /api/platforms", a.platforms)
+	api("GET /api/harnesses", a.harnesses)
 	api("PUT /api/plugins/{name}/settings", a.putSettings)
 	api("POST /api/sync", a.sync)
 	api("GET /api/client-updates", a.clientUpdates)

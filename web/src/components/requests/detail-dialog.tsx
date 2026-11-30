@@ -1,7 +1,7 @@
 import * as React from "react"
 import { CheckIcon, CopyIcon } from "lucide-react"
 
-import { PlatformTag } from "@/components/plugin-tag"
+import { HarnessTag, PlatformTag } from "@/components/plugin-tag"
 import { Ms, OutcomeBadge } from "@/components/requests/cells"
 import { LoadError } from "@/components/states"
 import { Button } from "@/components/ui/button"
@@ -56,6 +56,7 @@ function Detail({ row, admin }: { row: RequestRow; admin: boolean }) {
           <Item label="用户">{r.user || "—"}</Item>
           <Item label="API 密钥">{r.test ? "测试" : r.key}</Item>
           <Item label="模型"><span className="font-mono text-xs">{r.model || "—"}</span></Item>
+          <Item label="客户端"><HarnessTag harness={r.harness} /></Item>
           {admin ? <Item label="平台">{r.platform ? <PlatformTag platform={r.platform} /> : "—"}</Item> : null}
           {admin ? <Item label="账号">{r.account || "—"}</Item> : null}
           <Item label="耗时"><Ms ms={r.duration_ms} /></Item>

@@ -137,6 +137,7 @@ export const api = {
   installPlugin: (id: string) => call<void>("POST", `/plugins/${seg(id)}/install`),
   updatePlugin: (id: string, ch: C.PluginChange) => call<C.Plugin>("PATCH", `/plugins/${seg(id)}`, ch),
   platforms: () => call<C.Platforms>("GET", "/platforms"),
+  harnesses: () => call<C.Harnesses>("GET", "/harnesses"),
   saveSettings: (name: string, b: C.SettingsSave) => call<C.SettingsSaved>("PUT", `/plugins/${seg(name)}/settings`, b),
   clientUpdates: () => call<C.ClientUpdates>("GET", "/client-updates"),
   saveClientUpdates: (value: C.UpdateSource[] | null, base: string) => call<{ base: string }>("PUT", "/client-updates", { value, base }),

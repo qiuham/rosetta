@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,8 +36,8 @@ import "rosetta/sdk/llm/reg"
 var (
 	AlphaPlugin = reg.Plugin{Name: "alpha", Title: "阿尔法", Platforms: []reg.Platform{{Name: "p", Title: "P", Color: "#000000"}}}
 	BetaPlugin  = reg.Plugin{Name: "beta", Title: "贝塔", Platforms: []reg.Platform{{Name: "p", Title: "P", Color: "#000000"}}}
-	Alpha = reg.Def[O]{Name: "alpha", Converter: C{}, Defaults: D, Plugin: "alpha", Executor: "openai", Auth: reg.OAuth, BaseURL: "https://alpha.invalid"}
-	Beta  = reg.Def[O]{Name: "beta-claude", Converter: C{}, Defaults: D, Plugin: "beta", Executor: "deepseek", Auth: reg.APIKey}
+	Alpha = reg.Upstream[O]{Name: "alpha", Converter: C{}, Defaults: D, Plugin: "alpha", Executor: "openai", Auth: reg.OAuth, BaseURL: "https://alpha.invalid"}
+	Beta  = reg.Upstream[O]{Name: "beta-claude", Converter: C{}, Defaults: D, Plugin: "beta", Executor: "deepseek", Auth: reg.APIKey}
 )
 `,
 		"conv/alpha/official.yaml": "# 照官方 alpha 1.0\nclient_version: 1.0.0\n",
@@ -46,7 +47,7 @@ import "rosetta/sdk/llm/reg"
 
 var GammaPlugin = reg.Plugin{Name: "gamma", Title: "伽马", Platforms: []reg.Platform{{Name: "p", Title: "P", Color: "#000000"}}}
 
-var Gamma = reg.Def[O]{Name: "gamma", Converter: C{}, Defaults: D, Plugin: "gamma", Executor: "google", Auth: reg.OAuth, BaseURL: "https://gamma.invalid"}
+var Gamma = reg.Upstream[O]{Name: "gamma", Converter: C{}, Defaults: D, Plugin: "gamma", Executor: "google", Auth: reg.OAuth, BaseURL: "https://gamma.invalid"}
 `,
 		"conv/entry/entry.go": "package entry\n",
 		"app/app.go":          "package app\n",
@@ -73,6 +74,7 @@ func kimiFiles(pkg, plugin, conv string) map[string]string {
 		"conv.go": `package ` + pkg + `
 
 import (
+	"slices"
 	"strings"
 
 	"rosetta/sdk/llm/reg"
@@ -83,7 +85,7 @@ const Name = "` + plugin + `"
 
 var KimiPlugin = reg.Plugin{Name: Name, Title: "Kimi", Version: "2.3.0", Client: "Kimi CLI", Platforms: []reg.Platform{{Name: "p", Title: "P", Color: "#000000"}}}
 
-var Kimi = reg.Def[Options]{Name: "` + conv + `", Converter: Converter{}, Defaults: Defaults, Plugin: Name, Executor: "deepseek",
+var Kimi = reg.Upstream[Options]{Name: "` + conv + `", Converter: Converter{}, Defaults: Defaults, Plugin: Name, Executor: "deepseek",
 	Auth: reg.APIKey, BaseURL: "https://api.moonshot.invalid"}
 
 var _ = strings.TrimSpace
@@ -355,7 +357,7 @@ func TestPluginOverlay(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg, vers = genRegistry(t, src, d)
-	hasAll(t, reg, []string{`up_kimi "rosetta/conv/up_kimi"`, "reg.Of(up_kimi.Kimi)", `up_alpha "rosetta/conv/up_alpha"`, "up_alpha.KimiPlugin", "gamma.Gamma"},
+	hasAll(t, reg, []string{`up_kimi "rosetta/conv/up_kimi"`, "reg.OfUpstream(up_kimi.Kimi)", `up_alpha "rosetta/conv/up_alpha"`, "up_alpha.KimiPlugin", "gamma.Gamma"},
 		[]string{"alpha.AlphaPlugin", "alpha.BetaPlugin", `"rosetta/conv/alpha"`})
 	if got := fmt.Sprint(vers); got != fmt.Sprint(map[string]string{"kimi": kimi.ID, "alpha": newAlpha.ID, "gamma": "preset"}) {
 		t.Fatalf("版本：%v", vers)
@@ -459,5 +461,59 @@ func TestPluginStates(t *testing.T) {
 	}
 	if sig := pluginsSig(d.root()); sig == "" {
 		t.Error("插件目录的签名是空的")
+	}
+}
+
+// clientFiles 是一个客户端插件的包（例：接 pi 这个客户端，发 Responses 格式）：插件 plugin、客户端转换器 conv。
+func clientFiles(pkg, plugin, conv string) map[string]string {
+	return map[string]string{
+		"conv.go": `package ` + pkg + `
+
+import (
+	"slices"
+	"rosetta/sdk/format/responses"
+	"rosetta/sdk/llm"
+	"rosetta/sdk/llm/reg"
+)
+
+const Name = "` + plugin + `"
+
+var PiPlugin = reg.Plugin{Name: Name, Title: "Pi", Version: "0.1.0"}
+
+var Pi = reg.Client[Options]{Name: "` + conv + `", Client: responses.Client{}, Defaults: Defaults, Plugin: Name}
+
+type Options struct {
+	llm.ClientCommon ` + "`yaml:\",inline\"`" + `
+}
+
+func Defaults() Options {
+	return Options{ClientCommon: llm.ClientCommon{Paths: []string{"POST /pi/v1/responses"}}}
+}
+`,
+	}
+}
+
+// 客户端插件也能上传：不用写适用平台、默认地址；插件页的种类是 client。上游、客户端转换器混在一个包里不收。
+func TestClientPluginUpload(t *testing.T) {
+	d := newPluginDir(t, fakeSource(t), true)
+	ctx := context.Background()
+	v, err := d.Upload(ctx, "boss", false, tgz(t, "", clientFiles("pi", "pi", "pi")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Kind != admin.KindClient {
+		t.Fatalf("这一版的种类：%+v", v)
+	}
+	sts, err := d.States()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := slices.IndexFunc(sts, func(s admin.PluginState) bool { return s.ID == idOf(t, d, "pi") }); i < 0 || sts[i].Kind != admin.KindClient {
+		t.Fatalf("插件页的种类：%+v", sts)
+	}
+	mixed := clientFiles("pi2", "pi2", "pi2")
+	mixed["conv.go"] += "\nvar Up = reg.Upstream[Options]{Name: \"pi2-up\", Converter: nil, Defaults: Defaults, Plugin: Name, Executor: \"deepseek\", Auth: reg.APIKey, BaseURL: \"\"}\n"
+	if _, err := d.Upload(ctx, "boss", false, tgz(t, "", mixed)); status(err) != http.StatusBadRequest || !strings.Contains(err.Error(), "既登记了上游转换器又登记了客户端转换器") {
+		t.Fatalf("混在一起：%v", err)
 	}
 }

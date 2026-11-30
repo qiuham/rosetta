@@ -38,6 +38,30 @@ func TestNewCompiles(t *testing.T) {
 	}
 }
 
+// TestNewClientCompiles：rosetta plugin new --kind client 生成的客户端插件骨架能编译、自带的测试过。-short 时跳过。
+func TestNewClientCompiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("-short：不跑 go test 子进程")
+	}
+	dir := filepath.Join(t.TempDir(), "pi")
+	if err := NewClient(dir, "pi", "../sdk"); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"go.mod", "go.sum", "plugin.go", "official.yaml", "plugin_test.go", "README.md"} {
+		if _, err := os.Stat(filepath.Join(dir, f)); err != nil {
+			t.Errorf("没生成 %s", f)
+		}
+	}
+	for _, args := range [][]string{{"vet", "./..."}, {"test", "-count=1", "./..."}} {
+		cmd := exec.Command("go", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOPROXY=off", "GOFLAGS=-mod=mod", "GOWORK=off")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("go %s：%v\n%s", strings.Join(args, " "), err, out)
+		}
+	}
+}
+
 // TestNewRejects：插件名不合规矩、目录不空、SDK 目录不对都不生成。
 func TestNewRejects(t *testing.T) {
 	for _, c := range []struct{ name, dir, sdk, want string }{

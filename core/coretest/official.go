@@ -28,7 +28,7 @@ import (
 //     回 WSReply 给的消息；客户端关连接为止。Send 返回这次请求期间新到的消息：新握手的连接带握手的头；
 //     核心留着连接、这次没握手（OutRequest.Reuse）时 Line、Header 为空，只有 Frames。
 type Official[M, E any] struct {
-	Entries  map[string]core.Entry[M, E]
+	Entries  map[string]core.Client[M, E]
 	Upstream core.Upstream[M, E]
 	Opts     any           // 节点的选项（第 1 层默认值）
 	Host     string        // 官方的主机名，例："chatgpt.com"
@@ -206,15 +206,16 @@ func (o *Official[M, E]) start(t *testing.T) *officialRun {
 		Nodes: []core.Node{{ID: "n1", Pool: "p", Converter: "conv", Weight: 1, Opts: o.Opts, Endpoint: ep, Attrs: o.Attrs}}}
 	for p := range o.Entries {
 		snap.Routes = append(snap.Routes, core.Route{EntryPath: p, Pool: "p"})
+		snap.Entries = append(snap.Entries, EntriesFor(p)...)
 	}
 	cred := o.Cred
 	if cred == nil {
 		cred = core.Header{{Name: "Authorization", Value: "Bearer test"}}
 	}
 	cl := srv.Client()
-	cfg := core.Config[M, E]{Entries: o.Entries, Upstreams: map[string]core.Upstream[M, E]{"conv": o.Upstream},
+	cfg := core.Config[M, E]{Clients: o.Entries, Upstreams: map[string]core.Upstream[M, E]{"conv": o.Upstream},
 		Callers: callers{}, Credentials: fixedCreds(cred), Reporter: quiet{}, Now: o.Now, NewID: o.NewID,
-		Client: func(core.Endpoint) *http.Client { return cl }}
+		HTTPClient: func(core.Endpoint) *http.Client { return cl }}
 	s := core.New(cfg)
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)

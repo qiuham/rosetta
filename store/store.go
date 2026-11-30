@@ -334,6 +334,7 @@ type RequestRecord struct {
 	RequestID string
 	Key       string // 客户端 key 名
 	User      string // 请求当时 key 的主人（快照：key 后来改归别人也不变）
+	Harness   string // 发请求的客户端（客户端目录里的名字，例 claude_code）；认不出、或不是客户端发的（测试连接）是空串
 	Model     string
 	Plugin    string // 最后一次尝试的号的插件编号；没尝试时为空
 	Platform  string // 最后一次尝试的号的平台（例 deepseek）；没尝试时为空

@@ -14,7 +14,7 @@ import (
 func unitAttempt(base string, marks ...string) *plugin.Attempt {
 	o := codex.Defaults()
 	at := time.Unix(1795491000, 0)
-	return &plugin.Attempt{Node: "cx01", Opts: &o, Entry: string(llm.FormatClaude), Caller: "k", StickyKey: "s1", N: 1,
+	return &plugin.Attempt{Node: "cx01", Opts: &o, ClientFormat: string(llm.FormatClaude), Caller: "k", StickyKey: "s1", N: 1,
 		RequestID: "req1", Start: at, Now: at, BaseURL: base, Marks: marks}
 }
 

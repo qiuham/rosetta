@@ -45,7 +45,7 @@ if grep -n 'rosetta ' sdk/go.mod | grep -v '^1:module'; then
 fi
 
 # 插件：只看每个插件包自己的直接导入（不含测试文件）。
-plugins='./conv/anthropic ./conv/codex ./conv/antigravity ./conv/deepseek ./executor/anthropic ./executor/openai ./executor/google ./executor/deepseek'
+plugins='./conv/anthropic ./conv/codex ./conv/antigravity ./conv/deepseek ./conv/claudecode ./conv/codexcli ./conv/openaicompat ./executor/anthropic ./executor/openai ./executor/google ./executor/deepseek'
 # 暂时允许的“插件 → 同一插件的另一半”（执行器和转换器还没合成一个包；deepseek 的 Claude 格式拉模型清单用 anthropic 执行器的翻页）。
 plugin_pairs=' rosetta/executor/anthropic>rosetta/conv/anthropic rosetta/executor/google>rosetta/conv/antigravity rosetta/executor/openai>rosetta/conv/codex '
 for p in $(go list $plugins); do

@@ -44,6 +44,7 @@ type PluginChange struct {
 	Note      *string   `json:"note"`
 	Platforms *[]string `json:"platforms"`
 	Auths     *[]string `json:"auths"`
+	Harnesses *[]string `json:"harnesses"` // 客户端插件的适用客户端（客户端目录里的名字）
 }
 
 // ExistsError 是上传的插件已经装了（同类型）、又没说替换：接口回 409 和 {error, exists: 插件编号, title: 名称}，网页问要不要替换。
@@ -61,16 +62,26 @@ type PluginError struct {
 
 func (e *PluginError) Error() string { return e.Msg }
 
+// 插件的种类（PluginState.Kind）。
+const (
+	KindClient   = "client"
+	KindUpstream = "upstream"
+)
+
 // PluginState 是一个插件在插件目录里的状态。例：
 // {"id":"p_3f9a2c","name":"OpenAI","version":"preset","running":"preset","status":"active"}。
 type PluginState struct {
-	ID      string `json:"id"`   // 插件编号，装上时生成，之后不变
-	Name    string `json:"name"` // 名称（网页显示，能改）
-	Note    string `json:"note"`
-	Origin  string `json:"-"`       // preset 随程序带的（源码目录里的）；upload 网页上传的。只在里面用：网页上一视同仁
-	Version string `json:"version"` // 插件目录里定的版本：preset（源码目录里那份）或上传的版本号（内容 SHA-256 前 16 位）
-	Running string `json:"running"` // 正在跑的程序里是哪一版；不在程序里是空串
-	Removed bool   `json:"removed"` // 卸载了（程序里可能还在，等换进程）
+	ID string `json:"id"` // 插件编号，装上时生成，之后不变
+	// Kind 是插件的种类：client 客户端插件（一种客户端的接法，例 Claude Code）；upstream 上游插件（一种上游号的连法，例 Anthropic）。
+	Kind string `json:"kind"`
+	// Harnesses 是客户端插件现在适用的客户端（客户端目录里的名字）；上游插件是空的。
+	Harnesses []string `json:"harnesses"`
+	Name      string   `json:"name"` // 名称（网页显示，能改）
+	Note      string   `json:"note"`
+	Origin    string   `json:"-"`       // preset 随程序带的（源码目录里的）；upload 网页上传的。只在里面用：网页上一视同仁
+	Version   string   `json:"version"` // 插件目录里定的版本：preset（源码目录里那份）或上传的版本号（内容 SHA-256 前 16 位）
+	Running   string   `json:"running"` // 正在跑的程序里是哪一版；不在程序里是空串
+	Removed   bool     `json:"removed"` // 卸载了（程序里可能还在，等换进程）
 	// Status：active 在用；pending 等编译、换进程（版本和正在跑的不一样）；removing 卸载了、等换进程；
 	// removed 已卸载（只有随程序带的插件会留着这个状态，网页列在“可安装”里）。
 	Status string `json:"status"`
@@ -87,6 +98,7 @@ type PluginState struct {
 type PluginVersion struct {
 	ID      string `json:"id"`      // 内容 SHA-256 前 16 位
 	Plugin  string `json:"plugin"`  // 插件编号（查包时先是插件类型，收下后换成编号）
+	Kind    string `json:"kind"`    // 种类：client 客户端插件、upstream 上游插件（见 PluginState.Kind）
 	Package string `json:"package"` // Go 包名
 	Title   string `json:"title"`
 	// PluginVersion、Client 是包里 reg.Plugin 声明的插件版本和模拟的官方客户端名。

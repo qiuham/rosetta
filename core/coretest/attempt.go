@@ -58,7 +58,7 @@ type AttemptResult struct {
 //  1. 回复头只交一次：每个拿到回复的读者，ReadHead 正好调 1 次；没发出去的读者 0 次。
 //  2. 中间值只读：Build 前后，中间值（按 JSON 写出来比）不变。
 //  3. 每次尝试重新生成：Build 次数等于上游收到的请求数（Build 出错的除外），每次交出的读者是新的。
-func Attempt[M, E any](t *testing.T, entries map[string]core.Entry[M, E], up core.Upstream[M, E], opts func(node string) any, cases []AttemptCase) {
+func Attempt[M, E any](t *testing.T, entries map[string]core.Client[M, E], up core.Upstream[M, E], opts func(node string) any, cases []AttemptCase) {
 	t.Helper()
 	for _, c := range cases {
 		t.Run(c.Name, func(t *testing.T) {
@@ -82,7 +82,7 @@ func Attempt[M, E any](t *testing.T, entries map[string]core.Entry[M, E], up cor
 	}
 }
 
-func runAttempt[M, E any](t *testing.T, entries map[string]core.Entry[M, E], up core.Upstream[M, E], opts func(string) any, c AttemptCase) *AttemptResult {
+func runAttempt[M, E any](t *testing.T, entries map[string]core.Client[M, E], up core.Upstream[M, E], opts func(string) any, c AttemptCase) *AttemptResult {
 	res := &AttemptResult{}
 	var mu sync.Mutex
 	next := 0
@@ -128,8 +128,9 @@ func runAttempt[M, E any](t *testing.T, entries map[string]core.Entry[M, E], up 
 	}
 	for p := range entries {
 		snap.Routes = append(snap.Routes, core.Route{EntryPath: p, Pool: "p"})
+		snap.Entries = append(snap.Entries, EntriesFor(p)...)
 	}
-	s := core.New(core.Config[M, E]{Entries: entries, Upstreams: ups, Callers: callers{}, Credentials: creds{}, Reporter: quiet{},
+	s := core.New(core.Config[M, E]{Clients: entries, Upstreams: ups, Callers: callers{}, Credentials: creds{}, Reporter: quiet{},
 		Decoders: map[string]func(io.Reader) (io.Reader, error){zstd.Name: zstd.Reader}})
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)
@@ -203,7 +204,7 @@ func (r *countReader[E]) Classify(e *core.ErrReply) core.Verdict   { return r.in
 
 type callers struct{}
 
-func (callers) Lookup(*http.Request) (core.Caller, *core.Failure) {
+func (callers) Lookup(*http.Request, *core.Entry) (core.Caller, *core.Failure) {
 	return core.Caller{Name: "testkit", Strip: []string{"Authorization", "X-Api-Key"}}, nil
 }
 
@@ -226,3 +227,12 @@ func (quiet) Eject(string, uint64, time.Time, string) {}
 func (quiet) Meter(string, uint64, []core.Meter)      {}
 func (quiet) Record(core.Record)                      {}
 func (quiet) Log(int, string, ...any)                 {}
+
+// EntriesFor 是测试用的入口：每个路径一个，客户端转换器的名字就是这个路径（测试把 Config.Clients 的键写成路径）。
+func EntriesFor(paths ...string) []core.Entry {
+	out := make([]core.Entry, 0, len(paths))
+	for _, p := range paths {
+		out = append(out, core.Entry{Path: p, Client: p})
+	}
+	return out
+}

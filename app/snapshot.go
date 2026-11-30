@@ -43,7 +43,7 @@ func checkOptions(cfg *config.Config) error {
 	if registryErr != nil {
 		return registryErr
 	}
-	var errs []error
+	errs := []error{checkClients(cfg)}
 	for _, name := range pluginIDs(cfg) {
 		_, written := cfg.Settings[name]
 		p, _ := pluginOf(cfg, name)
@@ -66,7 +66,7 @@ func checkOptions(cfg *config.Config) error {
 //
 // 选项里写的资源（opt.Resourced）由 res 给：加载配置时从配置目录读（loadResources），之后从读好的取（resourcesOf）。
 // res 为 nil 时不读资源（执行器读的值用不到资源：没放资源也照样按插件设置刷新令牌）。
-func options(cfg *config.Config, e *reg.Entry, a account.Account, res func(string) ([]byte, error)) (any, error) {
+func options(cfg *config.Config, e *reg.UpstreamConv, a account.Account, res func(string) ([]byte, error)) (any, error) {
 	layers, err := pluginLayer(cfg, a.Plugin, e)
 	if err != nil {
 		return nil, err
@@ -106,12 +106,16 @@ func options(cfg *config.Config, e *reg.Entry, a account.Account, res func(strin
 
 // pluginLayer 是第 2 层：插件设置里插件的选项，只留转换器 e 声明了的键（同一个插件的几个转换器共用插件设置，例：anthropic 的
 // claude_code 只有 anthropic-sub 有，anthropic-key 不读它）。哪个转换器都没声明的键由 checkOptions 报错。没写时没有。
-func pluginLayer(cfg *config.Config, plugin string, e *reg.Entry) ([][]byte, error) {
+func pluginLayer(cfg *config.Config, plugin string, e *reg.UpstreamConv) ([][]byte, error) {
+	return settingsLayer(cfg, plugin, optionKeys(e))
+}
+
+// settingsLayer 是插件 plugin 的设置里只留键 keys 的那些，写成一层 YAML（上游插件、客户端插件共用）。没写时没有。
+func settingsLayer(cfg *config.Config, plugin string, keys map[string]bool) ([][]byte, error) {
 	n := cfg.SettingsOf(plugin).Options
 	if n.Kind == 0 {
 		return [][]byte{nil}, nil
 	}
-	keys := optionKeys(e)
 	kept := yaml.Node{Kind: yaml.MappingNode, Tag: n.Tag, Line: n.Line, Column: n.Column}
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		if keys[n.Content[i].Value] {
@@ -128,13 +132,17 @@ func pluginLayer(cfg *config.Config, plugin string, e *reg.Entry) ([][]byte, err
 	return [][]byte{b}, nil
 }
 
-// optionKeys 是转换器 e 的选项的顶层键（Schema 的 properties）。按转换器名记下，只算一次。
-func optionKeys(e *reg.Entry) map[string]bool {
-	if k, ok := optKeys.Load(e.Name); ok {
+// optionKeys 是上游转换器 e 的选项的顶层键（Schema 的 properties）。
+func optionKeys(e *reg.UpstreamConv) map[string]bool { return optionKeysOf(e.Name, e.Schema) }
+
+// optionKeysOf 是选项 Schema 的顶层键（properties），按 name 记下，只算一次。name 要分得开上游转换器和客户端转换器
+// （它们的名字可以一样，例 codex）：客户端转换器写 "client/<名字>"。
+func optionKeysOf(name string, schema func() ([]byte, error)) map[string]bool {
+	if k, ok := optKeys.Load(name); ok {
 		return k.(map[string]bool)
 	}
 	keys := map[string]bool{}
-	if b, err := e.Schema(); err == nil {
+	if b, err := schema(); err == nil {
 		var s struct {
 			Properties map[string]json.RawMessage `json:"properties"`
 		}
@@ -144,23 +152,28 @@ func optionKeys(e *reg.Entry) map[string]bool {
 			}
 		}
 	}
-	optKeys.Store(e.Name, keys)
+	optKeys.Store(name, keys)
 	return keys
 }
 
-var optKeys sync.Map // 转换器名 → 顶层键
+var optKeys sync.Map // 名字 → 顶层键
 
 // unknownKeys 查插件设置里有没有这个插件的转换器都没声明的键（写错了的键）。
 func unknownKeys(cfg *config.Config, plugin string, p *pluginInfo) error {
+	keys := make([]map[string]bool, 0, len(p.convs))
+	for _, e := range p.convs {
+		keys = append(keys, optionKeys(e))
+	}
+	return unknownKeysOf(cfg, plugin, keys)
+}
+
+// unknownKeysOf 查插件设置里有没有 keys 里哪一组都没有的键。
+func unknownKeysOf(cfg *config.Config, plugin string, keys []map[string]bool) error {
 	n := cfg.SettingsOf(plugin).Options
 	var errs []error
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := n.Content[i]
-		known := false
-		for _, e := range p.convs {
-			known = known || optionKeys(e)[k.Value]
-		}
-		if !known {
+		if !slices.ContainsFunc(keys, func(m map[string]bool) bool { return m[k.Value] }) {
 			errs = append(errs, fmt.Errorf("插件 %s 的设置第 %d 行：字段 %s 没有声明", plugin, k.Line, k.Value))
 		}
 	}
@@ -255,11 +268,12 @@ func (g *Gateway) Refresh() error {
 
 // refresh 拼快照并记下拼它时的输入版本。调用方拿着 refreshMu。
 func (g *Gateway) refresh(in *inputs) error {
-	snap, nodes := g.snapshot()
+	snap, nodes, entries := g.snapshot()
 	snap.Version = g.version.Add(1)
 	err := g.Core.Apply(snap)
 	if err == nil {
 		g.nodes.Store(&nodes)
+		g.entries.Store(entries)
 	}
 	g.inputs.Store(in)
 	return err
@@ -276,9 +290,8 @@ func weight(a account.Account, keys []core.KeyMatch) uint32 {
 
 // snapshot 拼一份快照：一个号一个节点，全在一个池里。节点接哪些模型（Keys、Except）由号的模型清单、白名单、别名、
 // 排除模型算（keysOf），挑选的层（Tier）是号的优先级。号没迁移、插件或选项不对时这个号先不用（记 Warn）。
-// 路由（照 CPA）：对话的两个入口各一条，接全部模型；数 token 的入口两条：先找能转给上游数的节点（count=upstream），
-// 没有再本地估。
-func (g *Gateway) snapshot() (*core.Snapshot, map[string]nodeInfo) {
+// 入口来自客户端插件的设置（buildEntries），路由见 routesOf。
+func (g *Gateway) snapshot() (*core.Snapshot, map[string]nodeInfo, *entryTable) {
 	cfg := g.Loader.Current()
 	s := &core.Snapshot{Taken: g.now(), Pools: []core.Pool{{Name: poolName,
 		Retry:    core.RetryPolicy{MaxAttempts: cfg.Limits.MaxAttempts, MaxWait: cfg.Limits.MaxRetryWait, CredentialWait: 10 * time.Second},
@@ -328,13 +341,28 @@ func (g *Gateway) snapshot() (*core.Snapshot, map[string]nodeInfo) {
 		p, _ := g.executors[a.Plugin].(auth.Provider)
 		nodes[a.ID] = nodeInfo{acct: a, prov: p, node: n}
 	}
-	for _, p := range []string{pathMessages, pathResponses, pathChat} {
-		s.Routes = append(s.Routes, core.Route{EntryPath: p, Pool: poolName})
+	t, err := buildEntries(cfg)
+	if err != nil { // 加载配置时查过（checkClients），这里只会是程序里的客户端插件自己的默认值不对
+		g.log.Warn("客户端插件的入口有问题，有问题的先不用", "err", err)
 	}
+	s.Entries, s.Routes = t.entries, routesOf(t)
+	return s, nodes, t
+}
+
+// routesOf 是入口的路由（照 CPA）：对话的入口各一条，接全部模型；数 token 的入口两条：先找能转给上游数的节点
+// （count=upstream），没有再本地估。
+func routesOf(t *entryTable) []core.Route {
+	var out []core.Route
 	up := core.Attrs{"count": config.CountUpstream}
-	s.Routes = append(s.Routes, core.Route{EntryPath: pathCount, Pool: poolName, Need: up, Attrs: up},
-		core.Route{EntryPath: pathCount, Pool: poolName, Attrs: core.Attrs{"count": config.CountLocal}})
-	return s, nodes
+	for _, e := range t.entries {
+		if t.ops[e.Path] == llm.OpCountTokens {
+			out = append(out, core.Route{EntryPath: e.Path, Pool: poolName, Need: up, Attrs: up},
+				core.Route{EntryPath: e.Path, Pool: poolName, Attrs: core.Attrs{"count": config.CountLocal}})
+			continue
+		}
+		out = append(out, core.Route{EntryPath: e.Path, Pool: poolName})
+	}
+	return out
 }
 
 // keysOf 是号 a 接哪些模型（客户端发的名字），照 CPA（sdk/cliproxy/auth/selector.go 第 801 到 1030 行按号的模型挑，

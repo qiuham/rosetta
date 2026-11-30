@@ -19,7 +19,8 @@ type requestItem struct {
 	At         *string       `json:"at"`
 	RequestID  string        `json:"request_id"`
 	Key        string        `json:"key"`
-	User       string        `json:"user"` // 请求当时 key 的主人
+	User       string        `json:"user"`    // 请求当时 key 的主人
+	Harness    string        `json:"harness"` // 发请求的客户端（客户端目录里的名字，例 claude_code）；认不出是空串
 	Model      string        `json:"model"`
 	Platform   string        `json:"platform"` // 最后一次尝试的号的平台（例 deepseek）；没尝试时为空
 	Account    string        `json:"account"`
@@ -41,7 +42,7 @@ type requestItem struct {
 func newRequestItem(x store.RequestRecord, admin bool) requestItem {
 	it := requestItem{Seq: x.Seq, At: stamp(x.At), RequestID: x.RequestID, Key: x.Key, User: x.User, Model: x.Model, Platform: x.Platform,
 		Account: x.Account, Attempts: x.Attempts, Status: x.Status, DurationMS: x.Millis, Outcome: x.Outcome, Test: x.Test,
-		Transport: x.Transport, UpstreamTransport: x.UpstreamTransport, Fail: x.Fail, Events: x.Events}
+		Transport: x.Transport, UpstreamTransport: x.UpstreamTransport, Fail: x.Fail, Events: x.Events, Harness: x.Harness}
 	if x.Tokens != nil {
 		tb := newTokensBody(*x.Tokens)
 		it.Tokens = &tb

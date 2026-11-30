@@ -1,0 +1,12 @@
+# OpenAI 兼容客户端（OpenAI SDK、Cursor、OpenCode 等发 Chat Completions 的）的默认值。
+# base_url 填到 /v1（官方写法）发 /v1/chat/completions，填根地址发 /chat/completions，两个都接（照 sub2api、LiteLLM）。
+paths:
+  - POST /v1/chat/completions
+  - POST /chat/completions
+key_from:
+  - header: Authorization
+    scheme: Bearer
+  - header: X-Api-Key
+models_paths:
+  - GET /v1/models
+  - GET /models

@@ -155,7 +155,7 @@ func sigsOf(t *testing.T, body []byte) []string {
 }
 
 func TestAttemptContract(t *testing.T) {
-	entries := map[string]plugin.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{}, "POST /v1/responses": responses.Entry{}}
+	entries := map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}, "POST /v1/responses": responses.Client{}}
 	o := agOpts(t, `errors: [{status: 401, signal: credential_invalid}, {status: 429, code: RATE_LIMIT_EXCEEDED, signal: retry_other}]`)
 	opts := func(string) any { return o }
 	ok := sse(fakeag.Text("你好呀"))
@@ -254,6 +254,6 @@ func TestNoProject(t *testing.T) {
 				t.Fatalf("回 %d，上游 %d 个请求：%s", r.Status, len(r.Upstream), r.Body)
 			}
 		}}}
-	coretest.Attempt(t, map[string]plugin.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{}},
+	coretest.Attempt(t, map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
 		plugin.Upstream[ir.Request, ir.Event](antigravity.Converter{}), func(string) any { return defaultOpts }, cases)
 }

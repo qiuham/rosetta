@@ -1,7 +1,8 @@
-// Package convgen 生成上游转换器的登记表（设计稿 plan-core-sdk.md 第十一节 1C）。
+// Package convgen 生成转换器的登记表（设计稿 plan-core-sdk.md 第十一节 1C）。
 //
 // 它扫源码目录 root 下的 conv/*（每个子目录一个包，只看一层），按 rosetta/sdk/llm/reg 的约定找登记：
-// 包级、导出的变量，值是 reg.Def[选项]{…}（转换器）或 reg.Plugin{…}（插件的元数据）的字面量。检查约定，写 app/registry_gen.go。
+// 包级、导出的变量，值是 reg.Upstream[选项]{…}（上游转换器）、reg.Client[选项]{…}（客户端转换器）
+// 或 reg.Plugin{…}（插件的元数据）的字面量。检查约定，写 app/registry_gen.go。
 // 只用 go/parser 读语法树，不跑 go 命令、不联网，同一份源码生成的字节相同。
 //
 // 两处用它：
@@ -30,10 +31,12 @@ import (
 // Out 是生成的文件（相对源码目录）。
 const Out = "app/registry_gen.go"
 
-// required 是登记必填的字段：转换器（reg.Def）和插件（reg.Plugin）各一组。
+// required 是登记必填的字段：上游转换器（reg.Upstream）、客户端转换器（reg.Client）和插件（reg.Plugin）各一组。
+// 上游插件的 reg.Plugin 另要 Platforms（客户端插件没有平台），扫完按插件登记了哪种转换器再查（checkKinds）。
 var required = map[string][]string{
-	"Def":    {"Name", "Converter", "Defaults", "Plugin", "Executor", "Auth"},
-	"Plugin": {"Name", "Title", "Platforms"},
+	"Upstream": {"Name", "Converter", "Defaults", "Plugin", "Executor", "Auth"},
+	"Client":   {"Name", "Client", "Defaults", "Plugin"},
+	"Plugin":   {"Name", "Title"},
 }
 
 // Conv 是扫到的一个登记。
@@ -44,6 +47,7 @@ type Conv struct {
 	Path   string // 导入路径
 	Var    string // 登记的变量名
 	Plugin bool   // 是插件的元数据（reg.Plugin），不是转换器
+	Client bool   // 是客户端转换器（reg.Client）；Plugin、Client 都假时是上游转换器（reg.Upstream）
 	// Owner 是它属于哪个插件：转换器是字面量里的 Plugin 字段，插件的元数据是 Name 自己。
 	Owner string
 	// Fields 是字面量里写了的字段：字段名 → 值（字符串字面量或本包的字符串常量时是它的值，别的写法是空串）。
@@ -89,7 +93,8 @@ func ScanKeep(root string, keep func(Conv) bool) ([]Conv, error) {
 		out = append(out, cs...)
 	}
 	errs = append(errs, sortCheck(out)...)
-	if len(errs) == 0 && !slices.ContainsFunc(out, func(c Conv) bool { return !c.Plugin }) {
+	errs = append(errs, checkKinds(out)...)
+	if len(errs) == 0 && !slices.ContainsFunc(out, func(c Conv) bool { return !c.Plugin && !c.Client }) {
 		errs = append(errs, errors.New("conv/ 下没有登记任何转换器（约定见 rosetta/sdk/llm/reg）"))
 	}
 	return out, errors.Join(errs...)
@@ -113,22 +118,57 @@ func scanDir(root, rel, name, mod string, keep func(Conv) bool) ([]Conv, string,
 	return cs, pkg, nil
 }
 
-// sortCheck 把登记排好（转换器在前、插件在后，各按名字），报出重复的名字。
+// sortCheck 把登记排好（上游转换器、客户端转换器、插件，各按名字），报出重复的名字。
 func sortCheck(out []Conv) []error {
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].Plugin != out[j].Plugin {
-			return !out[i].Plugin
+		if ki, kj := out[i].kind(), out[j].kind(); ki != kj {
+			return ki < kj
 		}
 		return out[i].Name < out[j].Name
 	})
 	var errs []error
 	for i := 1; i < len(out); i++ {
-		if a, b := out[i-1], out[i]; a.Name == b.Name && a.Plugin == b.Plugin {
-			what := "转换器"
-			if a.Plugin {
-				what = "插件"
-			}
+		if a, b := out[i-1], out[i]; a.Name == b.Name && a.kind() == b.kind() {
+			what := [...]string{"上游转换器", "客户端转换器", "插件"}[a.kind()]
 			errs = append(errs, fmt.Errorf("%s名字 %s 重复：%s 的 %s 和 %s 的 %s", what, a.Name, a.Path, a.Var, b.Path, b.Var))
+		}
+	}
+	return errs
+}
+
+// kind 是登记的种类，排序和查重名用：0 上游转换器、1 客户端转换器、2 插件。
+func (c Conv) kind() int {
+	switch {
+	case c.Plugin:
+		return 2
+	case c.Client:
+		return 1
+	}
+	return 0
+}
+
+// checkKinds 查每个插件只登记一种转换器（上游插件只有 reg.Upstream，客户端插件只有 reg.Client），上游插件写了 Platforms。
+func checkKinds(out []Conv) []error {
+	kinds := map[string]map[bool]bool{} // 插件名 → 登记了哪种（真是客户端转换器）
+	for _, c := range out {
+		if !c.Plugin {
+			if kinds[c.Owner] == nil {
+				kinds[c.Owner] = map[bool]bool{}
+			}
+			kinds[c.Owner][c.Client] = true
+		}
+	}
+	var errs []error
+	for _, c := range out {
+		k := kinds[c.Name]
+		switch {
+		case !c.Plugin:
+		case k[true] && k[false]:
+			errs = append(errs, fmt.Errorf("插件 %s（%s）既登记了上游转换器又登记了客户端转换器：一个插件只做一种，分成两个插件", c.Name, c.Path))
+		case k[false]:
+			if _, ok := c.Fields["Platforms"]; !ok {
+				errs = append(errs, fmt.Errorf("上游插件 %s（%s 的 %s）缺 Platforms", c.Name, c.Path, c.Var))
+			}
 		}
 	}
 	return errs
@@ -221,8 +261,8 @@ func readVar(vs *ast.ValueSpec, i int, alias string, consts map[string]string) (
 		}
 	}
 	switch k := regKind(vs.Type, alias); {
-	case lit == nil && k == "Def":
-		return Conv{}, false, fmt.Errorf("登记要写成字面量 var %s = %s.Def[选项]{…}", name.Name, alias)
+	case lit == nil && (k == "Upstream" || k == "Client"):
+		return Conv{}, false, fmt.Errorf("登记要写成字面量 var %s = %s.%s[选项]{…}", name.Name, alias, k)
 	case lit == nil && k == "Plugin":
 		return Conv{}, false, fmt.Errorf("登记要写成字面量 var %s = %s.Plugin{…}", name.Name, alias)
 	case lit == nil:
@@ -234,7 +274,7 @@ func readVar(vs *ast.ValueSpec, i int, alias string, consts map[string]string) (
 	if err != nil {
 		return Conv{}, false, err
 	}
-	c.Var, c.Plugin = name.Name, kind == "Plugin"
+	c.Var, c.Plugin, c.Client = name.Name, kind == "Plugin", kind == "Client"
 	c.Owner = c.Name
 	if !c.Plugin {
 		if c.Owner = c.Fields["Plugin"]; c.Owner == "" {
@@ -244,7 +284,7 @@ func readVar(vs *ast.ValueSpec, i int, alias string, consts map[string]string) (
 	return c, true, nil
 }
 
-// readDef 查一个 reg.Def 或 reg.Plugin 字面量：字段都按名字写、必填的（required）都有、Name 是不空的字符串常量。
+// readDef 查一个 reg.Upstream、reg.Client 或 reg.Plugin 字面量：字段都按名字写、必填的（required）都有、Name 是不空的字符串常量。
 func readDef(lit *ast.CompositeLit, required []string, consts map[string]string) (Conv, error) {
 	fields := map[string]ast.Expr{}
 	for _, e := range lit.Elts {
@@ -296,7 +336,7 @@ func litValue(e ast.Expr, consts map[string]string) string {
 	return ""
 }
 
-// regKind 报告 t 是不是登记类型：<alias>.Def[…] 回 "Def"，<alias>.Plugin 回 "Plugin"，别的回空串。
+// regKind 报告 t 是不是登记类型：<alias>.Upstream[…]、<alias>.Client[…]、<alias>.Plugin 回类型名，别的回空串。
 func regKind(t ast.Expr, alias string) string {
 	var x ast.Expr
 	switch v := t.(type) {
@@ -305,7 +345,7 @@ func regKind(t ast.Expr, alias string) string {
 	case *ast.IndexListExpr:
 		x = v.X
 	case *ast.SelectorExpr:
-		x = v // Def 没写类型参数：编译器会报
+		x = v // Upstream、Client 没写类型参数：编译器会报
 	default:
 		return ""
 	}
@@ -316,7 +356,7 @@ func regKind(t ast.Expr, alias string) string {
 	if id, ok := sel.X.(*ast.Ident); !ok || id.Name != alias {
 		return ""
 	}
-	if n := sel.Sel.Name; n == "Def" || n == "Plugin" {
+	if n := sel.Sel.Name; n == "Upstream" || n == "Client" || n == "Plugin" {
 		return n
 	}
 	return ""
@@ -412,10 +452,16 @@ func GenerateKeep(root string, keep func(Conv) bool) ([]byte, error) {
 	for _, p := range paths {
 		fmt.Fprintf(&b, "\t%s%q\n", alias[p], p)
 	}
-	b.WriteString(")\n\n// registry 是编进本程序的上游转换器，按名字排序。\nvar registry = []reg.Entry{\n")
+	b.WriteString(")\n\n// registry 是编进本程序的上游转换器，按名字排序。\nvar registry = []reg.UpstreamConv{\n")
 	for _, c := range cs {
-		if !c.Plugin {
-			fmt.Fprintf(&b, "\treg.Of(%s.%s), // %s\n", c.Pkg, c.Var, c.Name)
+		if c.kind() == 0 {
+			fmt.Fprintf(&b, "\treg.OfUpstream(%s.%s), // %s\n", c.Pkg, c.Var, c.Name)
+		}
+	}
+	b.WriteString("}\n\n// clientRegistry 是编进本程序的客户端转换器，按名字排序。\nvar clientRegistry = []reg.ClientConv{\n")
+	for _, c := range cs {
+		if c.Client {
+			fmt.Fprintf(&b, "\treg.OfClient(%s.%s), // %s\n", c.Pkg, c.Var, c.Name)
 		}
 	}
 	b.WriteString("}\n\n// pluginMeta 是编进本程序的插件的元数据，按名字排序。\nvar pluginMeta = []reg.Plugin{\n")

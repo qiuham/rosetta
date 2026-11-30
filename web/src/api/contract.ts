@@ -545,6 +545,8 @@ export type RequestRow = {
   test: boolean
   /** 11-29 加：客户端要的回复方式（照 sub2api 的 request_type）：http 一次回完、sse 流式。 */
   transport: Transport | ""
+  /** 11-30 加：发请求的客户端（客户端目录里的名字，例 claude_code，按 User-Agent 认）；认不出、测试连接是空串。 */
+  harness: string
   /** 11-29 加：最后一次尝试怎么连的上游：http、sse、ws；没发出去时为空。 */
   upstream_transport: Transport | ""
   /** 11-29 加，只给管理员，只在没正常完成时有：失败的原因（例 empty_body）、最后一次尝试收到的消息种类（空格隔开，不含内容）。 */
@@ -643,6 +645,13 @@ export type Plugin = {
 export type PluginState = {
   /** 插件编号。 */
   id: PluginName
+  /**
+   * 插件的种类：client 客户端插件（一种客户端的接法，例 Claude Code、Codex：地址、密钥位置、模型列表地址），
+   * upstream 上游插件（一种上游号的连法，例 Anthropic、OpenAI：号、平台、模型）。插件页分两栏。
+   */
+  kind: "client" | "upstream"
+  /** 客户端插件现在适用的客户端（客户端目录里的名字，例 ["cursor","opencode"]）；上游插件是空数组。插件页“编辑”能改。 */
+  harnesses: string[]
   /** 名称。 */
   name: string
   note: string
@@ -668,7 +677,21 @@ export type PluginState = {
  * states 是插件目录里每个插件的状态（含等编译、卸载了的）；in_use 是每个插件（插件编号）在用的（启用的）号名。
  * POST /api/sync?plugin=… —— 管理员。已实现。马上给每个号拉一次模型清单（plugin 写插件编号；不写是全部插件），返回同样的格式。404 没有这个插件。
  */
-export type Plugins = { plugins: Plugin[]; states: PluginState[]; in_use: Record<string, string[]>; platforms: PlatformDoc[] }
+export type Plugins = {
+  plugins: Plugin[]
+  states: PluginState[]
+  in_use: Record<string, string[]>
+  platforms: PlatformDoc[]
+  /** 客户端插件现在接的地址：插件编号 → 地址（例 "POST /v1/responses"），按插件设置里的先后。 */
+  paths: Record<string, string[]>
+}
+
+/**
+ * GET /api/harnesses —— 登录。11-30 加（客户端目录，和平台目录对称）：每个客户端的名称、图标、颜色，和接它的客户端插件吃的格式
+ * （claude、responses、chat；没有客户端插件接它时是空串）。“使用密钥”按它列客户端、给配置写法；插件页、请求记录显示客户端。
+ */
+export type HarnessDoc = PlatformDoc & { format: "" | "claude" | "responses" | "chat" }
+export type Harnesses = { harnesses: HarnessDoc[] }
 
 /**
  * GET /api/platforms —— 管理员。11-27 加（v4-plugin-eco，暂定名）。平台目录：编进本程序的全部插件声明过的平台的并集，
@@ -749,7 +772,7 @@ export type PluginConflict = { error: string; accounts: string[]; settings: bool
  * 409 重名、去掉的平台有账号在用（PluginConflict，accounts 是在用的号）。
  * POST /api/plugins/{id}/install —— 管理员。装上卸载了的、随程序带的插件，回 202（同上传，后台安装）。
  */
-export type PluginChange = { name?: string; note?: string; platforms?: string[]; auths?: AuthKind[] }
+export type PluginChange = { name?: string; note?: string; platforms?: string[]; auths?: AuthKind[]; harnesses?: string[] }
 
 /** 检查更新表的一行（official.Source；rosetta.yaml 的 client_updates，v5-detail 暂定名）。 */
 export type UpdateSource = { client: string; kind: "json" | "github"; url: string; prefix?: string; command?: string }
@@ -864,8 +887,8 @@ export type ConfigStatus = {
 }
 
 /**
- * GET /api/converters —— 管理员。已实现（admin/admin.go）。编进本程序的出站转换器和它们的选项说明，不含凭据。
- * 插件设置（第 2 层）、号的设置（第 3 层）盖过这里的默认值。
+ * GET /api/converters —— 管理员。已实现（admin/admin.go）。编进本程序的转换器和它们的选项说明，不含凭据：上游转换器，
+ * 和客户端转换器（11-30 客户端插件加；auth 是空串）。插件设置（第 2 层）、号的设置（第 3 层，只有上游转换器有）盖过这里的默认值。
  */
 export type Converters = {
   converters: Array<{
@@ -873,8 +896,8 @@ export type Converters = {
     name: string
     /** 属于哪个插件（插件编号）。 */
     plugin: string
-    /** 用这个转换器的号的认证方式（11-26 step4-accounts-ui 加）。号按插件、认证方式（兼容接口再加格式）找自己的转换器。 */
-    auth: AuthKind
+    /** 用这个转换器的号的认证方式（11-26 step4-accounts-ui 加）。号按插件、认证方式（兼容接口再加格式）找自己的转换器。客户端转换器是空串。 */
+    auth: AuthKind | ""
     /** 吃哪种格式：claude、responses、gemini。 */
     format: string
     /** 选项的 JSON Schema（draft 2020-12）；每个字段的 default 是第 1 层默认值。 */
@@ -993,6 +1016,7 @@ export const endpoints = [
   { method: "PATCH", path: "/plugins/{name}", who: "管理员", status: "已实现", body: "PluginChange", returns: "Plugin", batch: "v4-plugin-eco" },
   { method: "POST", path: "/plugins/{name}/install", who: "管理员", status: "已实现", returns: "202", batch: "v4-plugin-eco" },
   { method: "GET", path: "/platforms", who: "管理员", status: "已实现", returns: "Platforms", batch: "v4-plugin-eco" },
+  { method: "GET", path: "/harnesses", who: "登录", status: "已实现", returns: "Harnesses", batch: "客户端目录（11-30）" },
   { method: "POST", path: "/sync", who: "管理员", status: "已实现", returns: "Plugins" },
   { method: "GET", path: "/client-updates", who: "管理员", status: "已实现", returns: "ClientUpdates", batch: "v5-detail" },
   { method: "PUT", path: "/client-updates", who: "管理员", status: "已实现", returns: "{base}", batch: "v5-detail" },

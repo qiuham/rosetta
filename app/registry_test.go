@@ -100,6 +100,9 @@ func TestConverterSchemaTitles(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkTitles(t, d.Name, "", s)
+		if d.Auth == "" {
+			continue // 客户端转换器：只有地址、密钥位置这几项，没有模型、错误表、请求头
+		}
 		checkGroups(t, d.Name, s)
 		sig := s["properties"].(map[string]any)["errors"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)["signal"].(map[string]any)
 		enum, titles := sig["enum"].([]any), sig["x-enum-titles"].([]any)
@@ -150,7 +153,7 @@ func TestConverterOf(t *testing.T) {
 	}
 }
 
-// 管理接口的内容：每个转换器一项，有 Schema（object、字段带默认值）和第 1 层默认值。
+// 管理接口的内容：每个转换器（上游的、客户端的）一项，有 Schema（object、字段带默认值）和第 1 层默认值。
 // 环境变量 ROSETTA_WANT_CONVERTER 给了名字时，还要求有这个转换器（TestNewConverterPackage 在快照里跑它）。
 func TestConverterDocs(t *testing.T) {
 	docs, err := converterDocs(typeCfg())
@@ -164,7 +167,11 @@ func TestConverterDocs(t *testing.T) {
 			Type       string                    `json:"type"`
 			Properties map[string]map[string]any `json:"properties"`
 		}
-		if err := json.Unmarshal(d.Schema, &s); err != nil || s.Type != "object" || s.Properties["headers"] == nil {
+		key := "headers" // 上游转换器都有的选项；客户端转换器（Auth 是空的）都有 paths
+		if d.Auth == "" {
+			key = "paths"
+		}
+		if err := json.Unmarshal(d.Schema, &s); err != nil || s.Type != "object" || s.Properties[key] == nil {
 			t.Errorf("%s 的 Schema 不对：%v %s", d.Name, err, d.Schema)
 		}
 		var dv map[string]any
@@ -172,8 +179,8 @@ func TestConverterDocs(t *testing.T) {
 			t.Errorf("%s 的默认值不是 JSON 对象：%v", d.Name, err)
 		}
 	}
-	if len(docs) != len(registry) {
-		t.Errorf("%d 项，登记表有 %d 个", len(docs), len(registry))
+	if len(docs) != len(registry)+len(clientRegistry) {
+		t.Errorf("%d 项，登记表有 %d 个上游转换器、%d 个客户端转换器", len(docs), len(registry), len(clientRegistry))
 	}
 	if w := os.Getenv("ROSETTA_WANT_CONVERTER"); w != "" && !names[w] {
 		t.Errorf("没有转换器 %s：%v", w, names)
@@ -210,7 +217,7 @@ func (Converter) Build(core.Input[ir.Request], *core.Attempt) (*core.OutRequest,
 	return nil, nil, errors.New("fake")
 }
 
-var Fake = reg.Def[Options]{Name: "fake", Converter: Converter{}, Defaults: Defaults, Plugin: "deepseek", Executor: "deepseek", Auth: reg.APIKey}
+var Fake = reg.Upstream[Options]{Name: "fake", Converter: Converter{}, Defaults: Defaults, Plugin: "deepseek", Executor: "deepseek", Auth: reg.APIKey}
 `
 
 // 加一个转换器只要放一个包：源码目录 = 本仓库 + conv/fake（登记表不动），走后台编译同一个快照步骤（在快照里生成登记表），
@@ -235,7 +242,7 @@ func TestNewConverterPackage(t *testing.T) {
 		t.Fatal(err)
 	}
 	gen, err := os.ReadFile(filepath.Join(snap.Snapshot, convgen.Out))
-	if err != nil || !strings.Contains(string(gen), "reg.Of(fake.Fake)") {
+	if err != nil || !strings.Contains(string(gen), "reg.OfUpstream(fake.Fake)") {
 		t.Fatalf("快照里的登记表没有 fake：%v\n%s", err, gen)
 	}
 	if old, _ := os.ReadFile(filepath.Join(src, convgen.Out)); strings.Contains(string(old), "fake") {
@@ -255,7 +262,7 @@ func TestSnapshotRejectsBadConverter(t *testing.T) {
 	src := t.TempDir()
 	for p, s := range map[string]string{
 		"go.mod":      "module rosetta\n\ngo 1.26\n",
-		"conv/x/x.go": "package x\n\nimport \"rosetta/sdk/llm/reg\"\n\nvar X = reg.Def[O]{Name: \"x\", Converter: C{}}\n",
+		"conv/x/x.go": "package x\n\nimport \"rosetta/sdk/llm/reg\"\n\nvar X = reg.Upstream[O]{Name: \"x\", Converter: C{}}\n",
 	} {
 		_ = os.MkdirAll(filepath.Dir(filepath.Join(src, p)), 0o755)
 		if err := os.WriteFile(filepath.Join(src, p), []byte(s), 0o644); err != nil {

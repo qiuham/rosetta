@@ -1,0 +1,9 @@
+# <% .Title %> 客户端插件的默认值（第 1 层选项），装上以后在 rosetta 的插件页能改。
+# 地址不能和别的客户端插件重复（例：内置的 Codex 已经接 POST /v1/responses、POST /responses），也不能用 /api/ 下的地址。
+paths:
+  - POST /<% .Name %>/v1/responses
+key_from: # rosetta 的密钥从哪里读，按先后找
+  - header: Authorization
+    scheme: Bearer
+  - header: X-Api-Key
+models_paths: []

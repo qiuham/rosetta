@@ -199,7 +199,7 @@ var OpenAIPlugin = reg.Plugin{Name: Plugin, Title: "OpenAI", Version: "1.0.0", C
 	Platforms: []string{"openai"}}
 
 // Codex 是 codex 转换器的登记（约定见 rosetta/sdk/llm/reg）。连接照官方 Codex 0.172.0 的档案建（conn.go）。
-var Codex = reg.Def[Options]{Name: Name, Converter: Converter{}, Defaults: Defaults, Plugin: Plugin, Executor: "openai", Auth: reg.OAuth,
+var Codex = reg.Upstream[Options]{Name: Name, Converter: Converter{}, Defaults: Defaults, Plugin: Plugin, Executor: "openai", Auth: reg.OAuth,
 	Fixed: fixed, BaseURL: "https://chatgpt.com/backend-api/codex"}
 
 var _ plugin.Upstream[ir.Request, ir.Event] = Converter{}
@@ -226,12 +226,12 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 	if out, rd, ok, err := sideRequest(o, a, in.Raw); ok {
 		return out, rd, err
 	}
-	sess := session.Upstream(session.Key(a.Caller, a.Entry, a.StickyKey), a.Node)
+	sess := session.Upstream(session.Key(a.Caller, a.ClientFormat, a.StickyKey), a.Node)
 	seed := sess
 	if seed == "" {
 		seed = "req:" + a.RequestID // 没有会话标识：每个请求一个会话
 	}
-	raw := rawReply(a.Entry, a.ClientStream)
+	raw := rawReply(a.ClientFormat, a.ClientStream)
 	r := in.Mid.Clone()
 	r.SessionID, r.UpstreamSession, r.Account = a.StickyKey, sess, a.Node
 	r.Model = o.MapModel(r.Model)
@@ -243,7 +243,7 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 	}
 	sh := o.shapeOf(a.BaseURL)
 	x := newIDs(seed, a.Node, a.Start, a.Now)
-	tui := interactive(in.Mid, in.Raw, a.Entry, o)
+	tui := interactive(in.Mid, in.Raw, a.ClientFormat, o)
 	h := headers{o: o, x: x, orig: o.Originator, trigger: triggerExec, warm: true, state: turnStateOf(a.Marks)}
 	if tui {
 		h.orig, h.trigger = o.TUIOriginator, triggerUser

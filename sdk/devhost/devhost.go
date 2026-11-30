@@ -38,7 +38,6 @@ import (
 	"rosetta/sdk/format/chat"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
-	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/llm/reg"
 	"rosetta/sdk/opt"
@@ -46,7 +45,7 @@ import (
 	"rosetta/sdk/zstd"
 )
 
-// 客户端请求的路径，同 rosetta（app/gateway.go）。
+// 客户端请求的路径：rosetta 内置客户端插件（conv/claudecode、conv/codexcli、conv/openaicompat）默认地址里带 /v1 的那些。
 const (
 	PathMessages  = "POST /v1/messages"
 	PathCount     = "POST /v1/messages/count_tokens"
@@ -54,12 +53,12 @@ const (
 	PathChat      = "POST /v1/chat/completions"
 )
 
-// entries 是每个路径的入口转换器，同 rosetta。
-var entries = map[string]plugin.Entry[ir.Request, ir.Event]{
-	PathMessages:  claude.Entry{},
-	PathCount:     claude.Entry{Op: llm.OpCountTokens},
-	PathResponses: responses.Entry{},
-	PathChat:      chat.Entry{},
+// entries 是每个路径的客户端转换器，同 rosetta 的内置客户端插件。
+var entries = map[string]plugin.Client[ir.Request, ir.Event]{
+	PathMessages:  claude.Client{},
+	PathCount:     claude.Client{}, // 按路径认出是数 token（claude.Client.Op）
+	PathResponses: responses.Client{},
+	PathChat:      chat.Client{},
 }
 
 // maxBody 是客户端请求体的上限，同 rosetta 的默认值（32 MB）。maxErrorBody 是读上游错误回复的上限（1 MB，同核心）。
@@ -70,7 +69,7 @@ const (
 
 // Config 是调试宿主的设置。
 type Config struct {
-	Conv reg.Entry // 要调试的转换器：reg.Of(插件包.登记变量)
+	Conv reg.UpstreamConv // 要调试的转换器：reg.OfUpstream(插件包.登记变量)
 	// Options 是叠在插件默认值上的一层选项（YAML，同 rosetta.yaml 里 plugin_settings 下这个插件的写法）；空的用插件默认。
 	Options []byte
 	// ResourceDir 是选项要的资源文件（opt.Resourced）所在的目录；资源名就是文件名。
@@ -110,7 +109,7 @@ type Host struct {
 // New 加载选项（插件默认值 + Config.Options 一层），查认证方式，建好路由。
 func New(c Config) (*Host, error) {
 	if c.Conv.Converter == nil || c.Conv.Load == nil {
-		return nil, errors.New("没给转换器：Conv 写 reg.Of(插件包.登记变量)")
+		return nil, errors.New("没给转换器：Conv 写 reg.OfUpstream(插件包.登记变量)")
 	}
 	if c.Auth != "" && string(c.Auth) != c.Conv.Auth {
 		return nil, fmt.Errorf("凭据是 %s，转换器 %s 收 %s", c.Auth, c.Conv.Name, c.Conv.Auth)
@@ -178,7 +177,7 @@ var clientKeyHeaders = []string{"Authorization", "X-Api-Key"}
 // route 是一个路径的处理：一个入口转换器。
 type route struct {
 	h     *Host
-	entry plugin.Entry[ir.Request, ir.Event]
+	entry plugin.Client[ir.Request, ir.Event]
 }
 
 func (rt *route) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -229,13 +228,13 @@ func (h *Host) Prepare(path string, req *plugin.Req) (*Prepared, error) {
 // call 是一个客户端请求。
 type call struct {
 	h     *Host
-	entry plugin.Entry[ir.Request, ir.Event]
+	entry plugin.Client[ir.Request, ir.Event]
 	req   *plugin.Req
 	ctx   context.Context
 	id    string
 	ins   plugin.Inspect
 	out   *out
-	w     plugin.EntryWriter[ir.Event]
+	w     plugin.ClientWriter[ir.Event]
 }
 
 func newID() string {
@@ -244,7 +243,7 @@ func newID() string {
 	return "dev_" + hex.EncodeToString(b[:])
 }
 
-func (c *call) writer() plugin.EntryWriter[ir.Event] {
+func (c *call) writer() plugin.ClientWriter[ir.Event] {
 	if c.w == nil {
 		c.w = c.entry.Writer(c.ins)
 	}
@@ -280,7 +279,7 @@ func (c *call) prepare() (*Prepared, *plugin.Failure) {
 	}
 	now := h.c.Now()
 	a := &plugin.Attempt{Node: "dev", NodeAttrs: h.c.Attrs, Opts: h.opts, Op: ins.Op, Class: ins.Class, ClientStream: ins.ClientStream,
-		Entry: c.entry.Format(), Caller: "dev", StickyKey: ins.StickyKey, N: 1, RequestID: c.id, Start: now, Now: now, BaseURL: h.c.BaseURL}
+		ClientFormat: c.entry.Format(), Caller: "dev", StickyKey: ins.StickyKey, N: 1, RequestID: c.id, Start: now, Now: now, BaseURL: h.c.BaseURL}
 	or, rd, err := up.Build(in, a)
 	if err != nil {
 		return nil, &plugin.Failure{Status: http.StatusBadRequest, Code: plugin.CodeInvalidRequest, Message: err.Error()}

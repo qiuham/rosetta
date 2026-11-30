@@ -29,9 +29,9 @@ import (
 	"rosetta/conv/anthropic"
 	"rosetta/conv/deepseek"
 	"rosetta/core"
+	"rosetta/core/coretest"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
-	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
 	"rosetta/sdk/testkit/perfcap"
@@ -236,7 +236,7 @@ func run(h http.Handler, up *fakeUp, cases []tcase) []result {
 
 type callers struct{}
 
-func (callers) Lookup(*http.Request) (core.Caller, *core.Failure) {
+func (callers) Lookup(*http.Request, *core.Entry) (core.Caller, *core.Failure) {
 	return core.Caller{Name: callerKey, Strip: []string{"X-Api-Key", "Authorization"}}, nil
 }
 
@@ -328,10 +328,10 @@ func credOf(v variant) core.Header {
 func newCore(t testing.TB, v variant, base string) http.Handler {
 	paths := []string{"POST /v1/messages", "POST /v1/messages/count_tokens", "POST /v1/responses"}
 	s := core.New(core.Config[ir.Request, ir.Event]{
-		Entries: map[string]core.Entry[ir.Request, ir.Event]{
-			paths[0]: claude.Entry{},
-			paths[1]: claude.Entry{Op: llm.OpCountTokens},
-			paths[2]: responses.Entry{},
+		Clients: map[string]core.Client[ir.Request, ir.Event]{
+			paths[0]: claude.Client{},
+			paths[1]: claude.Client{},
+			paths[2]: responses.Client{},
 		},
 		Upstreams: map[string]core.Upstream[ir.Request, ir.Event]{anthropic.NameKey: anthropic.Key{}, anthropic.NameSub: anthropic.Sub{},
 			deepseek.NameClaude: deepseek.Claude.Converter, deepseek.NameResponses: deepseek.Responses.Converter},
@@ -348,6 +348,7 @@ func newCore(t testing.TB, v variant, base string) http.Handler {
 			Opts: options(t, v), Weight: 1}}}
 	for _, p := range paths {
 		snap.Routes = append(snap.Routes, core.Route{EntryPath: p, Pool: "up"})
+		snap.Entries = append(snap.Entries, coretest.EntriesFor(p)...)
 	}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)

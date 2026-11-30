@@ -21,7 +21,7 @@ import (
 // 骨架里的“官方样本”是照样本格式造的示例：换成你抓的官方报文（头文件第一行是请求行，之后一行一个头；体是 JSON）。
 // 这里比的是插件交出的请求（调试宿主 Prepare，不发出去）；线上的字节、TLS 握手要用 rosetta 的核心比（docs/plugin-dev.md 第五节）。
 func TestOfficial(t *testing.T) {
-	h, err := devhost.New(devhost.Config{Conv: reg.Of(Chat), Stored: cred.Stored{AccessToken: "sk-test"}, Auth: cred.AuthAPIKey})
+	h, err := devhost.New(devhost.Config{Conv: reg.OfUpstream(Chat), Stored: cred.Stored{AccessToken: "sk-test"}, Auth: cred.AuthAPIKey})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestOfficial(t *testing.T) {
 
 // TestDefaults：默认值（official.yaml）能加载、能生成网页表单用的 JSON Schema。
 func TestDefaults(t *testing.T) {
-	e := reg.Of(Chat)
+	e := reg.OfUpstream(Chat)
 	if _, err := e.Load(); err != nil {
 		t.Fatal(err)
 	}

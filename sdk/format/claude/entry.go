@@ -11,27 +11,28 @@ import (
 	"rosetta/sdk/sse"
 )
 
-// Entry 是 Claude 入口转换器，实现 plugin.Entry[ir.Request, ir.Event]。零值可用：答对话（POST /v1/messages）。
-// 数 token（POST /v1/messages/count_tokens）转给上游时用 Entry{Op: llm.OpCountTokens}：读法同对话，只是操作不同，也不粘会话
+// Client 是 Claude 客户端转换器，实现 plugin.Client[ir.Request, ir.Event]。零值可用：答对话（POST /v1/messages）。
+// 数 token（POST /v1/messages/count_tokens，按路径认，见 Op）：读法同对话，只是操作不同，也不粘会话
 // （以前转发数 token 时轮流挑号，不看会话）。
-type Entry struct {
-	Op string // 报给核心的操作（plugin.Inspect.Op）；空串是对话
-}
+type Client struct{}
 
-var _ plugin.Entry[ir.Request, ir.Event] = Entry{}
+// opCountTokens 同 llm.OpCountTokens。
+const opCountTokens = llm.OpCountTokens
+
+var _ plugin.Client[ir.Request, ir.Event] = Client{}
 
 // Format 返回 claude。
-func (Entry) Format() string { return string(llm.FormatClaude) }
+func (Client) Format() string { return string(llm.FormatClaude) }
 
-// Inspect 见 plugin.Entry：路由键是 model；粘性键按 SessionOrder 取第一个有值的会话标识候选；操作是 e.Op。
-func (e Entry) Inspect(r *plugin.Req) (plugin.Inspect, error) {
+// Inspect 见 plugin.Client：路由键是 model；粘性键按 SessionOrder 取第一个有值的会话标识候选；操作按路径认（Op）。
+func (e Client) Inspect(r *plugin.Req) (plugin.Inspect, error) {
 	body := parsed(r)
 	info, err := Codec{}.peek(body, r.Header)
 	if err != nil {
 		return plugin.Inspect{}, err
 	}
-	ins := plugin.Inspect{RouteKey: info.Model, ClientStream: info.Stream, Op: e.Op}
-	if e.Op == "" {
+	ins := plugin.Inspect{RouteKey: info.Model, ClientStream: info.Stream, Op: e.Op(r.Path)}
+	if ins.Op == "" {
 		ins.StickyKey = pickSession(info.SessionCands)
 		ins.Class = llm.Classify(view(body.JSON))
 	}
@@ -104,13 +105,13 @@ func parsed(r *plugin.Req) jsonv.Body {
 	return b
 }
 
-// Decode 见 plugin.Entry。
-func (Entry) Decode(r *plugin.Req) (*ir.Request, error) {
+// Decode 见 plugin.Client。
+func (Client) Decode(r *plugin.Req) (*ir.Request, error) {
 	return Codec{}.DecodeRequest(parsed(r), r.Header)
 }
 
-// Writer 见 plugin.Entry。
-func (Entry) Writer(ins plugin.Inspect) plugin.EntryWriter[ir.Event] {
+// Writer 见 plugin.Client。
+func (Client) Writer(ins plugin.Inspect) plugin.ClientWriter[ir.Event] {
 	clientStream := ins.ClientStream
 	w := &writer{}
 	w.enc = Codec{}.encodeStream(&w.s, clientStream)
@@ -132,24 +133,24 @@ type writer struct {
 
 func (w *writer) use(o plugin.Out) { w.s.O = o }
 
-// Head 见 plugin.EntryWriter：回复直通时照上游的头写。
+// Head 见 plugin.ClientWriter：回复直通时照上游的头写。
 func (w *writer) Head(o plugin.Out, status int, h plugin.Header) error {
 	w.raw = true
 	o.Head(status, h)
 	return nil
 }
 
-// WriteRaw 见 plugin.EntryWriter：原始帧照写。
+// WriteRaw 见 plugin.ClientWriter：原始帧照写。
 func (w *writer) WriteRaw(o plugin.Out, ev plugin.RawEvent) error { return o.Write(ev.Frame) }
 
-// Write 见 plugin.EntryWriter。
+// Write 见 plugin.ClientWriter。
 func (w *writer) Write(o plugin.Out, evs []ir.Event) error {
 	w.use(o)
 	w.enc.Write(evs...)
 	return w.s.Err
 }
 
-// Fail 见 plugin.EntryWriter：照原文的错误原样回，别的写成 Claude 错误体。
+// Fail 见 plugin.ClientWriter：照原文的错误原样回，别的写成 Claude 错误体。
 func (w *writer) Fail(o plugin.Out, f plugin.Failure) error {
 	w.use(o)
 	if f.Body != nil {
@@ -161,7 +162,7 @@ func (w *writer) Fail(o plugin.Out, f plugin.Failure) error {
 	return w.s.Err
 }
 
-// StreamError 见 plugin.EntryWriter。回复直通时：上游的错误事件已经随流原样写出，不再写；
+// StreamError 见 plugin.ClientWriter。回复直通时：上游的错误事件已经随流原样写出，不再写；
 // 网关自己的错误写成 error 事件（以前 pipeline 直接转发时的 ErrorEvent）。
 func (w *writer) StreamError(o plugin.Out, f plugin.Failure) error {
 	w.use(o)
@@ -176,7 +177,7 @@ func (w *writer) StreamError(o plugin.Out, f plugin.Failure) error {
 	return w.s.Err
 }
 
-// Finish 见 plugin.EntryWriter。回复直通时原始帧已经写完，什么都不做。
+// Finish 见 plugin.ClientWriter。回复直通时原始帧已经写完，什么都不做。
 func (w *writer) Finish(o plugin.Out) error {
 	w.use(o)
 	if w.raw {

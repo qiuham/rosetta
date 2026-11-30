@@ -695,7 +695,7 @@ type agyResult struct {
 func runConvo(t *testing.T, s agySet, c agyConvo, o *antigravity.Options, responsesEntry bool) []agyResult {
 	t.Helper()
 	r := &coretest.Official[ir.Request, ir.Event]{
-		Entries:  map[string]plugin.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{}, "POST /v1/responses": responses.Entry{}},
+		Entries:  map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}, "POST /v1/responses": responses.Client{}},
 		Upstream: antigravity.Converter{}, Opts: o, Host: agyHost, Attrs: plugin.Attrs{antigravity.AttrProject: agyProject}, Keep: true}
 	defer r.Close()
 	tool := plainSystem(t, s)

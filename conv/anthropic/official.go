@@ -378,7 +378,7 @@ func sessionOf(client plugin.Header, a *Attempt) string {
 	if v := client.Get("X-Claude-Code-Session-Id"); v != "" {
 		return v
 	}
-	key := session.Upstream(session.Key(a.Caller, a.Entry, a.StickyKey), a.Node)
+	key := session.Upstream(session.Key(a.Caller, a.ClientFormat, a.StickyKey), a.Node)
 	if key == "" {
 		key = a.RequestID
 	}

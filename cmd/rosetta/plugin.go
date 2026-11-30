@@ -14,13 +14,13 @@ import (
 
 // pluginCmd 是插件开发者的命令（v4-devkit，名字暂定；docs/plugin-dev.md）：
 //
-//	rosetta plugin new <名字> [--dir 目录] [--sdk SDK 目录]   生成插件骨架
+//	rosetta plugin new <名字> [--kind upstream|client] [--dir 目录] [--sdk SDK 目录]   生成插件骨架（默认上游插件）
 //	rosetta plugin pack <目录> [-o 输出的 zip]                打成能上传的 zip（照上传的规矩查）
 func pluginCmd(args []string) error {
 	if len(args) == 0 {
 		return errUsage
 	}
-	flags, pos, err := splitFlags(args[1:], map[string]bool{"--dir": true, "--sdk": true, "-o": true})
+	flags, pos, err := splitFlags(args[1:], map[string]bool{"--dir": true, "--sdk": true, "--kind": true, "-o": true})
 	if err != nil {
 		return err
 	}
@@ -29,7 +29,7 @@ func pluginCmd(args []string) error {
 		if len(pos) != 1 {
 			return errUsage
 		}
-		return pluginNew(os.Stdout, pos[0], flags["--dir"], flags["--sdk"])
+		return pluginNew(os.Stdout, pos[0], flags["--kind"], flags["--dir"], flags["--sdk"])
 	case "pack":
 		if len(pos) != 1 {
 			return errUsage
@@ -58,7 +58,16 @@ func splitFlags(args []string, known map[string]bool) (map[string]string, []stri
 	return flags, pos, nil
 }
 
-func pluginNew(w io.Writer, name, dir, sdk string) error {
+// pluginNew 生成插件骨架：kind 是 upstream（默认，上游插件）或 client（客户端插件，docs/plan-inbound.md）。
+func pluginNew(w io.Writer, name, kind, dir, sdk string) error {
+	gen, next := devkit.New, "go test ./... && go run ./dev fake"
+	switch kind {
+	case "", "upstream":
+	case "client":
+		gen, next = devkit.NewClient, "go test ./..."
+	default:
+		return fmt.Errorf("--kind 只能写 upstream（上游插件）或 client（客户端插件），不能写 %q", kind)
+	}
 	dir = cmp.Or(dir, name)
 	if sdk == "" {
 		sdk = os.Getenv("ROSETTA_SDK")
@@ -69,10 +78,10 @@ func pluginNew(w io.Writer, name, dir, sdk string) error {
 			return err
 		}
 	}
-	if err := devkit.New(dir, name, sdk); err != nil {
+	if err := gen(dir, name, sdk); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(w, "生成了插件 %s：%s（SDK 用 %s）\n接着：cd %s && go test ./... && go run ./dev fake；说明见 README.md\n", name, dir, sdk, dir)
+	_, _ = fmt.Fprintf(w, "生成了插件 %s：%s（SDK 用 %s）\n接着：cd %s && %s；说明见 README.md\n", name, dir, sdk, dir, next)
 	return nil
 }
 

@@ -119,8 +119,8 @@ func (d *DB) AddRequests(ctx context.Context, rs []store.RequestRecord) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `INSERT INTO requests
 	(at, request_id, key_name, user_name, model, plugin, platform, account, attempts, status, stream_failed, duration_ms,
-	input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, test, transport, upstream_transport, fail, events)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, test, transport, upstream_transport, fail, events, harness)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return err
 		}
@@ -132,7 +132,7 @@ func (d *DB) AddRequests(ctx context.Context, rs []store.RequestRecord) error {
 					sql.NullInt64{Int64: t.CacheWrite, Valid: true}, sql.NullInt64{Int64: t.Output, Valid: true}
 			}
 			if _, err := st.ExecContext(ctx, millis(r.At), r.RequestID, r.Key, r.User, r.Model, r.Plugin, r.Platform, r.Account, r.Attempts, r.Status,
-				boolInt(r.StreamFailed), r.Millis, in, cr, cw, out, boolInt(r.Test), r.Transport, r.UpstreamTransport, r.Fail, r.Events); err != nil {
+				boolInt(r.StreamFailed), r.Millis, in, cr, cw, out, boolInt(r.Test), r.Transport, r.UpstreamTransport, r.Fail, r.Events, r.Harness); err != nil {
 				return err
 			}
 		}
@@ -163,7 +163,7 @@ func (d *DB) Requests(ctx context.Context, q store.RequestQuery) ([]store.Reques
 		q.Limit = 50
 	}
 	rows, err := d.db.QueryContext(ctx, `SELECT rowid, at, request_id, key_name, user_name, model, plugin, platform, account, attempts, status,
-	stream_failed, duration_ms, `+outcomeSQL+`, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, test, transport, upstream_transport, fail, events
+	stream_failed, duration_ms, `+outcomeSQL+`, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, test, transport, upstream_transport, fail, events, harness
 	FROM requests`+where(conds)+` ORDER BY at DESC, rowid DESC LIMIT ?`, append(args, q.Limit)...)
 	if err != nil {
 		return nil, err
@@ -176,7 +176,7 @@ func (d *DB) Requests(ctx context.Context, q store.RequestQuery) ([]store.Reques
 		var failed, test int
 		var in, cr, cw, ot sql.NullInt64
 		if err := rows.Scan(&r.Seq, &at, &r.RequestID, &r.Key, &r.User, &r.Model, &r.Plugin, &r.Platform, &r.Account, &r.Attempts, &r.Status,
-			&failed, &r.Millis, &r.Outcome, &in, &cr, &cw, &ot, &test, &r.Transport, &r.UpstreamTransport, &r.Fail, &r.Events); err != nil {
+			&failed, &r.Millis, &r.Outcome, &in, &cr, &cw, &ot, &test, &r.Transport, &r.UpstreamTransport, &r.Fail, &r.Events, &r.Harness); err != nil {
 			return nil, err
 		}
 		r.At, r.StreamFailed, r.Test = fromMillis(at), failed != 0, test != 0

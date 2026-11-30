@@ -37,7 +37,7 @@ import "rosetta/sdk/llm/reg"
 
 var KimiPlugin = reg.Plugin{Name: "kimi", Title: "Kimi", Note: "填 Kimi 的 API key", Platforms: []reg.Platform{{Name: "p", Title: "P", Color: "#000000"}}}
 
-var Kimi = reg.Def[Options]{Name: "kimi-chat", Converter: Converter{}, Defaults: Defaults, Plugin: "kimi", Executor: "deepseek",
+var Kimi = reg.Upstream[Options]{Name: "kimi-chat", Converter: Converter{}, Defaults: Defaults, Plugin: "kimi", Executor: "deepseek",
 	Auth: reg.APIKey, BaseURL: "https://api.moonshot.invalid"}
 `,
 	}
@@ -197,7 +197,7 @@ import "rosetta/sdk/llm/reg"
 
 var OpenAIPlugin = reg.Plugin{Name: "openai", Title: "OpenAI 改", Note: "x", Platforms: []reg.Platform{{Name: "p", Title: "P", Color: "#000000"}}}
 
-var Up = reg.Def[Options]{Name: "codex", Converter: Converter{}, Defaults: Defaults, Plugin: "openai", Executor: "openai",
+var Up = reg.Upstream[Options]{Name: "codex", Converter: Converter{}, Defaults: Defaults, Plugin: "openai", Executor: "openai",
 	Auth: reg.OAuth, BaseURL: "https://chatgpt.invalid"}
 `
 	code, b := e.upload("/api/plugins", pluginTgz(t, map[string]string{"conv.go": openai}), nil)

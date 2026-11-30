@@ -18,7 +18,6 @@ import (
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/jsonv"
-	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
@@ -416,8 +415,8 @@ func runner(now *time.Time, opts *anthropic.SubOptions) *coretest.Official[ir.Re
 	}
 	n := 0
 	return &coretest.Official[ir.Request, ir.Event]{
-		Entries: map[string]plugin.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{},
-			"POST /v1/messages/count_tokens": claude.Entry{Op: llm.OpCountTokens}, "POST /v1/responses": responses.Entry{}},
+		Entries: map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{},
+			"POST /v1/messages/count_tokens": claude.Client{}, "POST /v1/responses": responses.Client{}},
 		Upstream: anthropic.Sub{}, Opts: opts, Host: "api.anthropic.com", Keep: true,
 		Attrs: plugin.Attrs{anthropic.AttrDeviceID: ownDevice, anthropic.AttrAccountUUID: ownAccount, anthropic.AttrEmail: sampleEmail},
 		Cred:  plugin.Header{{Name: "Authorization", Value: "Bearer test"}},

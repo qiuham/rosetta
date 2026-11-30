@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"path"
 	"strings"
 	"time"
@@ -12,10 +13,19 @@ import (
 type Snapshot struct {
 	Version uint64
 	// Taken 是业务包读拼快照的输入（摘除记录等）的时刻。核心换上这份快照时，只清掉这以前的本地摘除。零值清掉全部。
-	Taken  time.Time
-	Routes []Route
-	Pools  []Pool
-	Nodes  []Node
+	Taken time.Time
+	// Entries 是入口：客户端从哪个地址进来、交给哪个客户端转换器。和 Nodes 对称：节点是“上游转换器 + 选项”，入口是“客户端转换器 + 选项”。
+	Entries []Entry
+	Routes  []Route
+	Pools   []Pool
+	Nodes   []Node
+}
+
+// Entry 是一个入口。业务里来自客户端插件的设置（paths）：一个地址一个入口。
+type Entry struct {
+	Path   string // http.ServeMux 的写法，例："POST /v1/responses"；同一份快照里不许重复
+	Client string // 客户端转换器的实现名，例："codex_cli"
+	Opts   any    // 合好、校验过的选项；不可变。转换器从 Req.Opts 读，业务包的 Callers 从 Entry 读（例：从哪个头读密钥）
 }
 
 // Endpoint 是节点的地址和连接方式。
@@ -133,12 +143,14 @@ type Route struct {
 	Need      Attrs // 只挑 Attrs 含这些键值的节点；nil 表示不限
 }
 
-// 快照编好的样子：按池分好节点，按入口路径分好路由。
+// 快照编好的样子：按池分好节点，按入口路径分好路由，按地址分好入口。
 type compiled struct {
-	snap   *Snapshot
-	pools  map[string]*poolState
-	nodes  map[string]*Node // 按节点编号
-	routes map[string][]Route
+	snap    *Snapshot
+	pools   map[string]*poolState
+	nodes   map[string]*Node // 按节点编号
+	routes  map[string][]Route
+	entries map[string]*Entry // 按入口路径
+	mux     *http.ServeMux    // 入口路径 → 处理（Server.Apply 建，compile 不建：它不知道转换器的类型）
 }
 
 type poolState struct {
@@ -147,9 +159,9 @@ type poolState struct {
 }
 
 // compile 查快照里的全部引用。有一处不过就返回错误。
-func compile(s *Snapshot, upstreams map[string]bool, entries map[string]bool) (*compiled, error) {
-	c := &compiled{snap: s, pools: map[string]*poolState{}, nodes: map[string]*Node{}, routes: map[string][]Route{}}
-	var errs []error
+func compile(s *Snapshot, upstreams, clients map[string]bool) (*compiled, error) {
+	c := &compiled{snap: s, pools: map[string]*poolState{}, nodes: map[string]*Node{}, routes: map[string][]Route{}, entries: map[string]*Entry{}}
+	errs := c.addEntries(s.Entries, clients)
 	for _, p := range s.Pools {
 		if _, dup := c.pools[p.Name]; dup {
 			errs = append(errs, fmt.Errorf("池 %s 写了两次", p.Name))
@@ -186,7 +198,7 @@ func compile(s *Snapshot, upstreams map[string]bool, entries map[string]bool) (*
 			continue
 		}
 		switch {
-		case !entries[r.EntryPath]:
+		case c.entries[r.EntryPath] == nil:
 			errs = append(errs, fmt.Errorf("路由 %s：本程序没有这个入口", r.EntryPath))
 		case c.pools[r.Pool] == nil:
 			errs = append(errs, fmt.Errorf("路由 %s：池 %s 不存在", r.EntryPath, r.Pool))
@@ -213,4 +225,38 @@ func (c *compiled) route(path, key string) (Route, bool) {
 		}
 	}
 	return Route{}, false
+}
+
+// addEntries 查入口：客户端转换器在本程序里、地址的写法对、地址不重复（两个写法在 http.ServeMux 里撞了也算重复，
+// 例："POST /v1/x" 和 "/v1/x"）。
+func (c *compiled) addEntries(es []Entry, clients map[string]bool) []error {
+	var errs []error
+	mux := http.NewServeMux()
+	for i := range es {
+		e := &es[i]
+		switch {
+		case !clients[e.Client]:
+			errs = append(errs, fmt.Errorf("入口 %s：客户端转换器 %s 不在本程序里", e.Path, e.Client))
+		case c.entries[e.Path] != nil:
+			errs = append(errs, fmt.Errorf("入口 %s 写了两次（%s 和 %s）", e.Path, c.entries[e.Path].Client, e.Client))
+		default:
+			if err := register(mux, e.Path); err != nil {
+				errs = append(errs, fmt.Errorf("入口 %s：%w", e.Path, err))
+				continue
+			}
+			c.entries[e.Path] = e
+		}
+	}
+	return errs
+}
+
+// register 在 mux 上试登记 pattern。写法不对、和已有的撞了时 http.ServeMux 会 panic，这里换成错误。
+func register(mux *http.ServeMux, pattern string) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%v", r)
+		}
+	}()
+	mux.Handle(pattern, http.NotFoundHandler())
+	return nil
 }

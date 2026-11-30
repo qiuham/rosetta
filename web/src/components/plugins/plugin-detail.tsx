@@ -4,7 +4,7 @@ import { toast } from "sonner"
 
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { ChangeList, changedItems, fillOriginals, OptionsForm, ordered, pruneLayer, type ChangedItem, type JSONSchema, type Layer } from "@/components/options-form"
-import { AuthTag, PlatformIcon, PlatformTag } from "@/components/plugin-tag"
+import { AuthTag, HarnessTag, PlatformIcon, PlatformTag } from "@/components/plugin-tag"
 import { conflictText, versionOf } from "@/components/plugins/format"
 import { PluginID } from "@/components/plugins/plugin-id"
 import { ClientVersion, PluginStatus } from "@/components/plugins/plugin-views"
@@ -18,8 +18,9 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
-import { api, type AuthKind, type PluginChange, type PluginDetail } from "@/api/client"
+import { api, type AuthKind, type PluginChange, type PluginDetail, type PluginState } from "@/api/client"
 import { useGuard, useLoad } from "@/hooks/use-load"
+import { reloadHarnesses, useHarnesses } from "@/lib/harness"
 import { href, navigate, setLeaveGuard } from "@/lib/router"
 
 /** 插件的选项清单：插件设置里宿主的键（地址、数 token）加上它的转换器的选项（几个转换器共用插件设置，合在一起）。 */
@@ -65,6 +66,8 @@ export function PluginDetailPage({ id }: { id: string }) {
   const detail = useLoad(React.useCallback(() => api.plugin(id), [id]))
   const [editing, setEditing] = React.useState(false)
   const d = detail.data
+  // 编进程序了才能改设置：上游插件有插件说明（plugin），客户端插件有它的客户端转换器。
+  const ready = Boolean(d?.plugin || (d?.state?.kind === "client" && d.converters.length > 0))
   return (
     <>
       <Header id={id} d={d ?? null} onEdit={() => setEditing(true)} onReload={detail.reload} />
@@ -72,10 +75,14 @@ export function PluginDetailPage({ id }: { id: string }) {
         <EditDialog key={`${editing}`} open={editing} onOpenChange={setEditing} d={d}
           onDone={() => { setEditing(false); detail.reload() }} />
       ) : null}
+      {d?.state?.kind === "client" ? (
+        <ClientEditDialog key={`c${editing}`} open={editing} onOpenChange={setEditing} id={id} s={d.state}
+          onDone={() => { setEditing(false); detail.reload(); void reloadHarnesses() }} />
+      ) : null}
       {detail.error ? <LoadError message={detail.error} onRetry={detail.reload} /> : null}
       {detail.loading && !d ? <Skeleton className="h-64 w-full" /> : null}
       {d ? (
-        d.plugin ? <SettingsEditor key={d.settings.base} d={d} onSaved={detail.reload} />
+        ready ? <SettingsEditor key={d.settings.base} id={id} d={d} onSaved={detail.reload} />
           : <p className="text-sm text-muted-foreground">安装完成后才能修改</p>
       ) : null}
     </>
@@ -92,8 +99,9 @@ function Header({ id, d, onEdit, onReload }: { id: string; d: PluginDetail | nul
   const guard = useGuard()
   const p = d?.plugin
   const s = d?.state
+  const client = s?.kind === "client" // 客户端插件：没有平台、认证方式、模型、账号
   const name = p?.name || s?.name || id
-  const note = p?.note || ""
+  const note = p?.note || s?.note || ""
   const pfs = p?.platforms ?? []
   const version = s ? versionOf(s).main : ""
   const [checking, setChecking] = React.useState(false)
@@ -128,15 +136,16 @@ function Header({ id, d, onEdit, onReload }: { id: string; d: PluginDetail | nul
           <PluginID id={id} className="self-start" />
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm" data-slot="plugin-info">
             {pfs.map((pf) => <PlatformTag key={pf.name} platform={pf.name} />)}
+            {client ? (s?.harnesses ?? []).map((h) => <HarnessTag key={h} harness={h} />) : null}
             {(p?.auths ?? []).map((a) => <AuthTag key={a} auth={a} />)}
-            {version ? <><span className="ml-1 text-muted-foreground">版本 <span className="text-foreground tabular-nums" data-plugin-version>{version}</span></span></> : null}
+            {version ? <><span className={pfs.length || p?.auths?.length || s?.harnesses?.length ? "ml-1 text-muted-foreground" : "text-muted-foreground"}>版本 <span className="text-foreground tabular-nums" data-plugin-version>{version}</span></span></> : null}
             {s?.client ? <><Dot /><span className="text-muted-foreground">模拟</span><ClientVersion row={s} /></> : null}
             {p?.new_models?.length ? (
               <><Dot /><button type="button" className="text-amber-600 hover:underline dark:text-amber-400" onClick={() => setModels(true)} data-new-models={p.new_models.length}>
                 {p.new_models.length} 个新模型
               </button></>
             ) : null}
-            {d ? (
+            {d && !client ? (
               <><Dot /><a className="inline-flex items-center text-muted-foreground tabular-nums hover:text-foreground hover:underline"
                 href={href("/accounts", pfs.length === 1 ? { platform: pfs[0].name } : {})}>{d.accounts} 个账号<ChevronRightIcon className="size-3.5" /></a></>
             ) : null}
@@ -149,7 +158,7 @@ function Header({ id, d, onEdit, onReload }: { id: string; d: PluginDetail | nul
               {checking ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon data-icon="inline-start" />}检查更新
             </Button>
           ) : null}
-          <Button size="sm" variant="outline" disabled={!p} onClick={onEdit}><PencilIcon data-icon="inline-start" />编辑</Button>
+          <Button size="sm" variant="outline" disabled={!p && !client} onClick={onEdit}><PencilIcon data-icon="inline-start" />编辑</Button>
           <DropdownMenu>
             <DropdownMenuTrigger render={<Button variant="outline" size="sm" aria-label={`${name} 的更多操作`} disabled={!s} />}>
               <EllipsisIcon data-icon="inline-start" />更多
@@ -286,12 +295,91 @@ function EditDialog({ open, onOpenChange, d, onDone }: {
 }
 
 /**
+ * 编辑客户端插件：名称、描述、适用客户端（从客户端目录多选，GET /harnesses；用户 11-30 定，和上游插件的适用平台对称）。
+ * 只交改了的项（PATCH /plugins/{id}）。
+ */
+function ClientEditDialog({ open, onOpenChange, id, s, onDone }: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  id: string
+  s: PluginState
+  onDone: () => void
+}) {
+  const guard = useGuard()
+  const all = useHarnesses()
+  const [name, setName] = React.useState(s.name)
+  const [note, setNote] = React.useState(s.note)
+  const [picked, setPicked] = React.useState<string[]>(s.harnesses)
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState("")
+  const ch: PluginChange = {}
+  if (name.trim() !== s.name) ch.name = name
+  if (note.trim() !== s.note) ch.note = note
+  const ordered = all.map((h) => h.name).filter((n) => picked.includes(n)) // 按目录的先后交
+  if (ordered.join() !== s.harnesses.join()) ch.harnesses = ordered
+  const save = async () => {
+    setBusy(true)
+    setError("")
+    try {
+      await guard(() => api.updatePlugin(id, ch))
+      toast.success("已保存")
+      onDone()
+    } catch (err) {
+      setError(conflictText(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const box = "flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 text-sm hover:bg-muted/50 has-data-checked:border-primary/60 has-data-checked:bg-primary/5"
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>编辑插件</DialogTitle>
+        </DialogHeader>
+        <form className="flex flex-col gap-5" onSubmit={(e) => { e.preventDefault(); void save() }}>
+          <Field>
+            <FieldLabel htmlFor="plugin-name">名称</FieldLabel>
+            <Input id="plugin-name" autoFocus maxLength={32} value={name} onChange={(e) => setName(e.target.value)} />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="plugin-note">描述</FieldLabel>
+            <Textarea id="plugin-note" className="min-h-20" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} />
+          </Field>
+          <FieldSet>
+            <FieldLegend variant="label">适用客户端</FieldLegend>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3" role="group" aria-label="适用客户端">
+              {all.map((h) => (
+                <label key={h.name} data-harness-option={h.name} className={box}>
+                  <Checkbox checked={picked.includes(h.name)} aria-label={h.title}
+                    onCheckedChange={(v) => setPicked((x) => v === true ? [...x, h.name] : x.filter((n) => n !== h.name))} />
+                  <PlatformIcon platform={h} />
+                  <span className="truncate">{h.title}</span>
+                </label>
+              ))}
+            </div>
+            <FieldDescription className="text-xs">请求记录按 User-Agent 认是哪个客户端</FieldDescription>
+          </FieldSet>
+          {error ? <FieldError className="break-words">{error}</FieldError> : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>取消</Button>
+            <Button type="submit" disabled={busy || !name.trim() || ordered.length === 0 || Object.keys(ch).length === 0}>
+              {busy ? <Spinner data-icon="inline-start" /> : null}保存
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/**
  * 设置：左边目录、右边按组排的设置（OptionsForm），默认值是第 1 层默认值（官方原文填进空着的长文字）。
  * 改了以后底下吸底一条“N 项未保存 [取消] [保存]”；离开页面时有未保存的要确认。
  * 保存：先让后端检查（不写），过了显示这次相对上次保存改了哪几项（每项一个 diff），确认后写进 rosetta.yaml，只写和默认不一样的。
  * 草稿只在打开时取一次：写入后调用方换 key（rosetta.yaml 的 sha256）重建它。
  */
-function SettingsEditor({ d, onSaved }: { d: PluginDetail; onSaved: () => void }) {
+function SettingsEditor({ id, d, onSaved }: { id: string; d: PluginDetail; onSaved: () => void }) {
   const guard = useGuard()
   const saved = React.useMemo(() => (d.settings.value ?? {}) as Layer, [d.settings.value])
   const defaults = React.useMemo(() => defaultsOf(d), [d])
@@ -321,7 +409,7 @@ function SettingsEditor({ d, onSaved }: { d: PluginDetail; onSaved: () => void }
   const review = async () => {
     setBusy(true)
     try {
-      const res = await guard(() => api.saveSettings(d.plugin!.id, { settings: settings(), base: d.settings.base, confirm: false }))
+      const res = await guard(() => api.saveSettings(id, { settings: settings(), base: d.settings.base, confirm: false }))
       if (!res.diff) toast("没有修改")
       else setConfirm(changes)
     } catch (err) {
@@ -334,7 +422,7 @@ function SettingsEditor({ d, onSaved }: { d: PluginDetail; onSaved: () => void }
   const write = async () => {
     setBusy(true)
     try {
-      const res = await guard(() => api.saveSettings(d.plugin!.id, { settings: settings(), base: d.settings.base, confirm: true }))
+      const res = await guard(() => api.saveSettings(id, { settings: settings(), base: d.settings.base, confirm: true }))
       toast.success(res.written ? "已保存" : "没有修改")
       setConfirm(null)
       onSaved()

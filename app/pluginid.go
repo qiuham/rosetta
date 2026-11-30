@@ -59,8 +59,12 @@ func movedIDs(root string) (map[string]string, error) {
 func migrateStore(ctx context.Context, st store.Store, cfg *config.Config) error {
 	m := store.PluginMigration{Rename: map[string]string{}, Platforms: map[string]string{}}
 	for id, t := range cfg.PluginTypes {
+		p := plugins[t]
+		if p == nil {
+			continue // 客户端插件：没有号，数据库里没有它
+		}
 		m.Rename[t] = id
-		if p := plugins[t]; len(p.Platforms) == 1 {
+		if len(p.Platforms) == 1 {
 			m.Platforms[id] = p.Platforms[0]
 		}
 	}

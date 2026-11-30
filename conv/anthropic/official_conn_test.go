@@ -34,7 +34,7 @@ func sampleConns(t *testing.T) []*testkit.Conn {
 func sendConn(t *testing.T, up plugin.Upstream[ir.Request, ir.Event], opts any, cred plugin.Header) *testkit.Conn {
 	t.Helper()
 	r := &coretest.Official[ir.Request, ir.Event]{
-		Entries:  map[string]plugin.Entry[ir.Request, ir.Event]{"POST /v1/messages": claude.Entry{}},
+		Entries:  map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
 		Upstream: up, Opts: opts, Host: officialHost, Cred: cred}
 	w, _, _ := r.Send(t, "POST /v1/messages", nil, claudeReq)
 	return w.Conn

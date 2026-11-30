@@ -26,8 +26,8 @@ import (
 // 业务包只通过登记表 registry、pluginMeta（registry_gen.go，convgen 生成）认识插件和转换器：按名字找、按插件汇总，不按名字写分支。
 
 // convByName 是登记表按实现名查。
-var convByName = func() map[string]*reg.Entry {
-	m := make(map[string]*reg.Entry, len(registry))
+var convByName = func() map[string]*reg.UpstreamConv {
+	m := make(map[string]*reg.UpstreamConv, len(registry))
 	for i := range registry {
 		m[registry[i].Name] = &registry[i]
 	}
@@ -40,7 +40,7 @@ var convByName = func() map[string]*reg.Entry {
 type pluginInfo struct {
 	reg.Plugin
 	executor string                // 号的凭据、模型清单归哪种执行器（anthropic、openai、google、deepseek）
-	convs    []*reg.Entry          // 它的转换器，按名字排序
+	convs    []*reg.UpstreamConv   // 它的转换器，按名字排序
 	formats  []llm.Format          // 转换器吃的上游格式；几种时号上要选
 	auths    []account.Auth        // 收哪些认证方式，按 knownAuths 的顺序
 	fixed    []string              // 转换器自己写的固定头（并集）：号的请求头里写了就报错
@@ -65,7 +65,9 @@ var knownAuths = []account.Auth{account.AuthOAuth, account.AuthAPIKey}
 var plugins, registryErr = func() (map[string]*pluginInfo, error) {
 	m := map[string]*pluginInfo{}
 	for _, p := range pluginMeta {
-		m[p.Name] = &pluginInfo{Plugin: p}
+		if !clientOwners[p.Name] { // 客户端插件另在 clientPlugins（clients.go）
+			m[p.Name] = &pluginInfo{Plugin: p}
+		}
 	}
 	var errs []error
 	for i := range registry {
@@ -100,7 +102,7 @@ var plugins, registryErr = func() (map[string]*pluginInfo, error) {
 			errs = append(errs, fmt.Errorf("插件 %s 没有转换器", name))
 		}
 		for _, a := range knownAuths {
-			if slices.ContainsFunc(p.convs, func(e *reg.Entry) bool { return e.Auth == string(a) }) {
+			if slices.ContainsFunc(p.convs, func(e *reg.UpstreamConv) bool { return e.Auth == string(a) }) {
 				p.auths = append(p.auths, a)
 			}
 		}
@@ -239,9 +241,10 @@ func checkPlatform(cfg *config.Config, p *pluginInfo, a account.Account) error {
 	return fmt.Errorf("插件 %s 不适用平台 %q，只适用 %s", p.Title, a.Platform, strings.Join(names, "、"))
 }
 
-// pluginIDs 是本程序里全部插件的编号，按插件的 Order 排（一样的按类型）：网页上插件的先后都照它。
+// pluginIDs 是本程序里全部上游插件的编号，按插件的 Order 排（一样的按类型）：网页上插件的先后都照它。
+// 客户端插件的编号见 clientPluginIDs。
 func pluginIDs(cfg *config.Config) []string {
-	out := cfg.PluginIDs()
+	out := slices.DeleteFunc(cfg.PluginIDs(), func(id string) bool { return plugins[cfg.PluginTypes[id]] == nil })
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := cfg.PluginTypes[out[i]], cfg.PluginTypes[out[j]]
 		if x, y := plugins[a].Order, plugins[b].Order; x != y {
@@ -252,16 +255,20 @@ func pluginIDs(cfg *config.Config) []string {
 	return out
 }
 
-// unknownPlugin 是号、接口写的插件 id 不在本程序里的错误。
+// unknownPlugin 是号、接口写的上游插件 id 不在本程序里的错误（列出的是能加号的上游插件）。
 func unknownPlugin(cfg *config.Config, id string) error {
-	return config.UnknownPlugin(id, cfg.PluginIDs())
+	return config.UnknownPlugin(id, slices.Sorted(slices.Values(pluginIDs(cfg))))
 }
 
-// Wiring 告诉配置检查：有哪些插件类型，每个插件的转换器吃什么格式（从登记表汇总）；插件编号从插件目录读（bindIDs）。
+// Wiring 告诉配置检查：有哪些插件类型（上游插件和客户端插件），每个上游插件的转换器吃什么格式（从登记表汇总）；
+// 插件编号从插件目录读（bindIDs）。
 var Wiring = func() config.Wiring {
 	w := config.Wiring{Plugins: map[string][]llm.Format{}, IDs: bindIDs, Moved: movedIDs}
 	for name, p := range plugins {
 		w.Plugins[name] = p.formats
+	}
+	for name := range clientPlugins {
+		w.Plugins[name] = nil // 客户端插件没有上游格式：插件设置里不能写 count_tokens: upstream
 	}
 	return w
 }()
@@ -277,7 +284,7 @@ func upstreams() map[string]core.Upstream[ir.Request, ir.Event] {
 
 // converterOf 是号 a 用的转换器：插件、认证方式对得上，插件有几种格式时格式也对得上。没有时返回错误（说给人听）。
 // 例子：插件 anthropic 的 apikey 号用 anthropic-key，oauth 号用 anthropic-sub；deepseek 的 claude 格式号用 deepseek-claude。
-func converterOf(cfg *config.Config, a account.Account) (*reg.Entry, error) {
+func converterOf(cfg *config.Config, a account.Account) (*reg.UpstreamConv, error) {
 	p, ok := pluginOf(cfg, a.Plugin)
 	if !ok {
 		return nil, unknownPlugin(cfg, a.Plugin)
@@ -404,12 +411,23 @@ func converterDocs(cfg *config.Config) ([]admin.Converter, error) {
 		out = append(out, admin.Converter{Name: e.Name, Plugin: cfg.IDOfType(e.Plugin), Auth: account.Auth(e.Auth), Format: string(e.Format), Schema: s, Defaults: d,
 			Originals: originalsOf(cfg, &e)})
 	}
+	for _, e := range clientRegistry {
+		s, err := e.Schema()
+		if err != nil {
+			return nil, fmt.Errorf("客户端转换器 %s 的选项生成不了 Schema：%w", e.Name, err)
+		}
+		d, err := e.Defaults()
+		if err != nil {
+			return nil, fmt.Errorf("客户端转换器 %s 的默认值写不成 JSON：%w", e.Name, err)
+		}
+		out = append(out, admin.Converter{Name: e.Name, Plugin: cfg.IDOfType(e.Plugin), Format: string(e.Format), Schema: s, Defaults: d})
+	}
 	return out, nil
 }
 
 // originalsOf 是转换器 e 的 original 字段的原文（opt.Originals）：按插件设置合好的选项读资源（加载配置时读好的）。
 // 没有这种字段、插件没装、选项不对、没有资源时是 nil。
-func originalsOf(cfg *config.Config, e *reg.Entry) json.RawMessage {
+func originalsOf(cfg *config.Config, e *reg.UpstreamConv) json.RawMessage {
 	id := cfg.IDOfType(e.Plugin)
 	if id == "" {
 		return nil

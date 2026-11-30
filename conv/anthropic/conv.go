@@ -205,9 +205,9 @@ var AnthropicPlugin = reg.Plugin{Name: PluginAnthropic, Title: "Anthropic", Vers
 
 // 三个转换器的登记（约定见 rosetta/sdk/llm/reg）。
 var (
-	AnthropicKey = reg.Def[KeyOptions]{Name: NameKey, Converter: Key{}, Defaults: KeyDefaults, Plugin: PluginAnthropic, Executor: "anthropic", Auth: reg.APIKey,
+	AnthropicKey = reg.Upstream[KeyOptions]{Name: NameKey, Converter: Key{}, Defaults: KeyDefaults, Plugin: PluginAnthropic, Executor: "anthropic", Auth: reg.APIKey,
 		Fixed: fixedHeaders, BaseURL: baseURL}
-	AnthropicSub = reg.Def[SubOptions]{Name: NameSub, Converter: Sub{}, Defaults: SubDefaults, Plugin: PluginAnthropic, Executor: "anthropic", Auth: reg.OAuth,
+	AnthropicSub = reg.Upstream[SubOptions]{Name: NameSub, Converter: Sub{}, Defaults: SubDefaults, Plugin: PluginAnthropic, Executor: "anthropic", Auth: reg.OAuth,
 		Fixed: fixedHeaders, BaseURL: baseURL}
 )
 
@@ -325,7 +325,7 @@ func build(in plugin.Input[ir.Request], a *plugin.Attempt, w *claude.Wire, h plu
 		return out, &rawReader{sig: sig, keep: keep}, nil
 	}
 	r := in.Mid.Clone()
-	r.SessionID, r.UpstreamSession, r.Account = a.StickyKey, session.Upstream(session.Key(a.Caller, a.Entry, a.StickyKey), a.Node), a.Node
+	r.SessionID, r.UpstreamSession, r.Account = a.StickyKey, session.Upstream(session.Key(a.Caller, a.ClientFormat, a.StickyKey), a.Node), a.Node
 	r.Model = c.MapModel(r.Model)
 	ir.ApplySystem(r, c)
 	if slices.Contains(a.Marks, llm.MarkStripThinking) {

@@ -73,7 +73,7 @@ func (r *testReader) Classify(e *plugin.ErrReply) plugin.Verdict {
 		Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
 }
 
-var testDef = reg.Def[testOptions]{Name: "t-chat", Converter: testConv{}, Defaults: testDefaults, Plugin: "t", Executor: "deepseek",
+var testDef = reg.Upstream[testOptions]{Name: "t-chat", Converter: testConv{}, Defaults: testDefaults, Plugin: "t", Executor: "deepseek",
 	Auth: reg.APIKey, BaseURL: "https://api.example.invalid"}
 
 const chunk = `{"id":"c1","object":"chat.completion.chunk","created":1795491000,"model":"m1","choices":`
@@ -109,7 +109,7 @@ func fakeUp(gz bool, seen *http.Request, seenBody *[]byte) *httptest.Server {
 
 func newHost(t *testing.T, base string, log *bytes.Buffer) *Host {
 	t.Helper()
-	h, err := New(Config{Conv: reg.Of(testDef), Options: []byte("path: /v2/chat/completions\npass_headers: [x-api-key, x-trace]\n"), Stored: cred.Stored{AccessToken: "sk-secret-123"},
+	h, err := New(Config{Conv: reg.OfUpstream(testDef), Options: []byte("path: /v2/chat/completions\npass_headers: [x-api-key, x-trace]\n"), Stored: cred.Stored{AccessToken: "sk-secret-123"},
 		Auth: cred.AuthAPIKey, BaseURL: base, Log: slog.New(slog.NewTextHandler(log, nil))})
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +165,7 @@ func TestUpstreamError(t *testing.T) {
 	up := fakeUp(false, &seen, &seenBody)
 	defer up.Close()
 	var log bytes.Buffer
-	h, err := New(Config{Conv: reg.Of(testDef), Stored: cred.Stored{AccessToken: "k"}, Auth: cred.AuthAPIKey, BaseURL: up.URL,
+	h, err := New(Config{Conv: reg.OfUpstream(testDef), Stored: cred.Stored{AccessToken: "k"}, Auth: cred.AuthAPIKey, BaseURL: up.URL,
 		Log: slog.New(slog.NewTextHandler(&log, nil))}) // 默认路径 /chat/completions：假上游回 429
 	if err != nil {
 		t.Fatal(err)
@@ -184,17 +184,17 @@ func TestPrepareAndChecks(t *testing.T) {
 	if err != nil || p.Target != "/base/v2/chat/completions" || Redact(p.Header) != "User-Agent: t-cli/1.0 | Authorization: <已隐去 20 字节> | Content-Type: application/json" {
 		t.Fatalf("%v %+v %s", err, p, Redact(p.Header))
 	}
-	empty, err := New(Config{Conv: reg.Of(testDef), Auth: cred.AuthAPIKey})
+	empty, err := New(Config{Conv: reg.OfUpstream(testDef), Auth: cred.AuthAPIKey})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := empty.Prepare(PathMessages, &plugin.Req{Body: []byte(`{"model":"m1","max_tokens":9,"messages":[]}`)}); err == nil || !strings.Contains(err.Error(), "必填的 Authorization") {
 		t.Fatalf("没凭据：%v", err)
 	}
-	if _, err := New(Config{Conv: reg.Of(testDef), Auth: cred.AuthOAuth}); err == nil {
+	if _, err := New(Config{Conv: reg.OfUpstream(testDef), Auth: cred.AuthOAuth}); err == nil {
 		t.Fatal("认证方式对不上也建成了")
 	}
-	if _, err := New(Config{Conv: reg.Of(testDef), Options: []byte("nope: 1\n")}); err == nil {
+	if _, err := New(Config{Conv: reg.OfUpstream(testDef), Options: []byte("nope: 1\n")}); err == nil {
 		t.Fatal("选项写了没有的字段也建成了")
 	}
 }
