@@ -43,10 +43,10 @@ func TestUpstreamOptions(t *testing.T) {
 
 func noSig(int, plugin.Header, []byte) plugin.Signal { return plugin.Signal{} }
 
-// token 计量（合成样本）：直通的读者（rawReader）认流式和整包的 usage；DeepSeek 的字段（推断，没有样本）：命中算缓存读取，
+// token 计量（合成样本）：直通的读者（RawReader）认流式和整包的 usage；DeepSeek 的字段（推断，没有样本）：命中算缓存读取，
 // 没写 input_tokens 时输入是命中加没命中。
 func TestRawTokenMeters(t *testing.T) {
-	newRaw := func() plugin.UpstreamReader[ir.Event] { return &rawReader{watch: NewWatcher(), sig: noSig} }
+	newRaw := func() plugin.UpstreamReader[ir.Event] { return &RawReader{Watch: NewWatcher(), Sig: noSig} }
 	ev := func(b *strings.Builder, name, data string) { fmt.Fprintf(b, "event: %s\ndata: %s\n\n", name, data) }
 	var sb strings.Builder
 	ev(&sb, "response.created", `{"type":"response.created","response":{"id":"resp_1","model":"m","status":"in_progress"}}`)

@@ -209,7 +209,7 @@ func contains(ss []string, s string) bool {
 
 // isNullSchema 报告 n 是不是只表示 null 的一支（{"type":"null"}）。
 func isNullSchema(n *jsonv.Node) bool {
-	return n.Kind() == jsonv.KindObject && n.Len() == 1 && strField(n, "type") == "null"
+	return n.Kind() == jsonv.KindObject && n.Len() == 1 && jsonv.StrField(n, "type") == "null"
 }
 
 // strength 是 anyOf 一支的“强弱”：有属性的对象最强（属性越多越强），其次数组，再次别的有 type 的。
@@ -221,7 +221,7 @@ func strength(n *jsonv.Node) int {
 		return 3 + p.Len()
 	}
 	switch {
-	case strField(n, "type") == "array" || n.Get("items") != nil:
+	case jsonv.StrField(n, "type") == "array" || n.Get("items") != nil:
 		return 2
 	case n.Get("type") != nil || n.Get("$ref") != nil:
 		return 1
@@ -279,12 +279,12 @@ func (c *cleaner) schema(dst []byte, n *jsonv.Node, depth int) []byte {
 		dst = c.objectProps(dst, v, first, depth)
 		first = false
 	case "array":
-		dst = appendKey(dst, first, "items")
+		dst = jsonw.AppendKey(dst, first, "items")
 		dst = c.items(dst, v, depth)
 		first = false
 	}
 	if len(keep) > 0 {
-		dst = appendKey(dst, first, "anyOf")
+		dst = jsonw.AppendKey(dst, first, "anyOf")
 		dst = append(dst, '[')
 		for i, u := range keep {
 			if i > 0 {
@@ -315,22 +315,22 @@ func (v *view) enum() *jsonv.Node {
 func (v *view) head(dst []byte, typ string, enum *jsonv.Node) ([]byte, bool) {
 	first := true
 	if typ != "" {
-		dst = appendKey(dst, true, "type")
+		dst = jsonw.AppendKey(dst, true, "type")
 		dst = jsonw.AppendQuoted(dst, strings.ToUpper(typ))
 		first = false
 	}
 	if v.nullable {
-		dst = appendKey(dst, first, "nullable")
+		dst = jsonw.AppendKey(dst, first, "nullable")
 		dst = append(dst, "true"...)
 		first = false
 	}
 	if d := v.description(); d != nil {
-		dst = appendKey(dst, first, "description")
+		dst = jsonw.AppendKey(dst, first, "description")
 		dst = append(dst, d...)
 		first = false
 	}
 	if enum != nil {
-		dst = appendKey(dst, first, "enum")
+		dst = jsonw.AppendKey(dst, first, "enum")
 		dst = appendEnum(dst, enum)
 		first = false
 	}
@@ -459,7 +459,7 @@ func (c *cleaner) objectProps(dst []byte, v *view, first bool, depth int) []byte
 	}
 	props := slices.Clone(v.props)
 	slices.SortStableFunc(props, func(a, b prop) int { return strings.Compare(a.name, b.name) })
-	dst = appendKey(dst, first, "properties")
+	dst = jsonw.AppendKey(dst, first, "properties")
 	dst = append(dst, '{')
 	for i, p := range props {
 		if i > 0 {
@@ -505,22 +505,4 @@ func (c *cleaner) items(dst []byte, v *view, depth int) []byte {
 		return append(dst, stringSchema...)
 	}
 	return c.schema(dst, it, depth+1)
-}
-
-// strField 读对象 n 的字符串字段；没有或不是字符串返回 ""。
-func strField(n *jsonv.Node, k string) string {
-	if c := n.Get(k); c != nil && c.Kind() == jsonv.KindString {
-		return c.Str()
-	}
-	return ""
-}
-
-// appendKey 写 `,"k":`；first 为真时不写逗号。k 是本包写死的键名，不用转义。
-func appendKey(dst []byte, first bool, k string) []byte {
-	if !first {
-		dst = append(dst, ',')
-	}
-	dst = append(dst, '"')
-	dst = append(dst, k...)
-	return append(dst, '"', ':')
 }

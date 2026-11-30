@@ -57,8 +57,8 @@ func TestTokenMeters(t *testing.T) {
 	full := fmt.Sprint((&ir.Usage{Input: 10, CacheRead: 90, Output: 20}).AppendMeters(nil))
 	sse := plugin.Header{{Name: "Content-Type", Value: "text/event-stream"}}
 	readers := map[string]func() plugin.UpstreamReader[ir.Event]{
-		"reader":    func() plugin.UpstreamReader[ir.Event] { return &reader{dec: newDecoder(&ir.Request{})} },
-		"rawReader": func() plugin.UpstreamReader[ir.Event] { return &rawReader{dec: newDecoder(&ir.Request{})} },
+		"reader":    func() plugin.UpstreamReader[ir.Event] { return &Reader{Dec: newDecoder(&ir.Request{})} },
+		"rawReader": func() plugin.UpstreamReader[ir.Event] { return &RawReader{Dec: newDecoder(&ir.Request{})} },
 	}
 	for name, mk := range readers {
 		for _, c := range []struct{ name, body, want string }{

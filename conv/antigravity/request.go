@@ -51,11 +51,11 @@ func encodeRequest(r *ir.Request, project string, x *agyCtx) ([]byte, ir.Dropped
 	e.tools()
 	e.labels(m)
 	e.generationConfig(m)
-	e.b = appendStr(e.b, "sessionId", x.ids.session)
+	e.b = jsonw.AppendStr(e.b, "sessionId", x.ids.session)
 	e.dropUnsent()
 	e.b = append(e.b, '}')
-	e.b = appendStr(e.b, "model", r.Model)
-	e.b = appendStr(e.b, "userAgent", x.agy.BodyUserAgent)
+	e.b = jsonw.AppendStr(e.b, "model", r.Model)
+	e.b = jsonw.AppendStr(e.b, "userAgent", x.agy.BodyUserAgent)
 	e.b = append(e.b, `,"requestType":"agent"}`...)
 	e.dropExt(loc{}, r.Ext)
 
@@ -100,10 +100,10 @@ func encodeCheckpoint(project, model string, x *agyCtx, text string, media []*ir
 		b = jsonw.AppendQuoted(b, m.ThinkingLevel)
 		b = append(b, '}', '}')
 	}
-	b = appendStr(b, "sessionId", x.ids.session)
+	b = jsonw.AppendStr(b, "sessionId", x.ids.session)
 	b = append(b, '}')
-	b = appendStr(b, "model", model)
-	b = appendStr(b, "userAgent", x.agy.BodyUserAgent)
+	b = jsonw.AppendStr(b, "model", model)
+	b = jsonw.AppendStr(b, "userAgent", x.agy.BodyUserAgent)
 	b = append(b, `,"requestType":"checkpoint"}`...)
 	head := make([]byte, 0, 96+len(project))
 	head = append(head, `{"project":`...)
@@ -416,7 +416,7 @@ func (e *encoder) generationConfig(m Model) {
 		if n == 0 {
 			e.b = append(e.b, `,"generationConfig":{`...)
 		}
-		e.b = appendKey(e.b, n == 0, k)
+		e.b = jsonw.AppendKey(e.b, n == 0, k)
 		n++
 	}
 	if m.MaxOutputTokens > 0 {

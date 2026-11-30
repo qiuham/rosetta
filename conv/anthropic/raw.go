@@ -1,71 +1,101 @@
 package anthropic
 
 import (
-	"strings"
-
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
-// rawReader 是回复直通时一次尝试的读者：事件原样写给客户端，这里只看开没开内容块、结束没有、失败没有
-// （以前 pipeline 的直接转发用 codec/claude 的 WatchStream 看流）。
-// 回复是 SSE 时按 SSE 切；不是 SSE（非流式的整包回复）时整个报文体算一个事件。
-type rawReader struct {
-	watch claude.Watcher
-	hdr   plugin.Header
-	sig   signaler
-	track *replyTracker // anthropic-sub：记会话状态（thread.go）；别的转换器是 nil
-	plan  *threadPlan
-	keep  []string // 能转给客户端的上游回复头（plugin.Head.Keep）：anthropic-sub、anthropic-key 是 replyHeaders
+// anthropic-sub 的读者：嵌 SDK 的读者（claude.RawReader、claude.Reader、claude.CountReader），只改写多出来的几样
+// （docs/sdk.md 2.1“继承再改写”）：会话跟踪（track，thread.go）、线程重试（plan：threadSignal）、读完时把会话状态写回（Step.Session）。
+// 用量的回复头、回复直通时只转白名单里的回复头由 HeadHook 加（replyHead）。
+
+// replyHead 是 anthropic 读者的回复头说明：读用量的回复头（usageMeters）；回复直通、出错时只转白名单里的回复头（reply_headers）。
+// 转换时 Keep 不起作用（回复是转换器写的，错误头只在直通时转）。
+func replyHead(keep []string) func(plugin.Header, plugin.Head) plugin.Head {
+	return func(h plugin.Header, head plugin.Head) plugin.Head {
+		head.Meter, head.Keep = usageMeters(h), keep
+		return head
+	}
 }
 
-// signaler 按上游的错误算信号：状态码、回复头、错误体。
-type signaler func(status int, h plugin.Header, body []byte) plugin.Signal
+// rawReader 是回复直通时一次尝试的读者：claude.RawReader 加会话跟踪、线程重试。track、plan 为 nil 时（查额度）同 SDK 的。
+type rawReader struct {
+	claude.RawReader
+	track *replyTracker
+	plan  *threadPlan
+}
 
 // ReadHead 见 plugin.UpstreamReader。
-func (r *rawReader) ReadHead(_ int, h plugin.Header) plugin.Head {
-	r.hdr = h
+func (r *rawReader) ReadHead(status int, h plugin.Header) plugin.Head {
 	if r.track != nil {
 		r.track.head(h)
 	}
-	if strings.HasPrefix(h.Get("Content-Type"), "text/event-stream") {
-		return plugin.Head{Framer: sse.Framer, Meter: usageMeters(h), Keep: r.keep}
-	}
-	return plugin.Head{Framer: plugin.WholeBody, Meter: usageMeters(h), Keep: r.keep}
+	return r.RawReader.ReadHead(status, h)
 }
 
 // Feed 见 plugin.UpstreamReader。
 func (r *rawReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
-	out.Raw = append(out.Raw, ev)
-	e := sse.Of(ev)
 	if r.track != nil {
-		r.track.feed(e)
+		r.track.feed(sse.Of(ev))
 	}
-	evs := r.watch.Feed(e)
-	out.Events = append(out.Events, evs...)
-	out.Flush = ir.HasContent(evs)
-	out.Meter = ir.UsageMeters(out.Meter, evs)
-	if fl := r.watch.Failure(); fl != nil {
-		// 上游的错误事件原样当错误体：还没写内容时按推断的状态码回给客户端；写过内容时它已经在流里原样写出了。
-		out.Failure = &plugin.Failure{Status: fl.Status, Header: plugin.Header{{Name: "Content-Type", Value: "application/json"}}, Body: fl.Body}
-		out.Signal = r.sig(fl.Status, r.hdr, fl.Body)
-	}
+	r.RawReader.Feed(ev, out)
 }
 
-// Finish 见 plugin.UpstreamReader。
+// Finish 见 plugin.UpstreamReader：正常读完时把会话状态写回。
 func (r *rawReader) Finish(out *plugin.Step[ir.Event]) bool {
-	if r.watch.Done() && r.watch.Failure() == nil && r.track != nil {
+	done := r.RawReader.Finish(out)
+	if done && r.Watch.Failure() == nil && r.track != nil {
 		out.Session = r.track.state(r.plan)
 	}
-	return r.watch.Done()
+	return done
 }
 
-// Classify 见 plugin.UpstreamReader：上游的错误回复照原状态、原文回。
+// Classify 见 plugin.UpstreamReader：上游的错误回复照原状态、原文回；接着上一条发出去被拒时同节点再试（threadSignal）。
 func (r *rawReader) Classify(e *plugin.ErrReply) plugin.Verdict {
-	return plugin.Verdict{Signal: threadSignal(r.plan, e.Status, r.sig(e.Status, e.Header, e.Body)),
-		Failure: plugin.Failure{Status: e.Status, Header: e.Header, Body: e.Body}}
+	v := r.RawReader.Classify(e)
+	v.Signal = threadSignal(r.plan, e.Status, v.Signal)
+	return v
+}
+
+// reader 是转换时一次尝试的读者：claude.Reader 加会话跟踪、线程重试。
+type reader struct {
+	claude.Reader
+	track *replyTracker
+	plan  *threadPlan
+}
+
+// ReadHead 见 plugin.UpstreamReader：回复一律按 SSE 切（请求总是 stream: true）。
+func (r *reader) ReadHead(status int, h plugin.Header) plugin.Head {
+	if r.track != nil {
+		r.track.head(h)
+	}
+	return r.Reader.ReadHead(status, h)
+}
+
+// Feed 见 plugin.UpstreamReader。坏的事件跳过。
+func (r *reader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+	if r.track != nil {
+		r.track.feed(sse.Of(ev))
+	}
+	r.Reader.Feed(ev, out)
+}
+
+// Finish 见 plugin.UpstreamReader：读完、没有失败时把会话状态写回。
+func (r *reader) Finish(out *plugin.Step[ir.Event]) bool {
+	complete := r.Reader.Finish(out)
+	if complete && out.Failure == nil && r.track != nil {
+		out.Session = r.track.state(r.plan)
+	}
+	return complete
+}
+
+// Classify 见 plugin.UpstreamReader。
+func (r *reader) Classify(e *plugin.ErrReply) plugin.Verdict {
+	v := r.Reader.Classify(e)
+	v.Signal = threadSignal(r.plan, e.Status, v.Signal)
+	return v
 }
 
 // threadSignal：接着上一条（thread: continue）发出去被拒（400、404、409：服务端的会话没了或对不上）时，同一节点再试一次。
@@ -76,26 +106,4 @@ func threadSignal(p *threadPlan, status int, s plugin.Signal) plugin.Signal {
 		return plugin.Signal{Then: plugin.RetrySame, Times: 1, Reason: "thread_reset"}
 	}
 	return s
-}
-
-// countReader 是数 token（操作 count_tokens）的读者：上游的回复整个原样回（以前 pipeline 的 forwardCount）。
-// 不重试、不换节点、不查错误表。keep 同 rawReader.keep。
-type countReader struct{ keep []string }
-
-// ReadHead 见 plugin.UpstreamReader：整个报文体算一个事件。
-func (r countReader) ReadHead(_ int, h plugin.Header) plugin.Head {
-	return plugin.Head{Framer: plugin.WholeBody, Meter: usageMeters(h), Keep: r.keep}
-}
-
-// Feed 见 plugin.UpstreamReader：报文体就是回复，马上可写出。
-func (countReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
-	out.Raw, out.Flush = append(out.Raw, ev), true
-}
-
-// Finish 见 plugin.UpstreamReader。
-func (countReader) Finish(*plugin.Step[ir.Event]) bool { return true }
-
-// Classify 见 plugin.UpstreamReader：照原状态、原文回，不重试。
-func (countReader) Classify(e *plugin.ErrReply) plugin.Verdict {
-	return plugin.Verdict{Signal: plugin.Signal{Then: plugin.Return}, Failure: plugin.Failure{Status: e.Status, Header: e.Header, Body: e.Body}}
 }

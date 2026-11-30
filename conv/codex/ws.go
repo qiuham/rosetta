@@ -50,7 +50,34 @@ type wsReader struct {
 	plan  *wsPlan
 	track *replyTracker
 	cont  bool
+	// flushed：正式请求的回复已经有能写给客户端的内容（Step.Flush）。没有时连接断了，Finish 叫核心改用 HTTP 再试一次。
+	flushed bool
 }
+
+// httpStuck 是本该走 WebSocket、改走 HTTP 的尝试的读者：同里面那个读者，读完、成功时记下会话状态“这个对话走 HTTP”
+// （stuckHTTP 认它）。核心只在尝试成功时记会话状态，失败的那次 WebSocket 尝试记不住，所以由改走 HTTP 成功的这次记。
+type httpStuck struct{ codexReader }
+
+// stuckState 是“这个对话走 HTTP”的会话状态。
+var stuckState = []byte(`{"http":true}`)
+
+// Finish 见 plugin.UpstreamReader。
+func (r httpStuck) Finish(out *plugin.Step[ir.Event]) bool {
+	complete := r.codexReader.Finish(out)
+	if complete && out.Failure == nil {
+		out.Session = stuckState
+	}
+	return complete
+}
+
+// stuckHTTP 报告会话状态里记着“这个对话走 HTTP”。
+func stuckHTTP(s *plugin.Session) bool { return s != nil && bytes.Equal(s.Data, stuckState) }
+
+// MarkWSFallback 是“这次改用 HTTP”的重试标记：WebSocket 上正式请求一个字没回、连接就断了（上游间歇地这样：
+// 不发错误事件，正常关闭，11-30 winter 连续遇到、测试实例复现到）。照 sub2api：还没往客户端写东西时改走 HTTP
+// （openai_ws_forwarder.go 第 59 行 openAIWSFallbackError、openai_ws_forwarder_v2.go 第 744 行“首个 token 前先缓冲，
+// 以便上游早期断连时仍可安全回退到 HTTP”）。
+const MarkWSFallback = "codex.ws_fallback"
 
 // ReadHead 见 plugin.UpstreamReader：握手的回复（101 或别的状态码）。
 func (w *wsReader) ReadHead(status int, h plugin.Header) plugin.Head {
@@ -63,12 +90,15 @@ func (w *wsReader) ReadHead(status int, h plugin.Header) plugin.Head {
 // Classify 见 plugin.UpstreamReader：握手回的不是 101。
 func (w *wsReader) Classify(e *plugin.ErrReply) plugin.Verdict { return w.main.Classify(e) }
 
-// Finish 见 plugin.UpstreamReader：对方关了连接或读完了。
+// Finish 见 plugin.UpstreamReader：对方关了连接或读完了。预热没完、或正式请求一个字没回就断了（还没往客户端写东西）时，
+// 叫核心在同一个号上改用 HTTP 再试一次（MarkWSFallback）。
 func (w *wsReader) Finish(out *plugin.Step[ir.Event]) bool {
-	if !w.sent {
-		return false // 预热还没完就断了
+	complete := w.sent && w.main.Finish(out)
+	if !complete && !w.flushed && out.Failure == nil {
+		out.Failure = &plugin.Failure{Status: 502, Code: plugin.CodeAPI, Message: "上游的流没结束就断了"} // 同核心的空回复（core/attempt.go）；改用 HTTP 再试是信号的事，客户端看到的文字不变
+		out.Signal = plugin.Signal{Then: plugin.RetrySame, Times: 1, Marks: []string{MarkWSFallback}, Reason: MarkWSFallback}
 	}
-	return w.main.Finish(out)
+	return complete
 }
 
 // Feed 见 plugin.UpstreamReader：一条消息。
@@ -109,6 +139,7 @@ func (w *wsReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 		re.Frame = sse.EncodeEvent(nil, sev)
 	}
 	w.main.Feed(re, out)
+	w.flushed = w.flushed || out.Flush
 	out.Done = w.main.done()
 	w.lostPrev(ev.Frame, out)
 	w.record(typ, n, out)

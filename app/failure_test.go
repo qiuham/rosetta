@@ -27,15 +27,19 @@ func TestStreamFailedSwitches(t *testing.T) {
 	}
 }
 
-// 流没结束就断了（没有 response.completed）：错误表不管它，回 502。
+// 流没结束就断了（没有 response.completed）：错误表不管它。WebSocket 上一个字没回就断的，同一个号改用 HTTP 再试一次
+// （codex.MarkWSFallback，照 sub2api）；HTTP 也一样断了，回 502。上游一共收到 2 个请求。
 func TestIncompleteStream(t *testing.T) {
 	e := newEnv(t, []string{"cx01"}, conf{})
 	full := fakecodex.Text("resp_1", "说一半")
-	e.fc.Push(fakecodex.Reply{Status: http.StatusOK, Events: full.Events[:2]})
+	e.fc.Push(fakecodex.Reply{Status: http.StatusOK, Events: full.Events[:2]}, fakecodex.Reply{Status: http.StatusOK, Events: full.Events[:2]})
 	res := e.post(context.Background(), round1Body())
 	b := string(readAll(t, res.Body))
 	if res.StatusCode != http.StatusBadGateway || !strings.Contains(b, "没结束就断了") {
 		t.Fatalf("回复：%d %s", res.StatusCode, b)
+	}
+	if n := len(e.responses()); n != 2 {
+		t.Fatalf("上游应该收到 2 个请求（第二个改用 HTTP），收到 %d 个", n)
 	}
 }
 

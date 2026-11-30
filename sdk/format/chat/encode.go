@@ -181,7 +181,7 @@ func (e *encoder) user(path string, bs []ir.Block) {
 				continue
 			}
 			e.msgStart("tool")
-			e.b = appendStr(e.b, "tool_call_id", b.ToolResult.ToolUseID)
+			e.b = jsonw.AppendStr(e.b, "tool_call_id", b.ToolResult.ToolUseID)
 			e.b = append(e.b, `,"content":`...)
 			e.joinText(b.ToolResult.Content, `\n`)
 			e.b = append(e.b, '}')
@@ -411,9 +411,9 @@ func (e *encoder) tools() {
 	}
 	switch tc := e.req.ToolChoice; tc.Mode {
 	case "auto", "none":
-		e.b = appendStr(e.b, "tool_choice", tc.Mode)
+		e.b = jsonw.AppendStr(e.b, "tool_choice", tc.Mode)
 	case "any":
-		e.b = appendStr(e.b, "tool_choice", "required")
+		e.b = jsonw.AppendStr(e.b, "tool_choice", "required")
 	case "tool":
 		e.b = append(e.b, `,"tool_choice":{"type":"function","function":{"name":`...)
 		e.b = jsonw.AppendQuoted(e.b, e.toolName(tc.Name))
@@ -451,7 +451,7 @@ func (e *encoder) params() {
 		e.b = append(e.b, ']')
 	}
 	if eff := e.effort(); eff != "" {
-		e.b = appendStr(e.b, "reasoning_effort", eff)
+		e.b = jsonw.AppendStr(e.b, "reasoning_effort", eff)
 	}
 	if len(r.OutputFormat) > 0 {
 		e.responseFormat()
@@ -492,8 +492,8 @@ func (e *encoder) effort() string {
 func (e *encoder) responseFormat() {
 	of := e.req.OutputFormat
 	name, schema, strict := "output", []byte(of), []byte(nil)
-	if n, err := jsonv.Parse(of); err == nil && strField(n, "type") == "json_schema" {
-		name = firstNonEmpty(strField(n, "name"), name)
+	if n, err := jsonv.Parse(of); err == nil && jsonv.StrField(n, "type") == "json_schema" {
+		name = firstNonEmpty(jsonv.StrField(n, "name"), name)
 		if s := n.Get("schema"); s != nil && s.Kind() == jsonv.KindObject {
 			schema = rawOf(s)
 		}

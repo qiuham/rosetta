@@ -61,7 +61,7 @@ func accountHeader(o *SubOptions, post bool) plugin.Header {
 // buildUsage 组装查额度的请求。
 func buildUsage(o *SubOptions) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
 	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "GET", Path: o.ClaudeCode.UsagePath, Header: accountHeader(o, false), TLS: o.TLS},
-		usageReader{}, nil
+		sideReader(oauthUsageMeters), nil
 }
 
 // buildCardUse 组装用卡的请求。卡的编号、这次的编号在 a.RouteAttrs（llm.AttrCardID、llm.AttrUseID）。
@@ -82,7 +82,7 @@ func buildCardUse(a *plugin.Attempt, o *SubOptions) (*plugin.OutRequest, plugin.
 		return nil, nil, err
 	}
 	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: strings.ReplaceAll(o.ClaudeCode.ResetPath, "{org}", org),
-		Header: accountHeader(o, true), Body: body, TLS: o.TLS}, useReader{}, nil
+		Header: accountHeader(o, true), Body: body, TLS: o.TLS}, sideReader(useResult), nil
 }
 
 // grantID 照程序的 A=/^[a-z0-9_-]{1,40}$/。
@@ -106,28 +106,10 @@ func allOf(s string, ok func(byte) bool) bool {
 	return true
 }
 
-// usageReader 读查额度的回复：整个回复体一个事件，读出窗口和卡交成计量。
-type usageReader struct{}
-
-// ReadHead 见 plugin.UpstreamReader：整个回复体算一个事件。
-func (usageReader) ReadHead(int, plugin.Header) plugin.Head { return plugin.Head{} }
-
-// Feed 见 plugin.UpstreamReader。回复写不成 JSON 时什么都不交。
-func (usageReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
-	out.Meter = oauthUsageMeters(out.Meter, ev.Frame)
-	out.Flush = true
-}
-
-// Finish 见 plugin.UpstreamReader。
-func (usageReader) Finish(*plugin.Step[ir.Event]) bool { return true }
-
-// Classify 见 plugin.UpstreamReader：只回错误，不摘除（见文件开头）。
-func (usageReader) Classify(e *plugin.ErrReply) plugin.Verdict { return sideVerdict(e) }
-
-// sideVerdict 是两个请求的错误：照原状态码，文字取错误体，不给信号。
-func sideVerdict(e *plugin.ErrReply) plugin.Verdict {
-	info := claude.ParseError(e.Status, e.Body)
-	return plugin.Verdict{Failure: plugin.Failure{Status: e.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
+// sideReader 是旁路请求（查用量、查套餐、用卡）的读者（ir.SideReader）：read 读回复体成计量；出错时只回错误，不摘除（见文件开头），
+// 文字取错误体（claude.ParseError）。
+func sideReader(read func([]plugin.Meter, []byte) []plugin.Meter) *ir.SideReader {
+	return &ir.SideReader{Read: read, Parse: claude.ParseError}
 }
 
 // usageWindow 是 /api/oauth/usage 回复里的一个窗口。
@@ -239,25 +221,13 @@ func unixOf(s string) int64 {
 	return t.Unix()
 }
 
-// useReader 读用卡的回复：result 交成计量（llm.AppendUseResult）。回复读不懂时什么都不交（业务包当结果不明）。
-type useReader struct{}
-
-// ReadHead 见 plugin.UpstreamReader。
-func (useReader) ReadHead(int, plugin.Header) plugin.Head { return plugin.Head{} }
-
-// Feed 见 plugin.UpstreamReader。
-func (useReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+// useResult 读用卡的回复：result 交成计量（llm.AppendUseResult）。回复读不懂时什么都不交（业务包当结果不明）。
+func useResult(ms []plugin.Meter, body []byte) []plugin.Meter {
 	var v struct {
 		Result *string `json:"result"`
 	}
-	if json.Unmarshal(ev.Frame, &v) == nil && v.Result != nil {
-		out.Meter = llm.AppendUseResult(out.Meter, *v.Result)
+	if json.Unmarshal(body, &v) == nil && v.Result != nil {
+		ms = llm.AppendUseResult(ms, *v.Result)
 	}
-	out.Flush = true
+	return ms
 }
-
-// Finish 见 plugin.UpstreamReader。
-func (useReader) Finish(*plugin.Step[ir.Event]) bool { return true }
-
-// Classify 见 plugin.UpstreamReader：只回错误，不摘除。
-func (useReader) Classify(e *plugin.ErrReply) plugin.Verdict { return sideVerdict(e) }

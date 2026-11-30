@@ -73,7 +73,7 @@ func creditRequest(o *Options, a *plugin.Attempt, raw *plugin.Req, use bool) (*p
 	}
 	h = append(h, plugin.Field{Name: "authorization", Slot: plugin.SlotRequired}, plugin.Field{Name: "chatgpt-account-id", Slot: plugin.SlotOptional})
 	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "GET", Base: base, Path: o.CreditsPath, TLS: o.TLS}
-	var rd plugin.UpstreamReader[ir.Event] = cardsReader{}
+	rd := sideReader(cardsMeters)
 	if use {
 		card, id := a.RouteAttrs[llm.AttrCardID], a.RouteAttrs[llm.AttrUseID]
 		if card == "" || id == "" {
@@ -88,21 +88,20 @@ func creditRequest(o *Options, a *plugin.Attempt, raw *plugin.Req, use bool) (*p
 		}
 		out.Method, out.Path, out.Body = "POST", o.CreditsPath+consumeSuffix, body
 		h = append(h, field("content-type", "application/json"))
-		rd = consumeReader{}
+		rd = sideReader(consumeMeters)
 	}
 	h = append(h, field("accept", "*/*"), field("accept-encoding", o.AcceptEncoding))
 	out.Header = o.Apply(o.Pass(h, client))
 	return out, rd, nil
 }
 
-// cardsReader 读查卡的回复：整个回复体一个事件，卡交成计量。
-type cardsReader struct{}
+// sideReader 是查卡、用卡的读者（ir.SideReader）：read 读回复体成计量；出错时照原状态码，文字取错误体，不给信号。
+func sideReader(read func([]plugin.Meter, []byte) []plugin.Meter) *ir.SideReader {
+	return &ir.SideReader{Read: read, Parse: responses.ParseError}
+}
 
-// ReadHead 见 plugin.UpstreamReader。
-func (cardsReader) ReadHead(int, plugin.Header) plugin.Head { return plugin.Head{} }
-
-// Feed 见 plugin.UpstreamReader。回复写不成 JSON 时什么都不交（不改存的卡）。
-func (cardsReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+// cardsMeters 读查卡的回复：卡交成计量。回复写不成 JSON 时什么都不交（不改存的卡）。
+func cardsMeters(ms []plugin.Meter, body []byte) []plugin.Meter {
 	var v struct {
 		Credits []struct {
 			ID        string `json:"id"`
@@ -111,9 +110,8 @@ func (cardsReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 			ExpiresAt string `json:"expires_at"`
 		} `json:"credits"`
 	}
-	out.Flush = true
-	if json.Unmarshal(ev.Frame, &v) != nil {
-		return
+	if json.Unmarshal(body, &v) != nil {
+		return ms
 	}
 	var cards []llm.Card
 	for _, c := range v.Credits {
@@ -137,29 +135,16 @@ func (cardsReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 		}
 		return 1
 	})
-	out.Meter = llm.AppendCards(out.Meter, cards)
+	return llm.AppendCards(ms, cards)
 }
 
-// Finish 见 plugin.UpstreamReader。
-func (cardsReader) Finish(*plugin.Step[ir.Event]) bool { return true }
-
-// Classify 见 plugin.UpstreamReader：只回错误，不摘除。
-func (cardsReader) Classify(e *plugin.ErrReply) plugin.Verdict { return sideVerdict(e) }
-
-// consumeReader 读用卡的回复：code 对成 6 种结果之一交成计量。回复读不懂时什么都不交（业务包当结果不明）。
-type consumeReader struct{}
-
-// ReadHead 见 plugin.UpstreamReader。
-func (consumeReader) ReadHead(int, plugin.Header) plugin.Head { return plugin.Head{} }
-
-// Feed 见 plugin.UpstreamReader。
-func (consumeReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+// consumeMeters 读用卡的回复：code 对成 6 种结果之一交成计量。回复读不懂时什么都不交（业务包当结果不明）。
+func consumeMeters(ms []plugin.Meter, body []byte) []plugin.Meter {
 	var v struct {
 		Code *string `json:"code"`
 	}
-	out.Flush = true
-	if json.Unmarshal(ev.Frame, &v) != nil || v.Code == nil {
-		return
+	if json.Unmarshal(body, &v) != nil || v.Code == nil {
+		return ms
 	}
 	r := llm.UseUnavailable
 	switch *v.Code {
@@ -170,17 +155,5 @@ func (consumeReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 	case "nothing_to_reset":
 		r = llm.UseNotLimited
 	}
-	out.Meter = llm.AppendUseResult(out.Meter, r)
-}
-
-// Finish 见 plugin.UpstreamReader。
-func (consumeReader) Finish(*plugin.Step[ir.Event]) bool { return true }
-
-// Classify 见 plugin.UpstreamReader：只回错误，不摘除。
-func (consumeReader) Classify(e *plugin.ErrReply) plugin.Verdict { return sideVerdict(e) }
-
-// sideVerdict 是查卡、用卡的错误：照原状态码，文字取错误体，不给信号。
-func sideVerdict(e *plugin.ErrReply) plugin.Verdict {
-	info := responses.ParseError(e.Status, e.Body)
-	return plugin.Verdict{Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
+	return llm.AppendUseResult(ms, r)
 }

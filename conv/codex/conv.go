@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -160,6 +161,28 @@ func (o *Options) shapeOf(baseURL string) shape {
 	return shapeHTTP
 }
 
+// httpRequest 是走 HTTP 的上游请求和读者。本该走 WebSocket、这次改走了 HTTP 时（shapeFor），读者成功读完后记下
+// “这个对话以后都走 HTTP”（httpStuck）。
+func (o *Options) httpRequest(h plugin.Header, body []byte, a *plugin.Attempt, rd codexReader) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.ResponsesPath, Header: h, Body: body, UpstreamStream: true, TLS: o.TLS}
+	if o.shapeOf(a.BaseURL) == shapeWS {
+		return out, httpStuck{rd}, nil
+	}
+	return out, rd, nil
+}
+
+// shapeFor 是这次尝试的形状：同 shapeOf；本该走 WebSocket 时，这两种情况改走 HTTP：
+//   - 上一次 WebSocket 一个字没回就断了（重试标记 MarkWSFallback，wsReader.Finish）；
+//   - 这个对话以前退回过 HTTP（会话状态里记着，httpStuck）。官方 Codex 也是 WebSocket 失败几次以后整个会话改走 HTTP
+//     （openai/codex #55730），不再每回合先在 WebSocket 上白等一次。会话状态 1 小时不用就丢，之后再试 WebSocket。
+func (o *Options) shapeFor(a *plugin.Attempt) shape {
+	sh := o.shapeOf(a.BaseURL)
+	if sh == shapeWS && (slices.Contains(a.Marks, MarkWSFallback) || stuckHTTP(a.Session)) {
+		return shapeHTTP
+	}
+	return sh
+}
+
 // hostOf 取地址里的主机名（不带端口），例："https://chatgpt.com/backend-api/codex" → "chatgpt.com"。
 // 转换器不导入 net/url（标准库白名单），自己切。
 func hostOf(u string) string {
@@ -241,7 +264,7 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 			ir.StripThinking(r)
 		}
 	}
-	sh := o.shapeOf(a.BaseURL)
+	sh := o.shapeFor(a)
 	x := newIDs(seed, a.Node, a.Start, a.Now)
 	tui := interactive(in.Mid, in.Raw, a.ClientFormat, o)
 	h := headers{o: o, x: x, orig: o.Originator, trigger: triggerExec, warm: true, state: turnStateOf(a.Marks)}
@@ -264,12 +287,11 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 		return &reader{dec: responses.NewDecoder(req), id: a.RequestID, created: a.Start.Unix(), now: a.Now, marks: a.Marks, errs: &o.Common}
 	}
 	if sh == shapeHTTP {
-		out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.ResponsesPath, Header: h.http(client), Body: body.body,
-			UpstreamStream: true, TLS: o.TLS}
+		rd := mk(r)
 		if raw {
-			return out, mk(&ir.Request{}), nil
+			rd = mk(&ir.Request{})
 		}
-		return out, mk(r), nil
+		return o.httpRequest(h.http(client), body.body, a, rd)
 	}
 	main := mk(r)
 	if raw {

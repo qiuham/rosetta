@@ -35,32 +35,10 @@ import (
 func quotaRequest(o *Options, project string, client plugin.Header, now time.Time) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event]) {
 	body := append(jsonw.AppendQuoted([]byte(`{"project":`), project), '}')
 	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.Agy.QuotaPath,
-		Header: header(o, client), Body: body, TLS: o.TLS}, &quotaReader{o: o, now: now}
-}
-
-// quotaReader 读查额度的回复：整个回复体一个事件，读出额度窗口交成计量。
-type quotaReader struct {
-	o   *Options
-	now time.Time
-}
-
-// ReadHead 见 plugin.UpstreamReader：整个回复体算一个事件（Framer 为 nil）。
-func (r *quotaReader) ReadHead(int, plugin.Header) plugin.Head { return plugin.Head{} }
-
-// Feed 见 plugin.UpstreamReader。回复写不成 JSON 时一个窗口也不交。
-func (r *quotaReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
-	out.Meter = summaryMeters(out.Meter, ev.Frame)
-	out.Flush = true
-}
-
-// Finish 见 plugin.UpstreamReader。
-func (r *quotaReader) Finish(*plugin.Step[ir.Event]) bool { return true }
-
-// Classify 见 plugin.UpstreamReader：同对话请求的错误表。
-func (r *quotaReader) Classify(e *plugin.ErrReply) plugin.Verdict {
-	info := parseError(e.Status, e.Body)
-	return plugin.Verdict{Signal: classify(e.Status, e.Header, e.Body, r.o, r.now, nil),
-		Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
+			Header: header(o, client), Body: body, TLS: o.TLS}, &ir.SideReader{Read: summaryMeters, Parse: parseError,
+			Signal: func(status int, h plugin.Header, body []byte) plugin.Signal {
+				return classify(status, h, body, o, now, nil)
+			}} // 同对话请求的错误表
 }
 
 // summaryMeters 读 retrieveUserQuotaSummary 的回复体 b（见文件开头），把窗口接在 ms 后面。

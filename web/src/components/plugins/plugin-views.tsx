@@ -55,6 +55,12 @@ export function PathList({ paths }: { paths: string[] }) {
   )
 }
 
+/** 客户端插件接的地址数，悬停列出全部（卡片上用；列表、详情页写全）。例“2 个地址”。 */
+function PathCount({ paths }: { paths: string[] }) {
+  if (!paths.length) return <span className="text-muted-foreground">—</span>
+  return <span className="tabular-nums underline decoration-dotted underline-offset-4" title={paths.join("\n")} data-plugin-paths>{paths.length} 个地址</span>
+}
+
 /** 版本一栏的几样：插件自己的版本（或上传的版本号）、跑着的不是这一版时的那一版。 */
 function versionParts(r: PluginState) {
   return { ...versionOf(r), running: r.running && r.running !== r.version ? versionText(r.running) : "" }
@@ -136,7 +142,8 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
 
 /**
  * 一个插件的卡片（shadcn Card，和账号卡片同一套）：标题是名称，右上角状态；下面一行 Plugin ID（等宽、能复制），再下面描述；
- * 正文：上游插件是适用平台、版本、模拟客户端（有才写）、账号数；客户端插件是适用客户端、接的地址、版本。底部“详情”和“更多”。
+ * 正文：上游插件是适用平台、版本、模拟客户端（有才写）、账号数；客户端插件标题下一排适用客户端，正文是“N 个地址”（悬停看全部）、版本。
+ * 底部“详情”和“更多”。
  * 可安装的插件没有账号数，底部是“安装”。
  */
 export function PluginCard({ row: r, act }: { row: PluginRow; act: PluginActions }) {
@@ -150,12 +157,12 @@ export function PluginCard({ row: r, act }: { row: PluginRow; act: PluginActions
         </CardTitle>
         <CardAction><PluginStatus status={r.status} /></CardAction>
         <PluginID id={r.id} />
+        {ready && client ? <div className="pt-1"><HarnessList harnesses={r.harnesses} /></div> : null}
         {r.note ? <CardDescription className="line-clamp-2 pt-1">{r.note}</CardDescription> : null}
       </CardHeader>
       <CardContent className="flex-1">
-        <dl className="grid grid-cols-[5rem_minmax(0,1fr)] gap-x-3 gap-y-2 border-t pt-4 text-sm">
-          {ready && client ? <Row label="适用客户端"><HarnessList harnesses={r.harnesses} /></Row> : null}
-          {ready && client ? <Row label="地址"><PathList paths={r.paths} /></Row> : null}
+        <dl className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-x-3 gap-y-2 border-t pt-4 text-sm">
+          {ready && client ? <Row label="地址"><PathCount paths={r.paths} /></Row> : null}
           {ready && !client ? <Row label="适用平台"><PlatformList platforms={r.platforms} /></Row> : null}
           <Row label="版本"><Version row={r} /></Row>
           {r.client ? <Row label="模拟"><ClientVersion row={r} /></Row> : null}

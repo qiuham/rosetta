@@ -289,3 +289,8 @@ const (
 	CodeTooLarge       = "request_too_large"
 	CodeAuth           = "authentication" // 调用方认不出
 )
+
+// RawFailure 是照上游原状态、原文回给客户端的失败（回复直通、数 token、旁路请求出错时）。
+func RawFailure(e *ErrReply) Failure {
+	return Failure{Status: e.Status, Header: e.Header, Body: e.Body}
+}

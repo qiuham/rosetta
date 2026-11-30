@@ -706,6 +706,8 @@ export type Platforms = { platforms: PlatformDoc[] }
 export type PluginVersion = {
   id: string
   plugin: string
+  /** 种类：client 客户端插件、upstream 上游插件（包里登记的是哪种转换器）。上传完网页切到这一种的标签。 */
+  kind: PluginState["kind"]
   package: string
   title: string
   /** 包里声明的插件版本、模拟的官方客户端名。 */

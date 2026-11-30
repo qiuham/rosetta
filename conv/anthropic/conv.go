@@ -30,10 +30,8 @@ import (
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/llm/reg"
-	"rosetta/sdk/llm/session"
 	"rosetta/sdk/opt"
 	"rosetta/sdk/plugin"
-	"rosetta/sdk/sse"
 )
 
 // 两个转换器的实现名（快照里节点的 Converter）。
@@ -45,12 +43,9 @@ const (
 // fixedHeaders 是转换器自己写的固定头：headers、pass_headers 选项里写了就报错（同 claude 格式的上游，claude.Fixed）。
 var fixedHeaders = claude.Fixed
 
-// KeyOptions 是 anthropic-key 的选项。
+// KeyOptions 是 anthropic-key 的选项：claude 格式上游的选项（claude.Options，经 ClaudeOptions 交给 SDK）加转发客户端头（Relay）。
 type KeyOptions struct {
-	llm.Common     `yaml:",inline"`
-	opt.Base       `yaml:",inline"`
-	claude.Wire    `yaml:",inline"`
-	claude.KeyWire `yaml:",inline"`
+	claude.Options `yaml:",inline"`
 	Relay          `yaml:",inline"`
 }
 
@@ -82,10 +77,10 @@ var subDefaults = func() *SubOptions {
 
 // KeyDefaults 是 anthropic-key 第 1 层默认值：TLS 档案、错误表、disable_messages（official.yaml，和 anthropic-sub 同一套）。
 func KeyDefaults() KeyOptions {
-	return KeyOptions{Base: opt.Base{TLS: subDefaults.TLS}, Wire: subDefaults.Wire, KeyWire: claude.DefaultKeyWire(),
+	return KeyOptions{Options: claude.Options{Base: opt.Base{TLS: subDefaults.TLS}, Wire: subDefaults.Wire, KeyWire: claude.DefaultKeyWire(),
+		Common: llm.Common{Errors: subDefaults.Errors, DisableMessages: subDefaults.DisableMessages}},
 		Relay: Relay{ForwardPrefixes: slices.Clone(subDefaults.ForwardPrefixes), ForwardHeaders: slices.Clone(subDefaults.ForwardHeaders),
-			ReplyHeaders: slices.Clone(subDefaults.ReplyHeaders)},
-		Common: llm.Common{Errors: subDefaults.Errors, DisableMessages: subDefaults.DisableMessages}}
+			ReplyHeaders: slices.Clone(subDefaults.ReplyHeaders)}}
 }
 
 // SubDefaults 是 anthropic-sub 第 1 层默认值：official.yaml（版本号、照官方组装的值、TLS 档案）。
@@ -108,10 +103,8 @@ func SubDefaults() SubOptions {
 var presets = llm.Presets(llm.PresetUsageLimit, llm.PresetUsageWindow, llm.PresetRetryAfter, llm.PresetRetryOther,
 	llm.PresetCredentialInvalid, llm.PresetStripThinking, llm.PresetReturn, llm.PresetCooldown, llm.PresetDisable)
 
-// Validate 查选项。
-func (o *KeyOptions) Validate() error {
-	return errors.Join(validate(&o.Base, &o.Common, presets), o.Wire.Check())
-}
+// Validate 查选项：claude 格式上游的检查（claude.Options.Validate；许用的信号预设同 SDK）。
+func (o *KeyOptions) Validate() error { return o.Options.Validate() }
 
 // Validate 查选项。
 func (o *SubOptions) Validate() error {
@@ -188,10 +181,12 @@ func validate(b *opt.Base, c *llm.Common, presets map[string]errtab.Preset) erro
 }
 
 // Key 是 anthropic-key 转换器，实现 plugin.Upstream[ir.Request, ir.Event]。零值可用。
-type Key struct{}
+// 嵌 SDK 的 claude.Upstream（格式、直通规则、组装都照它），只改写四步（claude.Steps）：选项（默认值照 official.yaml）、
+// 请求头（多转发几个客户端头）、报错判法（先看额度窗口的回复头）、回复头说明（用量、直通时只转白名单里的回复头）。
+type Key struct{ claude.Upstream }
 
-// Sub 是 anthropic-sub 转换器。零值可用。
-type Sub struct{}
+// Sub 是 anthropic-sub 转换器。零值可用。格式、直通规则照 claude.Upstream；组装照官方 Claude Code（buildSub）。
+type Sub struct{ claude.Upstream }
 
 // baseURL 是 anthropic-key、anthropic-sub 的默认地址。
 const baseURL = "https://api.anthropic.com"
@@ -214,41 +209,43 @@ var (
 var (
 	_ plugin.Upstream[ir.Request, ir.Event] = Key{}
 	_ plugin.Upstream[ir.Request, ir.Event] = Sub{}
+	_ claude.Steps                          = Key{}
 )
 
-// Format 返回 claude。
-func (Key) Format() string { return string(llm.FormatClaude) }
-
-// Format 返回 claude。
-func (Sub) Format() string { return string(llm.FormatClaude) }
-
-// Mode 见 plugin.Upstream：Claude 入口和数 token 两头直通，别的入口转换。
-func (Key) Mode(op, entry string, _ bool) plugin.Mode { return mode(op, entry) }
-
-// Mode 见 plugin.Upstream：同 Key。
-func (Sub) Mode(op, entry string, _ bool) plugin.Mode { return mode(op, entry) }
-
-func mode(op, entry string) plugin.Mode {
-	if op == llm.OpCountTokens {
-		return plugin.Mode{RawRequest: true, RawReply: true, Once: true} // 以前转发数 token：不重试、不换号
-	}
-	if entry == string(llm.FormatClaude) {
-		return plugin.Mode{RawRequest: true, RawReply: true}
-	}
-	return plugin.Mode{}
+// Build 见 plugin.Upstream：照 SDK 组装（claude.BuildWith），用 Key 改写的几步。
+func (k Key) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+	return claude.BuildWith(k, in, a)
 }
 
-// Build 见 plugin.Upstream。
-func (Key) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
-	o := opt.Of[KeyOptions](a)
-	if o == nil {
-		d := KeyDefaults()
-		o = &d
+// keyOptions 是这次尝试的 anthropic-key 选项；没给时用 KeyDefaults。
+func keyOptions(a *plugin.Attempt) *KeyOptions {
+	if o := opt.Of[KeyOptions](a); o != nil {
+		return o
 	}
-	h := o.Profile(o.Identity())
-	h = o.forward(o.Pass(h, in.Raw.Header), in.Raw.Header)
-	h = append(o.Apply(h), plugin.Field{Name: "X-Api-Key", Slot: plugin.SlotRequired})
-	return build(in, a, &o.Wire, o.AddFixed(h), &o.Common, o.TLS, o.ReplyHeaders)
+	d := KeyDefaults()
+	return &d
+}
+
+// Options 见 claude.Steps：没给选项时用 KeyDefaults（official.yaml 的路径、TLS 档案、错误表），不用 SDK 的标准值。
+func (Key) Options(a *plugin.Attempt) *claude.Options { return &keyOptions(a).Options }
+
+// Headers 见 claude.Steps：同 SDK，pass_headers 以后多转发客户端的几个头（Relay.forward）。
+func (Key) Headers(o *claude.Options, in plugin.Input[ir.Request], a *plugin.Attempt) plugin.Header {
+	var client plugin.Header
+	if in.Raw != nil {
+		client = in.Raw.Header
+	}
+	h := keyOptions(a).forward(o.Pass(o.Profile(o.Identity()), client), client)
+	return o.AddFixed(append(o.Apply(h), plugin.Field{Name: "X-Api-Key", Slot: plugin.SlotRequired}))
+}
+
+// Signal 见 claude.Steps：先看额度窗口的回复头（signal）。
+func (Key) Signal(o *claude.Options, a *plugin.Attempt) claude.Signaler { return signal(&o.Common, a) }
+
+// Head 见 claude.Steps：读用量的回复头（usageMeters）；回复直通时只转白名单里的回复头（reply_headers）。
+func (Key) Head(_ *claude.Options, a *plugin.Attempt, h plugin.Header, head plugin.Head) plugin.Head {
+	head.Meter, head.Keep = usageMeters(h), keyOptions(a).ReplyHeaders
+	return head
 }
 
 // Build 见 plugin.Upstream：照官方 Claude Code 组装（buildSub）。
@@ -305,56 +302,14 @@ func (cc *CCValues) withOAuthBeta(v string) string {
 	return strings.Join(append(out, parts[at:]...), ",")
 }
 
-// build 生成上游请求和读者。路径是 base（数 token 时换成 base/count_tokens）加 query；tls 是选项里的 TLS 档案（没写时 nil，Go 默认）；
-// keep 是回复直通时能转给客户端的上游回复头（plugin.Head.Keep；replyHeaders）。
-// 直通（Claude 入口、数 token）：请求体原样；转换：复制一份中间值，换模型名、删系统提示的段、按重试标记删思考块，再生成请求体。
-func build(in plugin.Input[ir.Request], a *plugin.Attempt, w *claude.Wire, h plugin.Header, c *llm.Common, tls *plugin.TLSProfile, keep []string) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
-	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: w.MessagesPath, Header: h, TLS: tls}
-	switch a.Op {
-	case "":
-	case llm.OpCountTokens:
-		out.Path, out.Body = w.CountPath, in.Raw.Body
-		return out, countReader{keep: keep}, nil
-	default:
-		return nil, nil, fmt.Errorf("claude 格式的上游不认识操作 %q", a.Op)
-	}
-	sig := signal(c, a)
-	if in.Mid == nil {
-		out.Body = in.Raw.Body
-		out.UpstreamStream = a.ClientStream
-		return out, &rawReader{sig: sig, keep: keep}, nil
-	}
-	r := in.Mid.Clone()
-	r.SessionID, r.UpstreamSession, r.Account = a.StickyKey, session.Upstream(session.Key(a.Caller, a.ClientFormat, a.StickyKey), a.Node), a.Node
-	r.Model = c.MapModel(r.Model)
-	ir.ApplySystem(r, c)
-	if slices.Contains(a.Marks, llm.MarkStripThinking) {
-		ir.StripThinking(r)
-	}
-	body, _, err := claude.EncodeRequest(r, w.MaxTokens)
-	if err != nil {
-		return nil, nil, err
-	}
-	out.Body, out.UpstreamStream = body, true
-	return out, &reader{dec: claude.NewDecoder(r), id: a.RequestID, created: a.Start.Unix(), sig: sig}, nil
-}
-
-// signal 按错误表算信号：错误码先是回复头给的（headCodes），再是错误体里的 error.type；错误信息（error.message）含 disable_messages 的片段时是 disable
-// （号被停用）；查不到时回错（Return）。冷却到哪个时刻按 unifiedReset 读额度窗口的头，叫等多久读 Retry-After。
-func signal(c *llm.Common, a *plugin.Attempt) signaler {
-	now, marks := a.Now, a.Marks
-	return func(status int, h plugin.Header, body []byte) plugin.Signal {
-		typ, msg := claude.ErrorFields(body)
-		f := errtab.Facts{Now: now, Wait: claude.Wait(h.Get("Retry-After"), now), ResetAt: unifiedReset(h, now), Marks: marks}
-		r := c.Lookup(status, append(headCodes(f), typ)...)
-		if m, ok := c.Disabled(msg); ok {
-			r = errtab.Row{Signal: llm.PresetDisable, Code: m}
-		}
-		if s, ok := c.Signal(r, f); ok {
-			return s
-		}
-		return plugin.Signal{Then: plugin.Return}
-	}
+// signal 按错误表算信号（claude.SignalWith）：错误码先是回复头给的（headCodes），再是错误体里的 error.type；错误信息含
+// disable_messages 的片段时是 disable（号被停用）；查不到时回错（Return）。冷却到哪个时刻按 unifiedReset 读额度窗口的头，
+// 叫等多久读 Retry-After。
+func signal(c *llm.Common, a *plugin.Attempt) claude.Signaler {
+	return claude.SignalWith(c, a, func(h plugin.Header, f *errtab.Facts) []string {
+		f.ResetAt = unifiedReset(h, f.Now)
+		return headCodes(*f)
+	})
 }
 
 // 回复头给的事实写成的错误码（设计稿 6.3 第 6 条：错误码从哪取由转换器定），排在 error.type 前面查表：
@@ -422,75 +377,4 @@ func parseInstant(v string) (time.Time, bool) {
 	}
 	t, err := time.Parse(time.RFC3339, v)
 	return t, err == nil
-}
-
-// reader 是转换时一次尝试的读者。
-type reader struct {
-	dec     *claude.Decoder
-	id      string // 上游没给回复编号时用请求编号
-	created int64  // 上游没给创建时刻时用收到请求的时刻
-	hdr     plugin.Header
-	sig     signaler
-	track   *replyTracker // anthropic-sub：记会话状态（thread.go）；别的转换器是 nil
-	plan    *threadPlan
-}
-
-// ReadHead 见 plugin.UpstreamReader：回复一律按 SSE 切（请求总是 stream: true）。
-func (r *reader) ReadHead(_ int, h plugin.Header) plugin.Head {
-	r.hdr = h
-	if r.track != nil {
-		r.track.head(h)
-	}
-	return plugin.Head{Framer: sse.Framer, Meter: usageMeters(h)}
-}
-
-// Feed 见 plugin.UpstreamReader。坏的事件跳过（以前 pipeline 记一条日志后跳过）。
-func (r *reader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
-	e := sse.Of(ev)
-	if r.track != nil {
-		r.track.feed(e)
-	}
-	evs, err := r.dec.Feed(e)
-	if err != nil {
-		return
-	}
-	r.emit(evs, out)
-}
-
-func (r *reader) emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
-	for i := range evs {
-		if m := evs[i].Message; evs[i].Kind == ir.EvMessageStart && m != nil {
-			if m.ID == "" {
-				m.ID = r.id
-			}
-			if m.Created == 0 {
-				m.Created = r.created
-			}
-		}
-	}
-	out.Events = append(out.Events, evs...)
-	out.Flush = ir.HasContent(evs)
-	out.Meter = ir.UsageMeters(out.Meter, evs)
-	if fl := r.dec.Failure(); fl != nil {
-		info := claude.ParseError(fl.Status, fl.Body)
-		out.Failure = &plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}
-		out.Signal = r.sig(fl.Status, r.hdr, fl.Body)
-	}
-}
-
-// Finish 见 plugin.UpstreamReader。
-func (r *reader) Finish(out *plugin.Step[ir.Event]) bool {
-	evs, complete := r.dec.Finish()
-	r.emit(evs, out)
-	if complete && out.Failure == nil && r.track != nil {
-		out.Session = r.track.state(r.plan)
-	}
-	return complete
-}
-
-// Classify 见 plugin.UpstreamReader。
-func (r *reader) Classify(e *plugin.ErrReply) plugin.Verdict {
-	info := claude.ParseError(e.Status, e.Body)
-	return plugin.Verdict{Signal: threadSignal(r.plan, e.Status, r.sig(e.Status, e.Header, e.Body)),
-		Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
 }

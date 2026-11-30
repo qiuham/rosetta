@@ -91,12 +91,12 @@ func errorFields(body []byte) (wireError, string) {
 	case o != nil && o.Kind() == jsonv.KindString:
 		return e, o.Str()
 	}
-	return e, strField(n, "detail")
+	return e, jsonv.StrField(n, "detail")
 }
 
 // errObject 读错误对象的 type、code、message。
 func errObject(o *jsonv.Node) wireError {
-	e := wireError{typ: strField(o, "type"), message: strField(o, "message")}
+	e := wireError{typ: jsonv.StrField(o, "type"), message: jsonv.StrField(o, "message")}
 	if c := o.Get("code"); c != nil {
 		switch c.Kind() {
 		case jsonv.KindString:

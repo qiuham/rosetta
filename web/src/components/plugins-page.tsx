@@ -5,16 +5,17 @@ import { toast } from "sonner"
 import { CardGrid, LayoutToggle, Toolbar, type Layout } from "@/components/collection"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { PageHeader, SectionTitle } from "@/components/page-header"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PluginDetailPage } from "@/components/plugins/plugin-detail"
 import { PluginCard, PluginTable, type PluginActions, type PluginRow } from "@/components/plugins/plugin-views"
 import { StatusBar } from "@/components/plugins/status-bar"
 import { UploadDialog } from "@/components/plugins/upload-dialog"
 import { LoadError } from "@/components/states"
 import { Button } from "@/components/ui/button"
-import { api, type Plugins } from "@/api/client"
+import { api, type PluginState, type Plugins } from "@/api/client"
 import { useGuard, useLoad } from "@/hooks/use-load"
 import { useStored } from "@/hooks/use-stored"
-import { useLocation } from "@/lib/router"
+import { href, navigate, useLocation } from "@/lib/router"
 import { setPlugins } from "@/lib/vendor"
 import { conflictText, existsOf, installable } from "@/components/plugins/format"
 
@@ -31,14 +32,20 @@ export function PluginsPage() {
 /**
  * 第一级：插件管理（参考 VS Code 扩展、Grafana 插件页的信息结构：已安装 + 可安装），和账号页同一套布局：
  * 页顶右边“安装插件”（上传），工具条右边卡片 / 列表切换（记在浏览器里 rosetta.plugins.view，默认卡片）。
- * 顶上只在出错时有提示条。已安装的分两栏，按一个请求的先后（docs/plan-inbound.md）：
- *   - 客户端：一种客户端一个（Claude Code、Codex……），名称、Plugin ID、描述、接的地址、版本、状态；
- *   - 上游：一种上游号一个（Anthropic、OpenAI……），名称、Plugin ID、描述、适用平台、版本、账号数、状态；详情、“更多”里卸载。
+ * 顶上只在出错时有提示条。两种插件分两个标签（用户 11-30 定，同账号页按平台分标签），标签带数量，默认“上游”：
+ *   - 上游：一种上游号一个（Anthropic、OpenAI……），名称、Plugin ID、描述、适用平台、版本、账号数、状态；
+ *   - 客户端：一种客户端的接法一个（Claude Code、Codex……），名称、Plugin ID、适用客户端、接的地址、版本、状态。
+ *   详情、“更多”里卸载。标签记在地址里（/plugins?kind=client），刷新还在这一个；上传完切到上传的那一种。
  *   - 可安装：卸载了的、随程序带的插件，点“安装”装上（同上传，等后台安装）。上传的卸载了就没了，要再上传。
  * 随程序带的和上传的一视同仁，不标来源（用户 11-27 定）。更新插件也用“安装插件”：同类型的插件已装时问“替换 X？”。
  */
+/** 插件页的标签：上游插件、客户端插件。 */
+type Kind = PluginState["kind"]
+
 function PluginList() {
   const guard = useGuard()
+  const kind: Kind = useLocation().query.get("kind") === "client" ? "client" : "upstream"
+  const showKind = (k: Kind) => navigate(href("/plugins", k === "client" ? { kind: "client" } : {}), true)
   const plugins = useLoad(api.plugins)
   const compile = useLoad(React.useCallback(() => api.compile().catch(() => null), []))
   const config = useLoad(api.config)
@@ -69,9 +76,10 @@ function PluginList() {
     install: (r) => setAction({ kind: "install", id: r.id, name: r.name }),
   }), [])
   const all = data ? rowsOf(data) : []
-  const clients = all.filter((r) => !installable(r) && r.kind === "client")
-  const upstreams = all.filter((r) => !installable(r) && r.kind !== "client")
-  const available = all.filter(installable)
+  const ofKind = all.filter((r) => r.kind === kind)
+  const rows = ofKind.filter((r) => !installable(r))
+  const available = ofKind.filter(installable)
+  const count = (k: Kind) => all.filter((r) => r.kind === k && !installable(r)).length
   const loading = plugins.loading && !data
   return (
     <>
@@ -82,23 +90,22 @@ function PluginList() {
       <StatusBar compile={compile.data ?? null} config={config.data} />
       {plugins.error ? <LoadError message={plugins.error} onRetry={reload} /> : null}
       <div className="flex flex-col gap-4">
+        <Tabs value={kind} onValueChange={(v) => showKind(v as Kind)}>
+          <TabsList variant="line" className="h-auto! justify-start">
+            {(["upstream", "client"] as const).map((k) => (
+              <TabsTrigger key={k} value={k} className="h-8 flex-none px-3" data-kind-tab={k}>
+                {k === "client" ? "客户端" : "上游"}
+                <span className="text-muted-foreground tabular-nums">{data ? count(k) : ""}</span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
         <Toolbar end={<LayoutToggle value={view.layout} onChange={(layout) => setView({ layout })} />} />
-        <section className="flex flex-col gap-4" data-section="client">
-          <SectionTitle title="客户端" />
-          {view.layout === "cards" ? (
-            <CardGrid loading={loading}>{clients.map((r) => <PluginCard key={r.id} row={r} act={act} />)}</CardGrid>
-          ) : (
-            <PluginTable kind="client" rows={clients} loading={loading} act={act} />
-          )}
-        </section>
-        <section className="flex flex-col gap-4" data-section="upstream">
-          <SectionTitle title="上游" />
-          {view.layout === "cards" ? (
-            <CardGrid loading={loading}>{upstreams.map((r) => <PluginCard key={r.id} row={r} act={act} />)}</CardGrid>
-          ) : (
-            <PluginTable kind="upstream" rows={upstreams} loading={loading} act={act} />
-          )}
-        </section>
+        {view.layout === "cards" ? (
+          <CardGrid loading={loading}>{rows.map((r) => <PluginCard key={r.id} row={r} act={act} />)}</CardGrid>
+        ) : (
+          <PluginTable kind={kind} rows={rows} loading={loading} act={act} empty={kind === "client" ? "暂无客户端插件" : "暂无上游插件"} />
+        )}
       </div>
       {available.length ? (
         <section className="flex flex-col gap-4" data-section="installable">
@@ -106,7 +113,7 @@ function PluginList() {
           {view.layout === "cards" ? (
             <CardGrid>{available.map((r) => <PluginCard key={r.id} row={r} act={act} />)}</CardGrid>
           ) : (
-            <PluginTable kind="upstream" rows={available} loading={false} act={act} />
+            <PluginTable kind={kind} rows={available} loading={false} act={act} />
           )}
         </section>
       ) : null}
@@ -117,6 +124,7 @@ function PluginList() {
           try {
             const v = await guard(() => api.uploadPlugin(f, false))
             toast.success(`已上传 ${v.title}，正在安装`)
+            showKind(v.kind)
             reload()
           } catch (err) {
             const ex = existsOf(err)
@@ -128,8 +136,9 @@ function PluginList() {
         title={`替换 ${replacing?.title ?? ""}？`} confirmText="替换"
         description="将覆盖已安装的版本"
         onConfirm={async () => {
-          await guard(() => api.uploadPlugin(replacing!.file, true))
+          const v = await guard(() => api.uploadPlugin(replacing!.file, true))
           toast.success(`已替换 ${replacing!.title}，正在安装`)
+          showKind(v.kind)
           reload()
         }} />
       <ConfirmDialog open={action?.kind === "remove"} onOpenChange={(o) => { if (!o) setAction(null) }}

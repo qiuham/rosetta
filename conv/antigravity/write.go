@@ -11,21 +11,6 @@ import (
 
 // 直接拼 JSON 字节用的小函数（docs/host.md 17.5）。
 
-// appendKey 写 `,"k":`；first 为真时不写逗号。k 是本包写死的键名，不用转义。
-func appendKey(dst []byte, first bool, k string) []byte {
-	if !first {
-		dst = append(dst, ',')
-	}
-	dst = append(dst, '"')
-	dst = append(dst, k...)
-	return append(dst, '"', ':')
-}
-
-// appendStr 写 `,"k":"v"`。
-func appendStr(dst []byte, k, v string) []byte {
-	return jsonw.AppendQuoted(appendKey(dst, false, k), v)
-}
-
 // appendObject 追加一个 JSON 对象（工具参数），写成紧凑、干净的写法：
 // 原文是合法 UTF-8、没有 \u 转义时只去掉字符串外的空白；否则解析后用 doc 的规范写法（坏的 UTF-8 换成 U+FFFD）。
 // 空的、null、不是对象的写 {}，返回 false。
@@ -94,11 +79,3 @@ func rawString(raw json.RawMessage) string {
 
 // jsonString 把字符串写成 JSON 值。
 func jsonString(s string) json.RawMessage { return jsonw.AppendQuoted(nil, s) }
-
-// strField 读对象 n 的字符串字段；没有或不是字符串返回 ""。
-func strField(n *jsonv.Node, k string) string {
-	if c := n.Get(k); c != nil && c.Kind() == jsonv.KindString {
-		return c.Str()
-	}
-	return ""
-}

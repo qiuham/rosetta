@@ -65,3 +65,19 @@ func AppendEscaped(dst []byte, s string) []byte {
 	}
 	return append(dst, s[start:]...)
 }
+
+// AppendKey 写 `,"k":`；first 为真时不写逗号。k 是调用方写死的键名，不用转义（例 "model"）。
+// 以前 responses、chat、schema、antigravity 各有一份（v0.1.9 合成一处）。
+func AppendKey(dst []byte, first bool, k string) []byte {
+	if !first {
+		dst = append(dst, ',')
+	}
+	dst = append(dst, '"')
+	dst = append(dst, k...)
+	return append(dst, '"', ':')
+}
+
+// AppendStr 写 `,"k":"v"`（v 转义）。
+func AppendStr(dst []byte, k, v string) []byte {
+	return AppendQuoted(AppendKey(dst, false, k), v)
+}

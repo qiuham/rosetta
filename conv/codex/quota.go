@@ -51,38 +51,16 @@ func quotaRequest(o *Options, a *plugin.Attempt, raw *plugin.Req) (*plugin.OutRe
 	h = append(h, plugin.Field{Name: "authorization", Slot: plugin.SlotRequired}, plugin.Field{Name: "chatgpt-account-id", Slot: plugin.SlotOptional},
 		field("x-openai-codex-luna-reserve", "1"), field("accept", "*/*"), field("accept-encoding", o.AcceptEncoding))
 	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "GET", Base: base, Path: o.QuotaPath, Header: o.Apply(o.Pass(h, client)), TLS: o.TLS}
-	return out, &quotaReader{errs: &o.Common, now: a.Now, marks: a.Marks, o: o, attrs: a.NodeAttrs}, nil
-}
-
-// quotaReader 读查额度的回复：整个回复体一个事件，读出额度窗口交成计量。
-type quotaReader struct {
-	errs  *llm.Common
-	now   time.Time
-	marks []string
-	o     *Options     // 套餐名表（plan.go）
-	attrs plugin.Attrs // 凭据属性：id_token 里的套餐（plan.go）
-}
-
-// ReadHead 见 plugin.UpstreamReader：整个回复体算一个事件（Framer 为 nil）。
-func (r *quotaReader) ReadHead(int, plugin.Header) plugin.Head { return plugin.Head{} }
-
-// Feed 见 plugin.UpstreamReader。回复写不成 JSON 时一个窗口也不交。
-func (r *quotaReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
-	out.Meter = whamMeters(out.Meter, ev.Frame, r.now)
-	if r.o != nil {
-		out.Meter = llm.AppendPlan(out.Meter, planName(r.o, replyPlan(ev.Frame), r.attrs))
-	}
-	out.Flush = true
-}
-
-// Finish 见 plugin.UpstreamReader。
-func (r *quotaReader) Finish(*plugin.Step[ir.Event]) bool { return true }
-
-// Classify 见 plugin.UpstreamReader：同对话请求的错误表。
-func (r *quotaReader) Classify(e *plugin.ErrReply) plugin.Verdict {
-	info := responses.ParseError(e.Status, e.Body)
-	return plugin.Verdict{Signal: classify(r.errs, e.Status, e.Header, e.Body, r.now, r.marks),
-		Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
+	now, marks, attrs := a.Now, a.Marks, a.NodeAttrs
+	return out, &ir.SideReader{
+		Read: func(ms []plugin.Meter, body []byte) []plugin.Meter {
+			return llm.AppendPlan(whamMeters(ms, body, now), planName(o, replyPlan(body), attrs))
+		},
+		Parse: responses.ParseError,
+		Signal: func(status int, h plugin.Header, body []byte) plugin.Signal { // 同对话请求的错误表
+			return classify(&o.Common, status, h, body, now, marks)
+		},
+	}, nil
 }
 
 // whamWindow 是回复里的一个窗口。

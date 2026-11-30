@@ -82,7 +82,7 @@ func TestValidate(t *testing.T) {
 		{PassHeaders: []string{"content-type"}},
 	}
 	for _, b := range bad {
-		k := anthropic.KeyOptions{Base: b}
+		k := anthropic.KeyOptions{Options: claude.Options{Base: b}}
 		s := anthropic.SubOptions{Base: b}
 		c := claude.Options{Base: b}
 		if k.Validate() == nil || s.Validate() == nil || c.Validate() == nil {

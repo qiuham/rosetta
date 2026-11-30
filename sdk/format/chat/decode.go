@@ -104,7 +104,7 @@ func sessionCands(n *jsonv.Node, h plugin.Header) map[string]string {
 			}
 		}
 	}
-	if v := strField(n, "prompt_cache_key"); v != "" {
+	if v := jsonv.StrField(n, "prompt_cache_key"); v != "" {
 		put("body.prompt_cache_key", v)
 	}
 	return c
@@ -258,7 +258,7 @@ func (d *reqDecoder) add(role ir.Role, bs ...ir.Block) {
 }
 
 func (d *reqDecoder) message(n *jsonv.Node, i int) error {
-	role := strField(n, "role")
+	role := jsonv.StrField(n, "role")
 	switch role {
 	case "system", "developer":
 		bs, err := contentBlocks(n.Get("content"), i)
@@ -288,7 +288,7 @@ func (d *reqDecoder) message(n *jsonv.Node, i int) error {
 		return d.assistant(n, i)
 	case "tool":
 		d.started = true
-		tr := &ir.ToolResult{ToolUseID: strField(n, "tool_call_id")}
+		tr := &ir.ToolResult{ToolUseID: jsonv.StrField(n, "tool_call_id")}
 		var err error
 		if tr.Content, err = contentBlocks(n.Get("content"), i); err != nil {
 			return err
@@ -325,7 +325,7 @@ func (d *reqDecoder) assistant(n *jsonv.Node, i int) error {
 			}
 			f := c.Get("function")
 			bs = append(bs, ir.Block{Kind: ir.KindToolUse, ToolUse: &ir.ToolUse{
-				ID: strField(c, "id"), Name: strField(f, "name"), Input: argsJSON(f.Get("arguments")),
+				ID: jsonv.StrField(c, "id"), Name: jsonv.StrField(f, "name"), Input: argsJSON(f.Get("arguments")),
 			}})
 		}
 	}
@@ -400,14 +400,14 @@ func contentBlocks(v *jsonv.Node, i int) ([]ir.Block, error) {
 func partBlock(p *jsonv.Node) ir.Block {
 	var b ir.Block
 	var e extb
-	switch strField(p, "type") {
+	switch jsonv.StrField(p, "type") {
 	case "text":
 		b = ir.Block{Kind: ir.KindText, Text: ir.StrOf(p.Get("text"))}
 	case "refusal":
 		b = ir.Block{Kind: ir.KindText, Text: ir.StrOf(p.Get("refusal"))}
 	case "image_url":
 		img := p.Get("image_url")
-		m, ok := mediaOf(firstNonEmpty(strField(img, "url"), strField(p, "image_url")), "")
+		m, ok := mediaOf(firstNonEmpty(jsonv.StrField(img, "url"), jsonv.StrField(p, "image_url")), "")
 		if !ok {
 			return opaqueOf(p)
 		}
@@ -417,7 +417,7 @@ func partBlock(p *jsonv.Node) ir.Block {
 		b = ir.Block{Kind: ir.KindImage, Media: m}
 	case "file":
 		f := p.Get("file")
-		m, ok := mediaOf(strField(f, "file_data"), strField(f, "file_id"))
+		m, ok := mediaOf(jsonv.StrField(f, "file_data"), jsonv.StrField(f, "file_id"))
 		if !ok {
 			return opaqueOf(p)
 		}
@@ -500,13 +500,13 @@ func (d *reqDecoder) tools(v *jsonv.Node) error {
 func toolOf(t *jsonv.Node) ir.Tool {
 	var e extb
 	f := t.Get("function")
-	if strField(t, "type") != "function" || f == nil || f.Kind() != jsonv.KindObject {
+	if jsonv.StrField(t, "type") != "function" || f == nil || f.Kind() != jsonv.KindObject {
 		for j := range t.Len() {
 			e.put(true, t.Key(j), t.Index(j))
 		}
-		return ir.Tool{Kind: ir.ToolOpaque, Name: firstNonEmpty(strField(f, "name"), strField(t, "type")), Ext: e.ext()}
+		return ir.Tool{Kind: ir.ToolOpaque, Name: firstNonEmpty(jsonv.StrField(f, "name"), jsonv.StrField(t, "type")), Ext: e.ext()}
 	}
-	out := ir.Tool{Kind: ir.ToolFunction, Name: strField(f, "name")}
+	out := ir.Tool{Kind: ir.ToolFunction, Name: jsonv.StrField(f, "name")}
 	if s := f.Get("description"); s != nil && s.Kind() == jsonv.KindString {
 		out.Description = ir.StrOf(s)
 	}
@@ -529,8 +529,8 @@ func (d *reqDecoder) toolChoice(v *jsonv.Node) {
 		d.r.ToolChoice.Mode = v.Str()
 	case v.Kind() == jsonv.KindString && v.Str() == "required":
 		d.r.ToolChoice.Mode = "any"
-	case v.Kind() == jsonv.KindObject && strField(v, "type") == "function" && strField(v.Get("function"), "name") != "":
-		d.r.ToolChoice = ir.ToolChoice{Mode: "tool", Name: strField(v.Get("function"), "name")}
+	case v.Kind() == jsonv.KindObject && jsonv.StrField(v, "type") == "function" && jsonv.StrField(v.Get("function"), "name") != "":
+		d.r.ToolChoice = ir.ToolChoice{Mode: "tool", Name: jsonv.StrField(v.Get("function"), "name")}
 	case v.Kind() != jsonv.KindNull:
 		d.topExt.put(true, "tool_choice", v)
 	}
@@ -540,7 +540,7 @@ func (d *reqDecoder) toolChoice(v *jsonv.Node) {
 // 上游转换器认这种写法）；text、json_object 等原样进 Ext[chat].Known。
 func (d *reqDecoder) responseFormat(v *jsonv.Node) {
 	js := v.Get("json_schema")
-	if strField(v, "type") != "json_schema" || js == nil || js.Kind() != jsonv.KindObject || js.Len() == 0 {
+	if jsonv.StrField(v, "type") != "json_schema" || js == nil || js.Kind() != jsonv.KindObject || js.Len() == 0 {
 		if v.Kind() != jsonv.KindNull {
 			d.topExt.put(true, "response_format", v)
 		}

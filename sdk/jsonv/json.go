@@ -1010,3 +1010,12 @@ func (n *Node) RemoveIndexes(idx []int) *Node {
 	}
 	return n.rebuild(keys, vals)
 }
+
+// StrField 是对象 n 的字符串字段 k 的值；n 为 nil、不是对象、没有这个字段、不是字符串时是空串。
+// 以前 responses、chat、schema、antigravity 各有一份（v0.1.9 合成一处）。
+func StrField(n *Node, k string) string {
+	if c := n.Get(k); c != nil && c.Kind() == KindString {
+		return c.Str()
+	}
+	return ""
+}

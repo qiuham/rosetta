@@ -101,3 +101,61 @@ func TestTurnState(t *testing.T) {
 		t.Fatal("没有标记时不该写")
 	}
 }
+
+// 上游间歇地在正式请求以后一个字没回就正常关掉 WebSocket（11-30 winter）：照 sub2api 在同一个号上改用 HTTP 再试一次；
+// 带了这个重试标记的尝试走 HTTP。已经回过内容、或正常结束的不改。
+func TestWSFallbackToHTTP(t *testing.T) {
+	_, rd, err := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s plugin.Step[ir.Event]
+	rd.Feed(plugin.RawEvent{Frame: []byte(`{"type":"response.created","response":{"id":"resp_w"}}`)}, &s)
+	rd.Feed(plugin.RawEvent{Frame: []byte(`{"type":"response.completed","response":{"id":"resp_w","output":[]}}`)}, &s)
+	s = plugin.Step[ir.Event]{}
+	rd.Feed(plugin.RawEvent{Frame: []byte(`{"type":"codex.rate_limits","rate_limits":{"primary":null,"secondary":null}}`)}, &s)
+	s = plugin.Step[ir.Event]{}
+	if rd.Finish(&s) || s.Failure == nil || s.Signal.Then != plugin.RetrySame || s.Signal.Times != 1 ||
+		len(s.Signal.Marks) != 1 || s.Signal.Marks[0] != codex.MarkWSFallback {
+		t.Fatalf("一个字没回就断了：%+v %+v", s.Failure, s.Signal)
+	}
+	out, _, err := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official, codex.MarkWSFallback))
+	if err != nil || out.Transport != plugin.TransportHTTP {
+		t.Fatalf("带了标记的再试要走 HTTP：%v %v", out.Transport, err)
+	}
+
+	// 预热还没完就断了：同样改用 HTTP。
+	_, rd, _ = codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official))
+	s = plugin.Step[ir.Event]{}
+	if rd.Finish(&s) || s.Signal.Then != plugin.RetrySame || len(s.Signal.Marks) != 1 {
+		t.Fatalf("预热没完就断了：%+v", s.Signal)
+	}
+}
+
+// 改走 HTTP 成功以后记下“这个对话走 HTTP”；下一回合带着这个会话状态，不再先上 WebSocket。
+func TestStickHTTP(t *testing.T) {
+	_, rd, err := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official, codex.MarkWSFallback))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s plugin.Step[ir.Event]
+	rd.ReadHead(200, plugin.Header{{Name: "Content-Type", Value: "text/event-stream"}})
+	for _, ev := range []string{`{"type":"response.created","response":{"id":"resp_1","model":"gpt-6.2-sol"}}`,
+		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"m1","role":"assistant","content":[]}}`,
+		`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"好"}`,
+		`{"type":"response.completed","response":{"id":"resp_1","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}`} {
+		rd.Feed(plugin.RawEvent{Frame: []byte(ev)}, &s)
+	}
+	s = plugin.Step[ir.Event]{}
+	if !rd.Finish(&s) || string(s.Session) != `{"http":true}` {
+		t.Fatalf("改走 HTTP 成功以后要记下会话状态：%q", s.Session)
+	}
+	a := unitAttempt(official)
+	a.Session = &plugin.Session{Data: s.Session}
+	if out, _, err := (codex.Converter{}).Build(plugin.Input[ir.Request]{Mid: unitReq()}, a); err != nil || out.Transport != plugin.TransportHTTP {
+		t.Fatalf("这个对话以后走 HTTP：%v %v", out.Transport, err)
+	}
+	if out, _, _ := (codex.Converter{}).Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official)); out.Transport != plugin.TransportWebSocket {
+		t.Fatal("别的对话照常走 WebSocket")
+	}
+}

@@ -1310,6 +1310,7 @@ async function main() {
   await cc12.getByRole("button", { name: "cc12 的更多操作" }).click()
   await page.getByRole("menuitem", { name: "重新授权", exact: true }).waitFor() // 重新授权在“更多”菜单里
   await page.keyboard.press("Escape")
+  await page.getByRole("menu").waitFor({ state: "hidden" }) // 菜单收起有动画：收完再点别的，不然遮罩挡住点击
   await cc12.scrollIntoViewIfNeeded()
   await cc12.screenshot({ path: path.join(shots, "refresh-card-failed.png") })
   await page.screenshot({ path: path.join(shots, "refresh-cards.png"), fullPage: true })
@@ -1344,7 +1345,7 @@ async function main() {
   await page.getByRole("button", { name: "列设置" }).click()
   const colItems = page.getByRole("menuitemcheckbox")
   const colNames = (await colItems.allInnerTexts()).map((t) => t.trim())
-  for (const want of ["平台", "套餐", "状态", "5h 用量", "7d 用量", "今日 Token", "缓存命中", "重置卡", "余额", "优先级", "并发数", "代理", "模型数", "订阅到期", "令牌过期", "最近使用"]) {
+  for (const want of ["平台", "套餐", "状态", "用量", "今日 Token", "缓存命中", "重置卡", "余额", "优先级", "并发数", "代理", "模型数", "订阅到期", "令牌过期", "最近使用"]) {
     if (!colNames.includes(want)) throw new Error(`列设置里没有“${want}”：${colNames.join("、")}`)
   }
   for (const item of await colItems.all()) {
@@ -1374,7 +1375,7 @@ async function main() {
   await page.getByRole("button", { name: "卡片", exact: true }).click()
   log("重置卡：卡片写“图标 4 · 3d14h”、悬停看完整；列表“重置卡”列同样；列设置能勾出卡片上的每一项")
 
-  // 8f. 账号卡片（用户 11-26 定）：底部只有“编辑”“更多”和启用开关，没有单独的图标按钮；“启用”不竖排；
+  // 8f. 账号卡片（用户 11-26 定）：底部只有“编辑”“更多”和调度开关，没有单独的图标按钮；“调度”不竖排；
   //     卡片上的错误是一句短话（例“同步失败：代理连不上”“同步失败：令牌无效”），原文点“详情”展开。
   //     截图：卡片布局浅色、深色，“更多”菜单展开，错误详情展开，列表布局。
   current = "accounts·卡片"
@@ -1385,9 +1386,9 @@ async function main() {
   for (const card of await page.locator("[data-account]").all()) {
     const icons = await card.locator('[data-slot="card-footer"] button:not([role="switch"])').evaluateAll((bs) => bs.filter((x) => !x.textContent.trim()).length)
     if (icons !== 0) throw new Error(`卡片 ${await card.getAttribute("data-account")} 底部还有 ${icons} 个图标按钮`)
-    const label = card.getByText("启用", { exact: true })
+    const label = card.getByText("调度", { exact: true }) // 开关 v0.1.6 起叫“调度”（关掉是暂停）
     const box = await label.boundingBox()
-    if (box && box.height > box.width) throw new Error(`卡片 ${await card.getAttribute("data-account")} 的“启用”被挤成竖排`)
+    if (box && box.height > box.width) throw new Error(`卡片 ${await card.getAttribute("data-account")} 的“调度”被挤成竖排`)
   }
   const proxied = page.locator("[data-account]").filter({ hasText: "同步失败：代理连不上" }).first()
   await proxied.waitFor({ timeout: 10000 })
@@ -1415,7 +1416,7 @@ async function main() {
   await page.waitForTimeout(300)
   await shot("accounts-list")
   await page.getByRole("button", { name: "卡片", exact: true }).click()
-  log("账号卡片：底部只有编辑、更多、启用；错误一句短话，原文点详情看；列表布局同一个“更多”菜单")
+  log("账号卡片：底部只有编辑、更多、调度；错误一句短话，原文点详情看；列表布局同一个“更多”菜单")
 
   // 9. 登出
   current = "logout"

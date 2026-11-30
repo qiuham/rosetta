@@ -107,7 +107,7 @@ func (d *decoder) emit(evs ...ir.Event) { d.out = append(d.out, evs...) }
 
 func (d *decoder) response(resp *jsonv.Node) {
 	if d.respID == "" {
-		d.respID = strField(resp, "responseId")
+		d.respID = jsonv.StrField(resp, "responseId")
 	}
 	if u := resp.Get("usageMetadata"); u != nil && u.Kind() == jsonv.KindObject {
 		d.usage = usageOf(u)
@@ -125,7 +125,7 @@ func (d *decoder) response(resp *jsonv.Node) {
 			}
 		}
 	}
-	if f := strField(cand, "finishReason"); f != "" {
+	if f := jsonv.StrField(cand, "finishReason"); f != "" {
 		d.finished(f)
 	}
 }
@@ -201,7 +201,7 @@ func (d *decoder) sigOnlyPart(sig *jsonv.Node, thought bool) {
 // functionCall 开一个工具调用块：编号、名字，签名增量，参数整段一个增量，再结束块。
 // 不带名字的 functionCall 接在当前工具调用块上，只发参数增量（推断参数可能分段给，设计稿 9.4）。
 func (d *decoder) functionCall(fc *jsonv.Node, sig *jsonv.Node) {
-	name := strField(fc, "name")
+	name := jsonv.StrField(fc, "name")
 	if name == "" {
 		if d.open == ir.KindToolUse {
 			d.args(fc)
@@ -213,7 +213,7 @@ func (d *decoder) functionCall(fc *jsonv.Node, sig *jsonv.Node) {
 	}
 	d.messageStart()
 	d.stopBlock()
-	id := strField(fc, "id")
+	id := jsonv.StrField(fc, "id")
 	if id == "" {
 		id = d.callID()
 	}

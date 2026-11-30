@@ -66,15 +66,15 @@ func (e errField) wait(h plugin.Header, now time.Time) time.Duration {
 
 // detail 读 error.details 的一项：reason 记进错误码；RetryInfo 的 retryDelay、ErrorInfo 的 metadata.quotaResetDelay 记下。
 func (e *errField) detail(x *jsonv.Node) {
-	if r := strField(x, "reason"); r != "" {
+	if r := jsonv.StrField(x, "reason"); r != "" {
 		e.codes = append(e.codes, r)
 	}
-	switch strField(x, "@type") {
+	switch jsonv.StrField(x, "@type") {
 	case "type.googleapis.com/google.rpc.RetryInfo":
-		e.retryDelay = strField(x, "retryDelay")
+		e.retryDelay = jsonv.StrField(x, "retryDelay")
 	case "type.googleapis.com/google.rpc.ErrorInfo":
 		if m := x.Get("metadata"); m != nil && m.Kind() == jsonv.KindObject {
-			e.quotaReset = strField(m, "quotaResetDelay")
+			e.quotaReset = jsonv.StrField(m, "quotaResetDelay")
 		}
 	}
 }
@@ -99,9 +99,9 @@ func errFields(body []byte) errField {
 			}
 		}
 	}
-	if s := strField(o, "status"); s != "" {
+	if s := jsonv.StrField(o, "status"); s != "" {
 		e.codes = append(e.codes, s)
 	}
-	e.message = strField(o, "message")
+	e.message = jsonv.StrField(o, "message")
 	return e
 }

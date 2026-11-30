@@ -3,14 +3,12 @@ package responses
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
 	"rosetta/sdk/errtab"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/llm/session"
 	"rosetta/sdk/opt"
 	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
@@ -72,19 +70,25 @@ func (o *Options) Validate() error {
 	return errors.Join(errs...)
 }
 
-// optionsOf 是这次尝试的选项：Attempt.Opts 嵌了 Options 时取它，否则用标准值。
-func optionsOf(a *plugin.Attempt) *Options {
-	if x, ok := a.Opts.(interface{ ResponsesOptions() *Options }); ok {
-		return x.ResponsesOptions()
-	}
-	d := DefaultOptions()
-	return &d
-}
-
 // Upstream 是 responses 格式的上游转换器，实现 plugin.Upstream[ir.Request, ir.Event]。零值可用。
+// 它也是 Steps 的标准做法：插件嵌它、改写其中几步，再在自己的 Build 里调 BuildWith（docs/sdk.md 2.1“继承再改写”，同 claude.Upstream）。
 type Upstream struct{}
 
 var _ plugin.Upstream[ir.Request, ir.Event] = Upstream{}
+
+// Steps 是 BuildWith 分开的几步（同 claude.Steps）。Go 的嵌入没有虚函数：改写了某一步的插件要把自己交给 BuildWith。
+type Steps interface {
+	// Options 是这次尝试的选项。标准做法：Attempt.Opts 嵌了 Options 时取它（ResponsesOptions），否则用 DefaultOptions。
+	Options(a *plugin.Attempt) *Options
+	// Headers 是请求头。标准做法：pass_headers 挑的客户端头 → headers 选项 → 鉴权槽 Authorization → 固定头。
+	Headers(o *Options, in plugin.Input[ir.Request], a *plugin.Attempt) plugin.Header
+	// Signal 是这次尝试的报错判法。标准做法见 Signal（包级函数）。
+	Signal(o *Options, a *plugin.Attempt) Signaler
+	// Head 修饰读者交给核心的回复头说明（plugin.Head）。标准做法原样返回。
+	Head(o *Options, a *plugin.Attempt, h plugin.Header, head plugin.Head) plugin.Head
+}
+
+var _ Steps = Upstream{}
 
 // Format 返回 responses。
 func (Upstream) Format() string { return string(llm.FormatResponses) }
@@ -97,41 +101,68 @@ func (Upstream) Mode(_, entryFormat string, _ bool) plugin.Mode {
 	return plugin.Mode{}
 }
 
-// Build 见 plugin.Upstream。请求头：pass_headers 挑的客户端头 → headers 选项 → 固定头。
-func (Upstream) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
-	if a.Op != "" {
-		return nil, nil, fmt.Errorf("responses 格式的上游不认识操作 %q", a.Op)
+// Options 见 Steps。
+func (Upstream) Options(a *plugin.Attempt) *Options {
+	if x, ok := a.Opts.(interface{ ResponsesOptions() *Options }); ok {
+		return x.ResponsesOptions()
 	}
-	o := optionsOf(a)
-	h := o.Apply(o.Pass(o.Profile(nil), in.Raw.Header))
-	h = append(h,
+	d := DefaultOptions()
+	return &d
+}
+
+// Headers 见 Steps。
+func (Upstream) Headers(o *Options, in plugin.Input[ir.Request], _ *plugin.Attempt) plugin.Header {
+	var client plugin.Header
+	if in.Raw != nil {
+		client = in.Raw.Header
+	}
+	return append(o.Apply(o.Pass(o.Profile(nil), client)),
 		plugin.Field{Name: "Authorization", Slot: plugin.SlotRequired},
 		plugin.Field{Name: "Content-Type", Value: "application/json"},
 		plugin.Field{Name: "Accept", Value: "text/event-stream"}) // 转换时生成的请求都是流式
-	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.ResponsesPath, Header: h, TLS: o.TLS}
-	sig := signal(&o.Common, a.Now)
+}
+
+// Signal 见 Steps：包级的 Signal。
+func (Upstream) Signal(o *Options, a *plugin.Attempt) Signaler { return Signal(&o.Common, a.Now) }
+
+// Head 见 Steps：原样返回。
+func (Upstream) Head(_ *Options, _ *plugin.Attempt, _ plugin.Header, head plugin.Head) plugin.Head {
+	return head
+}
+
+// Build 见 plugin.Upstream：BuildWith(Upstream{}, …)。
+func (u Upstream) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+	return BuildWith(u, in, a)
+}
+
+// BuildWith 按 s 的几步生成上游请求和读者。直通时请求原文只按 model_map 换模型名（11-26 起）；转换时 ir.Prepare，再生成请求体。
+func BuildWith(s Steps, in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+	if a.Op != "" {
+		return nil, nil, fmt.Errorf("responses 格式的上游不认识操作 %q", a.Op)
+	}
+	o := s.Options(a)
+	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.ResponsesPath, Header: s.Headers(o, in, a), TLS: o.TLS}
+	head := func(h plugin.Header, x plugin.Head) plugin.Head { return s.Head(o, a, h, x) }
+	sig := s.Signal(o, a)
 	if in.Mid == nil {
-		out.Body, out.UpstreamStream = o.MapBodyModel(in.Raw.Body), a.ClientStream // 直通也按 model_map 换模型名（11-26 起）
-		return out, &rawReader{watch: NewWatcher(), sig: sig}, nil
+		out.Body, out.UpstreamStream = o.MapBodyModel(in.Raw.Body), a.ClientStream
+		return out, &RawReader{Watch: NewWatcher(), Sig: sig, HeadHook: head}, nil
 	}
-	r := in.Mid.Clone()
-	r.SessionID, r.UpstreamSession, r.Account = a.StickyKey, session.Upstream(session.Key(a.Caller, a.ClientFormat, a.StickyKey), a.Node), a.Node
-	r.Model = o.MapModel(r.Model)
-	ir.ApplySystem(r, &o.Common)
-	if slices.Contains(a.Marks, llm.MarkStripThinking) {
-		ir.StripThinking(r)
-	}
+	r := ir.Prepare(in.Mid, &o.Common, a)
 	body, _, err := Codec{}.encodeRequest(r)
 	if err != nil {
 		return nil, nil, err
 	}
 	out.Body, out.UpstreamStream = body, true
-	return out, &reader{dec: NewDecoder(r), id: a.RequestID, created: a.Start.Unix(), sig: sig}, nil
+	return out, &Reader{Dec: NewDecoder(r), ID: a.RequestID, Created: a.Start.Unix(), Sig: sig, HeadHook: head}, nil
 }
 
-// signal 按错误表算信号：错误码先查 error.code，再查 error.type；查不到时回错（Return）。
+// Signaler 按上游的错误算信号：状态码、回复头、错误体。
+type Signaler func(status int, h plugin.Header, body []byte) plugin.Signal
+
+// Signal 是标准的报错判法：按错误表算信号，错误码先查 error.code，再查 error.type；查不到时回错（Return）。
 // 冷却到哪个时刻读错误体的 resets_at、resets_in_seconds，叫等多久读 Retry-After。
-func signal(c *llm.Common, now time.Time) func(status int, h plugin.Header, body []byte) plugin.Signal {
+func Signal(c *llm.Common, now time.Time) Signaler {
 	return func(status int, h plugin.Header, body []byte) plugin.Signal {
 		e := ErrorFields(body)
 		f := errtab.Facts{Now: now, Wait: -1}
@@ -150,111 +181,113 @@ func signal(c *llm.Common, now time.Time) func(status int, h plugin.Header, body
 	}
 }
 
-// rawReader 是回复直通时的读者：帧原样写给客户端，这里只看开没开内容块、结束没有、失败没有。
-type rawReader struct {
-	watch Watcher
-	hdr   plugin.Header
-	sig   func(status int, h plugin.Header, body []byte) plugin.Signal
+// headHook 是读者交给核心的回复头说明的修饰（Steps.Head）；nil 时原样。
+func headHook(f func(plugin.Header, plugin.Head) plugin.Head, h plugin.Header, head plugin.Head) plugin.Head {
+	if f == nil {
+		return head
+	}
+	return f(h, head)
+}
+
+// RawReader 是回复直通时的读者：帧原样写给客户端，这里只看开没开内容块、结束没有、失败没有。
+// 插件要多看几样时嵌它、改写方法，在改写的方法里先调它的。
+type RawReader struct {
+	Watch    Watcher
+	Hdr      plugin.Header
+	Sig      Signaler
+	HeadHook func(h plugin.Header, head plugin.Head) plugin.Head // Steps.Head；nil 时原样
 }
 
 // ReadHead 见 plugin.UpstreamReader：回复是 SSE 就按 SSE 切，否则整个报文体算一个事件。
-func (r *rawReader) ReadHead(_ int, h plugin.Header) plugin.Head {
-	r.hdr = h
+func (r *RawReader) ReadHead(_ int, h plugin.Header) plugin.Head {
+	r.Hdr = h
+	head := plugin.Head{Framer: plugin.WholeBody}
 	if strings.HasPrefix(h.Get("Content-Type"), "text/event-stream") {
-		return plugin.Head{Framer: sse.Framer}
+		head.Framer = sse.Framer
 	}
-	return plugin.Head{Framer: plugin.WholeBody}
+	return headHook(r.HeadHook, h, head)
 }
 
 // Feed 见 plugin.UpstreamReader。
-func (r *rawReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+func (r *RawReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 	out.Raw = append(out.Raw, ev)
-	evs, err := r.watch.Feed(sse.Of(ev))
+	evs, err := r.Watch.Feed(sse.Of(ev))
 	if err != nil {
 		return
 	}
-	r.emit(evs, out)
+	r.Emit(evs, out)
 }
 
-func (r *rawReader) emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
+// Emit 把看到的事件交给核心；流里来了错误时把错误事件原样当错误体（按推断的状态码），写信号。
+func (r *RawReader) Emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
 	out.Events = append(out.Events, evs...)
 	out.Flush = ir.HasContent(evs)
 	out.Meter = ir.UsageMeters(out.Meter, evs)
-	if fl := r.watch.Failure(); fl != nil {
+	if fl := r.Watch.Failure(); fl != nil {
 		out.Failure = &plugin.Failure{Status: fl.Status, Header: plugin.Header{{Name: "Content-Type", Value: "application/json"}}, Body: fl.Body}
-		out.Signal = r.sig(fl.Status, r.hdr, fl.Body)
+		out.Signal = r.Sig(fl.Status, r.Hdr, fl.Body)
 	}
 }
 
 // Finish 见 plugin.UpstreamReader。
-func (r *rawReader) Finish(out *plugin.Step[ir.Event]) bool {
-	evs, complete := r.watch.Finish()
-	r.emit(evs, out)
+func (r *RawReader) Finish(out *plugin.Step[ir.Event]) bool {
+	evs, complete := r.Watch.Finish()
+	r.Emit(evs, out)
 	return complete
 }
 
 // Classify 见 plugin.UpstreamReader：上游的错误回复照原状态、原文回。
-func (r *rawReader) Classify(e *plugin.ErrReply) plugin.Verdict {
-	return plugin.Verdict{Signal: r.sig(e.Status, e.Header, e.Body), Failure: plugin.Failure{Status: e.Status, Header: e.Header, Body: e.Body}}
+func (r *RawReader) Classify(e *plugin.ErrReply) plugin.Verdict {
+	return plugin.Verdict{Signal: r.Sig(e.Status, e.Header, e.Body), Failure: plugin.RawFailure(e)}
 }
 
-// reader 是转换时的读者：回复一律按 SSE 切，坏的事件跳过。
-type reader struct {
-	dec     *Decoder
-	id      string // 上游没给回复编号时用请求编号
-	created int64  // 上游没给创建时刻时用收到请求的时刻
-	hdr     plugin.Header
-	sig     func(status int, h plugin.Header, body []byte) plugin.Signal
+// Reader 是转换时的读者：回复一律按 SSE 切，坏的事件跳过。插件要多看几样时嵌它、改写方法。
+type Reader struct {
+	Dec      *Decoder
+	ID       string // 上游没给回复编号时用请求编号
+	Created  int64  // 上游没给创建时刻时用收到请求的时刻
+	Hdr      plugin.Header
+	Sig      Signaler
+	HeadHook func(h plugin.Header, head plugin.Head) plugin.Head // Steps.Head；nil 时原样
 }
 
 // ReadHead 见 plugin.UpstreamReader。
-func (r *reader) ReadHead(_ int, h plugin.Header) plugin.Head {
-	r.hdr = h
-	return plugin.Head{Framer: sse.Framer}
+func (r *Reader) ReadHead(_ int, h plugin.Header) plugin.Head {
+	r.Hdr = h
+	return headHook(r.HeadHook, h, plugin.Head{Framer: sse.Framer})
 }
 
 // Feed 见 plugin.UpstreamReader。
-func (r *reader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
-	evs, err := r.dec.Feed(sse.Of(ev))
+func (r *Reader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+	evs, err := r.Dec.Feed(sse.Of(ev))
 	if err != nil {
 		return
 	}
-	r.emit(evs, out)
+	r.Emit(evs, out)
 }
 
-func (r *reader) emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
-	for i := range evs {
-		if m := evs[i].Message; evs[i].Kind == ir.EvMessageStart && m != nil {
-			if m.ID == "" {
-				m.ID = r.id
-			}
-			if m.Created == 0 {
-				m.Created = r.created
-			}
-		}
-	}
+// Emit 把解出的事件交给核心：补回复编号、创建时刻，写用量；流里来了错误时写失败和信号。
+func (r *Reader) Emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
+	ir.FillMessage(evs, r.ID, r.Created)
 	out.Events = append(out.Events, evs...)
 	out.Flush = ir.HasContent(evs)
 	out.Meter = ir.UsageMeters(out.Meter, evs)
-	if fl := r.dec.Failure(); fl != nil {
-		info := ParseError(fl.Status, fl.Body)
-		out.Failure = &plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}
-		out.Signal = r.sig(fl.Status, r.hdr, fl.Body)
+	if fl := r.Dec.Failure(); fl != nil {
+		f := ParseError(fl.Status, fl.Body).Failure()
+		out.Failure, out.Signal = &f, r.Sig(fl.Status, r.Hdr, fl.Body)
 	}
 }
 
 // Finish 见 plugin.UpstreamReader。
-func (r *reader) Finish(out *plugin.Step[ir.Event]) bool {
-	evs, complete := r.dec.Finish()
-	r.emit(evs, out)
+func (r *Reader) Finish(out *plugin.Step[ir.Event]) bool {
+	evs, complete := r.Dec.Finish()
+	r.Emit(evs, out)
 	return complete
 }
 
 // Classify 见 plugin.UpstreamReader。
-func (r *reader) Classify(e *plugin.ErrReply) plugin.Verdict {
-	info := ParseError(e.Status, e.Body)
-	return plugin.Verdict{Signal: r.sig(e.Status, e.Header, e.Body),
-		Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
+func (r *Reader) Classify(e *plugin.ErrReply) plugin.Verdict {
+	return plugin.Verdict{Signal: r.Sig(e.Status, e.Header, e.Body), Failure: ParseError(e.Status, e.Body).Failure()}
 }
 
 // Done 说流已经完整结束（见过 response.completed 或 response.incomplete 的结尾）。

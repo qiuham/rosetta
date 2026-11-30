@@ -327,23 +327,13 @@ func (r *reader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 
 // emit 交出事件：消息开始补上游没给的回复编号和创建时刻（以前 pipeline 的 stamp）；流里失败时带上失败和信号。
 func (r *reader) emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
-	for i := range evs {
-		if m := evs[i].Message; evs[i].Kind == ir.EvMessageStart && m != nil {
-			if m.ID == "" {
-				m.ID = r.id
-			}
-			if m.Created == 0 {
-				m.Created = r.created
-			}
-		}
-	}
+	ir.FillMessage(evs, r.id, r.created)
 	out.Events = append(out.Events, evs...)
 	out.Flush = ir.HasContent(evs)
 	out.Meter = ir.UsageMeters(out.Meter, evs)
 	if fl := r.dec.Failure(); fl != nil {
-		info := parseError(fl.Status, fl.Body)
-		out.Failure = &plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}
-		out.Signal = classify(fl.Status, r.hdr, fl.Body, r.o, r.now, r.marks)
+		f := parseError(fl.Status, fl.Body).Failure()
+		out.Failure, out.Signal = &f, classify(fl.Status, r.hdr, fl.Body, r.o, r.now, r.marks)
 	}
 }
 
@@ -359,7 +349,5 @@ func (r *reader) Finish(out *plugin.Step[ir.Event]) bool {
 
 // Classify 见 plugin.UpstreamReader。
 func (r *reader) Classify(e *plugin.ErrReply) plugin.Verdict {
-	info := parseError(e.Status, e.Body)
-	return plugin.Verdict{Signal: classify(e.Status, e.Header, e.Body, r.o, r.now, r.marks),
-		Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
+	return plugin.Verdict{Signal: classify(e.Status, e.Header, e.Body, r.o, r.now, r.marks), Failure: parseError(e.Status, e.Body).Failure()}
 }

@@ -135,7 +135,7 @@ func (e *replyEncoder) chunkHead() []byte {
 	b = jsonw.AppendQuoted(b, e.id)
 	b = append(b, `,"object":"chat.completion.chunk","created":`...)
 	b = strconv.AppendInt(b, e.created, 10)
-	b = appendStr(b, "model", e.model)
+	b = jsonw.AppendStr(b, "model", e.model)
 	return append(b, `,"choices":[{"index":0,"delta":`...)
 }
 
@@ -174,7 +174,7 @@ func (e *replyEncoder) blockStart(blk *ir.Block) {
 		b := e.chunkHead()
 		b = append(b, `{"tool_calls":[{"index":`...)
 		b = strconv.AppendInt(b, int64(e.toolIdx), 10)
-		b = appendStr(b, "id", id)
+		b = jsonw.AppendStr(b, "id", id)
 		b = append(b, `,"type":"function","function":{"name":`...)
 		b = jsonw.AppendQuoted(b, name)
 		b = append(b, `,"arguments":""}}]}`...)
@@ -259,7 +259,7 @@ func (e *replyEncoder) finish() {
 		b = jsonw.AppendQuoted(b, e.id)
 		b = append(b, `,"object":"chat.completion.chunk","created":`...)
 		b = strconv.AppendInt(b, e.created, 10)
-		b = appendStr(b, "model", e.model)
+		b = jsonw.AppendStr(b, "model", e.model)
 		b = append(b, `,"choices":[],"usage":`...)
 		b = appendUsage(b, e.usage)
 		e.emit(append(b, '}'), false)
@@ -358,7 +358,7 @@ func (e *replyEncoder) appendCompletion(b []byte) []byte {
 	b = jsonw.AppendQuoted(b, e.id)
 	b = append(b, `,"object":"chat.completion","created":`...)
 	b = strconv.AppendInt(b, e.created, 10)
-	b = appendStr(b, "model", e.model)
+	b = jsonw.AppendStr(b, "model", e.model)
 	b = append(b, `,"choices":[{"index":0,"message":{"role":"assistant","content":`...)
 	if len(e.text) == 0 {
 		b = append(b, "null"...)

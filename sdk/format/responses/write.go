@@ -14,20 +14,11 @@ import (
 // jsonString 把字符串写成 JSON 值。
 func jsonString(s string) json.RawMessage { return jsonw.AppendQuoted(nil, s) }
 
-// appendKey 写 `,"k":`；first 为真时不写逗号。k 是本包写死的键名，不用转义。
-func AppendKey(dst []byte, first bool, k string) []byte {
-	if !first {
-		dst = append(dst, ',')
-	}
-	dst = append(dst, '"')
-	dst = append(dst, k...)
-	return append(dst, '"', ':')
-}
+// AppendKey 同 jsonw.AppendKey（插件 openai 还在用这个名字）。
+func AppendKey(dst []byte, first bool, k string) []byte { return jsonw.AppendKey(dst, first, k) }
 
-// appendStr 写 `,"k":"v"`。
-func AppendStr(dst []byte, k, v string) []byte {
-	return jsonw.AppendQuoted(AppendKey(dst, false, k), v)
-}
+// AppendStr 同 jsonw.AppendStr（插件 openai 还在用这个名字）。
+func AppendStr(dst []byte, k, v string) []byte { return jsonw.AppendStr(dst, k, v) }
 
 func AppendBool(dst []byte, v bool) []byte { return strconv.AppendBool(dst, v) }
 
@@ -68,13 +59,8 @@ func hasSpace(b []byte) bool {
 	return false
 }
 
-// strField 读对象 n 的字符串字段；没有或不是字符串返回 ""。
-func StrField(n *jsonv.Node, k string) string {
-	if c := n.Get(k); c != nil && c.Kind() == jsonv.KindString {
-		return c.Str()
-	}
-	return ""
-}
+// StrField 同 jsonv.StrField（插件 openai 还在用这个名字）。
+func StrField(n *jsonv.Node, k string) string { return jsonv.StrField(n, k) }
 
 // intField 读对象 n 的整数字段；没有或不是整数返回 0, false。
 func intField(n *jsonv.Node, k string) (int, bool) {

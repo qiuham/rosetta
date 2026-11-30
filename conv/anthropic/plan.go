@@ -55,28 +55,10 @@ func buildProfile(o *SubOptions) (*plugin.OutRequest, plugin.UpstreamReader[ir.E
 	h = append(h, plugin.Field{Name: "Authorization", Slot: plugin.SlotRequired}, plugin.Field{Name: "Cache-Control", Value: "no-cache"},
 		plugin.Field{Name: "Accept-Encoding", Value: cc.AccountEncoding}, plugin.Field{Name: "Host", Slot: plugin.SlotTransport})
 	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "GET", Path: o.ProfilePath, Header: o.Apply(o.Pass(h, nil)), TLS: o.TLS},
-		profileReader{plans: o.Plans}, nil
+		sideReader(func(ms []plugin.Meter, body []byte) []plugin.Meter {
+			return llm.AppendPlan(ms, PlanName(o.Plans, body))
+		}), nil
 }
-
-// profileReader 读账号资料的回复：认出套餐交成计量。
-type profileReader struct {
-	plans map[string]string
-}
-
-// ReadHead 见 plugin.UpstreamReader：整个回复体算一个事件。
-func (profileReader) ReadHead(int, plugin.Header) plugin.Head { return plugin.Head{} }
-
-// Feed 见 plugin.UpstreamReader。
-func (r profileReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
-	out.Meter = llm.AppendPlan(out.Meter, PlanName(r.plans, ev.Frame))
-	out.Flush = true
-}
-
-// Finish 见 plugin.UpstreamReader。
-func (profileReader) Finish(*plugin.Step[ir.Event]) bool { return true }
-
-// Classify 见 plugin.UpstreamReader：只回错误，不摘除。
-func (profileReader) Classify(e *plugin.ErrReply) plugin.Verdict { return sideVerdict(e) }
 
 // PlanName 从 /api/oauth/profile 的回复体 b 认出套餐的显示名（见文件开头）。认不出时为空。
 func PlanName(plans map[string]string, b []byte) string {

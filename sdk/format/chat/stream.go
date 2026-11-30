@@ -56,7 +56,7 @@ func (d *decoder) Feed(ev *sse.Event) []ir.Event {
 	case n.Kind() != jsonv.KindObject:
 	case n.Get("error") != nil && n.Get("error").Kind() != jsonv.KindNull:
 		d.failure = &ir.Failure{Status: parseError(0, rawOf(n)).Status, Body: rawOf(n)}
-	case strField(n, "object") == "chat.completion":
+	case jsonv.StrField(n, "object") == "chat.completion":
 		d.whole(n)
 	default:
 		d.chunk(n)
@@ -88,7 +88,7 @@ func (d *decoder) begin(n *jsonv.Node) {
 		return
 	}
 	d.started = true
-	m := &ir.MessageInfo{ID: strField(n, "id"), Model: strField(n, "model")}
+	m := &ir.MessageInfo{ID: jsonv.StrField(n, "id"), Model: jsonv.StrField(n, "model")}
 	if c := n.Get("created"); c != nil && c.Kind() == jsonv.KindNumber {
 		m.Created, _ = strconv.ParseInt(c.Num(), 10, 64)
 	}
@@ -121,7 +121,7 @@ func (d *decoder) delta(n *jsonv.Node) {
 		d.openBlock(ir.KindThinking, nil)
 		d.emit(ir.Event{Kind: ir.EvBlockDelta, Index: d.next - 1, Delta: ir.Delta{Thinking: t}})
 	}
-	if t := strField(n, "content"); t != "" {
+	if t := jsonv.StrField(n, "content"); t != "" {
 		d.openBlock(ir.KindText, nil)
 		d.emit(ir.Event{Kind: ir.EvBlockDelta, Index: d.next - 1, Delta: ir.Delta{Text: t}})
 	}
@@ -136,10 +136,10 @@ func (d *decoder) delta(n *jsonv.Node) {
 
 // reasoningOf 读思考文字：reasoning_content（DeepSeek、Kimi），没有时 reasoning（OpenRouter 等，推断）。
 func reasoningOf(n *jsonv.Node) string {
-	if t := strField(n, "reasoning_content"); t != "" {
+	if t := jsonv.StrField(n, "reasoning_content"); t != "" {
 		return t
 	}
-	return strField(n, "reasoning")
+	return jsonv.StrField(n, "reasoning")
 }
 
 // toolDelta 读一个工具调用片段。index 没写时用它在数组里的位置。
@@ -153,15 +153,15 @@ func (d *decoder) toolDelta(c *jsonv.Node, pos int) {
 		if idx < d.tools && d.tool != idx {
 			return // 关掉的调用后来的片段，见 decoder 的说明
 		}
-		name := strField(f, "name")
+		name := jsonv.StrField(f, "name")
 		if orig, ok := d.names[name]; ok {
 			name = orig
 		}
-		d.openBlock(ir.KindToolUse, &ir.ToolUse{ID: strField(c, "id"), Name: name})
+		d.openBlock(ir.KindToolUse, &ir.ToolUse{ID: jsonv.StrField(c, "id"), Name: name})
 		d.tool = idx
 		d.tools = idx + 1
 	}
-	if a := strField(f, "arguments"); a != "" {
+	if a := jsonv.StrField(f, "arguments"); a != "" {
 		d.emit(ir.Event{Kind: ir.EvBlockDelta, Index: d.next - 1, Delta: ir.Delta{ArgsJSON: a}})
 	}
 }
@@ -207,7 +207,7 @@ func (d *decoder) whole(n *jsonv.Node) {
 			d.delta(m)
 		}
 		d.closeBlock()
-		d.stop, d.stopped = strField(c, "finish_reason"), true
+		d.stop, d.stopped = jsonv.StrField(c, "finish_reason"), true
 	}
 	d.end()
 }

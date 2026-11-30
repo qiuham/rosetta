@@ -5,7 +5,6 @@ import (
 	"strconv"
 
 	"rosetta/sdk/jsonv"
-	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm/ir"
 )
 
@@ -110,32 +109,6 @@ func stopReason(fr string, tool bool) ir.StopReason {
 }
 
 // ---- 拼 JSON 和读树的小函数 ----
-
-// appendKey 写 `,"k":`；first 为真时不写逗号。k 是本包写死的键名，不用转义。
-func appendKey(dst []byte, first bool, k string) []byte {
-	if !first {
-		dst = append(dst, ',')
-	}
-	dst = append(dst, '"')
-	dst = append(dst, k...)
-	return append(dst, '"', ':')
-}
-
-// appendStr 写 `,"k":"v"`。
-func appendStr(dst []byte, k, v string) []byte {
-	return jsonw.AppendQuoted(appendKey(dst, false, k), v)
-}
-
-// strField 读对象 n 的字符串字段；没有或不是字符串返回 ""。
-func strField(n *jsonv.Node, k string) string {
-	if n == nil || n.Kind() != jsonv.KindObject {
-		return ""
-	}
-	if c := n.Get(k); c != nil && c.Kind() == jsonv.KindString {
-		return c.Str()
-	}
-	return ""
-}
 
 // rawOf 返回节点的 JSON 字节：没改过的是原文，改过的重新写。
 func rawOf(n *jsonv.Node) json.RawMessage {

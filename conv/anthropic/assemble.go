@@ -15,7 +15,6 @@ import (
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/llm/session"
 	"rosetta/sdk/plugin"
 )
 
@@ -42,7 +41,7 @@ func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*p
 		b.cloaked = !o.isClaudeCode(in.Raw.Header)
 		b.session = sessionOf(b.client, a)
 		out.Header = b.headers(true)
-		return out, countReader{keep: o.ReplyHeaders}, nil
+		return out, &claude.CountReader{HeadHook: replyHead(o.ReplyHeaders)}, nil
 	default:
 		return nil, nil, fmt.Errorf("claude 格式的上游不认识操作 %q", a.Op)
 	}
@@ -51,13 +50,7 @@ func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*p
 	if in.Mid == nil {
 		raw = in.Raw.Body
 	} else {
-		r := in.Mid.Clone()
-		r.SessionID, r.UpstreamSession, r.Account = a.StickyKey, session.Upstream(session.Key(a.Caller, a.ClientFormat, a.StickyKey), a.Node), a.Node
-		r.Model = o.MapModel(r.Model)
-		ir.ApplySystem(r, &o.Common)
-		if slices.Contains(a.Marks, llm.MarkStripThinking) {
-			ir.StripThinking(r)
-		}
+		r := ir.Prepare(in.Mid, &o.Common, a)
 		body, _, err := claude.EncodeRequest(r, o.MaxTokens)
 		if err != nil {
 			return nil, nil, err
@@ -73,10 +66,11 @@ func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*p
 	tr := newReplyTracker()
 	if dec == nil {
 		out.UpstreamStream = a.ClientStream
-		return out, &rawReader{sig: sig, track: tr, plan: tp, keep: o.ReplyHeaders}, nil
+		return out, &rawReader{RawReader: claude.RawReader{Sig: sig, HeadHook: replyHead(o.ReplyHeaders)}, track: tr, plan: tp}, nil
 	}
 	out.UpstreamStream = true
-	return out, &reader{dec: dec, id: a.RequestID, created: a.Start.Unix(), sig: sig, track: tr, plan: tp}, nil
+	return out, &reader{Reader: claude.Reader{Dec: dec, ID: a.RequestID, Created: a.Start.Unix(), Sig: sig, HeadHook: replyHead(o.ReplyHeaders)},
+		track: tr, plan: tp}, nil
 }
 
 // isClaudeCode 报告请求头像 Claude Code 发的（数 token 没有 billing 块，按头认；UA 前缀是选项 claude_code.cli_ua_prefix）。

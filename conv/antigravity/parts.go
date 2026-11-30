@@ -434,7 +434,7 @@ func (e *encoder) toolUse(cur *content, path loc, b ir.Block) {
 			e.drop(path.sub("ext.antigravity.known.thoughtSignature"), "delete", "tool_use.signature", why)
 		}
 	default:
-		e.b = appendStr(e.b, "thoughtSignature", e.x.agy.DummySignature)
+		e.b = jsonw.AppendStr(e.b, "thoughtSignature", e.x.agy.DummySignature)
 		// 本来就没有签名（例如别家格式的历史）时按设计补，不记丢弃：每个工具调用记一条太多。
 		if _, has := b.Ext[e.format()]; has {
 			e.drop(path.sub("ext.antigravity.known.thoughtSignature"), "rewrite", "tool_use.signature", why+"，换成 "+e.x.agy.DummySignature)

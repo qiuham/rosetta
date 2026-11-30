@@ -74,28 +74,8 @@ func (o *Options) LoadCodeAssistBody() []byte {
 // planRequest 组装查套餐的请求：POST {load_path}（和开通项目的 loadCodeAssist 同一个路径）。
 func planRequest(o *Options, client plugin.Header) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event]) {
 	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.LoadPath,
-		Header: header(o, client), Body: o.LoadCodeAssistBody(), TLS: o.TLS}, planReader{plans: o.Plans}
-}
-
-// planReader 读 loadCodeAssist 的回复：认出套餐交成计量。
-type planReader struct {
-	plans map[string]string // 套餐名表（选项 plans）
-}
-
-// ReadHead 见 plugin.UpstreamReader。
-func (planReader) ReadHead(int, plugin.Header) plugin.Head { return plugin.Head{} }
-
-// Feed 见 plugin.UpstreamReader。
-func (r planReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
-	out.Meter = llm.AppendPlan(out.Meter, PlanName(r.plans, ev.Frame))
-	out.Flush = true
-}
-
-// Finish 见 plugin.UpstreamReader。
-func (planReader) Finish(*plugin.Step[ir.Event]) bool { return true }
-
-// Classify 见 plugin.UpstreamReader：只回错误，不摘除。
-func (planReader) Classify(e *plugin.ErrReply) plugin.Verdict {
-	info := parseError(e.Status, e.Body)
-	return plugin.Verdict{Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
+			Header: header(o, client), Body: o.LoadCodeAssistBody(), TLS: o.TLS}, &ir.SideReader{Read: func(ms []plugin.Meter, body []byte) []plugin.Meter {
+			return llm.AppendPlan(ms, PlanName(o.Plans, body))
+		},
+			Parse: parseError} // 只回错误，不摘除
 }

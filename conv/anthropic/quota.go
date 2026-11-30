@@ -20,7 +20,7 @@ import (
 // 回复不管流式不流式都原样读（rawReader）。
 
 // buildQuota 组装额度探测。
-func (b *ccBuild) buildQuota(in plugin.Input[ir.Request], out *plugin.OutRequest, sig signaler) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+func (b *ccBuild) buildQuota(in plugin.Input[ir.Request], out *plugin.OutRequest, sig claude.Signaler) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
 	b.class, b.cloaked = classQuota, !b.o.isClaudeCode(b.client)
 	b.session, b.toolsHdr = sessionOf(b.client, b.a), "[]"
 	raw := in.Raw.Body
@@ -47,5 +47,5 @@ func (b *ccBuild) buildQuota(in plugin.Input[ir.Request], out *plugin.OutRequest
 	out.Body = body
 	out.Header = b.headers(false)
 	out.UpstreamStream = false
-	return out, &rawReader{sig: sig}, nil
+	return out, &rawReader{RawReader: claude.RawReader{Sig: sig, HeadHook: replyHead(b.o.ReplyHeaders)}}, nil
 }
