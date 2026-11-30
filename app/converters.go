@@ -326,7 +326,7 @@ func checkProxy(p string) error {
 	return nil
 }
 
-// pluginDocs 是管理接口 GET /admin/api/plugins 的内容：每个插件的编号、名称、描述、适用平台（meta 里改过的，没改的用插件声明的）、
+// pluginDocs 是管理接口 GET /api/plugins 的内容：每个插件的编号、名称、描述、适用平台（meta 里改过的，没改的用插件声明的）、
 // 收的认证方式、格式、默认地址（按格式），按插件的 Order 排。
 func pluginDocs(cfg *config.Config, meta map[string]editedMeta) []admin.PluginDoc {
 	out := []admin.PluginDoc{}
@@ -379,7 +379,7 @@ func platformDoc(pf reg.Platform) admin.PlatformDoc {
 	return admin.PlatformDoc{Name: pf.Name, Title: pf.Title, Icon: pf.Icon, IconDark: pf.IconDark, Color: pf.Color}
 }
 
-// platformDocs 是平台目录给网页的样子（GET /admin/api/platforms）。
+// platformDocs 是平台目录给网页的样子（GET /api/platforms）。
 func platformDocs() []admin.PlatformDoc {
 	out := make([]admin.PlatformDoc, 0, len(platformCatalog))
 	for _, pf := range platformCatalog {
@@ -388,7 +388,7 @@ func platformDocs() []admin.PlatformDoc {
 	return out
 }
 
-// converterDocs 是管理接口 GET /admin/api/converters 的内容：登记表里每个转换器的选项 Schema 和第 1 层默认值，按名字排序。
+// converterDocs 是管理接口 GET /api/converters 的内容：登记表里每个转换器的选项 Schema 和第 1 层默认值，按名字排序。
 // 转换器的插件写插件编号。
 func converterDocs(cfg *config.Config) ([]admin.Converter, error) {
 	out := make([]admin.Converter, 0, len(registry))

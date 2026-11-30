@@ -248,7 +248,7 @@ async function startRosetta() {
     relayJS, inSock, String(port), String(upPort), upSock, bin, dir], { stdio: ["ignore", out, out], env: rosettaEnv, detached: true })
   // 命名空间里的转发和 rosetta 是同一个进程组：结束时整组一起停。
   children.push({ kill: (sig) => { try { process.kill(-p.pid, sig) } catch { /* 已经退出 */ } } })
-  return waitFor("rosetta 起来", async () => (await fetch(`${base}/admin/api/setup`)).ok)
+  return waitFor("rosetta 起来", async () => (await fetch(`${base}/api/setup`)).ok)
 }
 
 // ───────────── 浏览器 ─────────────
@@ -320,14 +320,14 @@ async function main() {
   })
   page.on("response", (r) => {
     const u = new URL(r.url())
-    if (u.pathname.startsWith("/admin/api/") && r.status() >= 400 && u.pathname !== "/admin/api/whoami") {
+    if (u.pathname.startsWith("/api/") && r.status() >= 400 && u.pathname !== "/api/whoami") {
       problems.push({ page: current, kind: "接口", text: `${r.request().method()} ${u.pathname}${u.search} → ${r.status()}` })
     }
   })
   const shot = (name) => page.screenshot({ path: path.join(shots, `${name}.png`), fullPage: true })
 
   // 1. 还没有管理员：登录页说明怎么用命令建；用命令建好（rosetta 不用重启），刷新后出现登录框
-  await page.goto(`${base}/admin/`)
+  await page.goto(`${base}/`)
   await page.getByText("尚未创建管理员").waitFor({ timeout: 10000 })
   await shot("00-no-admin")
   cli(["user", "add", dir, adminName, "--admin"], `${adminPassword}\n`)
@@ -339,14 +339,14 @@ async function main() {
   await page.getByLabel("密码", { exact: true }).fill(adminPassword)
   await shot("01-login")
   await page.getByRole("button", { name: "登录" }).click()
-  await page.waitForURL(/\/admin\/dashboard/)
+  await page.waitForURL(/\/dashboard/)
   current = "dashboard"
   await page.waitForLoadState("networkidle").catch(() => undefined)
   log("登录成功，到了", new URL(page.url()).pathname)
 
   // 3. 建 key
   current = "keys"
-  await page.goto(`${base}/admin/keys`)
+  await page.goto(`${base}/keys`)
   await page.getByRole("button", { name: "创建密钥" }).click()
   const dialog = page.getByRole("dialog")
   await dialog.getByLabel("名称").fill("e2e-key")
@@ -426,7 +426,7 @@ async function main() {
 
   // 5. 请求记录里看到这一条
   current = "requests"
-  await page.goto(`${base}/admin/requests`)
+  await page.goto(`${base}/requests`)
   await waitFor("请求记录里出现这一条", async () => {
     // token 列：合计 103、缓存命中率 88 ÷（12 + 88 + 0）= 88.0%（同格式直通时从整包回复的 usage 读）
     const row = page.getByRole("row").filter({ hasText: "e2e-key" }).filter({ hasText: "claude-e2e-1" }).filter({ hasText: "88.0%" })
@@ -439,7 +439,7 @@ async function main() {
 
   // 5b. 账号页：加号对话框 5 步（插件 claude、填 API key），新号 ak02 优先级 -1（比 ak01 先用）
   current = "accounts·加号"
-  await page.goto(`${base}/admin/accounts`)
+  await page.goto(`${base}/accounts`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
   await page.getByRole("button", { name: "添加账号", exact: true }).click()
   const add = page.getByRole("dialog")
@@ -517,8 +517,8 @@ async function main() {
   current = "accounts·测试"
   fs.writeFileSync(path.join(dir, "ak09.json"), JSON.stringify({ api_key: limitedKey }))
   cli(["account", "add", dir, "ak09", "--plugin", "anthropic", "--credentials", path.join(dir, "ak09.json")])
-  await waitFor("ak09 拉到清单", async () => (await (await page.request.post(`${base}/admin/api/accounts/ak09/sync`)).json()).models?.length > 0, 15000)
-  await page.goto(`${base}/admin/accounts`)
+  await waitFor("ak09 拉到清单", async () => (await (await page.request.post(`${base}/api/accounts/ak09/sync`)).json()).models?.length > 0, 15000)
+  await page.goto(`${base}/accounts`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
   const testDialog = page.getByRole("dialog")
   await cardMenu("ak01", "测试连接")
@@ -548,7 +548,7 @@ async function main() {
   await page.screenshot({ path: path.join(shots, "test-batch.png") })
   await page.keyboard.press("Escape")
   await page.locator('[data-slot="batch-bar"]').getByRole("button", { name: "取消选择" }).click()
-  await page.goto(`${base}/admin/requests`)
+  await page.goto(`${base}/requests`)
   await page.getByRole("row").filter({ hasText: "测试" }).filter({ hasText: "ak09" }).first().waitFor({ timeout: 10000 })
   await shot("test-requests")
   log("测试连接：ak01 通，ak09 不通（冷却），批量 3 个逐个出结果，请求记录里标成测试")
@@ -556,7 +556,7 @@ async function main() {
   // 5h. 批量导入：选一个 CPA 认证目录的 zip 和一个 rosetta 凭据、贴一段 sub2api 导出 → 预览表（不写库）→ 改一个名字
   //     → 导入 → 结果表。令牌都是合成的；导入的号的地址、换令牌地址都指向假上游（见 writeConfig）。
   current = "accounts·导入"
-  await page.goto(`${base}/admin/accounts`)
+  await page.goto(`${base}/accounts`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
   const far = "2099-01-01T00:00:00Z"
   const cpaDir = path.join(dir, "cpa-auths")
@@ -591,7 +591,7 @@ async function main() {
   await add.getByLabel("mine.json 的名称").fill("cx-e2e")
   await add.getByText("新增 4 · 更新 0 · 跳过 2 · 失败 2").waitFor({ timeout: 10000 })
   await waitFor("改的名字预览过", async () => !(await add.getByRole("status").locator('[data-slot="spinner"], svg.animate-spin').count()))
-  const ids = () => page.evaluate(async () => (await (await fetch("/admin/api/accounts")).json()).accounts.map((a) => a.id))
+  const ids = () => page.evaluate(async () => (await (await fetch("/api/accounts")).json()).accounts.map((a) => a.id))
   const before = await ids()
   if (before.includes("cx-e2e") || before.includes("deepseek")) throw new Error("预览写了库")
   await shot("v2-import-preview")
@@ -606,9 +606,9 @@ async function main() {
   log("批量导入：预览 8 行（新增 4、跳过 2、失败 2）不写库，改名后导入，账号页看到 4 个新号；号数", before.length, "→", (await ids()).length)
 
   // 6. 逐页巡检：侧边栏的每一页
-  const links = await page.locator('[data-sidebar="menu-button"][href^="/admin/"]').evaluateAll((els) => els.map((e) => e.getAttribute("href")))
+  const links = await page.locator('[data-sidebar="menu-button"][href^="/"]').evaluateAll((els) => els.map((e) => e.getAttribute("href")))
   for (const href of [...new Set(links)]) {
-    current = href.replace("/admin/", "")
+    current = href.replace("/", "")
     await page.goto(base + href)
     await page.waitForLoadState("networkidle").catch(() => undefined)
     await page.waitForTimeout(800)
@@ -651,8 +651,8 @@ async function main() {
   ]
   for (const [where, name, steps] of clicks) {
     current = `${where}·${name}`
-    if (new URL(page.url()).pathname !== `/admin/${where}`) {
-      await page.goto(`${base}/admin/${where}`)
+    if (new URL(page.url()).pathname !== `/${where}`) {
+      await page.goto(`${base}/${where}`)
       await page.waitForLoadState("networkidle").catch(() => undefined)
     }
     try {
@@ -676,7 +676,7 @@ async function main() {
   //      地址框的占位是插件这个格式的默认地址（chat → https://api.deepseek.com，claude → https://api.deepseek.com/anthropic），
   //      地址留空也能下一步。不真的加号（默认地址是真上游）。账号页浅色、深色各一张，插件列表一张。
   current = "accounts·平台"
-  await page.goto(`${base}/admin/accounts`)
+  await page.goto(`${base}/accounts`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
   await page.getByRole("button", { name: "添加账号", exact: true }).click()
   const pAdd = page.getByRole("dialog")
@@ -711,7 +711,7 @@ async function main() {
   await shot("v5-add-3-basic-deepseek")
   await page.keyboard.press("Escape")
   log("加号：8 个平台，没有插件的灰掉；DeepSeek 的地址占位是插件按格式的默认地址")
-  await page.goto(`${base}/admin/accounts`)
+  await page.goto(`${base}/accounts`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
   // 卡片的标签是“平台图标 + 平台名”（v3-pluginid）：名称前面不再单放图标；卡片上不出现插件名称。
   for (const [id, pf, title] of [["ds01", "deepseek", "DeepSeek"], ["ds03", "deepseek", "DeepSeek"], ["ak01", "anthropic", "Anthropic"]]) {
@@ -738,7 +738,7 @@ async function main() {
   await page.waitForTimeout(300)
   await shot("pluginid-accounts-list")
   await page.getByRole("button", { name: "卡片", exact: true }).click()
-  await page.goto(`${base}/admin/plugins`)
+  await page.goto(`${base}/plugins`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
   // 插件页和账号页同一套布局（v3-ui）：卡片 / 列表切换；适用平台是平台标签（带平台图标），插件本身没有图标；
   // 不写“内置”，也不分内置、上传；没有“同步模型”（在账号页）。
@@ -782,7 +782,7 @@ async function main() {
     return cell.getBoundingClientRect().left - t.getBoundingClientRect().left
   })
   if (gap < 12) throw new Error(`列表第一列离外框只有 ${gap} 像素`)
-  await page.goto(`${base}/admin/plugins`) // 再回卡片布局：后面的步骤按卡片找
+  await page.goto(`${base}/plugins`) // 再回卡片布局：后面的步骤按卡片找
   await page.getByRole("button", { name: "卡片", exact: true }).click()
   log("账号卡片、列表的标签是平台图标 + 平台名，标签栏按平台分；插件列表写适用平台")
 
@@ -792,7 +792,7 @@ async function main() {
   //     添加账号：选 DeepSeek 以后多一步“选择插件”，只列适用 DeepSeek 的两个插件（带 Plugin ID）；账号设置里看得到插件和 Plugin ID。
   current = "plugins·编辑"
   const anthID = pid("anthropic")
-  await page.goto(`${base}/admin/plugins/${anthID}`)
+  await page.goto(`${base}/plugins/${anthID}`)
   await page.getByRole("heading", { name: "Anthropic", exact: true }).waitFor({ timeout: 10000 })
   const head = page.locator('[data-slot="plugin-header"]')
   await head.locator(`[data-plugin-id="${anthID}"]`).waitFor({ timeout: 10000 })
@@ -825,7 +825,7 @@ async function main() {
   const st = fs.readFileSync(path.join(dir, "plugins", "state.json"), "utf8")
   if (!st.includes('"name": "Claude 直连"') || !st.includes('"deepseek"') || !st.includes("团队共用的 Claude 号")) throw new Error(`state.json 没记下改动：${st}`)
   // 反例：DeepSeek 插件去掉 DeepSeek（换成 Kimi），ds01 在用。
-  await page.goto(`${base}/admin/plugins/${pid("deepseek")}`)
+  await page.goto(`${base}/plugins/${pid("deepseek")}`)
   await page.getByRole("heading", { name: "DeepSeek", exact: true }).waitFor({ timeout: 10000 })
   await page.getByRole("button", { name: "编辑", exact: true }).click()
   await dialogs.locator('[data-platform-option="kimi"]').click()
@@ -834,7 +834,7 @@ async function main() {
   await dialogs.getByText(/有账号在用.*ds01/).waitFor({ timeout: 10000 })
   await page.keyboard.press("Escape")
   // 列表跟着变：Anthropic 插件卡片的名称、描述、适用平台。
-  await page.goto(`${base}/admin/plugins`)
+  await page.goto(`${base}/plugins`)
   const anthCard = page.locator(`[data-plugin="${anthID}"]`).first()
   await anthCard.getByText("Claude 直连").waitFor({ timeout: 10000 })
   const anthTags = (await anthCard.locator("[data-platform-tag]").allInnerTexts()).map((t) => t.trim())
@@ -857,7 +857,7 @@ async function main() {
   log("插件元数据：名称、描述、适用平台改了，详情、列表、state.json 跟着变；去掉在用的平台被拒")
 
   current = "accounts·选插件"
-  await page.goto(`${base}/admin/accounts`)
+  await page.goto(`${base}/accounts`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
   await page.getByRole("button", { name: "添加账号", exact: true }).click()
   const eAdd = page.getByRole("dialog")
@@ -907,7 +907,7 @@ async function main() {
   // 8z. 仪表盘、请求记录按平台（v3-pluginid）：可用性每行“平台图标 + 平台名”（每行都有图标，左边对齐）；分布按平台；
   //     请求记录的账号列是平台标签 + 号名。浅色、深色各一张。
   current = "dashboard·平台"
-  await page.goto(`${base}/admin/dashboard`)
+  await page.goto(`${base}/dashboard`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
   const avail = page.locator('[data-slot="card"]').filter({ has: page.getByText("可用性", { exact: true }) }).first()
   await avail.locator('[data-platform-tag="anthropic"]').waitFor({ timeout: 10000 })
@@ -961,7 +961,7 @@ async function main() {
   await page.waitForTimeout(300)
   await dist.screenshot({ path: path.join(shots, "donut-multi-light.png") })
   current = "requests·平台"
-  await page.goto(`${base}/admin/requests`)
+  await page.goto(`${base}/requests`)
   await page.getByRole("row").filter({ hasText: "e2e-key" }).locator('[data-platform-tag="anthropic"]').first().waitFor({ timeout: 10000 })
   await page.waitForTimeout(300)
   await shot("pluginid-requests")
@@ -987,9 +987,9 @@ async function main() {
     return text
   }
   const yaml = () => fs.readFileSync(path.join(dir, "rosetta.yaml"), "utf8")
-  await page.goto(`${base}/admin/plugins`)
+  await page.goto(`${base}/plugins`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
-  await page.locator(`a[href="/admin/plugins/${anth}"]`).filter({ hasText: "详情" }).click()
+  await page.locator(`a[href="/plugins/${anth}"]`).filter({ hasText: "详情" }).click()
   await toc().waitFor({ timeout: 10000 })
   if (await page.getByRole("button", { name: "高级设置" }).count() !== 0) throw new Error("插件详情页还有“高级设置”")
   const tocNames = await toc().getByRole("button").allInnerTexts()
@@ -1024,7 +1024,7 @@ async function main() {
   await page.waitForTimeout(300)
   await page.screenshot({ path: path.join(shots, "v5-detail-savebar.png") })
   // 离开要确认：先取消留下，再保存
-  await page.locator('a[href="/admin/accounts"]').first().click()
+  await page.locator('a[href="/accounts"]').first().click()
   await page.getByRole("alertdialog").getByText("放弃未保存的修改？").waitFor({ timeout: 5000 })
   await page.screenshot({ path: path.join(shots, "v5-detail-leave.png") })
   await page.getByRole("alertdialog").getByRole("button", { name: "取消" }).click()
@@ -1066,7 +1066,7 @@ async function main() {
   // 8b. 每个插件的详情页截一张（浅色）。
   for (const name of ["anthropic", "openai", "google", "deepseek"]) {
     current = `plugins·${name}`
-    await page.goto(`${base}/admin/plugins/${pid(name)}`)
+    await page.goto(`${base}/plugins/${pid(name)}`)
     await toc().waitFor({ timeout: 10000 })
     await page.waitForLoadState("networkidle").catch(() => undefined)
     await shot(`v5-detail-${name}`)
@@ -1076,7 +1076,7 @@ async function main() {
   // 8b2. Google：系统提示是官方原文，直接在框里（灰色）；改一句 → “对比官方”按行 diff（红绿）→ 保存写进 rosetta.yaml；
   //      client secret 只显示后 4 位；深色截一张。
   current = "plugins·google 选项"
-  await page.goto(`${base}/admin/plugins/${pid("google")}`)
+  await page.goto(`${base}/plugins/${pid("google")}`)
   await toc().waitFor({ timeout: 10000 })
   const clientSecret = page.getByLabel("Client Secret", { exact: true })
   if ((await clientSecret.inputValue()) !== "••••••••qDAf") throw new Error(`client secret 要只显示后 4 位：${await clientSecret.inputValue()}`)
@@ -1125,7 +1125,7 @@ async function main() {
   }
   if (await failOnce(418) !== 418) throw new Error("改之前：418 不在错误表里，应直接回错")
   if (await failOnce(529) !== 200) throw new Error("改之前：529 默认切换账号，客户端应拿到 200")
-  await page.goto(`${base}/admin/plugins/${anth}`)
+  await page.goto(`${base}/plugins/${anth}`)
   await toc().getByRole("button", { name: "错误处理", exact: true }).click()
   const errs = page.getByRole("group", { name: "错误处理", exact: true })
   await errs.waitFor({ timeout: 10000 })
@@ -1174,7 +1174,7 @@ async function main() {
 
   // 8c2. 请求头表：插件详情、账号编辑各加一行请求头 → 保存 → 差异里有这一行 → 确认。
   current = "plugins·请求头"
-  await page.goto(`${base}/admin/plugins/${anth}`)
+  await page.goto(`${base}/plugins/${anth}`)
   const ph = page.getByRole("group", { name: "请求头", exact: true })
   await ph.waitFor({ timeout: 10000 })
   const phRows = await ph.locator("[data-row]").count()
@@ -1185,7 +1185,7 @@ async function main() {
   if (!hDiff.includes("X-E2E-Trace") || !hDiff.includes("plugin-1")) throw new Error(`插件请求头的差异里没有新加的这一行：\n${hDiff}`)
   await waitFor("请求头写进 rosetta.yaml", async () => yaml().includes("X-E2E-Trace"))
   current = "accounts·请求头"
-  await page.goto(`${base}/admin/accounts`)
+  await page.goto(`${base}/accounts`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
   await page.locator('[data-account="ak01"]').getByRole("button", { name: "编辑" }).click()
   const ah = dialogs.getByRole("group", { name: "请求头", exact: true })
@@ -1205,7 +1205,7 @@ async function main() {
   await dialogs.getByRole("button", { name: "确认", exact: true }).click()
   await page.getByText("已保存", { exact: true }).first().waitFor({ timeout: 10000 })
   await page.keyboard.press("Escape")
-  const { accounts } = await (await page.request.get(`${base}/admin/api/accounts`)).json()
+  const { accounts } = await (await page.request.get(`${base}/api/accounts`)).json()
   const hdr = accounts.find((a) => a.id === "ak01")?.headers ?? {}
   if (hdr["X-E2E-Account"] !== "acct-1") throw new Error(`ak01 的请求头没存上：${JSON.stringify(hdr)}`)
   log("请求头表：插件详情、账号编辑各加一行，差异里有这一行，确认后存好")
@@ -1214,7 +1214,7 @@ async function main() {
   //     ak02、ds01 浅色、深色各截一张；openai、google 截添加账号第 3 步的“更多设置”。
   current = "accounts·设置表单"
   for (const id of ["ak02", "ds01"]) {
-    await page.goto(`${base}/admin/accounts`)
+    await page.goto(`${base}/accounts`)
     await page.waitForLoadState("networkidle").catch(() => undefined)
     await page.locator(`[data-account="${id}"]`).getByRole("button", { name: "编辑" }).click()
     const dtoc = dialogs.getByRole("navigation", { name: "目录" })
@@ -1238,7 +1238,7 @@ async function main() {
       await shot("v5-account-confirm")
       await dialogs.getByRole("button", { name: "确认", exact: true }).click()
       await page.getByText("已保存", { exact: true }).first().waitFor({ timeout: 10000 })
-      const acc = (await (await page.request.get(`${base}/admin/api/accounts`)).json()).accounts.find((a) => a.id === "ak02")
+      const acc = (await (await page.request.get(`${base}/api/accounts`)).json()).accounts.find((a) => a.id === "ak02")
       if (acc?.settings?.model_map?.["claude-opus-*"] !== "claude-e2e-1") throw new Error(`ak02 的模型映射没存上：${JSON.stringify(acc?.settings)}`)
     }
     await page.keyboard.press("Escape")
@@ -1259,7 +1259,7 @@ async function main() {
 
   // 8d2. 编辑插件对话框（认证方式只能从实现了的里勾）、插件卡片的版本提示（最新 2.1.332 标黄）。
   current = "plugins·编辑认证方式"
-  await page.goto(`${base}/admin/plugins/${anth}`)
+  await page.goto(`${base}/plugins/${anth}`)
   await toc().waitFor({ timeout: 10000 })
   await page.getByRole("button", { name: "编辑", exact: true }).click()
   const authOpts = await dialogs.locator("[data-auth-option]").evaluateAll((els) => els.map((e) => e.getAttribute("data-auth-option")))
@@ -1271,13 +1271,13 @@ async function main() {
   await page.screenshot({ path: path.join(shots, "v5-edit-dialog-dark.png") })
   await page.emulateMedia({ colorScheme: "light" })
   await page.keyboard.press("Escape")
-  await page.goto(`${base}/admin/plugins/${pid("google")}`)
+  await page.goto(`${base}/plugins/${pid("google")}`)
   await toc().waitFor({ timeout: 10000 })
   await page.getByRole("button", { name: "编辑", exact: true }).click()
   const gAuth = await dialogs.locator("[data-auth-option]").evaluateAll((els) => els.map((e) => e.getAttribute("data-auth-option")))
   if (gAuth.join(",") !== "oauth") throw new Error(`Google 只实现了 OAuth：${gAuth.join(",")}`)
   await page.keyboard.press("Escape")
-  await page.goto(`${base}/admin/plugins`)
+  await page.goto(`${base}/plugins`)
   const latest = page.locator(`[data-plugin="${anth}"] [data-plugin-client] [data-latest="behind"]`)
   await latest.waitFor({ timeout: 10000 })
   if ((await latest.innerText()).trim() !== `· 最新 ${fakeLatest}`) throw new Error(`插件卡片的最新版：${await latest.innerText()}`)
@@ -1291,7 +1291,7 @@ async function main() {
 
   // 8e. 令牌刷新（v2-refresh）：号卡片的令牌一行；卡片上“刷新令牌”：cc11 刷成功，cc12 授权已撤销；批量刷新。
   current = "accounts·刷新令牌"
-  await page.goto(`${base}/admin/accounts`)
+  await page.goto(`${base}/accounts`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
   const cc11 = page.locator('[data-account="cc11"]')
   const cc12 = page.locator('[data-account="cc12"]')
@@ -1377,7 +1377,7 @@ async function main() {
   //     卡片上的错误是一句短话（例“同步失败：代理连不上”“同步失败：令牌无效”），原文点“详情”展开。
   //     截图：卡片布局浅色、深色，“更多”菜单展开，错误详情展开，列表布局。
   current = "accounts·卡片"
-  await page.goto(`${base}/admin/accounts`)
+  await page.goto(`${base}/accounts`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
   const firstCard = page.locator("[data-account]").first()
   await firstCard.waitFor({ timeout: 10000 })
@@ -1420,7 +1420,7 @@ async function main() {
   current = "logout"
   await page.locator('[data-sidebar="footer"] [data-sidebar="menu-button"]').click()
   await page.getByRole("menuitem", { name: "退出登录" }).click()
-  await page.waitForURL(/\/admin\/login/)
+  await page.waitForURL(/\/login/)
   log("登出成功")
 
   up.close()

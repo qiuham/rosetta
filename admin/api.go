@@ -15,7 +15,7 @@ import (
 	"rosetta/store"
 )
 
-// accountItem 是 GET /admin/api/accounts 的一项：号的完整配置（号自己写的值）和状态。不含令牌。
+// accountItem 是 GET /api/accounts 的一项：号的完整配置（号自己写的值）和状态。不含令牌。
 type accountItem struct {
 	ID       string            `json:"id"`       // 号的名字
 	Plugin   string            `json:"plugin"`   // 插件名；迁移前的号为空（legacy 是原来的上游名）
@@ -84,7 +84,7 @@ type usageItem struct {
 	SeenAt        *string `json:"seen_at"` // 从哪个时刻的回复里看到的
 }
 
-// accountsBody 是 GET /admin/api/accounts 的正文。插件列表另见 GET /admin/api/plugins。
+// accountsBody 是 GET /api/accounts 的正文。插件列表另见 GET /api/plugins。
 type accountsBody struct {
 	Accounts []accountItem `json:"accounts"`
 }
@@ -188,7 +188,7 @@ func (b accountSettingsBody) apply(x *store.Account) {
 	}
 }
 
-// addAccountBody 是 POST /admin/api/accounts 的正文。credentials 是凭据 JSON 的原文（字符串），
+// addAccountBody 是 POST /api/accounts 的正文。credentials 是凭据 JSON 的原文（字符串），
 // 内容同 rosetta account add --credentials 的文件；这样写错时能和命令行一样说出第几行。
 // 例：{"id":"ds01","plugin":"p_3f9a2c","platform":"deepseek","format":"claude","base_url":"https://api.deepseek.com/anthropic",
 // "credentials":"{\"api_key\":\"…\"}","priority":1}。
@@ -237,7 +237,7 @@ func (a *Admin) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// updateAccountBody 是 PATCH /admin/api/accounts/{id} 的正文；没写的不改。插件、认证方式建号后不能改，写了回 400。
+// updateAccountBody 是 PATCH /api/accounts/{id} 的正文；没写的不改。插件、认证方式建号后不能改，写了回 400。
 type updateAccountBody struct {
 	Enabled *bool   `json:"enabled"` // true 启用（一起撤冷却、清停用原因，store.EnableAccount）；false 人工停用
 	Plugin  *string `json:"plugin"`  // 不能改：写了回 400

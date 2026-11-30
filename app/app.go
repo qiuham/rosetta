@@ -180,7 +180,7 @@ func checkAccount(cfg *config.Config, a account.Account) error {
 	return nil
 }
 
-// checkFields 同 checkAccount，按项分开报（管理网页的“当场查”按项标红）：项名同 POST /admin/api/accounts 的字段名
+// checkFields 同 checkAccount，按项分开报（管理网页的“当场查”按项标红）：项名同 POST /api/accounts 的字段名
 // （plugin、platform、base_url、format、proxy、headers、options）。插件、认证方式不对时后面的项不查。
 func checkFields(cfg *config.Config, a account.Account) []admin.Problem {
 	e, err := converterOf(cfg, a)
@@ -218,7 +218,7 @@ func checkFields(cfg *config.Config, a account.Account) []admin.Problem {
 }
 
 // CheckNew 查要新加的号 a（不写库）：名字写法、名字已有，再同 checkFields。a.Auth 空串当作 oauth。
-// 管理网页加号对话框“当场查”用它（POST /admin/api/accounts/check），和 AddAccount 同一套检查。
+// 管理网页加号对话框“当场查”用它（POST /api/accounts/check），和 AddAccount 同一套检查。
 func CheckNew(ctx context.Context, st store.Store, cfg *config.Config, a store.Account) ([]admin.Problem, error) {
 	if a.Auth == "" {
 		a.Auth = account.AuthOAuth

@@ -35,9 +35,9 @@ type PluginManager interface {
 	Log(limit int) ([]PluginLogEntry, error)
 }
 
-// PluginChange 是 PATCH /admin/api/plugins/{id} 的正文：要改的项，没写（null）的不改。
+// PluginChange 是 PATCH /api/plugins/{id} 的正文：要改的项，没写（null）的不改。
 // 例：{"name":"DeepSeek 直连","note":"填 DeepSeek 的 API Key","platforms":["deepseek"],"auths":["apikey"]}。
-// note 是用户自己写的一句描述，空串表示不写（11-27 用户定：默认空，空就不显示）；platforms 从平台目录（GET /admin/api/platforms）里选，
+// note 是用户自己写的一句描述，空串表示不写（11-27 用户定：默认空，空就不显示）；platforms 从平台目录（GET /api/platforms）里选，
 // 至少一个；auths 是认证方式（暂定名），从插件实现了的（PluginDoc.SupportedAuths）里选，至少一个：没勾的认证方式，添加账号时不列这个插件。
 type PluginChange struct {
 	Name      *string   `json:"name"`
@@ -157,9 +157,9 @@ func readUpload(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bo
 	return b, true
 }
 
-// uploadPlugin 是 POST /admin/api/plugins：multipart，字段 file（zip 或 tar.gz 的 Go 源码包）；
+// uploadPlugin 是 POST /api/plugins：multipart，字段 file（zip 或 tar.gz 的 Go 源码包）；
 // 插件名已有时回 409 {error, exists, title}，确认后带字段 replace=true 再传一次就替换。
-// 回 202 和这一版的信息；编译、换进程在后台，看 GET /admin/api/compile。
+// 回 202 和这一版的信息；编译、换进程在后台，看 GET /api/compile。
 func (a *Admin) uploadPlugin(w http.ResponseWriter, r *http.Request) {
 	m := a.manager(w)
 	if m == nil {
@@ -200,7 +200,7 @@ type conflictBody struct {
 	Settings bool     `json:"settings"`
 }
 
-// removePlugin 是 DELETE /admin/api/plugins/{name}：有启用的号在用回 409 并列出号名；rosetta.yaml 里还有它的插件设置也回 409
+// removePlugin 是 DELETE /api/plugins/{name}：有启用的号在用回 409 并列出号名；rosetta.yaml 里还有它的插件设置也回 409
 // （不带这个插件的新程序自检会过不了）。过了回 202，后台编译换进程。
 func (a *Admin) removePlugin(w http.ResponseWriter, r *http.Request) {
 	m := a.manager(w)
@@ -241,7 +241,7 @@ func (a *Admin) removable(w http.ResponseWriter, r *http.Request, name string) b
 	return true
 }
 
-// installPlugin 是 POST /admin/api/plugins/{id}/install：装上卸载了的、随程序带的插件。回 202，后台编译换进程（同上传）。
+// installPlugin 是 POST /api/plugins/{id}/install：装上卸载了的、随程序带的插件。回 202，后台编译换进程（同上传）。
 func (a *Admin) installPlugin(w http.ResponseWriter, r *http.Request) {
 	m := a.manager(w)
 	if m == nil {
@@ -255,7 +255,7 @@ func (a *Admin) installPlugin(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// updatePlugin 是 PATCH /admin/api/plugins/{id}：改名称、描述、适用平台、认证方式（PluginChange）。只改插件目录，号、插件设置、请求记录都不动，
+// updatePlugin 是 PATCH /api/plugins/{id}：改名称、描述、适用平台、认证方式（PluginChange）。只改插件目录，号、插件设置、请求记录都不动，
 // 不用重编。去掉的适用平台还有号在用（含停用的）时回 409 {error, accounts}：号建好以后平台不变。
 // 回 200 改后的插件（PluginDoc）；400 不合规矩；404 没有这个插件；409 重名、平台在用、插件还没装好。
 func (a *Admin) updatePlugin(w http.ResponseWriter, r *http.Request) {
@@ -310,7 +310,7 @@ func (a *Admin) platformsFree(w http.ResponseWriter, r *http.Request, id string,
 	return false
 }
 
-// pluginLog 是 GET /admin/api/plugins/log?limit=：操作日志，新的在前（默认 100 条）。
+// pluginLog 是 GET /api/plugins/log?limit=：操作日志，新的在前（默认 100 条）。
 func (a *Admin) pluginLog(w http.ResponseWriter, r *http.Request) {
 	m := a.manager(w)
 	if m == nil {

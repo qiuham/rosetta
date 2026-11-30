@@ -18,7 +18,7 @@ import (
 
 // 手动额度探测（11-24 用户定：手动，不自动发）。交互式 Claude Code 只在启动时发一个额度探测（max_tokens 1，问 "quota"；
 // 源码 qt()，样本 tui-unset/two-turn/009），回复头里有这个号 5 小时、7 天两个窗口的用量。用户的客户端平时一直开着，
-// 网关按会话自动发反而比官方多，所以只在管理员要时发：POST /admin/api/accounts/{id}/probe。
+// 网关按会话自动发反而比官方多，所以只在管理员要时发：POST /api/accounts/{id}/probe。
 //
 // 应用层造一个中间格式的额度探测，带类别 llm.ClassQuotaProbe，用 core.Server.Send 在这个号上走和普通请求同一条转换器、
 // 核心发出去（报文由 anthropic-sub 照官方组装：模型 quota_model，beta quota_betas，头照交互式 Claude Code）。回复不给

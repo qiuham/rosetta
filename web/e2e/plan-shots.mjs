@@ -46,7 +46,7 @@ try {
   const ctx = b.contexts()[0] ?? await b.newContext()
   const page = await ctx.newPage()
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.goto(`${base}/admin/login`)
+  await page.goto(`${base}/login`)
   await page.getByLabel("用户名").fill("ann") // 模拟数据的管理员；模拟模式不查密码
   await page.getByLabel("密码", { exact: true }).fill("x")
   await page.getByLabel("密码", { exact: true }).press("Enter")
@@ -57,7 +57,7 @@ try {
       localStorage.setItem("rosetta-theme", t)
       localStorage.setItem("rosetta.accounts.view", JSON.stringify({ layout: "cards" }))
     }, theme)
-    await page.goto(`${base}/admin/accounts`)
+    await page.goto(`${base}/accounts`)
     await page.locator('[data-account="cl02"]').waitFor({ timeout: 30000 })
     await page.waitForTimeout(800)
     for (const [id, name, plan, sub] of cards) {
@@ -96,7 +96,7 @@ try {
     await page.getByRole("option", { name: "全部套餐" }).click()
 
     await page.evaluate(() => localStorage.setItem("rosetta.accounts.view", JSON.stringify({ layout: "list", hidden: [] })))
-    await page.goto(`${base}/admin/accounts`)
+    await page.goto(`${base}/accounts`)
     await page.locator("table").waitFor({ timeout: 30000 })
     await page.waitForTimeout(800)
     if (theme === "light") {

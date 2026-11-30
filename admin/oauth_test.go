@@ -25,7 +25,7 @@ import (
 	"rosetta/testsupport/pluginids"
 )
 
-// 网页登录加号（/admin/api/oauth/start、finish）：三家都走一遍；假的授权服务器是一个 TLS 的 httptest 服务，
+// 网页登录加号（/api/oauth/start、finish）：三家都走一遍；假的授权服务器是一个 TLS 的 httptest 服务，
 // 网关的客户端把任何主机都拨到它（Options.Client），所以执行器用的是代码里的默认地址（令牌地址、取资料的地址），
 // 这里按 Host 和路径分开处理，顺便核对默认地址。令牌、邮箱全是合成的。
 
@@ -199,7 +199,7 @@ func newOAuthEnv(t *testing.T) (*env, *fakeAuth) {
 // startLogin 调 start，要 200；把地址里的挑战记给 code。返回 state 和授权地址。
 func (e *env) startLogin(f *fakeAuth, body, code string) (string, *url.URL) {
 	e.t.Helper()
-	status, b := e.do(http.MethodPost, "/admin/api/oauth/start", e.admin, body)
+	status, b := e.do(http.MethodPost, "/api/oauth/start", e.admin, body)
 	if status != http.StatusOK {
 		e.t.Fatalf("start %s：%d %s", body, status, b)
 	}
@@ -223,7 +223,7 @@ func (e *env) startLogin(f *fakeAuth, body, code string) (string, *url.URL) {
 func (e *env) finish(session, callback string) (int, map[string]string) {
 	e.t.Helper()
 	body, _ := json.Marshal(map[string]string{"callback": callback})
-	status, b := e.do(http.MethodPost, "/admin/api/oauth/finish", session, string(body))
+	status, b := e.do(http.MethodPost, "/api/oauth/finish", session, string(body))
 	var r map[string]string
 	_ = json.Unmarshal([]byte(b), &r)
 	return status, r
@@ -395,11 +395,11 @@ func TestOAuthErrors(t *testing.T) {
 		{`{"account":"nobody"}`, http.StatusNotFound},
 		{`{"plugin":"p_a00002"}`, http.StatusBadRequest},
 	} {
-		if status, b := e.do(http.MethodPost, "/admin/api/oauth/start", e.admin, c.body); status != c.status {
+		if status, b := e.do(http.MethodPost, "/api/oauth/start", e.admin, c.body); status != c.status {
 			t.Errorf("start %s：要 %d，得 %d %s", c.body, c.status, status, b)
 		}
 	}
-	if status, _ := e.do(http.MethodPost, "/admin/api/oauth/start", "", `{"plugin":"p_a00002","account":"x"}`); status != http.StatusUnauthorized {
+	if status, _ := e.do(http.MethodPost, "/api/oauth/start", "", `{"plugin":"p_a00002","account":"x"}`); status != http.StatusUnauthorized {
 		t.Errorf("没登录要 401：%d", status)
 	}
 }

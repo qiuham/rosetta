@@ -46,7 +46,7 @@ type importItem struct {
 	used    map[string]bool // 读过的原字段（带过来的、已列进 Dropped 的），剩下的再看要不要列进 Dropped
 }
 
-// carried 是带过来的一个字段：From 原字段名（例 proxy_url），To 号的哪一项（同 POST /admin/api/accounts 的字段名）。
+// carried 是带过来的一个字段：From 原字段名（例 proxy_url），To 号的哪一项（同 POST /api/accounts 的字段名）。
 type carried struct {
 	From string `json:"from"`
 	To   string `json:"to"`

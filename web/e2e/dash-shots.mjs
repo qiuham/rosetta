@@ -34,7 +34,7 @@ const { b, p } = await open()
 try {
   const ctx = b.contexts()[0] ?? await b.newContext()
   const page = await ctx.newPage()
-  await page.goto(`${base}/admin/login`)
+  await page.goto(`${base}/login`)
   const user = page.getByLabel("用户名")
   await user.or(page.getByText("仪表盘").first()).first().waitFor({ timeout: 30000 })
   if (await user.isVisible()) { // 浏览器资料目录按调试口留着，上次登录过就直接进
@@ -46,7 +46,7 @@ try {
   for (const [theme, width] of [["dark", 1440], ["light", 400]]) {
     await page.evaluate((t) => localStorage.setItem("rosetta-theme", t), theme)
     await page.setViewportSize({ width, height: 900 })
-    await page.goto(`${base}/admin/`)
+    await page.goto(`${base}/`)
     const board = page.locator('[data-slot="card"]', { hasText: "可用性" })
     await board.waitFor({ timeout: 30000 })
     await page.waitForTimeout(800)

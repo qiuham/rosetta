@@ -56,15 +56,15 @@ for _ in $(seq 1 100); do curl -s -o /dev/null "$base/admin/" && break; sleep 0.
 
 step "登录、上传插件"
 jar="$T/cookies"
-curl -sf -c "$jar" -H "Origin: $base" -H 'Content-Type: application/json' -d "{\"name\":\"boss\",\"password\":\"$password\"}" "$base/admin/api/login" >/dev/null
-before="$(curl -sf -b "$jar" "$base/admin/api/compile" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("running",""))')"
-code="$(curl -s -o "$T/upload.json" -w '%{http_code}' -b "$jar" -H "Origin: $base" -F "file=@$T/echo.zip" "$base/admin/api/plugins")"
+curl -sf -c "$jar" -H "Origin: $base" -H 'Content-Type: application/json' -d "{\"name\":\"boss\",\"password\":\"$password\"}" "$base/api/login" >/dev/null
+before="$(curl -sf -b "$jar" "$base/api/compile" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("running",""))')"
+code="$(curl -s -o "$T/upload.json" -w '%{http_code}' -b "$jar" -H "Origin: $base" -F "file=@$T/echo.zip" "$base/api/plugins")"
 cat "$T/upload.json"; echo
 [[ "$code" == 202 ]] || { echo "上传回 $code"; exit 1; }
 
 step "等后台编译、换工作进程（最多 10 分钟）"
 for _ in $(seq 1 300); do
-  st="$(curl -s -b "$jar" "$base/admin/api/compile" || true)"
+  st="$(curl -s -b "$jar" "$base/api/compile" || true)"
   state="$(printf '%s' "$st" | python3 -c 'import json,sys
 try: d=json.load(sys.stdin)
 except Exception: print("down"); sys.exit()

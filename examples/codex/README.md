@@ -15,7 +15,7 @@
 
    `key add` 生成一个随机 key，只打印这一次，记下来（下面叫 `$KEY`）。数据库只存它的 sha256。`rosetta key list examples/codex` 列名字和用户，`rosetta key del examples/codex ann-laptop` 删。
 
-   要用管理网页（`http://127.0.0.1:3000/admin/`），把用户设成管理员：`rosetta user set examples/codex ann --admin true`（输两次密码），或者建用户时就加 `--admin`。之后用名字和密码登录网页。
+   要用管理网页（`http://127.0.0.1:8080/`），把用户设成管理员：`rosetta user set examples/codex ann --admin true`（输两次密码），或者建用户时就加 `--admin`。之后用名字和密码登录网页。
 
 2. 每个号准备一个凭据 JSON 文件，例如放在 `secrets/cx01.json`（`secrets/` 不进 git），再加进数据库：
 
@@ -53,13 +53,13 @@ rosetta serve examples/codex         # 起网关，Ctrl+C 退出
 Claude Code 这边：
 
 ```
-ANTHROPIC_BASE_URL=http://127.0.0.1:3000 ANTHROPIC_API_KEY="$KEY" claude
+ANTHROPIC_BASE_URL=http://127.0.0.1:8080 ANTHROPIC_API_KEY="$KEY" claude
 ```
 
 先用 curl 试一下（流式）：
 
 ```
-curl -sN http://127.0.0.1:3000/v1/messages \
+curl -sN http://127.0.0.1:8080/v1/messages \
   -H "x-api-key: $KEY" -H 'content-type: application/json' \
   -d '{"model":"claude-sonnet-4-5","max_tokens":1000,"stream":true,"messages":[{"role":"user","content":"你好"}]}'
 ```
@@ -86,7 +86,7 @@ Codex 按请求头里的客户端版本号决定能用哪些模型：版本号�
 
   打印每个号的模型清单（模型名、visibility、priority、最低版本）。
 - 同步结果存在数据库里，重启后先用它。
-- `curl -s -H "x-api-key: $KEY" http://127.0.0.1:3000/status` 的 `plugins` 里有每个号的清单数、拉成功的时刻和错误。
+- `curl -s -H "x-api-key: $KEY" http://127.0.0.1:8080/status` 的 `plugins` 里有每个号的清单数、拉成功的时刻和错误。
 
 ## 请求头
 
@@ -101,7 +101,7 @@ Codex 按请求头里的客户端版本号决定能用哪些模型：版本号�
 出错时：
 
 - 客户端的错误文字带请求编号，到 rosetta 日志里搜它，看 `detail`。
-- `curl -s -H "x-api-key: $KEY" http://127.0.0.1:3000/status` 看冷却的号、每个号的用量和配置加载错误。
+- `curl -s -H "x-api-key: $KEY" http://127.0.0.1:8080/status` 看冷却的号、每个号的用量和配置加载错误。
 - 令牌作废了（`account list` 里凭据是 `relogin`）：重新登录，`rosetta account del` 再 `rosetta account add`，不用重启：下一个请求会先查一次凭据。
 
 ## 文件

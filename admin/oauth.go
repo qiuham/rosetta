@@ -19,7 +19,7 @@ import (
 	"rosetta/store"
 )
 
-// 网页登录加号（POST /admin/api/oauth/start、finish）：
+// 网页登录加号（POST /api/oauth/start、finish）：
 //  1. start：管理员选插件、填名字和号的设置（重新登录已有的号只给编号），这里生成 state 和 PKCE 的 verifier（存在内存里，10 分钟过期），
 //     回授权地址；
 //  2. 管理员在浏览器里登录上游，浏览器跳到打不开的 localhost 回调地址；
@@ -97,7 +97,7 @@ func (l *logins) put(state string, p *pendingLogin) {
 	l.m[state] = p
 }
 
-// oauthStartBody 是 POST /admin/api/oauth/start 的正文：加新号写 plugin 和 account（还能写号的设置，同 POST /accounts）；
+// oauthStartBody 是 POST /api/oauth/start 的正文：加新号写 plugin 和 account（还能写号的设置，同 POST /accounts）；
 // 重新登录只写 account。proxy 是这次登录换令牌走的代理（新号也存成号的代理）；重新登录不写时用号的代理。
 type oauthStartBody struct {
 	Plugin  string `json:"plugin"`
@@ -191,7 +191,7 @@ func random(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// oauthFinishBody 是 POST /admin/api/oauth/finish 的正文。callback 是浏览器地址栏里整段回调地址，也认只有查询串
+// oauthFinishBody 是 POST /api/oauth/finish 的正文。callback 是浏览器地址栏里整段回调地址，也认只有查询串
 // （code=…&state=…），或 Claude 回调页给的 code#state。
 type oauthFinishBody struct {
 	Callback string `json:"callback"`

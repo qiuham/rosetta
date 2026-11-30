@@ -57,7 +57,7 @@ func TestDashboardTokens(t *testing.T) {
 		Counts struct{ Tokens tokens }
 		Series []struct{ Counts struct{ Tokens tokens } }
 	}
-	e.get("/admin/api/dashboard?range=today", &d)
+	e.get("/api/dashboard?range=today", &d)
 	same(t, "今天合计", d.Counts.Tokens.String(), tokensAll)
 	same(t, "10 点、9 点", line(d.Series[10].Counts.Tokens, d.Series[9].Counts.Tokens), tokensAll+" 0/0/0/0 0 null")
 }
@@ -74,7 +74,7 @@ func TestStatsTokens(t *testing.T) {
 		Total struct{ Tokens tokens }
 	}
 	byKey := func(by string) string {
-		e.get("/admin/api/stats?range=today&by="+by, &s)
+		e.get("/api/stats?range=today&by="+by, &s)
 		var out []string
 		for _, r := range s.Rows {
 			if r.Counts.Tokens.Total > 0 || r.Key == "m-b" {
@@ -103,7 +103,7 @@ func TestRequestTokens(t *testing.T) {
 		Requests []row
 		Summary  struct{ Tokens tokens }
 	}
-	e.get("/admin/api/requests?from=2026-11-20T10:00:00%2B08:00&to=2026-11-20T10:01:00%2B08:00", &p)
+	e.get("/api/requests?from=2026-11-20T10:00:00%2B08:00&to=2026-11-20T10:01:00%2B08:00", &p)
 	var got []string
 	for _, r := range p.Requests {
 		got = append(got, fmt.Sprint(r.RequestID, "=", r.Tokens))
@@ -111,8 +111,8 @@ func TestRequestTokens(t *testing.T) {
 	same(t, "每行", strings.Join(got, "; "), "t3=<nil>; t2=1000/0/9000/100 10100 0.0000; t1=8000/90000/2000/500 100500 0.9000")
 	same(t, "合计", p.Summary.Tokens.String(), tokensAll)
 	var d row
-	e.get(fmt.Sprint("/admin/api/requests/", p.Requests[2].Seq), &d)
+	e.get(fmt.Sprint("/api/requests/", p.Requests[2].Seq), &d)
 	same(t, "详情", fmt.Sprint(d.RequestID, " ", d.Tokens), "t1 8000/90000/2000/500 100500 0.9000")
-	_, b := e.do("GET", fmt.Sprint("/admin/api/requests/", p.Requests[0].Seq), e.admin, "")
+	_, b := e.do("GET", fmt.Sprint("/api/requests/", p.Requests[0].Seq), e.admin, "")
 	same(t, "拿不到用量的写 null", fmt.Sprint(strings.Contains(b, `"tokens":null`)), "true")
 }

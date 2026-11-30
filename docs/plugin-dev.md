@@ -169,8 +169,8 @@ api key 号用 `deepseek`（现在唯一的 API key 执行器：凭据、按格�
 ## 八、用发布好的 rosetta 联调
 
 1. `rosetta.yaml` 打开后台编译：`compile: {enabled: true, source: <rosetta 源码目录>}`。插件目录 `compile.plugins` 默认是 `<配置目录>/plugins`，上传的插件存在这里（见 `docs/compile.md` 第七节）。
-2. 管理网页“插件”页上传 `echo.zip`。也可以用接口：登录后 `POST /admin/api/plugins`，multipart 字段 `file`。
-3. 看 `GET /admin/api/compile`：`state` 回到 `idle`、`manifest.plugins` 里有 `echo`，就是新程序在跑了。
+2. 管理网页“插件”页上传 `echo.zip`。也可以用接口：登录后 `POST /api/plugins`，multipart 字段 `file`。
+3. 看 `GET /api/compile`：`state` 回到 `idle`、`manifest.plugins` 里有 `echo`，就是新程序在跑了。
 4. 加号：网页上加，或用新程序的命令行 `rosetta account add <配置目录> ec01 --plugin echo --format chat --credentials ec01.json --base-url <上游地址>`。
    注意：命令行要用编出的新程序（`<work>/bin/rosetta-*`），旧程序不认识新插件。几种格式的插件的号要写 `--format`。
 5. 用客户端 key 发请求。

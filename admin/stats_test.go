@@ -112,17 +112,17 @@ func TestDashboard(t *testing.T) {
 			Counts counts
 		}
 	}
-	e.get("/admin/api/dashboard?range=today", &d)
+	e.get("/api/dashboard?range=today", &d)
 	same(t, "今天", fmt.Sprint(d.From, " ", d.To, " ", d.Counts), "2026-11-20T00:00:00+08:00 2026-11-21T00:00:00+08:00 7 0.4000 "+outcomes7)
 	same(t, "上一段（昨天）", d.Previous.String(), "1 1.0000 map[client_error:0 client_gone:0 no_account:0 ok:1 quota:0 upstream_error:0]")
 	same(t, "趋势", line(len(d.Series), d.Series[10].From, d.Series[8].Counts.Requests, d.Series[9].Counts.Outcomes["quota"],
 		d.Series[10].Counts.Requests, pct(d.Series[11].Counts.Rate)), "24 2026-11-20T10:00:00+08:00 1 1 5 null")
 	same(t, "模型、流量、号", fmt.Sprintf("%+v %.2f %+v", d.Models, d.Traffic.PerMin, d.Accounts),
 		"{Listed:0 Used:2} 0.10 {Total:2 Enabled:2 Problem:2}")
-	e.get("/admin/api/dashboard?range=7d", &d)
+	e.get("/api/dashboard?range=7d", &d)
 	same(t, "7 天", fmt.Sprint(len(d.Series), d.Series[5].Counts.Requests, d.Series[6].Counts.Requests, d.Previous.Requests), "7 1 7 0")
-	same(t, "range 写错", fmt.Sprint(e.status("/admin/api/dashboard?range=1y", e.admin)), "400")
-	same(t, "普通用户", fmt.Sprint(e.status("/admin/api/dashboard?range=today", userSession(t, e, "tester"))), "403")
+	same(t, "range 写错", fmt.Sprint(e.status("/api/dashboard?range=1y", e.admin)), "400")
+	same(t, "普通用户", fmt.Sprint(e.status("/api/dashboard?range=today", userSession(t, e, "tester"))), "403")
 }
 
 type statsBody struct {
@@ -151,7 +151,7 @@ func TestStats(t *testing.T) {
 	addStatsRecords(t, e)
 	get := func(q string) statsBody {
 		var s statsBody
-		e.get("/admin/api/stats?"+q, &s)
+		e.get("/api/stats?"+q, &s)
 		return s
 	}
 	s := get("range=today&by=model")
@@ -170,12 +170,12 @@ func TestStats(t *testing.T) {
 	s = get("range=today&by=platform")
 	same(t, "按平台", s.rows(), "openai=7")
 	user := userSession(t, e, "tester")
-	code, b := e.do(http.MethodGet, "/admin/api/stats?range=today&by=key", user, "")
+	code, b := e.do(http.MethodGet, "/api/stats?range=today&by=key", user, "")
 	same(t, "普通用户只看自己的（d、e 两行）", fmt.Sprint(code, strings.Contains(b, `"total":{"requests":2,`)), "200 true")
-	same(t, "普通用户按 user 分", fmt.Sprint(e.status("/admin/api/stats?range=today&by=user", user)), "403")
+	same(t, "普通用户按 user 分", fmt.Sprint(e.status("/api/stats?range=today&by=user", user)), "403")
 	for _, q := range []string{"range=today&by=nope", "range=1y&by=model", "by=model", "by=day&from=2026-11-19T00:30:00%2B08:00&to=2026-11-20T00:00:00%2B08:00",
 		"range=today&by=model&limit=0", "by=hour&from=2026-01-01T00:00:00%2B08:00&to=2026-11-20T00:00:00%2B08:00"} {
-		same(t, q, fmt.Sprint(e.status("/admin/api/stats?"+q, e.admin)), "400")
+		same(t, q, fmt.Sprint(e.status("/api/stats?"+q, e.admin)), "400")
 	}
 }
 
@@ -218,13 +218,13 @@ func TestAvailability(t *testing.T) {
 	addStatsRecords(t, e)
 	addHourOK(t, e)
 	var a availability
-	e.get("/admin/api/availability?span=24h", &a)
+	e.get("/api/availability?span=24h", &a)
 	r := a.Rows[0]
 	same(t, "24 小时", line(len(a.Rows), r.Platform, len(r.Slots), r.Models == nil, pct(r.Rate)), "1 openai 24 true 0.5000")
 	same(t, "10 点这一根", r.Slots[23].String(), "2026-11-20T10:00:00+08:00 counted=5 ok=2 rate=0.4000 down quota=0 gone=1 [{502 1} {503 1} {stream_failed 1}]")
 	same(t, "没请求的根", r.Slots[0].String(), "2026-11-19T11:00:00+08:00 counted=0 ok=0 rate=null none quota=0 gone=0 []")
 	a = availability{}
-	e.get("/admin/api/availability?span=90d&platform=openai", &a)
+	e.get("/api/availability?span=90d&platform=openai", &a)
 	r = a.Rows[0]
 	same(t, "90 天", fmt.Sprint(len(r.Slots), " ", r.Slots[89].From, " ", r.Slots[89].Counted), "90 2026-11-20T00:00:00+08:00 6")
 	var models []string
@@ -232,8 +232,8 @@ func TestAvailability(t *testing.T) {
 		models = append(models, fmt.Sprint(m.Model, "=", pct(m.Rate), "/", m.Slots[89].Level))
 	}
 	same(t, "按模型", strings.Join(models, " "), "gpt-6.1-mini=1.0000/ok gpt-6.1-sol=0.4000/down")
-	same(t, "span 写错", fmt.Sprint(e.status("/admin/api/availability?span=7d", e.admin)), "400")
-	same(t, "没有的平台", fmt.Sprint(e.status("/admin/api/availability?span=24h&platform=nope", e.admin)), "404")
+	same(t, "span 写错", fmt.Sprint(e.status("/api/availability?span=7d", e.admin)), "400")
+	same(t, "没有的平台", fmt.Sprint(e.status("/api/availability?span=24h&platform=nope", e.admin)), "404")
 }
 
 // 按号的状态条（by=account，账号页的卡片用）：现在有的号都列、按名字排；没请求的号每根都是 none；整段的成功、失败数是各根的和。
@@ -250,7 +250,7 @@ func TestAvailabilityByAccount(t *testing.T) {
 			Slots      []slot
 		}
 	}
-	e.get("/admin/api/availability?span=24h&by=account", &a)
+	e.get("/api/availability?span=24h&by=account", &a)
 	var got []string
 	for _, r := range a.Accounts {
 		got = append(got, fmt.Sprint(r.Account, " ", pct(r.Rate), " ", r.OK, "/", r.Failed, " ", len(r.Slots), " ", r.Slots[23].Level))
@@ -277,23 +277,23 @@ func TestRequestDetail(t *testing.T) {
 			Avg      *float64 `json:"avg_duration_ms"`
 		}
 	}
-	e.get("/admin/api/requests?outcome=upstream_error", &p)
+	e.get("/api/requests?outcome=upstream_error", &p)
 	g := p.Requests[0]
 	same(t, "按结局筛", fmt.Sprintf("%d %s %s %d %s %s", len(p.Requests), g.RequestID, g.Outcome, p.Summary.Requests, pct(p.Summary.Rate), pct(p.Summary.Avg)),
 		"2 g upstream_error 2 0.0000 1000.0000")
-	same(t, "outcome 写错", fmt.Sprint(e.status("/admin/api/requests?outcome=bad", e.admin)), "400")
+	same(t, "outcome 写错", fmt.Sprint(e.status("/api/requests?outcome=bad", e.admin)), "400")
 	var d requestRow
-	e.get(fmt.Sprint("/admin/api/requests/", g.Seq), &d)
+	e.get(fmt.Sprint("/api/requests/", g.Seq), &d)
 	same(t, "详情", fmt.Sprintf("%+v", d), fmt.Sprintf("%+v", requestRow{Seq: g.Seq, RequestID: "g", User: "bob", Platform: "openai", Account: "cx01",
 		Model: "gpt-6.1-sol", Outcome: "upstream_error", Status: 200}))
-	same(t, "没有的序号", fmt.Sprint(e.status("/admin/api/requests/99999", e.admin)), "404")
-	same(t, "序号写错", fmt.Sprint(e.status("/admin/api/requests/x", e.admin)), "400")
+	same(t, "没有的序号", fmt.Sprint(e.status("/api/requests/99999", e.admin)), "404")
+	same(t, "序号写错", fmt.Sprint(e.status("/api/requests/x", e.admin)), "400")
 	user := userSession(t, e, "tester")
-	same(t, "普通用户看别人的", fmt.Sprint(e.status(fmt.Sprint("/admin/api/requests/", g.Seq), user)), "403")
-	e.get("/admin/api/requests?outcome=no_account", &p)
-	code, b := e.do(http.MethodGet, fmt.Sprint("/admin/api/requests/", p.Requests[0].Seq), user, "")
+	same(t, "普通用户看别人的", fmt.Sprint(e.status(fmt.Sprint("/api/requests/", g.Seq), user)), "403")
+	e.get("/api/requests?outcome=no_account", &p)
+	code, b := e.do(http.MethodGet, fmt.Sprint("/api/requests/", p.Requests[0].Seq), user, "")
 	same(t, "普通用户看自己的", fmt.Sprint(code, strings.Contains(b, `"request_id":"e"`), strings.Contains(b, `"platform":"","account":""`)), "200 true true")
-	code, b = e.do(http.MethodGet, "/admin/api/requests?user=bob", user, "")
+	code, b = e.do(http.MethodGet, "/api/requests?user=bob", user, "")
 	same(t, "普通用户的列表只有自己的（d、e）", fmt.Sprint(code, strings.Contains(b, `"summary":{"requests":2,`)), "200 true")
 }
 
@@ -304,7 +304,7 @@ func TestRequestDetailTest(t *testing.T) {
 	must(t, e.st.AddRequests(context.Background(), []store.RequestRecord{{At: at, RequestID: "t1", Model: "gpt-6.2-sol",
 		Plugin: pluginids.OpenAI, Platform: "openai", Account: "cx01", Attempts: 1, Status: 200, Test: true}}))
 	var p struct{ Requests []requestRow }
-	e.get("/admin/api/requests", &p)
+	e.get("/api/requests", &p)
 	var seq int64
 	for _, r := range p.Requests {
 		if r.RequestID == "t1" {
@@ -315,6 +315,6 @@ func TestRequestDetailTest(t *testing.T) {
 		t.Fatalf("列表里没有测试请求 t1：%+v", p.Requests)
 	}
 	var d requestRow
-	e.get(fmt.Sprint("/admin/api/requests/", seq), &d)
+	e.get(fmt.Sprint("/api/requests/", seq), &d)
 	same(t, "测试请求的详情", d.RequestID, "t1")
 }

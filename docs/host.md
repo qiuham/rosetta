@@ -486,7 +486,7 @@ api key 号只写一项：`{"api_key": "sk-…"}`，存进 `access_token` 列，
 6a. **主动刷新（v2-refresh，11-26）。**没请求的号也要在令牌过期前刷：
    - 后台每 5 秒看一遍当前快照里的号（照 CPA `conductor_refresh.go` 第 29 行），离过期不到执行器的提前量（`Skew`）就刷，最多同时 16 个。停用的号不在快照里，不刷；`state` 不是 `ok` 的号不刷。用的是请求里同一份刷新代码（规矩 2 到 5、租约），所以交班时新旧进程只发一次。
    - 提前量照官方客户端：anthropic 5 分钟（Claude Code 2.1.332 的 `isOAuthTokenExpired`：`now+300000>=expiresAt`）；google 10 秒（agy 带 golang.org/x/oauth2，库默认 `defaultExpiryDelta` 10 秒，推断 agy 没改）；openai 照旧 3 分钟（sub2api）：codex 是 Rust 二进制，样本里没有刷新请求，官方的时机没核实。
-   - 管理员能手动刷新（`POST /admin/api/accounts/{id}/refresh`、批量 `action: refresh`）：不看过期时刻马上刷；稍后再刷约好的时刻没到时也不刷。
+   - 管理员能手动刷新（`POST /api/accounts/{id}/refresh`、批量 `action: refresh`）：不看过期时刻马上刷；稍后再刷约好的时刻没到时也不刷。
    - 每次真的发了刷新请求，结果记进凭据的两列（`refreshed_at`、`refresh_error`，`store.RefreshResult`）：原因是分类后的中文（`oauth.Why`，例“授权已撤销”“连不上刷新地址”）。新令牌写进库（`SaveTokens` 写 `ok`）时清掉原因。下次刷新的时刻不存，现算（`oauth.Tokens.Next`）。
 7. 本步只用假服务。不读 `~/.codex/auth.json` 等真实凭据。
 
@@ -872,7 +872,7 @@ func RateLimited(retryAfter string) Reply // 429 rate_limit_exceeded，带 Retry
 `rosetta.yaml` 新加 5 个顶层键（第十九节去掉 `keys`、`accounts`，加 `database`）。内核的 `script_ms`、`rules`、`classify`、`stages` 照旧。
 
 ```yaml
-listen: 127.0.0.1:3000          # 只在启动时读
+listen: 127.0.0.1:8080          # 只在启动时读
 database: data/rosetta.db       # 数据库文件，相对配置目录；只在启动时读（第十九节）
 plugin_settings:                 # 插件设置（第 2 层，11-26 起，第二十五节）：按插件名写
   codex:
@@ -1061,7 +1061,7 @@ go build -o rosetta ./cmd/rosetta
 ./rosetta serve examples/codex           # 监听 rosetta.yaml 的 listen，Ctrl+C 或 SIGTERM 优雅退出
 ```
 
-准备 key、凭据文件、模型名映射见 `examples/codex/README.md`。Claude Code 这边设 `ANTHROPIC_BASE_URL=http://127.0.0.1:3000` 和 `ANTHROPIC_API_KEY`。
+准备 key、凭据文件、模型名映射见 `examples/codex/README.md`。Claude Code 这边设 `ANTHROPIC_BASE_URL=http://127.0.0.1:8080` 和 `ANTHROPIC_API_KEY`。
 
 ### 15.4 没做、没核实的
 
@@ -1188,19 +1188,19 @@ chmod 600 examples/codex/secrets/cx01.json
 4. 用 curl 发一个流式请求，看能回文字：
 
    ```
-   curl -sN http://127.0.0.1:3000/v1/messages \
+   curl -sN http://127.0.0.1:8080/v1/messages \
      -H "x-api-key: $KEY" -H 'content-type: application/json' \
      -d '{"model":"claude-sonnet-4-5","max_tokens":1000,"stream":true,
           "messages":[{"role":"user","content":"用一句话介绍你自己"}]}'
    ```
 
-5. `ANTHROPIC_BASE_URL=http://127.0.0.1:3000 ANTHROPIC_API_KEY=<key> claude`，让它读一个文件，再追问一句。
+5. `ANTHROPIC_BASE_URL=http://127.0.0.1:8080 ANTHROPIC_API_KEY=<key> claude`，让它读一个文件，再追问一句。
 
 失败时看哪里：
 
 1. 客户端的错误文字带请求编号。在 rosetta 日志里搜这个编号，看“上游尝试失败”那一行的 `status`、`kind`、`rule`、`detail`。
 2. 每个请求结束有一行“请求结束”：账号、发了几次、状态码、耗时。
-3. `curl -s -H "x-api-key: $KEY" http://127.0.0.1:3000/status`：看 `cooldowns`（哪个账号在冷却、到什么时候、哪条规则定的）和 `last_error`（配置加载错误）。
+3. `curl -s -H "x-api-key: $KEY" http://127.0.0.1:8080/status`：看 `cooldowns`（哪个账号在冷却、到什么时候、哪条规则定的）和 `last_error`（配置加载错误）。
 4. `/healthz` 只说配置是不是好的，不需要 key。
 
 要核实的：
@@ -1904,7 +1904,7 @@ rosetta key del <配置目录> <名字>
 
 ## 二十、管理网页、用户和管理员登录（2026-11-20）
 
-**先说结论：**rosetta 在 `/admin/` 提供管理网页，`/admin/api/` 是它的 JSON 接口。管理员用用户名加密码登录，会话放在 cookie 里。
+**先说结论：**rosetta 在根地址 `/` 提供管理网页（照 sub2api），`/api/` 是它的 JSON 接口。管理员用用户名加密码登录，会话放在 cookie 里。
 key 只用来发模型请求，每个 key 属于一个用户。网页能看总览、账号、请求记录、上游和模型、用户、key、规则；
 能导入账号、删号、建改删用户、改密码、建删 key、改 key 的主人、立即同步。
 不做：账号的启用停用、优先级、并发上限、网页改规则、网页登录加号（OAuth）、计费、组（plan-web-v2.md 第 2 批）。
@@ -1926,7 +1926,7 @@ key 只用来发模型请求，每个 key 属于一个用户。网页能看总�
 |---|---|
 | 密码 | bcrypt，cost 12；不能为空，不限最短（用户 11-25 定），最长 72 个字节。只有管理员有 |
 | 会话 | 32 个随机字节做令牌，放在 cookie `rosetta_session` 里；库里（`user_sessions`）只存它的 sha256 |
-| cookie | `HttpOnly`、`SameSite=Strict`、`Path=/admin/`；请求是 TLS 或带 `X-Forwarded-Proto: https` 时加 `Secure` |
+| cookie | `HttpOnly`、`SameSite=Strict`、`Path=/`；请求是 TLS 或带 `X-Forwarded-Proto: https` 时加 `Secure` |
 | 有效期 | 固定 7 天，不续期 |
 | 输错 | 同一个用户名连续错 5 次锁 15 分钟，锁着时回 429，写出锁到何时（北京时间） |
 | 看不出名字有没有 | 名字不存在、不是管理员、已停用时，也拿密码和一个假哈希（同样的 cost）比一次，回同样的 401“用户名或密码不对” |
@@ -1959,34 +1959,34 @@ rosetta key set <配置目录> <名字> --user <用户>
 
 | 接口 | 做什么 |
 |---|---|
-| `GET /admin/api/setup` | 不用登录。`{"has_admin": 库里有没有启用的管理员}`，登录页用它决定显示登录框还是建管理员的命令 |
-| `POST /admin/api/login` | `{"name", "password"}`；成功 204 和 `Set-Cookie` |
-| `POST /admin/api/logout` | 删掉这个会话，回一个过期的 cookie；没登录也回 204 |
-| `GET /admin/api/whoami` | `{"name": 当前管理员}` |
-| `PUT /admin/api/me/password` | 改自己的密码：`{"old_password", "password"}`。旧密码不对回 403，并和登录一样记一次失败（连续错 5 次锁 15 分钟，锁着回 429）；新密码不合格回 400。改完踢掉自己的全部会话（含这一个），回 204 和过期的 cookie（照 sub2api 改密码让全部令牌失效） |
-| `GET /admin/api/overview` | 号数、启用数、冷却中的号数；今天（北京时间 0 点起）的请求数和失败数；最近 24 小时按小时的请求数和失败数（24 段） |
-| `GET /admin/api/accounts` | 每个号：名字、插件（迁移前的号为空，`legacy` 是原来的上游名）、认证方式、备注、代理、地址（号自己写的）、格式、优先级、号的设置（文本）、请求头、启用、停用原因、凭据状态、邮箱、过期时刻、冷却（到何时、原因、规则）、每个窗口的用量、模型数、并发上限（11-26 起；插件列表改用 `GET /admin/api/plugins`） |
-| `POST /admin/api/accounts` | 导入号：`{"id", "plugin", "credentials": "<凭据 JSON 原文>", "note"?, "proxy"?, "base_url"?, "format"?, "priority"?, "options"?, "headers"?}`（api key 号写 `{"api_key": "…"}`），检查同 `rosetta account add`；成功 201 |
-| `PATCH /admin/api/accounts/{id}` | 改号，同 `rosetta account set`：`{"enabled"?, "max_concurrency"?, "note"?, "proxy"?, "base_url"?, "format"?, "priority"?, "options"?, "headers"?}`；写 `plugin`、`auth` 回 400（建号后不能改）；`enabled: true` 一起撤冷却、清停用原因；成功 204 |
-| `DELETE /admin/api/accounts/{id}` | 删号，同 `rosetta account del`；成功 204 |
-| `POST /admin/api/accounts/batch` | 批量：`{"ids": [...], "action": "enable" \| "disable" \| "delete"}`，和 PATCH、DELETE 同一组函数；一个号一个号地做，回 200 和每个号的结果 `{"results": [{"id", "ok", "error"?}]}`，没有的号只让它自己失败；action 不对、ids 为空回 400（照 sub2api 的 BatchDelete） |
-| `POST /admin/api/accounts/import/preview` | 批量导入的预览（11-26 v2-import，暂定）：`{"plugin"?, "sources": [{"name", "data": "<base64>"}], "names"?: {行的 key: 名字}, "skip"?: [行的 key]}`。认 rosetta 凭据（插件用 `plugin`）、CPA 认证文件（`type` claude/codex/antigravity → anthropic/openai/google）、sub2api 导出（平台 + 类型认插件；API key 号 → anthropic 或 compatible），JSON 文件、zip、贴的 JSON 都行；回每行 `{"key", "format", "plugin", "auth", "name", "email", "action": "add" \| "update" \| "skip" \| "fail", "account", "reason"?, "carried", "dropped", "renamed"}`，不写库 |
-| `POST /admin/api/accounts/import` | 批量导入：正文同预览，再认一遍再写库（预览看到什么就写什么）；新号同 `rosetta account add` 的检查，已有的号（同重复登录的规矩）只换令牌；回同预览的行，写库失败的行改成 `fail` |
-| `GET /admin/api/accounts/{id}/models` | 一个号上次拉到的模型清单 `{"account", "fetched_at", "error", "models"}`：只读已存的，不去上游拉（要拉用 `POST /admin/api/sync`）；没有这个号回 404 |
-| `POST /admin/api/accounts/{id}/probe` | 在这个号上发一次额度探测（只有 Claude 订阅号），回状态码和读到的用量窗口（做法见“请求类别和额度探测”那一条） |
-| `GET /admin/api/requests` | 请求记录，时间倒序。参数：`from`、`to`（RFC 3339，左闭右开）、`key`、`account`、`model`、`status`、`limit`（默认 50，最多 200）、`cursor`（上一页的 `next_cursor`）；11-26 起多一个 `plugin`，每条记录的 `upstream` 改叫 `plugin` |
-| `GET /admin/api/plugins` | 11-26 起替换 `GET /admin/api/upstreams`。每个插件：名字、显示名、一句说明、收哪些认证方式、号上要选的格式、默认地址、转换器、插件设置（`base_url`、`count_tokens`、选项）、可用模型数；每个号的完整模型清单 |
-| `POST /admin/api/sync` | 马上同步，同 `POST /sync`；`?plugin=名字` 只同步一个插件的号；回同 `GET /admin/api/plugins` |
-| `GET /admin/api/users` | 用户列表：名字、管理员、启用、备注、key 数、没过期的会话数、锁到何时、改密码时刻、加入时刻 |
-| `POST /admin/api/users` | 新建用户，同 `user add`：`{"name", "admin", "note", "password"}`（管理员才给密码）；成功 201 |
-| `PATCH /admin/api/users/{name}` | 改用户，同 `user set`：`{"admin"?, "enabled"?, "note"?, "password"?}`，只改写了的字段；成功 204 |
-| `PUT /admin/api/users/{name}/password` | 改管理员的密码，同 `user passwd`：`{"password"}`；成功 204 |
-| `DELETE /admin/api/users/{name}` | 删用户，同 `user del`；成功 204 |
-| `GET /admin/api/keys` | key 列表：名字、用户、加入时刻 |
-| `POST /admin/api/keys` | 新建 key：`{"name", "user"}`；回 201 和明文，只这一次 |
-| `PATCH /admin/api/keys/{name}` | 改归另一个用户：`{"user"}`；成功 204 |
-| `DELETE /admin/api/keys/{name}` | 删 key；成功 204 |
-| `GET /admin/api/rules` | 当前生效的配置版本、hash、加载时刻、最近一次加载错误、加载和失败次数、每个阶段的规则名（同 `rosetta rules check`）、读了哪些文件 |
+| `GET /api/setup` | 不用登录。`{"has_admin": 库里有没有启用的管理员}`，登录页用它决定显示登录框还是建管理员的命令 |
+| `POST /api/login` | `{"name", "password"}`；成功 204 和 `Set-Cookie` |
+| `POST /api/logout` | 删掉这个会话，回一个过期的 cookie；没登录也回 204 |
+| `GET /api/whoami` | `{"name": 当前管理员}` |
+| `PUT /api/me/password` | 改自己的密码：`{"old_password", "password"}`。旧密码不对回 403，并和登录一样记一次失败（连续错 5 次锁 15 分钟，锁着回 429）；新密码不合格回 400。改完踢掉自己的全部会话（含这一个），回 204 和过期的 cookie（照 sub2api 改密码让全部令牌失效） |
+| `GET /api/overview` | 号数、启用数、冷却中的号数；今天（北京时间 0 点起）的请求数和失败数；最近 24 小时按小时的请求数和失败数（24 段） |
+| `GET /api/accounts` | 每个号：名字、插件（迁移前的号为空，`legacy` 是原来的上游名）、认证方式、备注、代理、地址（号自己写的）、格式、优先级、号的设置（文本）、请求头、启用、停用原因、凭据状态、邮箱、过期时刻、冷却（到何时、原因、规则）、每个窗口的用量、模型数、并发上限（11-26 起；插件列表改用 `GET /api/plugins`） |
+| `POST /api/accounts` | 导入号：`{"id", "plugin", "credentials": "<凭据 JSON 原文>", "note"?, "proxy"?, "base_url"?, "format"?, "priority"?, "options"?, "headers"?}`（api key 号写 `{"api_key": "…"}`），检查同 `rosetta account add`；成功 201 |
+| `PATCH /api/accounts/{id}` | 改号，同 `rosetta account set`：`{"enabled"?, "max_concurrency"?, "note"?, "proxy"?, "base_url"?, "format"?, "priority"?, "options"?, "headers"?}`；写 `plugin`、`auth` 回 400（建号后不能改）；`enabled: true` 一起撤冷却、清停用原因；成功 204 |
+| `DELETE /api/accounts/{id}` | 删号，同 `rosetta account del`；成功 204 |
+| `POST /api/accounts/batch` | 批量：`{"ids": [...], "action": "enable" \| "disable" \| "delete"}`，和 PATCH、DELETE 同一组函数；一个号一个号地做，回 200 和每个号的结果 `{"results": [{"id", "ok", "error"?}]}`，没有的号只让它自己失败；action 不对、ids 为空回 400（照 sub2api 的 BatchDelete） |
+| `POST /api/accounts/import/preview` | 批量导入的预览（11-26 v2-import，暂定）：`{"plugin"?, "sources": [{"name", "data": "<base64>"}], "names"?: {行的 key: 名字}, "skip"?: [行的 key]}`。认 rosetta 凭据（插件用 `plugin`）、CPA 认证文件（`type` claude/codex/antigravity → anthropic/openai/google）、sub2api 导出（平台 + 类型认插件；API key 号 → anthropic 或 compatible），JSON 文件、zip、贴的 JSON 都行；回每行 `{"key", "format", "plugin", "auth", "name", "email", "action": "add" \| "update" \| "skip" \| "fail", "account", "reason"?, "carried", "dropped", "renamed"}`，不写库 |
+| `POST /api/accounts/import` | 批量导入：正文同预览，再认一遍再写库（预览看到什么就写什么）；新号同 `rosetta account add` 的检查，已有的号（同重复登录的规矩）只换令牌；回同预览的行，写库失败的行改成 `fail` |
+| `GET /api/accounts/{id}/models` | 一个号上次拉到的模型清单 `{"account", "fetched_at", "error", "models"}`：只读已存的，不去上游拉（要拉用 `POST /api/sync`）；没有这个号回 404 |
+| `POST /api/accounts/{id}/probe` | 在这个号上发一次额度探测（只有 Claude 订阅号），回状态码和读到的用量窗口（做法见“请求类别和额度探测”那一条） |
+| `GET /api/requests` | 请求记录，时间倒序。参数：`from`、`to`（RFC 3339，左闭右开）、`key`、`account`、`model`、`status`、`limit`（默认 50，最多 200）、`cursor`（上一页的 `next_cursor`）；11-26 起多一个 `plugin`，每条记录的 `upstream` 改叫 `plugin` |
+| `GET /api/plugins` | 11-26 起替换 `GET /api/upstreams`。每个插件：名字、显示名、一句说明、收哪些认证方式、号上要选的格式、默认地址、转换器、插件设置（`base_url`、`count_tokens`、选项）、可用模型数；每个号的完整模型清单 |
+| `POST /api/sync` | 马上同步，同 `POST /sync`；`?plugin=名字` 只同步一个插件的号；回同 `GET /api/plugins` |
+| `GET /api/users` | 用户列表：名字、管理员、启用、备注、key 数、没过期的会话数、锁到何时、改密码时刻、加入时刻 |
+| `POST /api/users` | 新建用户，同 `user add`：`{"name", "admin", "note", "password"}`（管理员才给密码）；成功 201 |
+| `PATCH /api/users/{name}` | 改用户，同 `user set`：`{"admin"?, "enabled"?, "note"?, "password"?}`，只改写了的字段；成功 204 |
+| `PUT /api/users/{name}/password` | 改管理员的密码，同 `user passwd`：`{"password"}`；成功 204 |
+| `DELETE /api/users/{name}` | 删用户，同 `user del`；成功 204 |
+| `GET /api/keys` | key 列表：名字、用户、加入时刻 |
+| `POST /api/keys` | 新建 key：`{"name", "user"}`；回 201 和明文，只这一次 |
+| `PATCH /api/keys/{name}` | 改归另一个用户：`{"user"}`；成功 204 |
+| `DELETE /api/keys/{name}` | 删 key；成功 204 |
+| `GET /api/rules` | 当前生效的配置版本、hash、加载时刻、最近一次加载错误、加载和失败次数、每个阶段的规则名（同 `rosetta rules check`）、读了哪些文件 |
 
 失败的定义：状态码不在 200 到 299 之间，含客户端断开的 0。
 
@@ -2027,7 +2027,7 @@ rosetta key set <配置目录> <名字> --user <用户>
 
 - `npm run build` 把产物写到 `admin/dist/app/`，`go:embed` 嵌进程序。`admin/dist/app/` 不进 git，`admin/dist/README.md` 进 git（`go:embed` 要这个目录里至少有一个文件）。
 - 理由：产物大约 5.7 MB（大半是中文字体），每次改网页都会改一堆带 hash 的文件名，提交进去 diff 没法看；产物也能从源码随时重建。
-- 代价：只 `go build` 不构建网页时，程序里没有网页，`/admin/` 回 503 和一页说明，让人执行 `scripts/build.sh`。接口不受影响。
+- 代价：只 `go build` 不构建网页时，程序里没有网页，网页地址回 503 和一页说明，让人执行 `scripts/build.sh`。接口不受影响。
 - `scripts/build.sh`：依赖没装时 `npm ci`，再 `npm run build`，再 `go build`。
 - `scripts/check.sh` 第 6 项：`npm run lint`（oxlint，警告也算失败）和 `npm run build`（`tsc -b && vite build`）。
 
@@ -2146,7 +2146,7 @@ sub2api 的路径省掉 `sub2api-release-0214/backend/`，CPA 的省掉 `CLIProx
 5. **不补 `extended-cache-ttl-2025-04-11`：**两家不一致。sub2api 对真 Claude Code 客户端只补 oauth 值（`gateway_upstream_request.go` 第 590 到 608 行 `computeFinalAnthropicBeta`）；CPA 补，但要先按请求的样子认出子代理、探测、辅助请求，这些不补（`claude_executor_request.go` 第 1289 到 1298 行）。选 sub2api：不靠猜请求的样子，客户端自己要这个 beta 时会自己带上，我们照转。（11-24 改：anthropic-sub 照官方 Claude Code 组装以后，请求体有缓存标记就补这个 beta，并给没写 ttl 的标记补 `"ttl":"1h"`：官方订阅登录的样本都这样，用 key 登录的 Claude Code 不写；见 `conv/anthropic/official.yaml` 的 `first_party_betas`。）
 6. **oauth 号不固定每个号的“设备指纹”：**两家不一致。sub2api 默认给每个 oauth 号存一份指纹（`User-Agent`、`x-stainless-*`），第一次见到的客户端的值存下来，以后都用它盖掉客户端的（`identity_service.go` 第 174 行 `GetOrCreateFingerprint`、第 328 行 `ApplyFingerprint`；`gateway_upstream_request.go` 第 88 到 103、194 到 197 行；同一处还按指纹改写请求体的 `metadata.user_id`，我们也不做）。CPA 的同类功能（`StabilizeDeviceProfile`）默认关，默认用客户端自己的值（`helps/claude_device_profile.go` 第 107 到 112 行，`claude_executor_request.go` 第 1636 到 1650 行）。选 CPA 的默认：不加每个号的状态和升级规则；以后要固定再单独做。
 7. 拉模型清单没有客户端，用默认身份（`OAuthProfile`，`User-Agent` 里是转换器照的版本号，18.2）。
-8. **请求类别和额度探测（11-24 用户定）：**请求类别（`llm.Class*`：main、subagent、title、quota_probe、followup、summary，名字暂定）是应用层的概念：入口转换器只读出几样（`llm.View`），`llm.Classify` 认类别，放进 `core.Inspect.Class`，核心原样交给上游转换器（`core.Attempt.Class`），anthropic-sub 按类别照官方组装（请求类别头、beta、换模型）。核心、sdk 只转交字符串（`scripts/check-layers.sh` 查）。额度探测改成手动（11-24 用户定：用户的客户端平时一直开着，官方只在客户端启动时发一次，网关按会话自动发反而比官方多）：管理接口 `POST /admin/api/accounts/{id}/probe`（要登录）让应用层（`app/probe.go`）造一个中间格式的额度探测（类别 quota_probe），用 `core.Server.Send` 在这个号上走同一条转换器和核心发出去；报文照官方的额度探测（模型 `quota_model`，beta `quota_betas`，头照交互式 Claude Code），回复不给任何客户端；回复头 `anthropic-ratelimit-unified-5h/7d-*` 交成计量记进号的用量（普通请求的回复头也记），接口返回状态码和读到的 5 小时、7 天用量。上游的错误按转换器的信号处理这个号（例：429 摘除）。客户端自己发来的额度探测照旧按类别组装转发。应用层记每个号最近一次额度探测的时刻（手动的、客户端自己发来的都算；`Gateway.LastProbe`，探测接口的 `last_probe_at`；只在内存里，换进程不迁移），给以后“X 小时内没探测过就在下一次对话前补一次”的规则用（另做）。sub2api、CPA 没有这种做法（sub2api 另调 `/api/oauth/usage`，CPA 只读普通回复的头）。
+8. **请求类别和额度探测（11-24 用户定）：**请求类别（`llm.Class*`：main、subagent、title、quota_probe、followup、summary，名字暂定）是应用层的概念：入口转换器只读出几样（`llm.View`），`llm.Classify` 认类别，放进 `core.Inspect.Class`，核心原样交给上游转换器（`core.Attempt.Class`），anthropic-sub 按类别照官方组装（请求类别头、beta、换模型）。核心、sdk 只转交字符串（`scripts/check-layers.sh` 查）。额度探测改成手动（11-24 用户定：用户的客户端平时一直开着，官方只在客户端启动时发一次，网关按会话自动发反而比官方多）：管理接口 `POST /api/accounts/{id}/probe`（要登录）让应用层（`app/probe.go`）造一个中间格式的额度探测（类别 quota_probe），用 `core.Server.Send` 在这个号上走同一条转换器和核心发出去；报文照官方的额度探测（模型 `quota_model`，beta `quota_betas`，头照交互式 Claude Code），回复不给任何客户端；回复头 `anthropic-ratelimit-unified-5h/7d-*` 交成计量记进号的用量（普通请求的回复头也记），接口返回状态码和读到的 5 小时、7 天用量。上游的错误按转换器的信号处理这个号（例：429 摘除）。客户端自己发来的额度探测照旧按类别组装转发。应用层记每个号最近一次额度探测的时刻（手动的、客户端自己发来的都算；`Gateway.LastProbe`，探测接口的 `last_probe_at`；只在内存里，换进程不迁移），给以后“X 小时内没探测过就在下一次对话前补一次”的规则用（另做）。sub2api、CPA 没有这种做法（sub2api 另调 `/api/oauth/usage`，CPA 只读普通回复的头）。
 9. **用 key 登录的 Claude Code（11-24 用户定补）：**它比订阅登录的少三个工具（交互式 Artifact、SendFeedback、ShareOnboardingGuide；`claude -p` 只有 ShareOnboardingGuide）和第一条用户消息开头的 userEmail 块。anthropic-sub 照官方样本补上，邮箱用上游号自己的（profile 存下的、导入凭据 JSON 的 `email`，或账号层 `identity` 的 `email`；都没有就不补这块）。claude.ai 连接器的工具不补。客户端调到补上的工具时回 `is_error` 的工具结果接着跑（离线验过）。工具定义和块的文字是官方提示原文，不进仓库：选项 `claude_code.subscriber_extras`（暂定名）只写资源名（第 1 层默认 `claude-code/2.1.331/subscriber-extras.json`），原文是配置目录 `resources/` 下的这个文件，用 `scripts/cc-subscriber-extras.py` 从自己录的官方样本生成。资源在加载配置时读（单个最多 256 KB，名字不许出目录），缺文件时加载就报错、报出资源名（设计稿 6.4“私有的长文本放哪”）。
 
 例子规则只剩 error 阶段：
@@ -2465,7 +2465,7 @@ DeepSeek、Kimi、智谱、MiniMax、OpenRouter、其他），加号要选一个
 | 号的设置 | 第 3 层选项，YAML 或 JSON 文本 | `models: ["deepseek-*"]` |
 | 请求头、身份覆盖 | 同以前 | `--header X-Who=cx01` |
 
-命令：`rosetta account add <配置目录> <名字> --plugin <插件> --credentials <文件> [--note] [--proxy] [--base-url] [--format] [--priority] [--options 文件]`；`rosetta account set` 改除插件、认证方式以外的项。管理接口见 20.4（`GET /admin/api/plugins` 给插件列表和元数据）。
+命令：`rosetta account add <配置目录> <名字> --plugin <插件> --credentials <文件> [--note] [--proxy] [--base-url] [--format] [--priority] [--options 文件]`；`rosetta account set` 改除插件、认证方式以外的项。管理接口见 20.4（`GET /api/plugins` 给插件列表和元数据）。
 
 ### 25.3 设置分 3 层（下层盖上层）
 
@@ -2475,7 +2475,7 @@ DeepSeek、Kimi、智谱、MiniMax、OpenRouter、其他），加号要选一个
 
 错误表按行合并（`sdk/errtab`），哪一层都只写要改的行。别的选项后层盖前层：标量整个换，映射按键盖，列表整个换。
 
-插件默认值（第 1 层）不放模型名映射（用户 11-26 定，照 CPA）：不写 `model_map` 就原名发。例：以前 antigravity 默认把 `claude-*`、`gpt-*` 换成 `gemini-4-neon-high`，现在要在插件设置或号的设置里自己写。管理网页加号时按号的模型清单推荐一份映射（`GET /admin/api/suggested-map`，见 25.7），可改可删。
+插件默认值（第 1 层）不放模型名映射（用户 11-26 定，照 CPA）：不写 `model_map` 就原名发。例：以前 antigravity 默认把 `claude-*`、`gpt-*` 换成 `gemini-4-neon-high`，现在要在插件设置或号的设置里自己写。管理网页加号时按号的模型清单推荐一份映射（`GET /api/suggested-map`，见 25.7），可改可删。
 
 ```yaml
 plugin_settings:
@@ -2523,7 +2523,7 @@ plugin_settings:
 ### 25.7 推荐映射（11-26，暂定名）
 
 插件默认值不放模型名映射（25.3）。加号时网页按号的模型清单推荐一份，预填进“高级”里的映射表，用户可改可删。只是建议，不写进任何设置。
-接口：`GET /admin/api/suggested-map?plugin=<插件名>[&account=<号名>]`，回 `{"plugin","account","source","models","map"}`。
+接口：`GET /api/suggested-map?plugin=<插件名>[&account=<号名>]`，回 `{"plugin","account","source","models","map"}`。
 
 | source | 什么时候 | 怎么算 |
 |---|---|---|
@@ -2581,11 +2581,11 @@ plugin_settings:
 - 名称、描述、适用平台都能改（v4-plugin-eco，用户 11-27 定），只改 `state.json` 的 `name`、`note`、`platforms`：号、插件设置、
   请求记录都不动，不用重编（后台编译的签名只看类型、版本、卸载）。名称 1 到 32 个字，不和别的插件的名称重复（不分大小写）；
   描述最多 200 个字，空串表示用插件声明的说明；适用平台从平台目录里选，至少一个，改成和声明的一样时记空。
-  接口：`PATCH /admin/api/plugins/{编号}`，正文 `{"name": "…", "note": "…", "platforms": ["…"]}`（没写的不改）；去掉的平台有账号在用时回 409。
-- 平台目录（暂定名，`GET /admin/api/platforms`）：本程序全部插件声明过的平台的并集。一个平台可以有几个插件（例：Anthropic 插件
+  接口：`PATCH /api/plugins/{编号}`，正文 `{"name": "…", "note": "…", "platforms": ["…"]}`（没写的不改）；去掉的平台有账号在用时回 409。
+- 平台目录（暂定名，`GET /api/platforms`）：本程序全部插件声明过的平台的并集。一个平台可以有几个插件（例：Anthropic 插件
   也适用 DeepSeek）：添加账号选了平台，几个插件适用时多一步“选择插件”。号记平台和插件；号的默认地址按号的平台取
   （插件自己声明了这个平台用它的，否则用目录里的）。
-- 随程序带的插件和上传的插件网页上不分：卸载随程序带的插件以后，插件页底部“可安装”列出它，`POST /admin/api/plugins/{编号}/install`
+- 随程序带的插件和上传的插件网页上不分：卸载随程序带的插件以后，插件页底部“可安装”列出它，`POST /api/plugins/{编号}/install`
   装上（同上传，后台编译、换进程）。
 - 粘性挑选的散列分组仍用转换器名（`core.Node.Group`），编号、名称都不进散列，发给上游的请求不变。
 
@@ -2621,11 +2621,11 @@ plugin_settings:
 
 | 接口 | 以前（按插件） | 现在（按平台） |
 |---|---|---|
-| `GET /admin/api/stats` | `by=plugin`、`plugin=` 过滤 | `by=platform`、`platform=` 过滤 |
-| `GET /admin/api/availability` | 每行 `plugin`，`?plugin=` | 每行 `platform`，`?platform=`；行只列有账号或这段时间有请求的平台 |
-| `GET /admin/api/requests` | 每行 `plugin`，`plugin=` 过滤 | 每行 `platform`，`platform=` 过滤（请求记录另存插件编号，不给网页） |
-| `GET /admin/api/accounts` | `plugin` 是插件名，`platform` 只有几个平台的插件才写 | `plugin` 是插件编号，`platform` 总有 |
-| 插件的接口（`/admin/api/plugins…`、`/sync?plugin=`、`suggested-map?plugin=`、`oauth/start`、加号、导入） | 插件名 | 插件编号 |
+| `GET /api/stats` | `by=plugin`、`plugin=` 过滤 | `by=platform`、`platform=` 过滤 |
+| `GET /api/availability` | 每行 `plugin`，`?plugin=` | 每行 `platform`，`?platform=`；行只列有账号或这段时间有请求的平台 |
+| `GET /api/requests` | 每行 `plugin`，`plugin=` 过滤 | 每行 `platform`，`platform=` 过滤（请求记录另存插件编号，不给网页） |
+| `GET /api/accounts` | `plugin` 是插件名，`platform` 只有几个平台的插件才写 | `plugin` 是插件编号，`platform` 总有 |
+| 插件的接口（`/api/plugins…`、`/sync?plugin=`、`suggested-map?plugin=`、`oauth/start`、加号、导入） | 插件名 | 插件编号 |
 
 加号第 1 步“选择平台”：只有一个平台的插件一张卡，标题是平台名（Google 那张叫 Antigravity）；几个平台的插件一张卡，
 标题是插件声明的分组名（`reg.Plugin.Group`，名字暂定；Compatible 写“兼容接口”），点进去再选平台。
@@ -2649,7 +2649,7 @@ plugin_settings:
 - **官方原文**（jsonschema 标签 `original`，Schema 写 `x-original`）：agy 的提示词、Claude Code 订阅号补的工具和 userEmail 块。
   字段空着就用资源文件（照旧由 `scripts/agy-prompt.py`、`scripts/cc-subscriber-extras.py` 从私有样本生成；资源名字段照留，缺资源
   加载照旧报错）里的原文；写了就用写的，写法不对（占位、JSON、缺 `{email}`）加载报错。选项结构实现 `opt.Originals` 交出原文，
-  `GET /admin/api/converters`、插件详情的 `converters[].originals` 带上，网页“载入原文”填进框里再改。
+  `GET /api/converters`、插件详情的 `converters[].originals` 带上，网页“载入原文”填进框里再改。
 - **敏感值**（标签 `secret`，Schema 写 `x-secret`）：网页只显示后 4 位，点进去才显示全文、能改。现在只有 Google 的 `client_secret`。
 - **删掉的**：执行器的 `DefaultTokenURL`、`DefaultClientID`、`DefaultSkew`、`DefaultVersion`、`DefaultProfile`、`OAuthProfile`
   等常量（值进了 `official.yaml`）；agy 的 `os_type`、`arch`、`build`、`auth_method`（并进 `agy.headers` 的 User-Agent 模板）；

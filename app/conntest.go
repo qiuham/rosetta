@@ -17,7 +17,7 @@ import (
 	"rosetta/store"
 )
 
-// 测试连接（暂定名；管理接口 POST /admin/api/accounts/{id}/test，admin/conntest.go）：在指定的号上发一条最小的请求，
+// 测试连接（暂定名；管理接口 POST /api/accounts/{id}/test，admin/conntest.go）：在指定的号上发一条最小的请求，
 // 当场看通不通。照 sub2api 的 TestAccountConnection（backend/internal/service/account_test_service.go:361）和
 // CPA 网页的连通性测试（useConnectivityTest.ts:229-298：发 "Hi"、max_tokens 5）。
 //

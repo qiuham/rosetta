@@ -12,7 +12,7 @@ import (
 	"rosetta/store"
 )
 
-// accountModelsBody 是 GET /admin/api/accounts/{id}/models 的正文：这个号上次拉到的模型清单。
+// accountModelsBody 是 GET /api/accounts/{id}/models 的正文：这个号上次拉到的模型清单。
 // 例：{"account":"cx01","fetched_at":"2026-11-20T10:05:31+08:00","error":"","models":[{"slug":"gpt-6.1-sol",…}]}。
 type accountModelsBody struct {
 	Account   string            `json:"account"`
@@ -47,7 +47,7 @@ func (a *Admin) accountModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, b)
 }
 
-// batchBody 是 POST /admin/api/accounts/batch 的正文。action 是 enable、disable、delete、priority（改成 priority）、
+// batchBody 是 POST /api/accounts/batch 的正文。action 是 enable、disable、delete、priority（改成 priority）、
 // proxy（改成 proxy，空串是不走代理）、refresh（马上刷新令牌，refresh.go）。
 type batchBody struct {
 	IDs      []string `json:"ids"`

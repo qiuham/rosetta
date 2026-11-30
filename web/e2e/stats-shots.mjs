@@ -40,7 +40,7 @@ const { b, p } = await open()
 try {
   const ctx = b.contexts()[0] ?? await b.newContext()
   const page = await ctx.newPage()
-  await page.goto(`${base}/admin/login`)
+  await page.goto(`${base}/login`)
   await page.getByLabel("用户名").fill("ann") // 模拟数据的管理员；模拟模式不查密码
   await page.getByLabel("密码", { exact: true }).fill("x")
   await page.getByLabel("密码", { exact: true }).press("Enter")
@@ -51,7 +51,7 @@ try {
       localStorage.setItem("rosetta.accounts.view", JSON.stringify({ layout: "cards" }))
     }, theme)
     await page.setViewportSize({ width, height: 1000 })
-    await page.goto(`${base}/admin/accounts`)
+    await page.goto(`${base}/accounts`)
     const card = page.locator('[data-account="cl01"]')
     await card.waitFor({ timeout: 30000 })
     await page.waitForTimeout(800)

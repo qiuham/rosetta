@@ -1,7 +1,7 @@
 # 能跑的 codex 配置：Claude Code → rosetta → Codex 订阅号。
 # 用法：先按 README.md 用 rosetta key add、rosetta account add 加 key 和号，再 rosetta serve examples/codex。
 
-listen: 127.0.0.1:3000
+listen: 127.0.0.1:8080
 
 # 数据库文件，相对本目录；data/ 在 .gitignore 里。号、凭据、客户端 key、冷却、模型清单、
 # 用量、请求记录都存在这里。只在启动时读，改了要重启。

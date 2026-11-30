@@ -57,7 +57,7 @@ func GuessPlatform(d PluginDoc, hint string) string {
 	return ""
 }
 
-// pluginItem 是 GET /admin/api/plugins 的一项：元数据、插件设置、用它的号和每个号的模型清单。
+// pluginItem 是 GET /api/plugins 的一项：元数据、插件设置、用它的号和每个号的模型清单。
 type pluginItem struct {
 	PluginDoc
 	Settings pluginSettings  `json:"settings"` // 插件设置（第 2 层，rosetta.yaml 的 plugin_settings）
@@ -67,9 +67,9 @@ type pluginItem struct {
 	NewModels []string `json:"new_models"`
 }
 
-// pluginsBody 是 GET /admin/api/plugins 的正文：plugins 是编进本程序的插件（加号时能选的就是这些）；
+// pluginsBody 是 GET /api/plugins 的正文：plugins 是编进本程序的插件（加号时能选的就是这些）；
 // states 是插件目录里每个插件的状态（在用的、等编译的、卸载了的；没有插件管理时为空）；
-// in_use 是每个插件有几个启用的号在用（插件名 → 号名）；platforms 是平台目录（同 GET /admin/api/platforms）。
+// in_use 是每个插件有几个启用的号在用（插件名 → 号名）；platforms 是平台目录（同 GET /api/platforms）。
 type pluginsBody struct {
 	Plugins   []pluginItem        `json:"plugins"`
 	States    []PluginState       `json:"states"`
@@ -85,7 +85,7 @@ func (a *Admin) catalog() []PlatformDoc {
 	return append([]PlatformDoc{}, a.d.Platforms()...)
 }
 
-// platforms 是 GET /admin/api/platforms：平台目录（编进本程序的全部插件声明过的平台），插件页改适用平台从这里选。
+// platforms 是 GET /api/platforms：平台目录（编进本程序的全部插件声明过的平台），插件页改适用平台从这里选。
 func (a *Admin) platforms(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]PlatformDoc{"platforms": a.catalog()})
 }
@@ -105,7 +105,7 @@ type pluginAccount struct {
 	Models    []cred.ModelEntry `json:"models"`
 }
 
-// plugins 是 GET /admin/api/plugins：本程序加载了的全部插件（动态，登记表里有哪些就列哪些），带插件设置和每个号的模型清单。
+// plugins 是 GET /api/plugins：本程序加载了的全部插件（动态，登记表里有哪些就列哪些），带插件设置和每个号的模型清单。
 func (a *Admin) plugins(w http.ResponseWriter, r *http.Request) {
 	body := pluginsBody{Plugins: a.items(a.d.Catalog.Reports(true), a.d.Plugins()), States: []PluginState{}, InUse: map[string][]string{},
 		Platforms: a.catalog()}
@@ -130,7 +130,7 @@ func (a *Admin) plugins(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// sync 是 POST /admin/api/sync：马上给每个号拉一次模型清单，同 POST /sync；?plugin=插件编号 只同步这个插件的号。
+// sync 是 POST /api/sync：马上给每个号拉一次模型清单，同 POST /sync；?plugin=插件编号 只同步这个插件的号。
 // 同步完回同样格式的正文。
 func (a *Admin) sync(w http.ResponseWriter, r *http.Request) {
 	if _, err := a.d.Catalog.Sync(r.Context(), r.URL.Query().Get("plugin")); err != nil { // 只有一种错：点名的插件不存在或不能同步
@@ -207,7 +207,7 @@ func jsonable(v any) any {
 	return v
 }
 
-// configBody 是 GET /admin/api/config 的正文：配置文件 rosetta.yaml 的加载状态。
+// configBody 是 GET /api/config 的正文：配置文件 rosetta.yaml 的加载状态。
 type configBody struct {
 	Version     int64   `json:"version"` // 第几次成功加载
 	Hash        string  `json:"hash"`    // rosetta.yaml 的 sha256

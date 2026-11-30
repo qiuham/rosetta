@@ -186,7 +186,7 @@ func (e *env) do(method, path, session, body string) (int, string) {
 func (e *env) tryLogin(name, password string) (*http.Response, string, string) {
 	e.t.Helper()
 	body, _ := json.Marshal(map[string]string{"name": name, "password": password})
-	res, b := e.send(http.MethodPost, "/admin/api/login", "", string(body), nil)
+	res, b := e.send(http.MethodPost, "/api/login", "", string(body), nil)
 	for _, c := range res.Cookies() {
 		if c.Name == admin.SessionCookie {
 			return res, b, c.Value
@@ -218,8 +218,8 @@ func (e *env) get(path string, v any) string {
 	return b
 }
 
-var getPaths = []string{"/admin/api/whoami", "/admin/api/overview", "/admin/api/accounts", "/admin/api/requests",
-	"/admin/api/plugins", "/admin/api/users", "/admin/api/keys", "/admin/api/converters"}
+var getPaths = []string{"/api/whoami", "/api/overview", "/api/accounts", "/api/requests",
+	"/api/plugins", "/api/users", "/api/keys", "/api/converters"}
 
 // 转换器：按名字排序列出编进程序的每个上游转换器，带选项的 JSON Schema 和第 1 层默认值；不含凭据。
 func TestConverters(t *testing.T) {
@@ -235,7 +235,7 @@ func TestConverters(t *testing.T) {
 			Defaults map[string]any `json:"defaults"`
 		} `json:"converters"`
 	}
-	raw := e.get("/admin/api/converters", &body)
+	raw := e.get("/api/converters", &body)
 	var names []string
 	for _, c := range body.Converters {
 		names = append(names, c.Name)
@@ -274,15 +274,15 @@ func TestAuth(t *testing.T) {
 		}
 	}
 	for _, h := range []map[string]string{{"Authorization": "Bearer " + clientKey}, {"X-Api-Key": clientKey}} {
-		if res, _ := e.send(http.MethodGet, "/admin/api/overview", "", "", h); res.StatusCode != http.StatusUnauthorized {
+		if res, _ := e.send(http.MethodGet, "/api/overview", "", "", h); res.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("管理接口不认 key：%v %d", h, res.StatusCode)
 		}
 	}
-	if code, _ := e.do(http.MethodGet, "/admin/api/nope", e.admin, ""); code != http.StatusNotFound {
+	if code, _ := e.do(http.MethodGet, "/api/nope", e.admin, ""); code != http.StatusNotFound {
 		t.Fatalf("没有的接口：%d", code)
 	}
 	var who struct{ Name string }
-	e.get("/admin/api/whoami", &who)
+	e.get("/api/whoami", &who)
 	if who.Name != "boss" {
 		t.Fatalf("whoami：%+v", who)
 	}
@@ -302,7 +302,7 @@ func TestOverview(t *testing.T) {
 			Total, Failed int
 		}
 	}
-	e.get("/admin/api/overview", &o)
+	e.get("/api/overview", &o)
 	if o.Accounts != 2 || o.Enabled != 2 || o.Cooling != 1 {
 		t.Fatalf("号数：%+v", o)
 	}
@@ -348,7 +348,7 @@ func TestAccounts(t *testing.T) {
 	var b struct {
 		Accounts []accountItem
 	}
-	raw := e.get("/admin/api/accounts", &b)
+	raw := e.get("/api/accounts", &b)
 	if strings.Contains(raw, "test-") {
 		t.Fatalf("正文里有令牌：%s", raw)
 	}
@@ -393,31 +393,31 @@ func TestUpdateAccount(t *testing.T) {
 	}
 	list := func() map[string]item {
 		var b struct{ Accounts []item }
-		e.get("/admin/api/accounts", &b)
+		e.get("/api/accounts", &b)
 		out := map[string]item{}
 		for _, a := range b.Accounts {
 			out[a.ID] = a
 		}
 		return out
 	}
-	if code, b := e.do(http.MethodPatch, "/admin/api/accounts/cx02", e.admin, `{"enabled":false,"max_concurrency":2}`); code != http.StatusNoContent {
+	if code, b := e.do(http.MethodPatch, "/api/accounts/cx02", e.admin, `{"enabled":false,"max_concurrency":2}`); code != http.StatusNoContent {
 		t.Fatalf("停用：%d %s", code, b)
 	}
 	if a := list()["cx02"]; a.Enabled || !a.Paused || a.DisabledReason != "" || a.MaxConcurrency != 2 {
 		t.Fatalf("停用以后：%+v", a)
 	}
-	if code, b := e.do(http.MethodPatch, "/admin/api/accounts/cx02", e.admin, `{"enabled":true}`); code != http.StatusNoContent {
+	if code, b := e.do(http.MethodPatch, "/api/accounts/cx02", e.admin, `{"enabled":true}`); code != http.StatusNoContent {
 		t.Fatalf("启用：%d %s", code, b)
 	}
 	if a := list()["cx02"]; !a.Enabled || a.Paused || a.DisabledReason != "" || a.Cooldown != nil {
 		t.Fatalf("启用以后原因、冷却都清掉：%+v", a)
 	}
 	for body, want := range map[string]int{`{"max_concurrency":-1}`: http.StatusBadRequest, `not json`: http.StatusBadRequest} {
-		if code, _ := e.do(http.MethodPatch, "/admin/api/accounts/cx02", e.admin, body); code != want {
+		if code, _ := e.do(http.MethodPatch, "/api/accounts/cx02", e.admin, body); code != want {
 			t.Errorf("%s：%d", body, code)
 		}
 	}
-	if code, _ := e.do(http.MethodPatch, "/admin/api/accounts/cx09", e.admin, `{"enabled":true}`); code != http.StatusNotFound {
+	if code, _ := e.do(http.MethodPatch, "/api/accounts/cx09", e.admin, `{"enabled":true}`); code != http.StatusNotFound {
 		t.Errorf("没有的号：%d", code)
 	}
 }
@@ -425,12 +425,12 @@ func TestUpdateAccount(t *testing.T) {
 // 改号的设置（PATCH）：和加号同一套检查，过了才写，不过就一项都不改；插件、认证方式建号后不能改。
 func TestUpdateAccountSettings(t *testing.T) {
 	e := newEnv(t, nil)
-	if code, b := e.do(http.MethodPatch, "/admin/api/accounts/cx02", e.admin,
+	if code, b := e.do(http.MethodPatch, "/api/accounts/cx02", e.admin,
 		`{"note":"备注","proxy":"socks5://127.0.0.1:1080","priority":3,"options":"model_map: {a: b}","headers":{"X-A":"1"}}`); code != http.StatusNoContent {
 		t.Fatalf("改设置：%d %s", code, b)
 	}
 	var b struct{ Accounts []accountItem }
-	e.get("/admin/api/accounts", &b)
+	e.get("/api/accounts", &b)
 	if a := b.Accounts[1]; a.Note != "备注" || a.Proxy != "socks5://127.0.0.1:1080" || a.Priority != 3 || a.Options != "model_map: {a: b}" ||
 		a.Headers["X-A"] != "1" {
 		t.Fatalf("改设置以后：%+v", a)
@@ -443,11 +443,11 @@ func TestUpdateAccountSettings(t *testing.T) {
 		`{"format":"claude"}`:               "插件 OpenAI 只支持格式",
 		`{"headers":{"authorization":"x"}}`: "由插件设置",
 	} {
-		if code, got := e.do(http.MethodPatch, "/admin/api/accounts/cx02", e.admin, body); code != http.StatusBadRequest || !strings.Contains(got, want) {
+		if code, got := e.do(http.MethodPatch, "/api/accounts/cx02", e.admin, body); code != http.StatusBadRequest || !strings.Contains(got, want) {
 			t.Errorf("%s：%d %s，要 400 含 %q", body, code, got, want)
 		}
 	}
-	e.get("/admin/api/accounts", &b)
+	e.get("/api/accounts", &b)
 	if a := b.Accounts[1]; a.Plugin != pluginids.OpenAI || a.Priority != 3 || a.Proxy != "socks5://127.0.0.1:1080" {
 		t.Fatalf("改不过的一项都不该写进去：%+v", a)
 	}
@@ -457,7 +457,7 @@ func TestUpdateAccountSettings(t *testing.T) {
 func TestImportAndDeleteAccount(t *testing.T) {
 	e := newEnv(t, nil)
 	good := `{"id":"cx03","plugin":"p_a00002","note":"张三的号","priority":2,"credentials":"{\"access_token\":\"test-access-x\",\"refresh_token\":\"test-refresh-x\"}"}`
-	if code, b := e.do(http.MethodPost, "/admin/api/accounts", e.admin, good); code != http.StatusCreated {
+	if code, b := e.do(http.MethodPost, "/api/accounts", e.admin, good); code != http.StatusCreated {
 		t.Fatalf("导入：%d %s", code, b)
 	}
 	if c, err := e.st.Credential(context.Background(), "cx03"); err != nil || c.RefreshToken != "test-refresh-x" {
@@ -485,15 +485,15 @@ func TestImportAndDeleteAccount(t *testing.T) {
 		"正文坏了":    {`{"id":`, 400, "正文要是 JSON"},
 	}
 	for name, c := range cases {
-		code, b := e.do(http.MethodPost, "/admin/api/accounts", e.admin, c.body)
+		code, b := e.do(http.MethodPost, "/api/accounts", e.admin, c.body)
 		if code != c.code || !strings.Contains(b, c.want) || strings.Contains(b, "test-access") {
 			t.Errorf("%s：%d %s，要 %d 含 %q", name, code, b, c.code, c.want)
 		}
 	}
-	if code, b := e.do(http.MethodDelete, "/admin/api/accounts/cx03", e.admin, ""); code != http.StatusNoContent {
+	if code, b := e.do(http.MethodDelete, "/api/accounts/cx03", e.admin, ""); code != http.StatusNoContent {
 		t.Fatalf("删号：%d %s", code, b)
 	}
-	if code, _ := e.do(http.MethodDelete, "/admin/api/accounts/cx03", e.admin, ""); code != http.StatusNotFound {
+	if code, _ := e.do(http.MethodDelete, "/api/accounts/cx03", e.admin, ""); code != http.StatusNotFound {
 		t.Fatalf("再删一次应 404：%d", code)
 	}
 }
@@ -525,11 +525,11 @@ func ids(b requestsBody) string {
 func TestRequests(t *testing.T) {
 	e := newEnv(t, nil)
 	var p1, p2 requestsBody
-	e.get("/admin/api/requests?limit=3", &p1)
+	e.get("/api/requests?limit=3", &p1)
 	if ids(p1) != "c,b,a" || p1.NextCursor == nil || p1.Requests[0].At != "2026-11-20T10:29:00+08:00" {
 		t.Fatalf("第 1 页：%+v", p1)
 	}
-	e.get("/admin/api/requests?limit=3&cursor="+*p1.NextCursor, &p2)
+	e.get("/api/requests?limit=3&cursor="+*p1.NextCursor, &p2)
 	if ids(p2) != "old" || p2.NextCursor != nil {
 		t.Fatalf("第 2 页：%+v", p2)
 	}
@@ -541,13 +541,13 @@ func TestRequests(t *testing.T) {
 		"from=2026-11-20T00:00:00%2B08:00&to=2026-11-20T10:00:00%2B08:00": "b,a",
 	} {
 		var b requestsBody
-		e.get("/admin/api/requests?"+q, &b)
+		e.get("/api/requests?"+q, &b)
 		if ids(b) != want {
 			t.Errorf("%s：%s，要 %s", q, ids(b), want)
 		}
 	}
 	for _, q := range []string{"status=abc", "limit=0", "limit=201", "from=yesterday", "cursor=x"} {
-		if code, _ := e.do(http.MethodGet, "/admin/api/requests?"+q, e.admin, ""); code != http.StatusBadRequest {
+		if code, _ := e.do(http.MethodGet, "/api/requests?"+q, e.admin, ""); code != http.StatusBadRequest {
 			t.Errorf("%s 应回 400：%d", q, code)
 		}
 	}
@@ -578,7 +578,7 @@ func TestPluginsAndSync(t *testing.T) {
 		}
 	}
 	var before, after body
-	raw := e.get("/admin/api/plugins", &before)
+	raw := e.get("/api/plugins", &before)
 	var names []string
 	for _, p := range before.Plugins {
 		names = append(names, p.ID+"="+p.Name)
@@ -592,7 +592,7 @@ func TestPluginsAndSync(t *testing.T) {
 	if got != "true [oauth] true [gpt-*] 2 0 0" {
 		t.Fatalf("同步前：%s\n%s", got, raw)
 	}
-	code, b := e.do(http.MethodPost, "/admin/api/sync", e.admin, "")
+	code, b := e.do(http.MethodPost, "/api/sync", e.admin, "")
 	if code != http.StatusOK {
 		t.Fatalf("同步：%d %s", code, b)
 	}
@@ -601,7 +601,7 @@ func TestPluginsAndSync(t *testing.T) {
 	if u.Models == 0 || u.Accounts[0].FetchedAt == nil || len(u.Accounts[0].Models) == 0 || u.Accounts[0].Models[0].Slug == "" {
 		t.Fatalf("同步后：%s", b)
 	}
-	if code, _ := e.do(http.MethodPost, "/admin/api/sync?plugin=nope", e.admin, ""); code != http.StatusNotFound {
+	if code, _ := e.do(http.MethodPost, "/api/sync?plugin=nope", e.admin, ""); code != http.StatusNotFound {
 		t.Fatalf("没有的插件：%d", code)
 	}
 }
@@ -612,11 +612,11 @@ func TestKeys(t *testing.T) {
 	var list struct {
 		Keys []struct{ Name, User string }
 	}
-	raw := e.get("/admin/api/keys", &list)
+	raw := e.get("/api/keys", &list)
 	if len(list.Keys) != 1 || list.Keys[0].Name != "tester" || list.Keys[0].User != "tester" || strings.Contains(raw, "sha") {
 		t.Fatalf("key 列表：%s", raw)
 	}
-	code, b := e.do(http.MethodPost, "/admin/api/keys", e.admin, `{"name":"boss-laptop","user":"boss"}`)
+	code, b := e.do(http.MethodPost, "/api/keys", e.admin, `{"name":"boss-laptop","user":"boss"}`)
 	var nk struct{ Name, User, Key string }
 	if code != http.StatusCreated || json.Unmarshal([]byte(b), &nk) != nil || !strings.HasPrefix(nk.Key, "rk-") || nk.User != "boss" {
 		t.Fatalf("新建：%d %s", code, b)
@@ -626,7 +626,7 @@ func TestKeys(t *testing.T) {
 	}
 	for body, want := range map[string]int{`{"name":"boss-laptop","user":"boss"}`: 409, `{"name":"a b","user":"boss"}`: 400,
 		`{"name":"x","user":"nobody"}`: 404, `{"name":"x"}`: 400} {
-		if code, b := e.do(http.MethodPost, "/admin/api/keys", e.admin, body); code != want {
+		if code, b := e.do(http.MethodPost, "/api/keys", e.admin, body); code != want {
 			t.Errorf("%s：%d %s，要 %d", body, code, b, want)
 		}
 	}
@@ -638,7 +638,7 @@ func TestKeys(t *testing.T) {
 func TestCustomKey(t *testing.T) {
 	e := newEnv(t, nil)
 	const custom = "my-own_Key-0123456789"
-	code, b := e.do(http.MethodPost, "/admin/api/keys", e.admin, `{"name":"own","user":"boss","key":"`+custom+`"}`)
+	code, b := e.do(http.MethodPost, "/api/keys", e.admin, `{"name":"own","user":"boss","key":"`+custom+`"}`)
 	var nk struct{ Name, User, Key string }
 	if code != http.StatusCreated || json.Unmarshal([]byte(b), &nk) != nil || nk.Key != custom {
 		t.Fatalf("自己输入：%d %s", code, b)
@@ -660,12 +660,12 @@ func TestCustomKey(t *testing.T) {
 	}
 	for _, c := range cases {
 		body, _ := json.Marshal(map[string]string{"name": "dup", "user": "boss", "key": c.key})
-		code, b := e.do(http.MethodPost, "/admin/api/keys", e.admin, string(body))
+		code, b := e.do(http.MethodPost, "/api/keys", e.admin, string(body))
 		if code != c.code || !strings.Contains(b, c.msg) || strings.Contains(b, c.key) {
 			t.Errorf("%q：%d %s，要 %d、带“%s”、不带原文", c.key, code, b, c.code, c.msg)
 		}
 	}
-	if code, b := e.do(http.MethodPost, "/admin/api/keys", e.admin, `{"name":"own16","user":"boss","key":"abcdefghij_-0123"}`); code != http.StatusCreated {
+	if code, b := e.do(http.MethodPost, "/api/keys", e.admin, `{"name":"own16","user":"boss","key":"abcdefghij_-0123"}`); code != http.StatusCreated {
 		t.Fatalf("正好 16 个字符应能建：%d %s", code, b)
 	}
 }
@@ -699,47 +699,46 @@ func checkOnlyHash(t *testing.T, e *env, name, secret string) {
 // checkMoveKey 把 boss-laptop 改归 tester，改归没有的用户回 404，再删掉。
 func checkMoveKey(t *testing.T, e *env) {
 	t.Helper()
-	if code, b := e.do(http.MethodPatch, "/admin/api/keys/boss-laptop", e.admin, `{"user":"tester"}`); code != http.StatusNoContent {
+	if code, b := e.do(http.MethodPatch, "/api/keys/boss-laptop", e.admin, `{"user":"tester"}`); code != http.StatusNoContent {
 		t.Fatalf("改归用户：%d %s", code, b)
 	}
 	if ks, _ := e.st.Keys(context.Background()); len(ks) != 2 || ks[0].User != "tester" {
 		t.Fatalf("改归以后：%+v", ks)
 	}
-	if code, _ := e.do(http.MethodPatch, "/admin/api/keys/boss-laptop", e.admin, `{"user":"nobody"}`); code != http.StatusNotFound {
+	if code, _ := e.do(http.MethodPatch, "/api/keys/boss-laptop", e.admin, `{"user":"nobody"}`); code != http.StatusNotFound {
 		t.Fatalf("改归没有的用户：%d", code)
 	}
-	if code, b := e.do(http.MethodDelete, "/admin/api/keys/boss-laptop", e.admin, ""); code != http.StatusNoContent {
+	if code, b := e.do(http.MethodDelete, "/api/keys/boss-laptop", e.admin, ""); code != http.StatusNoContent {
 		t.Fatalf("删：%d %s", code, b)
 	}
 }
 
-// 网页：/admin 跳到 /admin/；/admin/ 给 index.html；assets 长期缓存；没构建时回 503 和说明。
+// 网页挂在根地址：/ 和没有对应文件的地址给 index.html；assets 长期缓存；没构建时回 503 和说明。
 func TestPage(t *testing.T) {
 	e := newEnv(t, fstest.MapFS{
 		"index.html":       {Data: []byte("<!doctype html><title>rosetta</title>")},
 		"assets/app-1.js":  {Data: []byte("console.log(1)")},
 		"assets/app-1.css": {Data: []byte("body{}")},
 	})
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := client.Get(e.srv.URL + "/admin")
-	must(t, err)
-	_ = res.Body.Close()
-	if res.StatusCode != http.StatusMovedPermanently || res.Header.Get("Location") != "/admin/" {
-		t.Fatalf("/admin：%d %s", res.StatusCode, res.Header.Get("Location"))
-	}
-	for path, want := range map[string]string{"/admin/": "<title>rosetta", "/admin/assets/app-1.js": "console.log", "/admin/accounts": "<title>rosetta"} {
+	for path, want := range map[string]string{"/": "<title>rosetta", "/assets/app-1.js": "console.log", "/accounts": "<title>rosetta"} {
 		if code, b := e.do(http.MethodGet, path, "", ""); code != http.StatusOK || !strings.Contains(b, want) {
 			t.Errorf("%s：%d %s", path, code, b)
 		}
 	}
-	res, err = http.Get(e.srv.URL + "/admin/assets/app-1.js")
+	// 模型入口和接口不给网页：网关路由认得的、/v1/ 开头的、不是 GET 的都交给网关路由。
+	for _, c := range []struct{ method, path string }{{http.MethodGet, "/v1/models"}, {http.MethodGet, "/v1/nope"}, {http.MethodPost, "/accounts"}, {http.MethodGet, "/api/nope"}} {
+		if code, b := e.do(c.method, c.path, "", ""); code == http.StatusOK || strings.Contains(b, "<title>") {
+			t.Errorf("%s %s 不该给网页：%d %s", c.method, c.path, code, b)
+		}
+	}
+	res, err := http.Get(e.srv.URL + "/assets/app-1.js")
 	must(t, err)
 	_ = res.Body.Close()
 	if !strings.Contains(res.Header.Get("Cache-Control"), "immutable") || !strings.Contains(res.Header.Get("Content-Type"), "javascript") {
 		t.Fatalf("assets 的头：%v", res.Header)
 	}
 	bare := newBareEnv(t, nil, true)
-	if code, b := bare.do(http.MethodGet, "/admin/", "", ""); code != http.StatusServiceUnavailable || !strings.Contains(b, "scripts/build.sh") {
+	if code, b := bare.do(http.MethodGet, "/", "", ""); code != http.StatusServiceUnavailable || !strings.Contains(b, "scripts/build.sh") {
 		t.Fatalf("没构建：%d %s", code, b)
 	}
 }

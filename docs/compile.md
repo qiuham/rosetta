@@ -97,7 +97,7 @@ compile:
 
 `compile` 跟着配置热加载，下一次编译生效。
 
-管理接口 `GET /admin/api/compile`（要登录）报状态：`state`、`running`（正在跑的程序的源码哈希）、`manifest`（它的构建清单）、
+管理接口 `GET /api/compile`（要登录）报状态：`state`、`running`（正在跑的程序的源码哈希）、`manifest`（它的构建清单）、
 `building`、`last_error`、`last_at`、`last_steps`、`pid`。
 
 `state`：`off` 关着；`idle` 没事做；`building` 在编；`failed` 上次没成（`last_error` 写原因，同一份源码不再试）；`handoff` 在等主进程换工作进程。

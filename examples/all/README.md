@@ -23,7 +23,7 @@
 scripts/build.sh
 ```
 
-它先构建管理网页（`web/` → `admin/dist/app`，依赖没装时先 `npm ci`），再编出 `./rosetta`。管理网页编进程序里，`rosetta serve` 起来就有，地址是 `/admin/`。
+它先构建管理网页（`web/` → `admin/dist/app`，依赖没装时先 `npm ci`），再编出 `./rosetta`。管理网页编进程序里，`rosetta serve` 起来就有，地址是 `/`。
 
 ## 2. 建管理员
 
@@ -70,11 +70,11 @@ scripts/build.sh
 ./rosetta serve examples/all
 ```
 
-监听 `127.0.0.1:3000`（`rosetta.yaml` 的 `listen`）。Ctrl+C 退出。
+监听 `127.0.0.1:8080`（`rosetta.yaml` 的 `listen`）。Ctrl+C 退出。
 
 ## 5. 浏览器登录管理网页，登录加号
 
-1. 打开 `http://127.0.0.1:3000/admin/`，用第 2 步的名字和密码登录。
+1. 打开 `http://127.0.0.1:8080/`，用第 2 步的名字和密码登录。
 2. 到“账号”页，点“登录加号”，选插件（Anthropic、OpenAI 或 Google），填名字（例 `cc01`、`cx01`、`ag01`），点“开始”。
 3. 点“打开登录页”，在新标签页里登录 Claude、ChatGPT 或 Google 的账号。
 4. 登录完，浏览器跳到一个打不开的 `localhost` 地址。这是正常的：把地址栏里整段地址复制下来。
@@ -122,13 +122,13 @@ DeepSeek 不用 OAuth 登录，号是 DeepSeek 发的 api key。写一个 JSON �
 2. 用 Claude 订阅号（模型名不用改）：
 
    ```
-   ANTHROPIC_BASE_URL=http://127.0.0.1:3000 ANTHROPIC_API_KEY="$KEY" claude
+   ANTHROPIC_BASE_URL=http://127.0.0.1:8080 ANTHROPIC_API_KEY="$KEY" claude
    ```
 
 3. 用 Antigravity：模型名直接写 gemini 的，rosetta 不做映射。三档默认模型都换掉，再把一个模型加进 `/model` 的选单：
 
    ```
-   ANTHROPIC_BASE_URL=http://127.0.0.1:3000 ANTHROPIC_API_KEY="$KEY" \
+   ANTHROPIC_BASE_URL=http://127.0.0.1:8080 ANTHROPIC_API_KEY="$KEY" \
    ANTHROPIC_DEFAULT_OPUS_MODEL=gemini-4-neon-high \
    ANTHROPIC_DEFAULT_SONNET_MODEL=gemini-4-neon-medium \
    ANTHROPIC_DEFAULT_HAIKU_MODEL=gemini-4-neon-low \
@@ -140,7 +140,7 @@ DeepSeek 不用 OAuth 登录，号是 DeepSeek 发的 api key。写一个 JSON �
 
 4. 用 Codex：同上，把模型名换成 `gpt-*` 的，例 `ANTHROPIC_DEFAULT_OPUS_MODEL=gpt-6.1-sol`。
 5. 用 DeepSeek：同上，模型名写 `deepseek-*` 的，例 `ANTHROPIC_DEFAULT_OPUS_MODEL=deepseek-chat`（推断，没核实 DeepSeek 的 Anthropic 地址收哪些模型名）。
-6. 用 chat 格式的客户端（例 OpenAI SDK）：地址写 `http://127.0.0.1:3000/v1`，key 写 `$KEY`。rosetta 收 `POST /v1/chat/completions`
+6. 用 chat 格式的客户端（例 OpenAI SDK）：地址写 `http://127.0.0.1:8080/v1`，key 写 `$KEY`。rosetta 收 `POST /v1/chat/completions`
    （流式、非流式；写了 `stream_options.include_usage` 时流尾带用量块）。
 
 ## 8. 网页看记录

@@ -83,7 +83,7 @@ func TestPlugins(t *testing.T) {
 	// 先后照插件的 Order（用户 11-26 定：Anthropic、OpenAI、Google，DeepSeek 最后）。
 	if !slices.Equal(order, []string{"anthropic", "openai", "google", "deepseek"}) || len(docs[2].Formats) != 0 ||
 		!slices.Equal(docs[3].Formats, []string{"chat", "claude", "responses"}) {
-		t.Errorf("GET /admin/api/plugins 的元数据：%+v", docs)
+		t.Errorf("GET /api/plugins 的元数据：%+v", docs)
 	}
 }
 

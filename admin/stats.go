@@ -162,7 +162,7 @@ func (a *Admin) adminOnly(w http.ResponseWriter, r *http.Request) bool {
 	return ok
 }
 
-// overviewBody 是 GET /admin/api/overview 的正文。
+// overviewBody 是 GET /api/overview 的正文。
 type overviewBody struct {
 	Accounts int `json:"accounts"` // 号数
 	Enabled  int `json:"enabled"`  // 启用的号数
@@ -235,7 +235,7 @@ func (a *Admin) overview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, b)
 }
 
-// dashboardBody 是 GET /admin/api/dashboard 的正文。
+// dashboardBody 是 GET /api/dashboard 的正文。
 type dashboardBody struct {
 	Range    string        `json:"range"`
 	From     *string       `json:"from"`
@@ -392,7 +392,7 @@ func (a *Admin) listedModels() int {
 	return len(listed)
 }
 
-// statsBody 是 GET /admin/api/stats 的正文。
+// statsBody 是 GET /api/stats 的正文。
 type statsBody struct {
 	By     string      `json:"by"`
 	From   *string     `json:"from"`
@@ -554,7 +554,7 @@ func statsWindow(rng, from, to string, now time.Time) (window, error) {
 	return window{from: f, to: t}, nil
 }
 
-// availabilityBody 是 GET /admin/api/availability 的正文。
+// availabilityBody 是 GET /api/availability 的正文。
 type availabilityBody struct {
 	Span string            `json:"span"`
 	Rows []availabilityRow `json:"rows"`

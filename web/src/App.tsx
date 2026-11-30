@@ -91,7 +91,7 @@ function Shell({ session, onSignOut, onRefresh }: { session: Session; onSignOut:
   )
 }
 
-/** 登录页的路径（不带 /admin 前缀）。没登录时任何地址都换成它，原来的路径放在 next 里，登录以后回去。 */
+/** 登录页的路径。没登录时任何地址都换成它，原来的路径放在 next 里，登录以后回去。 */
 const loginPath = "/login"
 
 /** 按登录状态改地址：没登录去 /login?next=…；登录了还在 /login 或 / 就去 next 或首页。返回“正要换地址”。 */

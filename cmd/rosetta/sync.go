@@ -72,7 +72,7 @@ func syncCmd(args []string) error {
 }
 
 // dialAddr 把监听地址换成能连的地址：主机名为空或是“全部网卡”时连本机。
-// 例子：:3000 → 127.0.0.1:3000，[::]:3000 → [::1]:3000。
+// 例子：:8080 → 127.0.0.1:8080，[::]:8080 → [::1]:8080。
 func dialAddr(listen string) string {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {

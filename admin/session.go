@@ -19,7 +19,7 @@ import (
 )
 
 // 管理员登录（docs/host.md 20.2）：
-//   - POST /admin/api/login 用用户名和密码换一个会话，放在 cookie 里；库里只存令牌的 sha256。
+//   - POST /api/login 用用户名和密码换一个会话，放在 cookie 里；库里只存令牌的 sha256。
 //   - 会话固定 7 天，不续期。同一个用户名连续错 5 次锁 15 分钟。
 //   - 名字不存在、不是管理员、已停用时，也拿密码和一个假哈希比一次，回同样的话，看不出名字有没有。
 
@@ -85,7 +85,7 @@ func (a *Admin) sameOrigin(next http.Handler) http.Handler {
 	})
 }
 
-// setupBody 是 GET /admin/api/setup 的正文。不用登录：登录页用它判断要不要提示先用命令建管理员。
+// setupBody 是 GET /api/setup 的正文。不用登录：登录页用它判断要不要提示先用命令建管理员。
 type setupBody struct {
 	HasAdmin bool `json:"has_admin"`
 }
@@ -103,7 +103,7 @@ func (a *Admin) setup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, b)
 }
 
-// loginBody 是 POST /admin/api/login 的正文。
+// loginBody 是 POST /api/login 的正文。
 type loginBody struct {
 	Name     string `json:"name"`
 	Password string `json:"password"`
@@ -167,10 +167,10 @@ func (a *Admin) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// setCookie 写会话 cookie：HttpOnly、SameSite=Strict、Path=/admin/；请求是 HTTPS 时加 Secure。ttl 小于 0 时删掉 cookie。
+// setCookie 写会话 cookie：HttpOnly、SameSite=Strict、Path=/；请求是 HTTPS 时加 Secure。ttl 小于 0 时删掉 cookie。
 // X-Forwarded-Proto 只决定加不加 Secure：信错了最多是登录不上，不会放过坏人。
 func setCookie(w http.ResponseWriter, r *http.Request, value string, ttl time.Duration) {
-	c := &http.Cookie{Name: SessionCookie, Value: value, Path: "/admin/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
+	c := &http.Cookie{Name: SessionCookie, Value: value, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")}
 	if ttl < 0 {
 		c.MaxAge = -1
@@ -196,7 +196,7 @@ func dummyHash() string {
 	return h
 }
 
-// whoamiBody 是 GET /admin/api/whoami 的正文：当前登录的用户和他是不是管理员（照库里的用户）。
+// whoamiBody 是 GET /api/whoami 的正文：当前登录的用户和他是不是管理员（照库里的用户）。
 // 现在只有管理员能登录；取消管理员或停用时他的会话全失效（login_test.go TestSessionEnds），所以 admin 总是 true。网页按它选导航。
 type whoamiBody struct {
 	Name  string `json:"name"`

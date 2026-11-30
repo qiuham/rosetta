@@ -91,7 +91,7 @@ curl -fsSL https://raw.githubusercontent.com/qiuham/rosetta/main/deploy/docker-d
 3. 创建管理员账号
 4. 输出访问地址和反向代理配置
 
-管理后台地址：`http://127.0.0.1:3000/admin/`
+管理后台地址：`http://127.0.0.1:8080/`
 
 #### 升级
 
@@ -101,11 +101,11 @@ docker compose pull && docker compose up -d
 
 #### 反向代理
 
-rosetta 默认只监听 `127.0.0.1:3000`。对外提供服务请使用 Caddy 等反向代理，流式响应需要关闭缓冲：
+rosetta 默认只监听 `127.0.0.1:8080`。对外提供服务请使用 Caddy 等反向代理，流式响应需要关闭缓冲：
 
 ```
 rosetta.example.com {
-    reverse_proxy 127.0.0.1:3000 {
+    reverse_proxy 127.0.0.1:8080 {
         flush_interval -1
     }
 }
@@ -150,7 +150,7 @@ scripts/build.sh                                  # 构建前端和后端
 
 ## 使用说明
 
-1. 登录管理后台 `/admin/`
+1. 登录管理后台 `/`
 2. 在 **账号** 页添加账号：OAuth 账号按提示登录，API Key 账号直接填写
 3. 在 **API 密钥** 页创建 API Key
 4. 在客户端中配置 rosetta 地址和 API Key

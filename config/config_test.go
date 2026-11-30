@@ -45,7 +45,7 @@ func TestDefaultListen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Listen != DefaultListen || DefaultListen != "127.0.0.1:3000" {
+	if c.Listen != DefaultListen || DefaultListen != "127.0.0.1:8080" {
 		t.Fatalf("没写 listen 应该用 %s：%q", DefaultListen, c.Listen)
 	}
 }

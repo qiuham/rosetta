@@ -47,7 +47,7 @@ try {
   const ctx = b.contexts()[0] ?? await b.newContext()
   const page = await ctx.newPage()
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.goto(`${base}/admin/login`)
+  await page.goto(`${base}/login`)
   await page.getByLabel("用户名").fill("ann")
   await page.getByLabel("密码", { exact: true }).fill("x")
   await page.getByLabel("密码", { exact: true }).press("Enter")
@@ -58,7 +58,7 @@ try {
       localStorage.setItem("rosetta-theme", t)
       localStorage.setItem("rosetta.accounts.view", JSON.stringify({ layout: "cards" }))
     }, theme)
-    await page.goto(`${base}/admin/accounts`)
+    await page.goto(`${base}/accounts`)
     await page.locator('[data-account="cl02"]').waitFor({ timeout: 30000 })
     await page.waitForTimeout(800)
     for (const [id, name] of shotsOf) {
@@ -103,7 +103,7 @@ try {
     }
 
     // 仪表盘：Token 数写 K、M，可用性的时间范围写 90d、24h
-    await page.goto(`${base}/admin/`)
+    await page.goto(`${base}/`)
     await page.getByText("可用性").first().waitFor({ timeout: 30000 })
     await page.waitForTimeout(1200)
     await page.screenshot({ path: `${out}/${theme}-dashboard.png`, fullPage: true })
@@ -113,7 +113,7 @@ try {
     }
 
     await page.evaluate(() => localStorage.setItem("rosetta.accounts.view", JSON.stringify({ layout: "list", hidden: ["concurrency", "expires", "created"], pageSize: 50 })))
-    await page.goto(`${base}/admin/accounts`)
+    await page.goto(`${base}/accounts`)
     await page.locator("table").waitFor({ timeout: 30000 })
     await page.waitForTimeout(800)
     await page.screenshot({ path: `${out}/${theme}-list.png`, fullPage: true })

@@ -1,5 +1,5 @@
-// Package admin 是管理网页：/admin/ 下是网页本身（web/ 构建出的单页应用，嵌在程序里），
-// /admin/api/ 下是它用的 JSON 接口。
+// Package admin 是管理网页：网页本身挂在根地址（web/ 构建出的单页应用，嵌在程序里；照 sub2api），
+// /api/ 下是它用的 JSON 接口。
 //
 // 接口只认管理员的登录会话（cookie rosetta_session，见 session.go），不认 key：没登录或会话过期回 401。
 // 写请求（POST、PUT、PATCH、DELETE）带了 Origin 头时，它要和请求的主机相同，否则回 403。
@@ -40,47 +40,47 @@ type Deps struct {
 	Files         fs.FS            // 网页文件，根上是 index.html；nil 用嵌进程序的 dist/app
 	Now           func() time.Time // nil 用 time.Now
 	Log           *slog.Logger     // nil 时不写日志
-	Compile       func() any       // 后台编译的状态（GET /admin/api/compile）；nil 时这个接口回 404
-	// Converters 是编进本程序的上游转换器（GET /admin/api/converters），组装根按登记表给。
+	Compile       func() any       // 后台编译的状态（GET /api/compile）；nil 时这个接口回 404
+	// Converters 是编进本程序的上游转换器（GET /api/converters），组装根按登记表给。
 	Converters []Converter
-	// Plugins 是编进本程序的插件（GET /admin/api/plugins），按插件的 Order 排（一样的按类型），组装根按登记表和插件目录给。
+	// Plugins 是编进本程序的插件（GET /api/plugins），按插件的 Order 排（一样的按类型），组装根按登记表和插件目录给。
 	// 每次调都读插件目录：改了名称、描述、适用平台马上生效。
 	Plugins func() []PluginDoc
-	// Platforms 是平台目录（GET /admin/api/platforms）：编进本程序的全部插件声明过的平台，组装根给；nil 时是空的。
+	// Platforms 是平台目录（GET /api/platforms）：编进本程序的全部插件声明过的平台，组装根给；nil 时是空的。
 	Platforms func() []PlatformDoc
 	// Manage 是插件管理：安装（上传；同名要确认替换）、卸载、安装随程序带的插件、改元数据（pluginmgr.go）。组装根给 app 的插件目录；
 	// nil 时这些接口回 404。
 	Manage PluginManager
 	// Updates 是检查更新（updates.go）：client_updates 的表、查一次、上一次的结果。nil 时这些接口回 404。
 	Updates *UpdateDeps
-	// Test 在号 id 上发一条最小的请求测通不通（POST /admin/api/accounts/{id}/test，conntest.go）；model 空时用号清单里第一个能用的。
+	// Test 在号 id 上发一条最小的请求测通不通（POST /api/accounts/{id}/test，conntest.go）；model 空时用号清单里第一个能用的。
 	// 组装根给 app 的 Gateway.TestAccount；nil 时这个接口回 404。
 	Test func(ctx context.Context, id, model string) (TestResult, error)
-	// Probe 在一个号上查一次额度（POST /admin/api/accounts/{id}/probe），组装根给 app 的 Gateway.Probe；nil 时这个接口回 404。
+	// Probe 在一个号上查一次额度（POST /api/accounts/{id}/probe），组装根给 app 的 Gateway.Probe；nil 时这个接口回 404。
 	Probe func(ctx context.Context, id string) (ProbeResult, error)
 	// BalanceQuery 是号的余额查询（有余额接口的 API key 号，组装根给 app 的 Gateway.BalanceQuery）；没有时 false。nil 时都没有。
 	BalanceQuery func(a account.Account) (BalanceQuery, bool)
-	// UseCard 在一个号上用一张重置卡（POST /admin/api/accounts/{id}/use-card），只发一次、不重试。组装根给 app 的 Gateway.UseCard；
+	// UseCard 在一个号上用一张重置卡（POST /api/accounts/{id}/use-card），只发一次、不重试。组装根给 app 的 Gateway.UseCard；
 	// nil 时这个接口回 404。号没有能用的卡、不能用卡时返回包着 ErrCardUnsupported 的错误。
 	UseCard func(ctx context.Context, id string) (CardResult, error)
-	// Login 取插件的网页登录（POST /admin/api/oauth/start、finish，oauth.go）：插件不在、执行器不能网页登录、
+	// Login 取插件的网页登录（POST /api/oauth/start、finish，oauth.go）：插件不在、执行器不能网页登录、
 	// 插件不收 oauth 号、代理写错时返回错误（说给人听）。
 	// 还给一个这次登录自己的客户端（新号还没有节点，不和别的号共用连接；走 proxy 代理，空表示不走）。组装根按执行器给；nil 时 start 回 404。
 	Login func(plugin, proxy string) (cred.Login, *http.Client, error)
-	// CheckNew 查要新加的号（不写库），按项报问题（POST /admin/api/accounts/check）。组装根给 app.CheckNew（和加号同一套检查）。
+	// CheckNew 查要新加的号（不写库），按项报问题（POST /api/accounts/check）。组装根给 app.CheckNew（和加号同一套检查）。
 	CheckNew func(ctx context.Context, a store.Account) ([]Problem, error)
 	// CheckChange 查对已有的号 id 的改动（不写库）。组装根给 app.CheckChange（和 UpdateAccount 同一套检查）。
 	CheckChange func(ctx context.Context, id string, ch store.AccountChange) ([]Problem, error)
-	// SyncAccount 马上给号 id 拉一次模型清单（POST /admin/api/accounts/{id}/sync）。组装根给：先追上最新的快照（刚加的号
+	// SyncAccount 马上给号 id 拉一次模型清单（POST /api/accounts/{id}/sync）。组装根给：先追上最新的快照（刚加的号
 	// 马上能拉），再 catalog.SyncAccount。号不在用时返回 catalog.ErrUnknownAccount。
 	SyncAccount func(ctx context.Context, id string) (catalog.AccountReport, error)
-	// SuggestMap 是推荐的模型名映射（GET /admin/api/suggested-map）：account 不为空且拉到了清单时按清单算，否则用插件的起点表。
+	// SuggestMap 是推荐的模型名映射（GET /api/suggested-map）：account 不为空且拉到了清单时按清单算，否则用插件的起点表。
 	// 没有插件或号时返回包了 store.ErrNotFound 的错误。组装根给 app 的 Gateway.SuggestMap；nil 时这个接口回 404。
 	SuggestMap func(ctx context.Context, plugin, account string) (MapSuggestion, error)
 	// Relogin 把网页登录换到的凭据写进已有的号（只换令牌和身份几列，别的不动），并撤掉“令牌不可用”的冷却。
 	// 组装根给 app 的 Gateway.Relogin。
 	Relogin func(ctx context.Context, id string, c store.Credential) error
-	// Refresh 马上刷新号 id 的令牌（POST /admin/api/accounts/{id}/refresh、批量 refresh）。刷新失败返回给人看的原因
+	// Refresh 马上刷新号 id 的令牌（POST /api/accounts/{id}/refresh、批量 refresh）。刷新失败返回给人看的原因
 	// （例“授权已撤销”）；不能刷新时返回包着 ErrCannotRefresh 的错误。组装根给 app 的 Gateway.RefreshToken；nil 时接口回 404。
 	Refresh func(ctx context.Context, id string) error
 	// NextRefresh 是号 id 下次刷新令牌的时刻（号卡片显示）；不会自动刷新时返回 false。组装根给 auth.Credentials.NextRefresh。
@@ -89,7 +89,7 @@ type Deps struct {
 	Updater *selfupdate.Updater
 	// Install 是装法（buildinfo.Install 的值）；空时用 buildinfo.Install()。测试注入。
 	Install string
-	// Restart 请主进程用程序文件起新工作进程、旧的交班（POST /admin/api/system/restart）。不是主进程起的工作进程时
+	// Restart 请主进程用程序文件起新工作进程、旧的交班（POST /api/system/restart）。不是主进程起的工作进程时
 	// 返回错误（说给人听）。组装根给 app 的 Gateway.Restart；nil 时这个接口回 404。
 	Restart func() error
 }
@@ -100,7 +100,7 @@ var ErrProbeUnsupported = errors.New("不支持查询额度")
 // ErrCardUnsupported 是这个号用不了重置卡（没有卡、不是 Claude 订阅号或 ChatGPT 登录号）：接口回 400。
 var ErrCardUnsupported = errors.New("没有能用的重置卡")
 
-// CardResult 是 POST /admin/api/accounts/{id}/use-card 的正文。
+// CardResult 是 POST /api/accounts/{id}/use-card 的正文。
 // 例：{"result":"reset"}；{"result":"","error":"上游回 503","unknown":true}。
 type CardResult struct {
 	// Result 是上游说的结果：reset、already_used、not_limited、cooldown、ineligible、unavailable；没拿到时为空。
@@ -110,7 +110,7 @@ type CardResult struct {
 	Unknown bool `json:"unknown"`
 }
 
-// ProbeResult 是 POST /admin/api/accounts/{id}/probe 的正文：上游回的状态码、读到的用量窗口；上游回错时 error 是原因。
+// ProbeResult 是 POST /api/accounts/{id}/probe 的正文：上游回的状态码、读到的用量窗口；上游回错时 error 是原因。
 // 例：{"status":200,"usage":[{"minutes":300,"used_percent":37,"reset_at":"2026-11-24T18:00:00Z"},{"minutes":10080,…}]}。
 type ProbeResult struct {
 	Status int           `json:"status"`
@@ -139,7 +139,7 @@ type ProbeWindow struct {
 	ResetAt     *string `json:"reset_at"`     // 重置时刻（RFC 3339）；不知道时 null
 }
 
-// Converter 是 GET /admin/api/converters 的一项：一个上游转换器的选项说明。不含凭据。
+// Converter 是 GET /api/converters 的一项：一个上游转换器的选项说明。不含凭据。
 type Converter struct {
 	Name     string          `json:"name"`     // 实现名，例 codex
 	Plugin   string          `json:"plugin"`   // 属于哪个插件，例 openai
@@ -152,7 +152,7 @@ type Converter struct {
 	Originals json.RawMessage `json:"originals,omitempty"`
 }
 
-// convertersBody 是 GET /admin/api/converters 的正文。
+// convertersBody 是 GET /api/converters 的正文。
 type convertersBody struct {
 	Converters []Converter `json:"converters"`
 }
@@ -180,7 +180,7 @@ func New(d Deps) *Admin {
 //go:embed all:dist
 var dist embed.FS
 
-// Built 是嵌进程序的网页文件（admin/dist/app）。没构建时它没有 index.html，/admin/ 回一页说明。
+// Built 是嵌进程序的网页文件（admin/dist/app）。没构建时它没有 index.html，网页地址回一页说明。
 func Built() fs.FS {
 	sub, err := fs.Sub(dist, "dist/app")
 	if err != nil {
@@ -189,90 +189,88 @@ func Built() fs.FS {
 	return sub
 }
 
-// Handler 返回 /admin 和 /admin/ 下的路由。组装根把它挂在这两个前缀上。
+// Handler 返回管理接口（/api/ 下）和网页（其余地址）。照 sub2api（internal/web/embed_on.go 的 ServeEmbeddedFrontend）：
+// 网页挂在根地址，没有对应文件的地址都给 index.html。组装根把 /api/ 和不归模型入口管的地址交给它（app/gateway.go 的 site）。
 func (a *Admin) Handler() http.Handler {
 	mux := http.NewServeMux()
 	api := func(pattern string, h http.HandlerFunc) {
 		mux.Handle(pattern, a.sameOrigin(a.auth(h)))
 	}
-	mux.Handle("GET /admin/api/setup", http.HandlerFunc(a.setup))
-	mux.Handle("POST /admin/api/login", a.sameOrigin(http.HandlerFunc(a.login)))
-	mux.Handle("POST /admin/api/logout", a.sameOrigin(http.HandlerFunc(a.logout)))
-	api("GET /admin/api/whoami", a.whoami)
-	api("GET /admin/api/overview", a.overview)
-	api("GET /admin/api/accounts", a.accounts)
-	api("POST /admin/api/accounts", a.addAccount)
-	api("PATCH /admin/api/accounts/{id}", a.updateAccount)
-	api("DELETE /admin/api/accounts/{id}", a.deleteAccount)
-	api("POST /admin/api/accounts/{id}/probe", a.probe)
-	api("POST /admin/api/accounts/{id}/use-card", a.useCard)
-	api("POST /admin/api/accounts/{id}/test", a.testAccount)
-	api("GET /admin/api/accounts/{id}/models", a.accountModels)
-	api("POST /admin/api/accounts/batch", a.batchAccounts)
-	api("POST /admin/api/accounts/check", a.check)
-	api("POST /admin/api/accounts/import", a.importAccounts)
-	api("POST /admin/api/accounts/import/preview", a.previewImport)
-	api("POST /admin/api/accounts/{id}/sync", a.syncAccount)
-	api("POST /admin/api/accounts/{id}/refresh", a.refreshAccount)
-	api("GET /admin/api/suggested-map", a.suggestMap)
-	api("PUT /admin/api/me/password", a.changeMyPassword)
-	api("POST /admin/api/oauth/start", a.oauthStart)
-	api("POST /admin/api/oauth/finish", a.oauthFinish)
-	api("GET /admin/api/requests", a.requests)
-	api("GET /admin/api/requests/{seq}", a.request)
-	api("GET /admin/api/dashboard", a.dashboard)
-	api("GET /admin/api/stats", a.stats)
-	api("GET /admin/api/availability", a.availability)
+	mux.Handle("GET /api/setup", http.HandlerFunc(a.setup))
+	mux.Handle("POST /api/login", a.sameOrigin(http.HandlerFunc(a.login)))
+	mux.Handle("POST /api/logout", a.sameOrigin(http.HandlerFunc(a.logout)))
+	api("GET /api/whoami", a.whoami)
+	api("GET /api/overview", a.overview)
+	api("GET /api/accounts", a.accounts)
+	api("POST /api/accounts", a.addAccount)
+	api("PATCH /api/accounts/{id}", a.updateAccount)
+	api("DELETE /api/accounts/{id}", a.deleteAccount)
+	api("POST /api/accounts/{id}/probe", a.probe)
+	api("POST /api/accounts/{id}/use-card", a.useCard)
+	api("POST /api/accounts/{id}/test", a.testAccount)
+	api("GET /api/accounts/{id}/models", a.accountModels)
+	api("POST /api/accounts/batch", a.batchAccounts)
+	api("POST /api/accounts/check", a.check)
+	api("POST /api/accounts/import", a.importAccounts)
+	api("POST /api/accounts/import/preview", a.previewImport)
+	api("POST /api/accounts/{id}/sync", a.syncAccount)
+	api("POST /api/accounts/{id}/refresh", a.refreshAccount)
+	api("GET /api/suggested-map", a.suggestMap)
+	api("PUT /api/me/password", a.changeMyPassword)
+	api("POST /api/oauth/start", a.oauthStart)
+	api("POST /api/oauth/finish", a.oauthFinish)
+	api("GET /api/requests", a.requests)
+	api("GET /api/requests/{seq}", a.request)
+	api("GET /api/dashboard", a.dashboard)
+	api("GET /api/stats", a.stats)
+	api("GET /api/availability", a.availability)
 	a.pluginRoutes(api)
 	a.systemRoutes(api)
-	api("GET /admin/api/users", a.users)
-	api("POST /admin/api/users", a.addUser)
-	api("PATCH /admin/api/users/{name}", a.updateUser)
-	api("PUT /admin/api/users/{name}/password", a.changePassword)
-	api("DELETE /admin/api/users/{name}", a.deleteUser)
-	api("GET /admin/api/keys", a.keys)
-	api("POST /admin/api/keys", a.addKey)
-	api("PATCH /admin/api/keys/{name}", a.updateKey)
-	api("DELETE /admin/api/keys/{name}", a.deleteKey)
-	api("GET /admin/api/config", a.config)
-	api("GET /admin/api/converters", func(w http.ResponseWriter, _ *http.Request) {
+	api("GET /api/users", a.users)
+	api("POST /api/users", a.addUser)
+	api("PATCH /api/users/{name}", a.updateUser)
+	api("PUT /api/users/{name}/password", a.changePassword)
+	api("DELETE /api/users/{name}", a.deleteUser)
+	api("GET /api/keys", a.keys)
+	api("POST /api/keys", a.addKey)
+	api("PATCH /api/keys/{name}", a.updateKey)
+	api("DELETE /api/keys/{name}", a.deleteKey)
+	api("GET /api/config", a.config)
+	api("GET /api/converters", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, convertersBody{Converters: append([]Converter{}, a.d.Converters...)})
 	})
-	api("GET /admin/api/compile", func(w http.ResponseWriter, _ *http.Request) {
+	api("GET /api/compile", func(w http.ResponseWriter, _ *http.Request) {
 		if a.d.Compile == nil {
 			writeError(w, http.StatusNotFound, "不支持在线安装")
 			return
 		}
 		writeJSON(w, http.StatusOK, a.d.Compile())
 	})
-	mux.HandleFunc("/admin/api/", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "接口不存在")
 	})
-	mux.HandleFunc("GET /admin", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, "/admin/", http.StatusMovedPermanently)
-	})
-	mux.HandleFunc("/admin/", a.page)
+	mux.HandleFunc("/", a.page)
 	return mux
 }
 
 // pluginRoutes 登记插件管理的接口：插件列表、上传、卸载、装回、插件设置、同步模型清单。
 func (a *Admin) pluginRoutes(api func(pattern string, h http.HandlerFunc)) {
-	api("GET /admin/api/plugins", a.plugins)
-	api("POST /admin/api/plugins", a.uploadPlugin)
-	api("GET /admin/api/plugins/log", a.pluginLog)
-	api("GET /admin/api/plugins/{name}", a.pluginDetailGet)
-	api("DELETE /admin/api/plugins/{name}", a.removePlugin)
-	api("POST /admin/api/plugins/{name}/install", a.installPlugin)
-	api("PATCH /admin/api/plugins/{name}", a.updatePlugin)
-	api("GET /admin/api/platforms", a.platforms)
-	api("PUT /admin/api/plugins/{name}/settings", a.putSettings)
-	api("POST /admin/api/sync", a.sync)
-	api("GET /admin/api/client-updates", a.clientUpdates)
-	api("PUT /admin/api/client-updates", a.putClientUpdates)
-	api("POST /admin/api/client-updates/check", a.checkUpdates)
+	api("GET /api/plugins", a.plugins)
+	api("POST /api/plugins", a.uploadPlugin)
+	api("GET /api/plugins/log", a.pluginLog)
+	api("GET /api/plugins/{name}", a.pluginDetailGet)
+	api("DELETE /api/plugins/{name}", a.removePlugin)
+	api("POST /api/plugins/{name}/install", a.installPlugin)
+	api("PATCH /api/plugins/{name}", a.updatePlugin)
+	api("GET /api/platforms", a.platforms)
+	api("PUT /api/plugins/{name}/settings", a.putSettings)
+	api("POST /api/sync", a.sync)
+	api("GET /api/client-updates", a.clientUpdates)
+	api("PUT /api/client-updates", a.putClientUpdates)
+	api("POST /api/client-updates/check", a.checkUpdates)
 }
 
-// notBuilt 是没构建网页时 /admin/ 回的页面。
+// notBuilt 是没构建网页时网页地址回的页面。
 const notBuilt = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><title>rosetta 管理网页</title></head>
 <body style="font-family: sans-serif; max-width: 40rem; margin: 4rem auto; line-height: 1.6">
@@ -280,11 +278,11 @@ const notBuilt = `<!doctype html>
 <p>这个 rosetta 程序编译时没有网页文件。在仓库根目录执行：</p>
 <pre>scripts/build.sh</pre>
 <p>它先构建网页（web/ 里 npm run build），再编译 rosetta。然后重启 rosetta serve。</p>
-<p>接口 /admin/api/ 不受影响，照常能用。</p>
+<p>管理接口 /api/ 和模型入口 /v1/ 不受影响，照常能用。</p>
 </body></html>
 `
 
-// page 给网页文件。路径没有对应的文件时给 index.html：单页应用的路由用路径（例如 /admin/keys），刷新哪一页都走这里。
+// page 给网页文件。路径没有对应的文件时给 index.html：单页应用的路由用路径（例如 /keys），刷新哪一页都走这里。
 // assets/ 下的文件名带内容 hash，可以长期缓存；index.html 每次都要重新验证。
 func (a *Admin) page(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -292,7 +290,7 @@ func (a *Admin) page(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "网页只认 GET", http.StatusMethodNotAllowed)
 		return
 	}
-	name := strings.TrimPrefix(r.URL.Path, "/admin/")
+	name := strings.TrimPrefix(r.URL.Path, "/")
 	if name == "" || !fs.ValidPath(name) {
 		name = "index.html"
 	}

@@ -6,7 +6,7 @@ import (
 	"rosetta/store"
 )
 
-// userItem 是 GET /admin/api/users 的一项。不含密码哈希。
+// userItem 是 GET /api/users 的一项。不含密码哈希。
 type userItem struct {
 	Name        string  `json:"name"`
 	Admin       bool    `json:"admin"`
@@ -52,7 +52,7 @@ func (a *Admin) users(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]userItem{"users": out})
 }
 
-// addUserBody 是 POST /admin/api/users 的正文。admin 为真时 password 必填。
+// addUserBody 是 POST /api/users 的正文。admin 为真时 password 必填。
 type addUserBody struct {
 	Name     string `json:"name"`
 	Admin    bool   `json:"admin"`
@@ -73,7 +73,7 @@ func (a *Admin) addUser(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"name": b.Name})
 }
 
-// updateUserBody 是 PATCH /admin/api/users/{name} 的正文：只改写了的字段。
+// updateUserBody 是 PATCH /api/users/{name} 的正文：只改写了的字段。
 // 设成管理员时，他以前没有密码就要给 password。
 type updateUserBody struct {
 	Admin    *bool   `json:"admin"`
@@ -96,7 +96,7 @@ func (a *Admin) updateUser(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// passwordBody 是 PUT /admin/api/users/{name}/password 的正文。
+// passwordBody 是 PUT /api/users/{name}/password 的正文。
 type passwordBody struct {
 	Password string `json:"password"`
 }

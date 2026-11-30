@@ -20,7 +20,7 @@ type refreshItem struct {
 func (e *env) refreshItems() map[string]refreshItem {
 	e.t.Helper()
 	var b struct{ Accounts []refreshItem }
-	e.get("/admin/api/accounts", &b)
+	e.get("/api/accounts", &b)
 	m := map[string]refreshItem{}
 	for _, a := range b.Accounts {
 		m[a.ID] = a
@@ -35,22 +35,22 @@ func str(p *string) string {
 	return *p
 }
 
-// 手动刷新令牌 POST /admin/api/accounts/{id}/refresh 和号列表里的刷新状态。
+// 手动刷新令牌 POST /api/accounts/{id}/refresh 和号列表里的刷新状态。
 // 假 Codex 的刷新接口没排回复时回 500：Codex 的 refresh token 只能用一次，结果不明，号写 needs_human，原因记下。
 // 刷新成功、后台刷新的路径在 app 的 TestRefreshTokens 和 executor/oauth 的测试里。
 func TestRefreshEndpoint(t *testing.T) {
 	e := newEnv(t, nil)
-	if code, _ := e.do(http.MethodPost, "/admin/api/accounts/cx01/refresh", "", ""); code != http.StatusUnauthorized {
+	if code, _ := e.do(http.MethodPost, "/api/accounts/cx01/refresh", "", ""); code != http.StatusUnauthorized {
 		t.Fatalf("没登录：%d", code)
 	}
-	if code, b := e.do(http.MethodPost, "/admin/api/accounts/nope/refresh", e.admin, ""); code != http.StatusNotFound {
+	if code, b := e.do(http.MethodPost, "/api/accounts/nope/refresh", e.admin, ""); code != http.StatusNotFound {
 		t.Fatalf("没有的号：%d %s", code, b)
 	}
 	// 令牌 11:30（北京时间）过期，Codex 提前 3 分钟刷。
 	if a := e.refreshItems()["cx01"]; a.RefreshedAt != nil || a.RefreshError != "" || str(a.NextRefreshAt) != "2026-11-20T11:27:00+08:00" {
 		t.Fatalf("刷新以前：%+v", a)
 	}
-	code, b := e.do(http.MethodPost, "/admin/api/accounts/cx01/refresh", e.admin, "")
+	code, b := e.do(http.MethodPost, "/api/accounts/cx01/refresh", e.admin, "")
 	if code != http.StatusOK || b != `{"ok":false,"error":"刷新接口错误：500"}`+"\n" {
 		t.Fatalf("刷新失败要回 200 和原因：%d %s", code, b)
 	}
@@ -64,11 +64,11 @@ func TestRefreshEndpoint(t *testing.T) {
 // 批量 action refresh：被上游停用的号不能刷（单个回 400；暂停的号能刷）；要重新登录的号写原因；没有的号写“没有这个号”。
 func TestRefreshBatch(t *testing.T) {
 	e := newEnv(t, nil)
-	if code, b := e.do(http.MethodPost, "/admin/api/accounts/cx01/refresh", e.admin, ""); code != http.StatusOK {
+	if code, b := e.do(http.MethodPost, "/api/accounts/cx01/refresh", e.admin, ""); code != http.StatusOK {
 		t.Fatalf("先让 cx01 刷失败一次：%d %s", code, b)
 	}
 	must(t, e.st.SetAccountEnabled(context.Background(), "cx02", false, "disable: TOS_VIOLATION"))
-	if code, b := e.do(http.MethodPost, "/admin/api/accounts/cx02/refresh", e.admin, ""); code != http.StatusBadRequest {
+	if code, b := e.do(http.MethodPost, "/api/accounts/cx02/refresh", e.admin, ""); code != http.StatusBadRequest {
 		t.Fatalf("停用的号：%d %s", code, b)
 	}
 	rs := e.batch(`{"ids":["cx02","cx01","nope"],"action":"refresh"}`)

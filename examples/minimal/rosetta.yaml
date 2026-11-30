@@ -1,5 +1,5 @@
 # 最小的配置（11-27）：开箱就能起，号都在管理网页上加。用法见 README.md“部署”。
-# listen 不写：默认 127.0.0.1:3000。
+# listen 不写：默认 127.0.0.1:8080。
 database: data/rosetta.db
 
 # 插件设置：先不写，用插件的默认值。写法见 examples/all/rosetta.yaml。

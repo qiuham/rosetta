@@ -11,20 +11,20 @@ import (
 func TestSystem(t *testing.T) {
 	e := newEnv(t, nil)
 	var v struct{ Version, Install string }
-	e.get("/admin/api/system/version", &v)
+	e.get("/api/system/version", &v)
 	if v.Version != "dev" || v.Install != "source" {
 		t.Fatalf("版本号：%+v", v)
 	}
-	if code, b := e.do(http.MethodPost, "/admin/api/system/update", e.admin, ""); code != http.StatusBadRequest || !strings.Contains(b, "git pull") {
+	if code, b := e.do(http.MethodPost, "/api/system/update", e.admin, ""); code != http.StatusBadRequest || !strings.Contains(b, "git pull") {
 		t.Fatalf("源码编的不能一键更新：%d %s", code, b)
 	}
-	if code, b := e.do(http.MethodPost, "/admin/api/system/rollback", e.admin, `{"version":"v0.1.4"}`); code != http.StatusBadRequest || !strings.Contains(b, "git pull") {
+	if code, b := e.do(http.MethodPost, "/api/system/rollback", e.admin, `{"version":"v0.1.4"}`); code != http.StatusBadRequest || !strings.Contains(b, "git pull") {
 		t.Fatalf("源码编的不能回退：%d %s", code, b)
 	}
-	if code, b := e.do(http.MethodPost, "/admin/api/system/restart", e.admin, ""); code != http.StatusConflict || !strings.Contains(b, "手动重启") {
+	if code, b := e.do(http.MethodPost, "/api/system/restart", e.admin, ""); code != http.StatusConflict || !strings.Contains(b, "手动重启") {
 		t.Fatalf("不是工作进程不能重启：%d %s", code, b)
 	}
-	if code, _ := e.do(http.MethodPost, "/admin/api/system/update", "", ""); code != http.StatusUnauthorized {
+	if code, _ := e.do(http.MethodPost, "/api/system/update", "", ""); code != http.StatusUnauthorized {
 		t.Fatalf("没登录：%d", code)
 	}
 }

@@ -26,7 +26,7 @@ import (
 
 // Config 是宿主配置。
 type Config struct {
-	Listen   string `yaml:"listen"`   // 例如 127.0.0.1:3000；没写时用 DefaultListen；只在启动时读，改了要重启
+	Listen   string `yaml:"listen"`   // 例如 127.0.0.1:8080；没写时用 DefaultListen；只在启动时读，改了要重启
 	Database string `yaml:"database"` // 数据库文件，例如 data/rosetta.db；相对配置目录，解析后是绝对路径；只在启动时读
 	// Settings 是插件设置（第 2 层，用户 11-26 定名 plugin_settings）：插件编号 → 用这个插件的号都用的设置。
 	// 可以不写，不写的插件用默认值（第 1 层）。键写插件类型（例 openai）也认，加载时换成那个类型的插件的编号（PluginTypes）。
@@ -353,8 +353,8 @@ func UnknownPlugin(name string, have []string) error {
 	return fmt.Errorf("插件 %s 不在本程序里（有 %s）", name, strings.Join(have, "、"))
 }
 
-// DefaultListen 是 rosetta.yaml 没写 listen 时听的地址（用户 11-27 定 3000）。主进程（core/master）也用它。
-const DefaultListen = "127.0.0.1:3000"
+// DefaultListen 是 rosetta.yaml 没写 listen 时听的地址（用户 11-27 定 3000，11-30 改 8080：替换 sub2api，用它原来的端口）。主进程（core/master）也用它。
+const DefaultListen = "127.0.0.1:8080"
 
 // Parse 解析宿主的顶层键并检查。不认识的键报错，带行号。w 见 Wiring。
 func Parse(dir string, nodes map[string]*yaml.Node, w Wiring) (*Config, error) {

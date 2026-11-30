@@ -208,7 +208,7 @@ func probeOK(res admin.ProbeResult) bool {
 		u[0].ResetAt != nil && *u[0].ResetAt == "2026-11-24T14:20:00Z" && u[1].Minutes == 10080 && u[1].UsedPercent == 22 && u[1].ResetAt == nil
 }
 
-// 手动查额度（Gateway.Probe，管理接口 POST /admin/api/accounts/{id}/probe 调它；v3-credits 起）：客户端请求不会自动触发；
+// 手动查额度（Gateway.Probe，管理接口 POST /api/accounts/{id}/probe 调它；v3-credits 起）：客户端请求不会自动触发；
 // 手动查发 Claude Code 2.1.332 的 GET /api/oauth/usage?cedar_ember=1&skip_spend=1（不再发额度探测），回复里的 5 小时、7 天用量
 // 回给管理员，重置卡记进数据库；api key 号不能查。
 func TestAnthropicProbe(t *testing.T) {

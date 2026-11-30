@@ -1,5 +1,5 @@
 /**
- * 模拟模式的入口：在浏览器里起 Mock Service Worker，拦截 /admin/api/*。只在 npm run dev:mock 时由 main.tsx 动态加载；
+ * 模拟模式的入口：在浏览器里起 Mock Service Worker，拦截 /api/*。只在 npm run dev:mock 时由 main.tsx 动态加载；
  * 生产构建里 import.meta.env.MODE 不是 "mock"，这段动态 import 被删掉，产物里没有 msw 和模拟数据。
  */
 import { setupWorker } from "msw/browser"

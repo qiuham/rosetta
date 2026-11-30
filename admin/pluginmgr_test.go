@@ -106,7 +106,7 @@ func pluginEnv(t *testing.T) *env {
 func TestPluginRemove(t *testing.T) {
 	e := pluginEnv(t)
 	var pr pluginsResp
-	e.get("/admin/api/plugins", &pr)
+	e.get("/api/plugins", &pr)
 	for _, n := range []string{"Anthropic", "OpenAI", "Google", "DeepSeek"} {
 		if got := pr.state(n); got != "active" {
 			t.Errorf("%s：%s", n, got)
@@ -115,7 +115,7 @@ func TestPluginRemove(t *testing.T) {
 	if strings.Join(pr.InUse[pluginids.OpenAI], ",") != "cx01,cx02" {
 		t.Fatalf("在用：%v", pr.InUse)
 	}
-	code, b := e.do(http.MethodDelete, "/admin/api/plugins/p_a00002", e.admin, "")
+	code, b := e.do(http.MethodDelete, "/api/plugins/p_a00002", e.admin, "")
 	var cf struct {
 		Error    string   `json:"error"`
 		Accounts []string `json:"accounts"`
@@ -125,21 +125,21 @@ func TestPluginRemove(t *testing.T) {
 	if code != http.StatusConflict || strings.Join(cf.Accounts, ",") != "cx01,cx02" || !cf.Settings || !strings.Contains(cf.Error, "请先删除这些账号：cx01、cx02") {
 		t.Fatalf("卸载在用的插件：%d %s", code, b)
 	}
-	if code, b := e.do(http.MethodDelete, "/admin/api/plugins/p_a00003", e.admin, ""); code != http.StatusAccepted {
+	if code, b := e.do(http.MethodDelete, "/api/plugins/p_a00003", e.admin, ""); code != http.StatusAccepted {
 		t.Fatalf("卸载 google：%d %s", code, b)
 	}
-	e.get("/admin/api/plugins", &pr)
+	e.get("/api/plugins", &pr)
 	if got := pr.state("Google"); got != "removing" {
 		t.Fatalf("卸载后（程序还没换）：%s", got)
 	}
-	if code, b := e.do(http.MethodPost, "/admin/api/plugins/p_a00003/install", e.admin, ""); code != http.StatusAccepted {
+	if code, b := e.do(http.MethodPost, "/api/plugins/p_a00003/install", e.admin, ""); code != http.StatusAccepted {
 		t.Fatalf("安装：%d %s", code, b)
 	}
-	e.get("/admin/api/plugins", &pr)
+	e.get("/api/plugins", &pr)
 	if got := pr.state("Google"); got != "active" {
 		t.Fatalf("安装以后：%s", got)
 	}
-	if code, b := e.do(http.MethodPost, "/admin/api/plugins/p_a00003/install", e.admin, ""); code != http.StatusConflict {
+	if code, b := e.do(http.MethodPost, "/api/plugins/p_a00003/install", e.admin, ""); code != http.StatusConflict {
 		t.Fatalf("没卸载的装回：%d %s", code, b)
 	}
 }
@@ -147,19 +147,19 @@ func TestPluginRemove(t *testing.T) {
 // 上传：好包回 202，列表里是“上传、等编译”；带 go.mod、导入不在白名单回 400。操作日志记谁、哪个插件。
 func TestPluginUploadAPI(t *testing.T) {
 	e := pluginEnv(t)
-	if code, b := e.upload("/admin/api/plugins", pluginTgz(t, map[string]string{"go.mod": "module kimi\n"}), nil); code != http.StatusBadRequest ||
+	if code, b := e.upload("/api/plugins", pluginTgz(t, map[string]string{"go.mod": "module kimi\n"}), nil); code != http.StatusBadRequest ||
 		!strings.Contains(b, "go.mod") {
 		t.Fatalf("带 go.mod：%d %s", code, b)
 	}
-	if code, b := e.upload("/admin/api/plugins", pluginTgz(t, nil), nil); code != http.StatusAccepted || !regexp.MustCompile(`"plugin":"p_[0-9a-f]{6}"`).MatchString(b) {
+	if code, b := e.upload("/api/plugins", pluginTgz(t, nil), nil); code != http.StatusAccepted || !regexp.MustCompile(`"plugin":"p_[0-9a-f]{6}"`).MatchString(b) {
 		t.Fatalf("上传好包：%d %s", code, b)
 	}
 	var pr pluginsResp
-	e.get("/admin/api/plugins", &pr)
+	e.get("/api/plugins", &pr)
 	if got := pr.state("Kimi"); got != "pending" {
 		t.Fatalf("上传后：%s", got)
 	}
-	if code, b := e.upload("/admin/api/plugins", pluginTgz(t, map[string]string{"x.go": "package kimi\n\nimport \"net/http\"\n"}), nil); code != http.StatusBadRequest || !strings.Contains(b, "net/http") {
+	if code, b := e.upload("/api/plugins", pluginTgz(t, map[string]string{"x.go": "package kimi\n\nimport \"net/http\"\n"}), nil); code != http.StatusBadRequest || !strings.Contains(b, "net/http") {
 		t.Fatalf("导入不在白名单：%d %s", code, b)
 	}
 	var log struct {
@@ -168,7 +168,7 @@ func TestPluginUploadAPI(t *testing.T) {
 			OK                 bool
 		} `json:"entries"`
 	}
-	e.get("/admin/api/plugins/log", &log)
+	e.get("/api/plugins/log", &log)
 	kimi := ""
 	for _, s := range pr.States {
 		if s.Name == "Kimi" {
@@ -182,7 +182,7 @@ func TestPluginUploadAPI(t *testing.T) {
 		Plugin *json.RawMessage `json:"plugin"`
 		State  *struct{ Status string }
 	}
-	e.get("/admin/api/plugins/"+kimi, &d) // 等编译的插件（程序里还没有）也能看详情
+	e.get("/api/plugins/"+kimi, &d) // 等编译的插件（程序里还没有）也能看详情
 	if d.Plugin != nil || fmt.Sprint(d.State) != "&{pending}" {
 		t.Fatalf("kimi 详情：%+v", d)
 	}
@@ -200,13 +200,13 @@ var OpenAIPlugin = reg.Plugin{Name: "openai", Title: "OpenAI 改", Note: "x", Pl
 var Up = reg.Def[Options]{Name: "codex", Converter: Converter{}, Defaults: Defaults, Plugin: "openai", Executor: "openai",
 	Auth: reg.OAuth, BaseURL: "https://chatgpt.invalid"}
 `
-	code, b := e.upload("/admin/api/plugins", pluginTgz(t, map[string]string{"conv.go": openai}), nil)
+	code, b := e.upload("/api/plugins", pluginTgz(t, map[string]string{"conv.go": openai}), nil)
 	var ex struct{ Exists, Title string }
 	_ = json.Unmarshal([]byte(b), &ex)
 	if code != http.StatusConflict || ex.Exists != pluginids.OpenAI || ex.Title != "OpenAI" {
 		t.Fatalf("同名没说替换：%d %s", code, b)
 	}
-	if code, b := e.upload("/admin/api/plugins", pluginTgz(t, map[string]string{"conv.go": openai}), map[string]string{"replace": "true"}); code != http.StatusAccepted {
+	if code, b := e.upload("/api/plugins", pluginTgz(t, map[string]string{"conv.go": openai}), map[string]string{"replace": "true"}); code != http.StatusAccepted {
 		t.Fatalf("说替换：%d %s", code, b)
 	}
 }
@@ -222,16 +222,16 @@ func TestPluginDetail(t *testing.T) {
 			Value map[string]any `json:"value"`
 		}
 	}
-	e.get("/admin/api/plugins/p_a00002", &d)
+	e.get("/api/plugins/p_a00002", &d)
 	if d.Plugin == nil || len(d.Converters) != 1 || d.Accounts != 2 || d.Settings.Value["models"] == nil {
 		t.Fatalf("openai 详情：%+v", d)
 	}
 	for _, n := range []string{"codex", "openai"} {
-		if code, b := e.do(http.MethodGet, "/admin/api/plugins/"+n, e.admin, ""); code != http.StatusNotFound {
+		if code, b := e.do(http.MethodGet, "/api/plugins/"+n, e.admin, ""); code != http.StatusNotFound {
 			t.Fatalf("%s：%d %s", n, code, b)
 		}
 	}
-	if code, _ := e.do(http.MethodGet, "/admin/api/plugins/nope", e.admin, ""); code != http.StatusNotFound {
+	if code, _ := e.do(http.MethodGet, "/api/plugins/nope", e.admin, ""); code != http.StatusNotFound {
 		t.Fatalf("没有的插件：%d", code)
 	}
 }
@@ -259,14 +259,14 @@ func (e settingsEnv) codex() (map[string]any, string) {
 			Base  string         `json:"base"`
 		}
 	}
-	e.get("/admin/api/plugins/p_a00002", &d)
+	e.get("/api/plugins/p_a00002", &d)
 	return d.Settings.Value, d.Settings.Base
 }
 
 func (e settingsEnv) put(body map[string]any) (int, map[string]any) {
 	e.t.Helper()
 	b, _ := json.Marshal(body)
-	code, res := e.do(http.MethodPut, "/admin/api/plugins/p_a00002/settings", e.admin, string(b))
+	code, res := e.do(http.MethodPut, "/api/plugins/p_a00002/settings", e.admin, string(b))
 	var out map[string]any
 	_ = json.Unmarshal([]byte(res), &out)
 	return code, out
@@ -330,7 +330,7 @@ func TestPluginPatch(t *testing.T) {
 	e := pluginEnv(t)
 	yamlBefore, err := os.ReadFile(filepath.Join(e.dir, "rosetta.yaml"))
 	must(t, err)
-	path := "/admin/api/plugins/" + pluginids.OpenAI
+	path := "/api/plugins/" + pluginids.OpenAI
 	code, b := e.do(http.MethodPatch, path, e.admin, `{"name":"  我的 ChatGPT  ","note":"ChatGPT 账号","platforms":["openai","deepseek"]}`)
 	if code != http.StatusOK || !strings.Contains(b, `"name":"我的 ChatGPT"`) || !strings.Contains(b, `"note":"ChatGPT 账号"`) {
 		t.Fatalf("改元数据：%d %s", code, b)
@@ -343,7 +343,7 @@ func TestPluginPatch(t *testing.T) {
 		} `json:"plugins"`
 		Platforms []struct{ Name string } `json:"platforms"`
 	}
-	e.get("/admin/api/plugins", &pr)
+	e.get("/api/plugins", &pr)
 	p := pr.Plugins[1]
 	if fields(p.ID, p.Name, p.Note, len(p.Platforms)) != pluginids.OpenAI+" 我的 ChatGPT ChatGPT 账号 2" || p.Platforms[1].Name != "deepseek" ||
 		pr.state("我的 ChatGPT") != "active" {
@@ -358,7 +358,7 @@ func TestPluginPatch(t *testing.T) {
 		t.Fatalf("详情：%+v", d)
 	}
 	var cat struct{ Platforms []struct{ Name string } }
-	e.get("/admin/api/platforms", &cat)
+	e.get("/api/platforms", &cat)
 	if len(cat.Platforms) != 8 || len(pr.Platforms) != 8 || cat.Platforms[3].Name != "deepseek" {
 		t.Fatalf("平台目录：%+v", cat)
 	}
@@ -377,7 +377,7 @@ func TestPluginPatch(t *testing.T) {
 // 改元数据不合规矩：名称空、太长、重名、平台不在目录、正文不是 JSON；按插件类型改是 404。
 func TestPluginPatchRejects(t *testing.T) {
 	e := pluginEnv(t)
-	path := "/admin/api/plugins/" + pluginids.OpenAI
+	path := "/api/plugins/" + pluginids.OpenAI
 	if code, b := e.do(http.MethodPatch, path, e.admin, `{"name":"我的 ChatGPT"}`); code != http.StatusOK {
 		t.Fatalf("改名：%d %s", code, b)
 	}
@@ -388,7 +388,7 @@ func TestPluginPatchRejects(t *testing.T) {
 			t.Errorf("%s：%d %s，要 %d", body, code, b, want)
 		}
 	}
-	if code, _ := e.do(http.MethodPatch, "/admin/api/plugins/openai", e.admin, `{"name":"x"}`); code != http.StatusNotFound {
+	if code, _ := e.do(http.MethodPatch, "/api/plugins/openai", e.admin, `{"name":"x"}`); code != http.StatusNotFound {
 		t.Errorf("按插件类型改要 404：%d", code)
 	}
 }

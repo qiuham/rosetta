@@ -1,15 +1,15 @@
 import * as React from "react"
 
 /**
- * 很小的路由：网页挂在 /admin/ 下（vite 的 base，即 import.meta.env.BASE_URL），地址用路径，例如 /admin/accounts、
- * /admin/requests?account=cx02。
+ * 很小的路由：网页挂在根地址（vite 的 base，即 import.meta.env.BASE_URL，现在是 /），地址用路径，例如 /accounts、
+ * /requests?account=cx02。
  * 页面里说的路径（pageOf、useLocation 的 path）不带这个前缀，例如 /accounts；真的地址（<a href>、navigate 的参数）
  * 一律用 href() 拼，它加上前缀。
  * 网页内的 <a href> 由 App 里的 useLinkInterception 接住，不整页刷新。
- * 服务端对 /admin/ 下没有对应文件的 GET 一律回 index.html（admin.go 的 page），刷新任何一页都能打开。
+ * 服务端对没有对应文件的网页地址一律回 index.html（admin.go 的 page），刷新任何一页都能打开。
  */
 
-/** 网页的前缀，不带结尾的 /，例如 /admin。 */
+/** 网页的前缀，不带结尾的 /；挂在根地址时是空串。 */
 const base = import.meta.env.BASE_URL.replace(/\/$/, "")
 
 const listeners = new Set<() => void>()
@@ -49,7 +49,7 @@ export function navigate(to: string, replace = false) {
   go()
 }
 
-/** 去掉网页的前缀：/admin/requests → /requests，/admin/ → /。不在网页下的地址返回 null。 */
+/** 去掉网页的前缀（挂在根地址时不变）：/requests → /requests。不在网页下的地址返回 null。 */
 function appPath(pathname: string): string | null {
   if (pathname === base || pathname === `${base}/`) return "/"
   return pathname.startsWith(`${base}/`) ? pathname.slice(base.length) : null
@@ -84,7 +84,7 @@ export function useLinkInterception() {
   }, [])
 }
 
-/** 拼地址：加上网页的前缀，空值不写。例子：href("/requests", { account: "cx02" }) → /admin/requests?account=cx02。 */
+/** 拼地址：加上网页的前缀，空值不写。例子：href("/requests", { account: "cx02" }) → /requests?account=cx02。 */
 export function href(path: string, params: Record<string, string | number | undefined | null> = {}) {
   const q = new URLSearchParams()
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== "") q.set(k, String(v))

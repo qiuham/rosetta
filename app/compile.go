@@ -46,7 +46,7 @@ import (
 // 工作进程启动时自查：程序旁边有构建清单的，程序的 SHA-256 要和清单一致，否则不报就绪（主进程按“就绪前失败”处理）。
 // 没有清单的程序（手工编的、发布的）：把启动后第一次看到的源码当作“已经编过的”，源码再变才编。
 
-// CompileStatus 是后台编译的状态（管理接口 GET /admin/api/compile）。
+// CompileStatus 是后台编译的状态（管理接口 GET /api/compile）。
 type CompileStatus struct {
 	Enabled   bool      `json:"enabled"`
 	State     string    `json:"state"`              // off 关着；idle 没事做；building 在编；failed 上次失败（同一份源码不再试）；handoff 在接班

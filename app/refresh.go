@@ -12,7 +12,7 @@ import (
 )
 
 // 令牌主动刷新（v2-refresh）：后台每 refreshEvery 看一遍当前快照里的号，到时候了就刷（auth.Credentials.RefreshDue）；
-// 管理员能手动刷（POST /admin/api/accounts/{id}/refresh、批量）。什么时候算“到时候了”由执行器定（离过期不到它的 Skew，
+// 管理员能手动刷（POST /api/accounts/{id}/refresh、批量）。什么时候算“到时候了”由执行器定（离过期不到它的 Skew，
 // 照官方客户端；稍后再刷约好的时刻更晚时用它）。停用的号不在快照里，不刷；要重新登录、要人工看的号不刷。
 
 // refreshEvery 是后台看一遍的间隔：5 秒，照 CPA sdk/cliproxy/auth/conductor_refresh.go 第 29 行 refreshCheckInterval。

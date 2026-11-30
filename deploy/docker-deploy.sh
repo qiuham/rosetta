@@ -11,13 +11,13 @@
 #   4. 建管理员：问名字，再输两次密码。没法交互（例 CI）时只打印命令。已有管理员时跳过。
 #   5. 打印网页地址、升级命令、一段 Caddy 配置（不改 Caddy）。
 # 环境变量：
-#   ROSETTA_PORT   听的端口，默认 3000（只听 127.0.0.1，对外用 Caddy 之类转发）
+#   ROSETTA_PORT   听的端口，默认 8080（只听 127.0.0.1，对外用 Caddy 之类转发）
 #   ROSETTA_IMAGE  镜像，默认 ghcr.io/qiuham/rosetta:latest（最新的版本）；要跟 main 用 ghcr.io/qiuham/rosetta:main
 #   ROSETTA_SRC    下载 compose 和配置的地址，默认 https://raw.githubusercontent.com/qiuham/rosetta/main/deploy
 #                  （也可以是 file:///本地目录）
 set -euo pipefail
 
-port=${ROSETTA_PORT:-3000}
+port=${ROSETTA_PORT:-8080}
 image=${ROSETTA_IMAGE:-ghcr.io/qiuham/rosetta:latest}
 src=${ROSETTA_SRC:-https://raw.githubusercontent.com/qiuham/rosetta/main/deploy}
 
@@ -46,7 +46,7 @@ if [[ -e data/rosetta.yaml ]] && [[ $(ask "data/rosetta.yaml 已经有了，覆�
 else
   info "下载配置 data/rosetta.yaml"
   curl -fsSL "$src/rosetta.yaml" -o data/rosetta.yaml
-  if [[ $port != 3000 ]]; then
+  if [[ $port != 8080 ]]; then
     printf 'listen: 127.0.0.1:%s\n' "$port" >> data/rosetta.yaml
   fi
 fi

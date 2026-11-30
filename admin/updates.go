@@ -27,7 +27,7 @@ type UpdateRow struct {
 	Error  string `json:"error"`
 }
 
-// updateSourcesBody 是 GET /admin/api/client-updates 的正文：value 是 rosetta.yaml 写的表（没写是 null），
+// updateSourcesBody 是 GET /api/client-updates 的正文：value 是 rosetta.yaml 写的表（没写是 null），
 // defaults 是没写时用的表，schema 是一行的 JSON Schema（网页画表格），base 是文件的 sha256（保存时带回来）；
 // checked_at、clients 是上一次检查的结果。
 type updateSourcesBody struct {
@@ -53,7 +53,7 @@ type UpdateDeps struct {
 // checkMu 让同一时刻只查一次（点两下只查一次，后点的等前一次查完再查）。
 var checkMu sync.Mutex
 
-// checkUpdates 是 POST /admin/api/client-updates/check：按 client_updates 查各客户端的最新版，存好，回 {rows}。
+// checkUpdates 是 POST /api/client-updates/check：按 client_updates 查各客户端的最新版，存好，回 {rows}。
 // 只访问表里写的公开发布渠道，不带任何号的令牌。
 func (a *Admin) checkUpdates(w http.ResponseWriter, r *http.Request) {
 	u := a.d.Updates
@@ -71,7 +71,7 @@ func (a *Admin) checkUpdates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]UpdateRow{"rows": append([]UpdateRow{}, rows...)})
 }
 
-// clientUpdates 是 GET /admin/api/client-updates。
+// clientUpdates 是 GET /api/client-updates。
 func (a *Admin) clientUpdates(w http.ResponseWriter, _ *http.Request) {
 	u := a.d.Updates
 	if u == nil {
@@ -94,7 +94,7 @@ func (a *Admin) clientUpdates(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, body)
 }
 
-// putClientUpdates 是 PUT /admin/api/client-updates：{value, base}。value 是整张表（null 表示删掉，用默认的表）。
+// putClientUpdates 是 PUT /api/client-updates：{value, base}。value 是整张表（null 表示删掉，用默认的表）。
 // 先跑和热加载同样的检查，过了才写；文件在网页读到以后又被改过回 409。
 func (a *Admin) putClientUpdates(w http.ResponseWriter, r *http.Request) {
 	var b struct {

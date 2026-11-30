@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/qiuham/rosetta/main/deploy/docker-d
 4. 建管理员：问名字，再输两次密码。已有管理员时跳过。
 5. 打印网页地址、升级命令和一段 Caddy 配置。脚本不改 Caddy。
 
-环境变量：`ROSETTA_PORT`（默认 3000）、`ROSETTA_IMAGE`（默认 `ghcr.io/qiuham/rosetta:latest`，要跟 main 写 `:main`）。
+环境变量：`ROSETTA_PORT`（默认 8080）、`ROSETTA_IMAGE`（默认 `ghcr.io/qiuham/rosetta:latest`，要跟 main 写 `:main`）。
 
 ### 手动部署
 
@@ -50,14 +50,14 @@ curl -fsSL https://raw.githubusercontent.com/qiuham/rosetta/main/deploy/docker-d
    ```sh
    docker compose up -d
    docker compose exec rosetta rosetta user add /data admin --admin
-   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/admin/
+   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/
    ```
 
-3. 对外开放：rosetta 只听 `127.0.0.1:3000`。用 Caddy 之类转发，例如：
+3. 对外开放：rosetta 只听 `127.0.0.1:8080`。用 Caddy 之类转发，例如：
 
    ```
    rosetta.example.com {
-       reverse_proxy 127.0.0.1:3000 {
+       reverse_proxy 127.0.0.1:8080 {
            flush_interval -1
        }
    }

@@ -39,12 +39,12 @@ try {
   const ctx = b.contexts()[0] ?? await b.newContext()
   const page = await ctx.newPage()
   await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.goto(`${base}/admin/login`)
+  await page.goto(`${base}/login`)
   await page.getByLabel("用户名").fill("ann") // 模拟数据的管理员；模拟模式不查密码
   await page.getByLabel("密码", { exact: true }).fill("x")
   await page.getByLabel("密码", { exact: true }).press("Enter")
   await page.waitForURL((u) => !u.pathname.endsWith("/login"), { timeout: 30000 })
-  await page.goto(`${base}/admin/accounts`)
+  await page.goto(`${base}/accounts`)
   await page.locator('[data-account="ag01"]').waitFor({ timeout: 30000 })
   const shot = async (loc, name) => {
     await loc.scrollIntoViewIfNeeded()

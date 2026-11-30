@@ -81,7 +81,7 @@ rosetta 按客户端发的模型名找能接它的号，再按 `model_map` 换�
    ANTHROPIC_DEFAULT_SONNET_MODEL=gemini-4-neon-high \
    ANTHROPIC_DEFAULT_HAIKU_MODEL=gemini-3.5-flash-lite \
    ANTHROPIC_CUSTOM_MODEL_OPTION=gemini-4-neon-high \
-   ANTHROPIC_BASE_URL=http://127.0.0.1:3000 ANTHROPIC_API_KEY="$KEY" claude
+   ANTHROPIC_BASE_URL=http://127.0.0.1:8080 ANTHROPIC_API_KEY="$KEY" claude
    ```
 
    这些名字原样发给 Antigravity。条件是有号接这个名字：没写模型白名单 `models` 时名字要在号的清单里，写 `models: ["*"]` 时都接。没设 `ANTHROPIC_DEFAULT_HAIKU_MODEL` 时，Claude Code 的后台小请求还发 `claude-haiku-*`（推断，没抓包核实），要写映射（例 `"claude-*": gemini-4-neon-high`）才有号接。

@@ -39,6 +39,6 @@ ENV HOME=/data GOTOOLCHAIN=local ROSETTA_INSTALL=docker
 USER rosetta
 WORKDIR /data
 VOLUME ["/data"]
-EXPOSE 3000
+EXPOSE 8080
 ENTRYPOINT ["rosetta"]
 CMD ["serve", "/data"]

@@ -7,7 +7,7 @@ import (
 	"rosetta/store"
 )
 
-// keyItem 是 GET /admin/api/keys 的一项。不含 sha256。
+// keyItem 是 GET /api/keys 的一项。不含 sha256。
 type keyItem struct {
 	Name      string  `json:"name"`
 	User      string  `json:"user"` // 主人；unassigned 是迁移时还没分配的
@@ -27,7 +27,7 @@ func (a *Admin) keys(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string][]keyItem{"keys": out})
 }
 
-// addKeyBody 是 POST /admin/api/keys 的正文。user 必填。
+// addKeyBody 是 POST /api/keys 的正文。user 必填。
 // Key 是自己输入的密钥原文（暂定名）：空着由服务端生成；写了要过 store.CheckCustomKey，和已有的一样时回 409。
 type addKeyBody struct {
 	Name string `json:"name"`
@@ -56,7 +56,7 @@ func (a *Admin) addKey(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, newKeyBody{Name: b.Name, User: b.User, Key: secret})
 }
 
-// updateKeyBody 是 PATCH /admin/api/keys/{name} 的正文：改归哪个用户。
+// updateKeyBody 是 PATCH /api/keys/{name} 的正文：改归哪个用户。
 type updateKeyBody struct {
 	User string `json:"user"`
 }

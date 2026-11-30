@@ -54,7 +54,7 @@ func TestCheckUpdates(t *testing.T) {
 	e := newEnvConf(t, nil, true, conf)
 	e.admin = e.login("boss", adminPassword)
 	var got sourcesDoc
-	e.get("/admin/api/client-updates", &got)
+	e.get("/api/client-updates", &got)
 	if len(got.Value) != 3 || got.Value[1]["prefix"] != "rust-v" || len(got.Defaults) != 3 || got.Schema["type"] != "array" || got.Base == "" || got.CheckedAt != "" {
 		t.Fatalf("GET 表：%+v", got)
 	}
@@ -62,7 +62,7 @@ func TestCheckUpdates(t *testing.T) {
 		t.Fatal("没点检查更新前不该查")
 	}
 	checkOnce(t, e, f)
-	e.get("/admin/api/client-updates", &got)
+	e.get("/api/client-updates", &got)
 	if got.CheckedAt == "" {
 		t.Fatal("查过以后要有查的时刻")
 	}
@@ -79,7 +79,7 @@ type sourcesDoc struct {
 
 // checkOnce 点一次检查更新：只查表里的假地址、不带令牌；插件状态带上最新版。
 func checkOnce(t *testing.T, e *env, f *fakeReleases) {
-	code, b := e.do(http.MethodPost, "/admin/api/client-updates/check", e.admin, "")
+	code, b := e.do(http.MethodPost, "/api/client-updates/check", e.admin, "")
 	if code != http.StatusOK {
 		t.Fatalf("检查更新：%d %s", code, b)
 	}
@@ -100,7 +100,7 @@ func checkOnce(t *testing.T, e *env, f *fakeReleases) {
 	var list struct {
 		States []struct{ ID, Client, ClientVersion, Latest string } `json:"states"`
 	}
-	e.get("/admin/api/plugins", &list)
+	e.get("/api/plugins", &list)
 	latest := map[string]string{}
 	for _, s := range list.States {
 		latest[s.ID] = s.Client + " " + s.Latest
@@ -114,7 +114,7 @@ func checkOnce(t *testing.T, e *env, f *fakeReleases) {
 func editSources(t *testing.T, e *env, f *fakeReleases, base string) {
 	var got sourcesDoc
 	body := fmt.Sprintf(`{"value":[{"client":"Claude Code","kind":"json","url":%q}],"base":%q}`, f.srv.URL+"/npm/claude", base)
-	if code, b := e.do(http.MethodPut, "/admin/api/client-updates", e.admin, body); code != http.StatusOK {
+	if code, b := e.do(http.MethodPut, "/api/client-updates", e.admin, body); code != http.StatusOK {
 		t.Fatalf("改表：%d %s", code, b)
 	}
 	text, _ := os.ReadFile(filepath.Join(e.dir, "rosetta.yaml"))
@@ -122,21 +122,21 @@ func editSources(t *testing.T, e *env, f *fakeReleases, base string) {
 		t.Fatalf("改表没写回：\n%s", text)
 	}
 	// 反例：方式写错、文件被别人改过。
-	e.get("/admin/api/client-updates", &got)
-	if code, b := e.do(http.MethodPut, "/admin/api/client-updates", e.admin, fmt.Sprintf(`{"value":[{"client":"X","kind":"npm","url":"https://x"}],"base":%q}`, got.Base)); code != http.StatusBadRequest || !strings.Contains(b, "方式") {
+	e.get("/api/client-updates", &got)
+	if code, b := e.do(http.MethodPut, "/api/client-updates", e.admin, fmt.Sprintf(`{"value":[{"client":"X","kind":"npm","url":"https://x"}],"base":%q}`, got.Base)); code != http.StatusBadRequest || !strings.Contains(b, "方式") {
 		t.Fatalf("方式写错要 400：%d %s", code, b)
 	}
-	if code, _ := e.do(http.MethodPut, "/admin/api/client-updates", e.admin, `{"value":null,"base":"old"}`); code != http.StatusConflict {
+	if code, _ := e.do(http.MethodPut, "/api/client-updates", e.admin, `{"value":null,"base":"old"}`); code != http.StatusConflict {
 		t.Fatalf("文件改过要 409：%d", code)
 	}
-	if code, b := e.do(http.MethodPut, "/admin/api/client-updates", e.admin, fmt.Sprintf(`{"value":null,"base":%q}`, got.Base)); code != http.StatusOK {
+	if code, b := e.do(http.MethodPut, "/api/client-updates", e.admin, fmt.Sprintf(`{"value":null,"base":%q}`, got.Base)); code != http.StatusOK {
 		t.Fatalf("删掉表：%d %s", code, b)
 	}
 	text, _ = os.ReadFile(filepath.Join(e.dir, "rosetta.yaml"))
 	if strings.Contains(string(text), "client_updates") {
 		t.Fatalf("写成 null 要删掉这个键：\n%s", text)
 	}
-	e.get("/admin/api/client-updates", &got)
+	e.get("/api/client-updates", &got)
 	if got.Value != nil {
 		t.Fatalf("删掉后 value 是 null：%+v", got.Value)
 	}

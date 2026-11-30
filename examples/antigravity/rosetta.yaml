@@ -1,7 +1,7 @@
 # 能跑的 Antigravity 配置：Claude Code（或 pi 这类 OpenAI 入口的客户端）→ rosetta → Antigravity。
 # 用法见 README.md：先 rosetta user add、key add、account add，再 rosetta serve examples/antigravity。
 
-listen: 127.0.0.1:3000
+listen: 127.0.0.1:8080
 
 # 数据库文件，相对本目录；data/ 在 .gitignore 里。
 database: data/rosetta.db

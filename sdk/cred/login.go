@@ -5,7 +5,7 @@ import (
 	"net/http"
 )
 
-// Login（名字暂定）是能在管理网页上登录加号的执行器：OAuth 授权码流程。管理接口 /admin/api/oauth/start、finish 用它。
+// Login（名字暂定）是能在管理网页上登录加号的执行器：OAuth 授权码流程。管理接口 /api/oauth/start、finish 用它。
 //
 // 流程：管理接口生成 state 和 PKCE 的 verifier → AuthURL 给授权地址 → 管理员在浏览器里登录，跳到打不开的 localhost
 // 回调地址 → 把回调地址贴回来 → Redeem 用授权码换令牌、取号的身份 → 管理接口存成号。

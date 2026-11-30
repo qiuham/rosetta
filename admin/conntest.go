@@ -9,7 +9,7 @@ import (
 	"rosetta/store"
 )
 
-// 测试连接（暂定名）：POST /admin/api/accounts/{id}/test，在指定的号上发一条最小的请求，当场看通不通。
+// 测试连接（暂定名）：POST /api/accounts/{id}/test，在指定的号上发一条最小的请求，当场看通不通。
 // 照 sub2api 的 POST /admin/accounts/:id/test（backend/internal/server/routes/admin.go:398，
 // service/account_test_service.go:361 TestAccountConnection）和 CPA 网页的连通性测试（useConnectivityTest.ts:229-298：
 // 发 "Hi"、max_tokens 5）。请求由组装根（app.Gateway.TestAccount）走和真实请求同一个插件、令牌、代理、TLS、连接发出去，
@@ -18,7 +18,7 @@ import (
 // ErrCannotTest 是这个号现在不能测（停用了、设置不对、没有能用的模型）：接口回 400，原因写给人看。
 var ErrCannotTest = errors.New("账号不可测试")
 
-// TestRequest 是 POST /admin/api/accounts/{id}/test 的请求体（可以空）。model 空时用这个号清单里第一个能用的模型。
+// TestRequest 是 POST /api/accounts/{id}/test 的请求体（可以空）。model 空时用这个号清单里第一个能用的模型。
 type TestRequest struct {
 	Model string `json:"model"`
 }

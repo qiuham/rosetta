@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -187,11 +188,25 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 		SuggestMap: g.SuggestMap, Test: g.TestAccount, Refresh: g.RefreshToken, NextRefresh: g.creds.NextRefresh,
 		Updates: updateDeps(l.Current, o.Now)})
 	mux, ah := http.NewServeMux(), adm.Handler()
-	mux.Handle("/admin", ah)
-	mux.Handle("/admin/", ah)
-	mux.Handle("/", g.fresh(g.routes()))
+	mux.Handle("/api/", ah)
+	mux.Handle("/", site(g.routes(), g.fresh, ah))
 	g.Handler = mux
 	return nil
+}
+
+// site 分开模型入口和管理网页（照 sub2api 的 shouldBypassEmbeddedFrontend，internal/web/embed_on.go 第 355 行）：
+// 网关路由认得的地址、/v1/ 开头的地址、不是 GET、HEAD 的请求交给网关路由（认不得时它回 404、405）；其余的 GET 是网页，
+// 交给 page（admin.Handler 里没有对应文件的地址给 index.html）。例：GET /accounts 是网页，POST /v1/messages 是模型入口。
+func site(routes *http.ServeMux, fresh func(http.Handler) http.Handler, page http.Handler) http.Handler {
+	relay := fresh(routes)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, pattern := routes.Handler(r)
+		if pattern != "" || strings.HasPrefix(r.URL.Path, "/v1/") || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+			relay.ServeHTTP(w, r)
+			return
+		}
+		page.ServeHTTP(w, r)
+	})
 }
 
 // newCompile 起后台编译（g.compile）和插件目录：编完的结果记进插件目录的操作日志。

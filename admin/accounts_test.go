@@ -17,19 +17,19 @@ func TestAccountModels(t *testing.T) {
 		Models    []struct{ Slug string }
 	}
 	var before body
-	raw := e.get("/admin/api/accounts/cx01/models", &before)
+	raw := e.get("/api/accounts/cx01/models", &before)
 	if before.Account != "cx01" || before.FetchedAt != nil || before.Models == nil || len(before.Models) != 0 {
 		t.Fatalf("同步前（不该去上游拉）：%s", raw)
 	}
-	if code, b := e.do(http.MethodPost, "/admin/api/sync", e.admin, ""); code != http.StatusOK {
+	if code, b := e.do(http.MethodPost, "/api/sync", e.admin, ""); code != http.StatusOK {
 		t.Fatalf("同步：%d %s", code, b)
 	}
 	var after body
-	raw = e.get("/admin/api/accounts/cx01/models", &after)
+	raw = e.get("/api/accounts/cx01/models", &after)
 	if after.FetchedAt == nil || len(after.Models) == 0 || after.Models[0].Slug == "" {
 		t.Fatalf("同步后：%s", raw)
 	}
-	if code, _ := e.do(http.MethodGet, "/admin/api/accounts/cx09/models", e.admin, ""); code != http.StatusNotFound {
+	if code, _ := e.do(http.MethodGet, "/api/accounts/cx09/models", e.admin, ""); code != http.StatusNotFound {
 		t.Fatalf("没有的号：%d", code)
 	}
 }
@@ -52,7 +52,7 @@ type batchResult struct {
 // batch 发一次批量操作，要 200，返回每个号的结果。
 func (e *env) batch(body string) []batchResult {
 	e.t.Helper()
-	code, b := e.do(http.MethodPost, "/admin/api/accounts/batch", e.admin, body)
+	code, b := e.do(http.MethodPost, "/api/accounts/batch", e.admin, body)
 	if code != http.StatusOK {
 		e.t.Fatalf("%s：%d %s", body, code, b)
 	}
@@ -64,7 +64,7 @@ func (e *env) batch(body string) []batchResult {
 // accountMap 读账号列表，按编号放。
 func (e *env) accountMap() map[string]batchItem {
 	var b struct{ Accounts []batchItem }
-	e.get("/admin/api/accounts", &b)
+	e.get("/api/accounts", &b)
 	out := map[string]batchItem{}
 	for _, a := range b.Accounts {
 		out[a.ID] = a
@@ -106,7 +106,7 @@ func TestBatchEnableDelete(t *testing.T) {
 func TestBatchAccountsBadBody(t *testing.T) {
 	e := newEnv(t, nil)
 	for _, body := range []string{`{"ids":["cx02"],"action":"sync"}`, `{"ids":[],"action":"disable"}`, `{"ids":[""],"action":"disable"}`, `not json`} {
-		if code, b := e.do(http.MethodPost, "/admin/api/accounts/batch", e.admin, body); code != http.StatusBadRequest {
+		if code, b := e.do(http.MethodPost, "/api/accounts/batch", e.admin, body); code != http.StatusBadRequest {
 			t.Errorf("%s：%d %s", body, code, b)
 		}
 	}
@@ -124,7 +124,7 @@ func TestChangeMyPassword(t *testing.T) {
 	put := func(session, old, pw string) (int, string) {
 		t.Helper()
 		b, _ := json.Marshal(map[string]string{"old_password": old, "password": pw})
-		return e.do(http.MethodPut, "/admin/api/me/password", session, string(b))
+		return e.do(http.MethodPut, "/api/me/password", session, string(b))
 	}
 	if code, b := put(e.admin, "wrong-password-xx", newPassword); code != http.StatusForbidden || !strings.Contains(b, "当前密码错误") {
 		t.Fatalf("旧密码不对：%d %s", code, b)
@@ -132,14 +132,14 @@ func TestChangeMyPassword(t *testing.T) {
 	if code, b := put(e.admin, adminPassword, ""); code != http.StatusBadRequest || !strings.Contains(b, "请输入密码") {
 		t.Fatalf("新密码太短：%d %s", code, b)
 	}
-	if code, _ := e.do(http.MethodGet, "/admin/api/whoami", e.admin, ""); code != http.StatusOK {
+	if code, _ := e.do(http.MethodGet, "/api/whoami", e.admin, ""); code != http.StatusOK {
 		t.Fatalf("没改成时会话还在：%d", code)
 	}
 	if code, b := put(e.admin, adminPassword, newPassword); code != http.StatusNoContent {
 		t.Fatalf("改密码：%d %s", code, b)
 	}
 	for _, s := range []string{e.admin, other} {
-		if code, _ := e.do(http.MethodGet, "/admin/api/whoami", s, ""); code != http.StatusUnauthorized {
+		if code, _ := e.do(http.MethodGet, "/api/whoami", s, ""); code != http.StatusUnauthorized {
 			t.Fatalf("改完旧会话应失效：%d", code)
 		}
 	}
@@ -147,7 +147,7 @@ func TestChangeMyPassword(t *testing.T) {
 		t.Fatalf("旧密码还能登录：%d", res.StatusCode)
 	}
 	s := e.login("boss", newPassword)
-	if code, _ := e.do(http.MethodPut, "/admin/api/me/password", "", `{}`); code != http.StatusUnauthorized {
+	if code, _ := e.do(http.MethodPut, "/api/me/password", "", `{}`); code != http.StatusUnauthorized {
 		t.Fatalf("没登录：%d", code)
 	}
 	for range 5 {

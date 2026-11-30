@@ -1,7 +1,7 @@
 # 完整的例子配置（目录名暂定 all）：4 个插件（anthropic、openai、google、deepseek），号都在管理网页上加。用法见 README.md：
 # 编译 → rosetta user add --admin → rosetta serve examples/all → 浏览器登录管理网页 → 网页登录加号 → 建 key → Claude Code 指过来。
 
-listen: 127.0.0.1:3000
+listen: 127.0.0.1:8080
 
 # 数据库文件，相对本目录；data/ 在 .gitignore 里。号、凭据、用户、key、请求记录都存在这里。
 database: data/rosetta.db

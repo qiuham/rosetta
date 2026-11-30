@@ -173,7 +173,7 @@ func userAdd(args []string) error {
 			return err
 		}
 		if admin {
-			fmt.Printf("加了管理员 %s，能用这个名字和密码登录管理网页 /admin/\n", name)
+			fmt.Printf("加了管理员 %s，能用这个名字和密码登录管理网页（根地址 /）\n", name)
 		} else {
 			fmt.Printf("加了用户 %s。给这个用户加 key：rosetta key add %s <key 名字> --user %s\n", name, dir, name)
 		}

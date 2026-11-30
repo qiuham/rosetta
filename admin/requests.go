@@ -12,7 +12,7 @@ import (
 	"rosetta/store"
 )
 
-// requestItem 是 GET /admin/api/requests 的一行，也是 GET /admin/api/requests/{seq} 的正文。不含对话内容和令牌。
+// requestItem 是 GET /api/requests 的一行，也是 GET /api/requests/{seq} 的正文。不含对话内容和令牌。
 // 普通用户看时 account、platform 置空（不暴露号池）。插件只在插件页出现，这里给平台（用户 11-27 定）。
 type requestItem struct {
 	Seq        int64         `json:"seq"` // 序号：详情接口用它
@@ -52,7 +52,7 @@ func newRequestItem(x store.RequestRecord, admin bool) requestItem {
 	return it
 }
 
-// requestsBody 是 GET /admin/api/requests 的正文。NextCursor 为 null 表示没有下一页。Summary 是整个筛选结果（不分页）的合计。
+// requestsBody 是 GET /api/requests 的正文。NextCursor 为 null 表示没有下一页。Summary 是整个筛选结果（不分页）的合计。
 type requestsBody struct {
 	Requests   []requestItem  `json:"requests"`
 	NextCursor *string        `json:"next_cursor"`
@@ -116,7 +116,7 @@ func (a *Admin) requests(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, b)
 }
 
-// request 是一条请求记录的详情（GET /admin/api/requests/{seq}）：同列表的一行，记录里没有的东西不回。
+// request 是一条请求记录的详情（GET /api/requests/{seq}）：同列表的一行，记录里没有的东西不回。
 // 普通用户只能看自己的，看别人的回 403。
 func (a *Admin) request(w http.ResponseWriter, r *http.Request) {
 	me, admin, ok := a.viewer(w, r)
@@ -141,7 +141,7 @@ func (a *Admin) request(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// parseRequestQuery 读 GET /admin/api/requests 的参数。写错的参数报错，说出是哪个。测试连接发的请求也列出来（行上标 test）。
+// parseRequestQuery 读 GET /api/requests 的参数。写错的参数报错，说出是哪个。测试连接发的请求也列出来（行上标 test）。
 func parseRequestQuery(r *http.Request) (store.RequestQuery, error) {
 	v := r.URL.Query()
 	q := store.RequestQuery{RequestFilter: store.RequestFilter{Key: v.Get("key"), User: v.Get("user"), Platform: v.Get("platform"),

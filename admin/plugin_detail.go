@@ -13,7 +13,7 @@ import (
 
 // 插件详情（第二级页面）和插件设置编辑（rosetta.yaml 的 plugin_settings.<插件>）。
 
-// pluginDetail 是 GET /admin/api/plugins/{name} 的正文。插件页只管插件这一层：号的东西不在这里（只给几个号在用）。
+// pluginDetail 是 GET /api/plugins/{name} 的正文。插件页只管插件这一层：号的东西不在这里（只给几个号在用）。
 type pluginDetail struct {
 	Plugin     *pluginItem  `json:"plugin"` // 编进本程序的插件（元数据、设置、模型清单）；没编进来（等编译、已卸载）是 null
 	State      *PluginState `json:"state"`  // 插件目录里的状态；没有插件管理时是 null
@@ -50,7 +50,7 @@ func (a *Admin) pluginDoc(id string) (*PluginDoc, bool) {
 	return nil, false
 }
 
-// pluginDetailGet 是 GET /admin/api/plugins/{name}。
+// pluginDetailGet 是 GET /api/plugins/{name}。
 func (a *Admin) pluginDetailGet(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	body := pluginDetail{Converters: []Converter{}, HostSchema: hostSchema}
@@ -118,7 +118,7 @@ func (a *Admin) fillManage(body *pluginDetail, name string) error {
 	return nil
 }
 
-// settingsBody 是 PUT /admin/api/plugins/{name}/settings 的正文。settings 是表单的 JSON 值（null 表示删掉这个插件的设置）。
+// settingsBody 是 PUT /api/plugins/{name}/settings 的正文。settings 是表单的 JSON 值（null 表示删掉这个插件的设置）。
 // base 是 GET 详情时给的文件 sha256。confirm 为假时只检查、给差异，不写；为真时写。
 type settingsBody struct {
 	Settings json.RawMessage `json:"settings"`
@@ -138,7 +138,7 @@ type settingsResult struct {
 // settingsMu 让同一时刻只有一次写 rosetta.yaml。
 var settingsMu sync.Mutex
 
-// putSettings 是 PUT /admin/api/plugins/{name}/settings：先跑和热加载同样的检查，不过回 400 不写 → 回改前改后的差异 →
+// putSettings 是 PUT /api/plugins/{name}/settings：先跑和热加载同样的检查，不过回 400 不写 → 回改前改后的差异 →
 // confirm 为真时写入。文件在网页读到以后又被改过回 409。
 func (a *Admin) putSettings(w http.ResponseWriter, r *http.Request) {
 	var b settingsBody

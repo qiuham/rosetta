@@ -48,9 +48,9 @@ type source struct {
 func postImport(t *testing.T, e *env, commit bool, body map[string]any) map[string]importRow {
 	t.Helper()
 	b, _ := json.Marshal(body)
-	p := "/admin/api/accounts/import/preview"
+	p := "/api/accounts/import/preview"
 	if commit {
-		p = "/admin/api/accounts/import"
+		p = "/api/accounts/import"
 	}
 	code, raw := e.do(http.MethodPost, p, e.admin, string(b))
 	if code != http.StatusOK {
@@ -291,7 +291,7 @@ func TestImportRosettaRename(t *testing.T) {
 	// 没选插件时 rosetta 凭据报原因。
 	rows = postImport(t, e, false, map[string]any{"sources": []source{{Name: "r5.json", Data: cred("r5@example.invalid")}}})
 	wantRows(t, rows, map[string]string{"r5.json": "rosetta  fail   |  | "}, map[string]string{"r5.json": "请先选择插件"})
-	code, _ := e.do(http.MethodPost, "/admin/api/accounts/import/preview", e.admin, `{"plugin":"p_a00002","sources":[]}`)
+	code, _ := e.do(http.MethodPost, "/api/accounts/import/preview", e.admin, `{"plugin":"p_a00002","sources":[]}`)
 	wantEq(t, "没有内容", code, http.StatusBadRequest)
 }
 
@@ -308,7 +308,7 @@ func TestImportSub2apiSubscription(t *testing.T) {
 	wantEq(t, "导入", rows["粘贴#1"].Action, "add")
 	want := time.Date(2026, 7, 20, 19, 22, 48, 0, time.UTC)
 	wantEq(t, "存下的订阅到期", credOf(t, e, "gpt").SubscriptionUntil.Equal(want), true)
-	code, raw := e.do(http.MethodGet, "/admin/api/accounts", e.admin, "")
+	code, raw := e.do(http.MethodGet, "/api/accounts", e.admin, "")
 	if code != http.StatusOK {
 		t.Fatalf("账号接口：%d %s", code, raw)
 	}

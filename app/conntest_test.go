@@ -18,7 +18,7 @@ import (
 	"rosetta/testsupport/pluginids"
 )
 
-// 测试连接（Gateway.TestAccount，管理接口 POST /admin/api/accounts/{id}/test 调它）：4 个插件各测一次通、一次不通（假上游）。
+// 测试连接（Gateway.TestAccount，管理接口 POST /api/accounts/{id}/test 调它）：4 个插件各测一次通、一次不通（假上游）。
 // 通：回复的文字、首字耗时、token 数都有；不通：状态码、错误原文、这个错误怎么处理这个号（和真实请求一样按插件的信号）。
 // 测试请求记进请求记录、标成测试，统计照常算。
 

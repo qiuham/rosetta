@@ -12,8 +12,8 @@ import (
 	"rosetta/store"
 )
 
-// 批量导入（暂定名）：先预览后导入。POST /admin/api/accounts/import/preview 解析上传的内容、认出每个号、起名、查重，
-// 回预览（不写库）；用户在预览表里改名、去掉不要的，再用同样的正文调 POST /admin/api/accounts/import 写库。
+// 批量导入（暂定名）：先预览后导入。POST /api/accounts/import/preview 解析上传的内容、认出每个号、起名、查重，
+// 回预览（不写库）；用户在预览表里改名、去掉不要的，再用同样的正文调 POST /api/accounts/import 写库。
 // 两个接口不存状态：导入时把上传的内容再认一遍，和预览同一个函数（plan），所以预览看到什么就写什么。
 // 照 CPA 管理网页一次传几个认证文件（Cli-Proxy-API-Management-Center features/authFiles/AuthFilesPage.tsx 第 630 行、
 // CLIProxyAPI internal/api/server_management.go 第 184 行 POST /auth-files）、sub2api 的账号导出导入
@@ -86,7 +86,7 @@ func (a *Admin) readImport(w http.ResponseWriter, r *http.Request) (importBody, 
 	return b, true
 }
 
-// previewImport 是 POST /admin/api/accounts/import/preview：认出每个号，回预览，不写库。
+// previewImport 是 POST /api/accounts/import/preview：认出每个号，回预览，不写库。
 func (a *Admin) previewImport(w http.ResponseWriter, r *http.Request) {
 	b, ok := a.readImport(w, r)
 	if !ok {
@@ -100,7 +100,7 @@ func (a *Admin) previewImport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, importReply{Rows: rows})
 }
 
-// importAccounts 是 POST /admin/api/accounts/import：和预览同样认一遍，再一个一个写库。回每个号的结果（回 200）。
+// importAccounts 是 POST /api/accounts/import：和预览同样认一遍，再一个一个写库。回每个号的结果（回 200）。
 // 新号用 Deps.AddAccount（和 rosetta account add 同一套检查）；已有的号用 Deps.Relogin（只换令牌和身份，别的设置不动，
 // 同网页重新登录）。
 func (a *Admin) importAccounts(w http.ResponseWriter, r *http.Request) {

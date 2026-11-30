@@ -19,7 +19,7 @@ func TestLogin(t *testing.T) {
 		t.Fatalf("登录：%d", res.StatusCode)
 	}
 	checkCookie(t, res.Cookies()[0])
-	if code, b := e.do(http.MethodGet, "/admin/api/whoami", session, ""); code != http.StatusOK || b != `{"name":"boss","admin":true}`+"\n" {
+	if code, b := e.do(http.MethodGet, "/api/whoami", session, ""); code != http.StatusOK || b != `{"name":"boss","admin":true}`+"\n" {
 		t.Fatalf("whoami：%d %q", code, b)
 	}
 	var bodies []string
@@ -33,18 +33,18 @@ func TestLogin(t *testing.T) {
 	if bodies[0] != bodies[1] || bodies[1] != bodies[2] || !strings.Contains(bodies[0], "用户名或密码错误") {
 		t.Fatalf("三种失败应回同一句话：%q", bodies)
 	}
-	if code, _ := e.do(http.MethodPost, "/admin/api/logout", session, ""); code != http.StatusNoContent {
+	if code, _ := e.do(http.MethodPost, "/api/logout", session, ""); code != http.StatusNoContent {
 		t.Fatalf("登出：%d", code)
 	}
-	if code, _ := e.do(http.MethodGet, "/admin/api/whoami", session, ""); code != http.StatusUnauthorized {
+	if code, _ := e.do(http.MethodGet, "/api/whoami", session, ""); code != http.StatusUnauthorized {
 		t.Fatalf("登出以后：%d", code)
 	}
 }
 
-// checkCookie：HttpOnly、SameSite=Strict、Path=/admin/、7 天；HTTP 时不加 Secure。
+// checkCookie：HttpOnly、SameSite=Strict、Path=/、7 天；HTTP 时不加 Secure。
 func checkCookie(t *testing.T, c *http.Cookie) {
 	t.Helper()
-	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/admin/" || c.MaxAge != 7*24*3600 || c.Secure {
+	if !c.HttpOnly || c.SameSite != http.SameSiteStrictMode || c.Path != "/" || c.MaxAge != 7*24*3600 || c.Secure {
 		t.Fatalf("cookie 的属性：%+v", c)
 	}
 }
@@ -52,7 +52,7 @@ func checkCookie(t *testing.T, c *http.Cookie) {
 // 经 HTTPS 反代（X-Forwarded-Proto: https）登录时 cookie 加 Secure。
 func TestLoginSecureCookie(t *testing.T) {
 	e := newBareEnv(t, nil, true)
-	https, _ := e.send(http.MethodPost, "/admin/api/login", "", `{"name":"boss","password":"`+adminPassword+`"}`,
+	https, _ := e.send(http.MethodPost, "/api/login", "", `{"name":"boss","password":"`+adminPassword+`"}`,
 		map[string]string{"X-Forwarded-Proto": "https"})
 	if cs := https.Cookies(); len(cs) != 1 || !cs[0].Secure {
 		t.Fatalf("经 HTTPS 反代时 cookie 要加 Secure：%+v", cs)
@@ -81,20 +81,20 @@ func TestLoginLock(t *testing.T) {
 func TestSessionEnds(t *testing.T) {
 	e := newEnv(t, nil)
 	e.clock.add(7*24*time.Hour - time.Second)
-	if code, _ := e.do(http.MethodGet, "/admin/api/whoami", e.admin, ""); code != http.StatusOK {
+	if code, _ := e.do(http.MethodGet, "/api/whoami", e.admin, ""); code != http.StatusOK {
 		t.Fatalf("7 天之内：%d", code)
 	}
 	e.clock.add(time.Second)
-	if code, b := e.do(http.MethodGet, "/admin/api/whoami", e.admin, ""); code != http.StatusUnauthorized || !strings.Contains(b, "过期") {
+	if code, b := e.do(http.MethodGet, "/api/whoami", e.admin, ""); code != http.StatusUnauthorized || !strings.Contains(b, "过期") {
 		t.Fatalf("7 天到了：%d %s", code, b)
 	}
 	e.admin = e.login("boss", adminPassword)
 	other := e.login("boss", adminPassword)
-	if code, b := e.do(http.MethodPut, "/admin/api/users/boss/password", e.admin, `{"password":"brand new password"}`); code != http.StatusNoContent {
+	if code, b := e.do(http.MethodPut, "/api/users/boss/password", e.admin, `{"password":"brand new password"}`); code != http.StatusNoContent {
 		t.Fatalf("改密码：%d %s", code, b)
 	}
 	for _, s := range []string{e.admin, other} {
-		if code, _ := e.do(http.MethodGet, "/admin/api/whoami", s, ""); code != http.StatusUnauthorized {
+		if code, _ := e.do(http.MethodGet, "/api/whoami", s, ""); code != http.StatusUnauthorized {
 			t.Fatalf("改密码以后会话应全失效：%d", code)
 		}
 	}
@@ -102,10 +102,10 @@ func TestSessionEnds(t *testing.T) {
 	must(t, store.CreateUser(context.Background(), e.st, "amy", true, "", "amy password 123"))
 	for _, patch := range []string{`{"enabled":false}`, `{"admin":false}`} {
 		amy := e.login("amy", "amy password 123")
-		if code, b := e.do(http.MethodPatch, "/admin/api/users/amy", e.admin, patch); code != http.StatusNoContent {
+		if code, b := e.do(http.MethodPatch, "/api/users/amy", e.admin, patch); code != http.StatusNoContent {
 			t.Fatalf("%s：%d %s", patch, code, b)
 		}
-		if code, _ := e.do(http.MethodGet, "/admin/api/whoami", amy, ""); code != http.StatusUnauthorized {
+		if code, _ := e.do(http.MethodGet, "/api/whoami", amy, ""); code != http.StatusUnauthorized {
 			t.Fatalf("%s 以后 amy 的会话应失效：%d", patch, code)
 		}
 		if res, _, _ := e.tryLogin("amy", "amy password 123"); res.StatusCode != http.StatusUnauthorized {
@@ -123,17 +123,17 @@ func TestSessionEnds(t *testing.T) {
 func TestOrigin(t *testing.T) {
 	e := newEnv(t, nil)
 	evil := map[string]string{"Origin": "https://evil.example"}
-	if res, _ := e.send(http.MethodPost, "/admin/api/keys", e.admin, `{"name":"x","user":"boss"}`, evil); res.StatusCode != http.StatusForbidden {
+	if res, _ := e.send(http.MethodPost, "/api/keys", e.admin, `{"name":"x","user":"boss"}`, evil); res.StatusCode != http.StatusForbidden {
 		t.Fatalf("跨站写：%d", res.StatusCode)
 	}
-	if res, _ := e.send(http.MethodPost, "/admin/api/login", "", `{"name":"boss","password":"`+adminPassword+`"}`, evil); res.StatusCode != http.StatusForbidden {
+	if res, _ := e.send(http.MethodPost, "/api/login", "", `{"name":"boss","password":"`+adminPassword+`"}`, evil); res.StatusCode != http.StatusForbidden {
 		t.Fatalf("跨站登录：%d", res.StatusCode)
 	}
 	same := map[string]string{"Origin": e.srv.URL}
-	if res, b := e.send(http.MethodPost, "/admin/api/keys", e.admin, `{"name":"x","user":"boss"}`, same); res.StatusCode != http.StatusCreated {
+	if res, b := e.send(http.MethodPost, "/api/keys", e.admin, `{"name":"x","user":"boss"}`, same); res.StatusCode != http.StatusCreated {
 		t.Fatalf("同站写：%d %s", res.StatusCode, b)
 	}
-	if res, _ := e.send(http.MethodGet, "/admin/api/keys", e.admin, "", evil); res.StatusCode != http.StatusOK {
+	if res, _ := e.send(http.MethodGet, "/api/keys", e.admin, "", evil); res.StatusCode != http.StatusOK {
 		t.Fatalf("读请求不查 Origin：%d", res.StatusCode)
 	}
 }
@@ -142,7 +142,7 @@ func TestOrigin(t *testing.T) {
 func TestSetup(t *testing.T) {
 	for _, withAdmin := range []bool{false, true} {
 		e := newBareEnv(t, nil, withAdmin)
-		code, b := e.do(http.MethodGet, "/admin/api/setup", "", "")
+		code, b := e.do(http.MethodGet, "/api/setup", "", "")
 		var s struct {
 			HasAdmin bool `json:"has_admin"`
 		}
@@ -166,7 +166,7 @@ type userList struct {
 func TestUsers(t *testing.T) {
 	e := newEnv(t, nil)
 	var l userList
-	raw := e.get("/admin/api/users", &l)
+	raw := e.get("/api/users", &l)
 	if len(l.Users) != 2 || l.Users[0].Name != "boss" || !l.Users[0].Admin || l.Users[0].Sessions != 1 ||
 		l.Users[1].Name != "tester" || l.Users[1].Keys != 1 || strings.Contains(raw, "$2a$") {
 		t.Fatalf("用户列表：%s", raw)
@@ -182,19 +182,19 @@ func TestUsers(t *testing.T) {
 		{`{"name":"amy","password":"long enough password"}`, 400},
 		{`{"name":"a b"}`, 400},
 	} {
-		if code, b := e.do(http.MethodPost, "/admin/api/users", e.admin, c.body); code != c.want {
+		if code, b := e.do(http.MethodPost, "/api/users", e.admin, c.body); code != c.want {
 			t.Errorf("%s：%d %s，要 %d", c.body, code, b, c.want)
 		}
 	}
 	checkDisable(t, e)
 	checkPromote(t, e)
-	if code, b := e.do(http.MethodDelete, "/admin/api/users/tester", e.admin, ""); code != http.StatusNoContent {
+	if code, b := e.do(http.MethodDelete, "/api/users/tester", e.admin, ""); code != http.StatusNoContent {
 		t.Fatalf("删用户：%d %s", code, b)
 	}
 	if ks, _ := e.st.Keys(context.Background()); len(ks) != 0 {
 		t.Fatalf("删用户应连 key 一起删：%+v", ks)
 	}
-	if code, _ := e.do(http.MethodDelete, "/admin/api/users/tester", e.admin, ""); code != http.StatusNotFound {
+	if code, _ := e.do(http.MethodDelete, "/api/users/tester", e.admin, ""); code != http.StatusNotFound {
 		t.Fatalf("再删一次：%d", code)
 	}
 }
@@ -202,7 +202,7 @@ func TestUsers(t *testing.T) {
 // checkDisable 停用 tester：他的 key 发模型请求回 401，说出是哪个用户。
 func checkDisable(t *testing.T, e *env) {
 	t.Helper()
-	if code, b := e.do(http.MethodPatch, "/admin/api/users/tester", e.admin, `{"enabled":false}`); code != http.StatusNoContent {
+	if code, b := e.do(http.MethodPatch, "/api/users/tester", e.admin, `{"enabled":false}`); code != http.StatusNoContent {
 		t.Fatalf("停用：%d %s", code, b)
 	}
 	res, b := e.send(http.MethodPost, "/v1/messages", "", `{"model":"gpt-6.1-sol","max_tokens":10,"messages":[]}`,
@@ -215,14 +215,14 @@ func checkDisable(t *testing.T, e *env) {
 // checkPromote 把 bob 设成管理员：不给密码不行，给了能登录；普通用户 tester 不能改密码。
 func checkPromote(t *testing.T, e *env) {
 	t.Helper()
-	if code, b := e.do(http.MethodPatch, "/admin/api/users/bob", e.admin, `{"admin":true}`); code != http.StatusBadRequest || !strings.Contains(b, "密码") {
+	if code, b := e.do(http.MethodPatch, "/api/users/bob", e.admin, `{"admin":true}`); code != http.StatusBadRequest || !strings.Contains(b, "密码") {
 		t.Fatalf("设成管理员不给密码：%d %s", code, b)
 	}
-	if code, b := e.do(http.MethodPatch, "/admin/api/users/bob", e.admin, `{"admin":true,"password":"bob password 123"}`); code != http.StatusNoContent {
+	if code, b := e.do(http.MethodPatch, "/api/users/bob", e.admin, `{"admin":true,"password":"bob password 123"}`); code != http.StatusNoContent {
 		t.Fatalf("设成管理员：%d %s", code, b)
 	}
 	e.login("bob", "bob password 123")
-	if code, b := e.do(http.MethodPut, "/admin/api/users/tester/password", e.admin, `{"password":"long enough password"}`); code != http.StatusBadRequest || !strings.Contains(b, "不是管理员") {
+	if code, b := e.do(http.MethodPut, "/api/users/tester/password", e.admin, `{"password":"long enough password"}`); code != http.StatusBadRequest || !strings.Contains(b, "不是管理员") {
 		t.Fatalf("普通用户改密码：%d %s", code, b)
 	}
 }
@@ -231,13 +231,13 @@ func checkPromote(t *testing.T, e *env) {
 func TestDemoteClearsPassword(t *testing.T) {
 	e := newEnv(t, nil)
 	must(t, store.CreateUser(context.Background(), e.st, "amy", true, "", "amy password 123"))
-	if code, b := e.do(http.MethodPatch, "/admin/api/users/amy", e.admin, `{"admin":false}`); code != http.StatusNoContent {
+	if code, b := e.do(http.MethodPatch, "/api/users/amy", e.admin, `{"admin":false}`); code != http.StatusNoContent {
 		t.Fatalf("去掉管理员：%d %s", code, b)
 	}
 	if u, _ := e.st.User(context.Background(), "amy"); u.PasswordHash != "" {
 		t.Fatal("去掉管理员应清掉密码")
 	}
-	if code, _ := e.do(http.MethodPatch, "/admin/api/users/amy", e.admin, `{"admin":true}`); code != http.StatusBadRequest {
+	if code, _ := e.do(http.MethodPatch, "/api/users/amy", e.admin, `{"admin":true}`); code != http.StatusBadRequest {
 		t.Fatalf("再设成管理员要给密码：%d", code)
 	}
 }

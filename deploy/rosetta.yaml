@@ -1,5 +1,5 @@
 # 容器里的配置（放在 deploy/data/rosetta.yaml，容器里是 /data/rosetta.yaml）。说明见 docs/docker.md。
-# listen 不写：默认 127.0.0.1:3000。
+# listen 不写：默认 127.0.0.1:8080。
 database: data/rosetta.db
 
 # 装插件、改插件时在容器里重新编译（docs/compile.md）。镜像里的源码在 /opt/rosetta/src。

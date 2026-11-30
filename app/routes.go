@@ -26,7 +26,7 @@ import (
 
 // routes 是网关的全部路由：对话的三个入口（claude、responses、chat）走新核心；数 token 先看路由属性，本地估就在这里答，转上游就交给新核心；
 // 模型清单、healthz、status、sync 是应用路由（不发上游，不走尝试循环）。
-func (g *Gateway) routes() http.Handler {
+func (g *Gateway) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	h := g.Core.Handler()
 	mux.Handle(pathMessages, h)

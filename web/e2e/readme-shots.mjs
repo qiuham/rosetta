@@ -24,12 +24,12 @@ async function open() {
   return { b: await chromium.connectOverCDP(`http://127.0.0.1:${cdp}`), p }
 }
 
-const pages = [["dashboard", "/admin/"], ["accounts", "/admin/accounts"], ["plugins", "/admin/plugins"], ["requests", "/admin/requests"]]
+const pages = [["dashboard", "/"], ["accounts", "/accounts"], ["plugins", "/plugins"], ["requests", "/requests"]]
 const { b, p } = await open()
 try {
   const ctx = b.contexts()[0] ?? await b.newContext()
   const page = await ctx.newPage()
-  await page.goto(`${base}/admin/login`)
+  await page.goto(`${base}/login`)
   const user = page.getByLabel("用户名")
   await user.or(page.getByText("仪表盘").first()).first().waitFor({ timeout: 30000 })
   if (await user.isVisible()) {

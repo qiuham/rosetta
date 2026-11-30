@@ -13,14 +13,14 @@ import (
 
 // 加号对话框和账号页用的接口（11-26 设计稿第一、二节）：当场查、重新拉一个号的清单（批量导入在 importer.go）。
 
-// Problem 是检查出的一项问题。Field 是哪一项，名字同 POST /admin/api/accounts 的字段（id、plugin、base_url、format、proxy、
+// Problem 是检查出的一项问题。Field 是哪一项，名字同 POST /api/accounts 的字段（id、plugin、base_url、format、proxy、
 // headers、options）；Message 说给人听。
 type Problem struct {
 	Field   string `json:"field"`
 	Message string `json:"message"`
 }
 
-// checkBody 是 POST /admin/api/accounts/check 的正文。写了 plugin 是查要新加的号（名字查重、写法，和加号同一套检查）；
+// checkBody 是 POST /api/accounts/check 的正文。写了 plugin 是查要新加的号（名字查重、写法，和加号同一套检查）；
 // 没写 plugin 是查对已有的号 id 的改动（和 PATCH 同一套检查）。都不写库。
 // 例：{"id":"ds01","plugin":"p_3f9a2c","auth":"apikey","format":"claude","base_url":"https://api.deepseek.com/anthropic","proxy":"socks5://127.0.0.1:1080"}。
 type checkBody struct {
@@ -36,7 +36,7 @@ type checkResult struct {
 	Problems []Problem `json:"problems"`
 }
 
-// check 是 POST /admin/api/accounts/check：当场查名字、代理写法、地址、格式、请求头、号的设置。总回 200（问题在正文里）；
+// check 是 POST /api/accounts/check：当场查名字、代理写法、地址、格式、请求头、号的设置。总回 200（问题在正文里）；
 // 查已有的号时号不在回 404。
 func (a *Admin) check(w http.ResponseWriter, r *http.Request) {
 	var b checkBody
@@ -93,7 +93,7 @@ func (a *Admin) saveCredential(ctx context.Context, plugin, id string, auth acco
 	return id, http.StatusCreated, a.d.AddAccount(ctx, x, c)
 }
 
-// syncAccount 是 POST /admin/api/accounts/{id}/sync：马上给这一个号拉一次模型清单（账号页“重新拉清单”、加号后自动拉），
+// syncAccount 是 POST /api/accounts/{id}/sync：马上给这一个号拉一次模型清单（账号页“重新拉清单”、加号后自动拉），
 // 回同 GET /accounts/{id}/models 的正文。号不在用（没有、停用着、插件不能拉清单）回 404。
 func (a *Admin) syncAccount(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
@@ -118,7 +118,7 @@ type MapSuggestion struct {
 	Map    map[string]string
 }
 
-// suggestedMap 是 GET /admin/api/suggested-map?plugin=&account= 的正文。
+// suggestedMap 是 GET /api/suggested-map?plugin=&account= 的正文。
 // 例：{"plugin":"google","account":"ag01","source":"models","models":23,"map":{"claude-opus-5-5":"claude-opus-5-5-high"}}。
 type suggestedMap struct {
 	Plugin  string            `json:"plugin"`
@@ -128,7 +128,7 @@ type suggestedMap struct {
 	Map     map[string]string `json:"map"`
 }
 
-// suggestMap 是 GET /admin/api/suggested-map：加号时推荐的模型名映射（客户端发的名字 → 发给上游的名字），只给建议、不写设置。
+// suggestMap 是 GET /api/suggested-map：加号时推荐的模型名映射（客户端发的名字 → 发给上游的名字），只给建议、不写设置。
 // 写了 account 且这个号拉到了清单就按清单算，否则用插件的起点表。错误：400 没写 plugin、号不是这个插件的；404 没有这个插件或号。
 func (a *Admin) suggestMap(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()

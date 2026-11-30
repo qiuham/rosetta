@@ -435,7 +435,7 @@ func (g *Gateway) candidates(model string) []nodeInfo {
 	return out
 }
 
-// SuggestMap 是推荐的模型名映射（管理网页 GET /admin/api/suggested-map）：号 id 拉到了清单就按清单算（catalog.Suggest），
+// SuggestMap 是推荐的模型名映射（管理网页 GET /api/suggested-map）：号 id 拉到了清单就按清单算（catalog.Suggest），
 // 否则用插件登记的起点表（reg.Plugin.StartMap）；插件没有起点表时给空表。不写任何设置。
 func (g *Gateway) SuggestMap(ctx context.Context, plugin, id string) (admin.MapSuggestion, error) {
 	p, ok := pluginOf(g.Loader.Current(), plugin)

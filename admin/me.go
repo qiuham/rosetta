@@ -8,7 +8,7 @@ import (
 	"rosetta/store"
 )
 
-// changeMyPasswordBody 是 PUT /admin/api/me/password 的正文：旧密码和新密码。
+// changeMyPasswordBody 是 PUT /api/me/password 的正文：旧密码和新密码。
 type changeMyPasswordBody struct {
 	OldPassword string `json:"old_password"`
 	Password    string `json:"password"`

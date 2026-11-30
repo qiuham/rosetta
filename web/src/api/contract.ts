@@ -8,10 +8,10 @@
  *   - 设计出处写在注释里：plan-web-v2.md 的节号（下称 web-v2），plan-order.md 的待定问题号（下称 待定）。
  *
  * 全部接口的共同规矩（已实现的照旧，新接口照这个做）：
- *   1. 接口都在 /admin/api/ 下；本文件和 endpoints 表里写的 /api/x、/x 都是 /admin/api/x 的简写。
- *      登录靠会话 cookie `rosetta_session`（HttpOnly、SameSite=Strict、Path=/admin/）。
- *      网页本身挂在 /admin/ 下：登录页 /admin/login，各页 /admin/dashboard、/admin/accounts……服务端对 /admin/ 下
- *      没有对应文件的 GET 一律回 index.html，刷新哪一页都能打开（admin/admin.go 的 page）。模型入口 /v1/… 不变。
+ *   1. 接口都在 /api/ 下；本文件和 endpoints 表里写的 /x 都是 /api/x 的简写。
+ *      登录靠会话 cookie `rosetta_session`（HttpOnly、SameSite=Strict、Path=/）。
+ *      网页本身挂在根地址（照 sub2api）：登录页 /login，各页 /dashboard、/accounts……服务端对没有对应文件的网页地址
+ *      一律回 index.html，刷新哪一页都能打开（admin/admin.go 的 page、app/gateway.go 的 site）。模型入口 /v1/… 不变。
  *   2. 谁能调分三种：
  *        公开   —— 不用登录。
  *        登录   —— 任何登录了的用户（管理员或普通用户）。普通用户只看得到、改得到自己名下的东西，服务端负责收窄范围。

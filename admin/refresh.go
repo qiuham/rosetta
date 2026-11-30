@@ -8,13 +8,13 @@ import (
 
 // 手动刷新令牌（v2-refresh）。照 sub2api 的 POST /accounts/:id/refresh 和 POST /accounts/batch-refresh
 // （internal/server/routes/admin.go 第 400、428 行）、CPA 的 POST /auth-files/refresh（internal/api/server_management.go
-// 第 188 行，name 或 all）。批量走已有的 POST /admin/api/accounts/batch，action 写 refresh。
+// 第 188 行，name 或 all）。批量走已有的 POST /api/accounts/batch，action 写 refresh。
 
 // ErrCannotRefresh 是这个号不能刷新令牌（被上游停用了、不是登录的号）：接口回 400。暂停的号能刷新。
 var ErrCannotRefresh = errors.New("账号不支持刷新令牌")
 
-// refreshBody 是 POST /admin/api/accounts/{id}/refresh 的正文。刷新失败不算接口失败（回 200），error 是原因。
-// 例：{"ok":false,"error":"授权已撤销"}。号卡片的新状态再读 GET /admin/api/accounts。
+// refreshBody 是 POST /api/accounts/{id}/refresh 的正文。刷新失败不算接口失败（回 200），error 是原因。
+// 例：{"ok":false,"error":"授权已撤销"}。号卡片的新状态再读 GET /api/accounts。
 type refreshBody struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
