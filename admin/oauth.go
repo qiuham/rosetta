@@ -154,6 +154,7 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 		a.storeError(w, "保存登录状态", err)
 		return
 	}
+	a.d.Log.Info("网页登录开始", "account", p.Account, "plugin", p.Plugin, "relogin", p.Relogin)
 	writeJSON(w, http.StatusOK, oauthStarted{URL: login.AuthURL(state, base64.RawURLEncoding.EncodeToString(sum[:])),
 		State: state, ExpiresAt: stamp(p.ExpiresAt)})
 }
@@ -177,6 +178,12 @@ type oauthFinished struct {
 	Plan    string `json:"plan"`
 }
 
+// oauthFail 写错误回复，并记一行 Warn（只记状态码和给人看的原因，不记回调地址、code、state、verifier）。
+func (a *Admin) oauthFail(w http.ResponseWriter, status int, msg string, kv ...any) {
+	a.d.Log.Warn("网页登录失败", append([]any{"status", status, "reason", msg}, kv...)...)
+	writeError(w, status, msg)
+}
+
 // oauthFinish 完成一次登录：换令牌、存成号。新号 201，更新已有的号 200。
 // 错误：400 地址不对、带 error（正文是 error_description 原文）、authorization code 不对；403 不是发起的管理员；
 // 409 重新登录登进去的是别的号，或新号的编号这时已经有了；410 没有这次登录（过期了、已经完成、state 不对）；
@@ -188,11 +195,11 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	q, err := parseCallback(b.Callback)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		a.oauthFail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if e := q.Get("error"); e != "" {
-		writeError(w, http.StatusBadRequest, "授权失败："+cmp.Or(q.Get("error_description"), e))
+		a.oauthFail(w, http.StatusBadRequest, "授权失败："+cmp.Or(q.Get("error_description"), e))
 		return
 	}
 	code, state := q.Get("code"), q.Get("state")
@@ -200,14 +207,14 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 		code = c
 		if s != "" {
 			if state != "" && state != s {
-				writeError(w, http.StatusBadRequest, "回调 URL 的 code 和 state 不一致")
+				a.oauthFail(w, http.StatusBadRequest, "回调 URL 的 code 和 state 不一致")
 				return
 			}
 			state = s
 		}
 	}
 	if code == "" || state == "" {
-		writeError(w, http.StatusBadRequest, "回调 URL 缺少 code 或 state")
+		a.oauthFail(w, http.StatusBadRequest, "回调 URL 缺少 code 或 state")
 		return
 	}
 	p, forbidden, err := a.d.Store.TakeOAuthLogin(r.Context(), state, currentUser(r), a.d.Now())
@@ -217,15 +224,15 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case forbidden && p != nil:
-		writeError(w, http.StatusForbidden, "本次授权由 "+p.User+" 发起，只能由其完成")
+		a.oauthFail(w, http.StatusForbidden, "本次授权由 "+p.User+" 发起，只能由其完成", "account", p.Account, "plugin", p.Plugin)
 		return
 	case p == nil:
-		writeError(w, http.StatusGone, "授权已过期或已完成，请重新开始")
+		a.oauthFail(w, http.StatusGone, "授权已过期或已完成，请重新开始", "code_len", len(code), "state_len", len(state))
 		return
 	}
 	login, client, err := a.d.Login(p.Plugin, p.Proxy)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		a.oauthFail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), loginTimeout)
@@ -236,18 +243,18 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 		if _, ok := errors.AsType[*cred.HTTPError](err); ok {
 			status = http.StatusBadRequest
 		}
-		writeError(w, status, "授权失败："+err.Error())
+		a.oauthFail(w, status, "授权失败："+err.Error(), "account", p.Account, "plugin", p.Plugin)
 		return
 	}
 	id, status, err := a.saveLogin(ctx, p, got.Credential)
 	if err != nil {
 		switch {
 		case errors.Is(err, errOtherAccount):
-			writeError(w, http.StatusConflict, "账号 "+p.Account+" 保存失败："+err.Error())
+			a.oauthFail(w, http.StatusConflict, "账号 "+p.Account+" 保存失败："+err.Error(), "plugin", p.Plugin)
 		case isStoreError(err):
 			a.storeError(w, "保存账号 "+p.Account, err)
 		default:
-			writeError(w, http.StatusBadRequest, "保存账号 "+p.Account+" 失败："+err.Error())
+			a.oauthFail(w, http.StatusBadRequest, "保存账号 "+p.Account+" 失败："+err.Error(), "plugin", p.Plugin)
 		}
 		return
 	}
