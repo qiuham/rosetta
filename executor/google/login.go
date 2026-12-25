@@ -40,7 +40,8 @@ func (e *Executor) AuthURL(state, _ string) string {
 //  2. 取邮箱：GET {UserInfoURL}（CPA FetchUserInfo，第 278 到 321 行；User-Agent 用默认身份的）；
 //  3. 取项目编号：同第一次用时的开通（project.go 的 discover：loadCodeAssist，必要时 onboardUser）。
 //
-// CPA 第 2、3 步失败时整个登录失败；这里只有第 1 步失败才报错，邮箱、项目拿不到留空（项目第一次用时再开通）。
+// CPA 第 2、3 步失败时整个登录失败；这里第 2 步（取邮箱）失败也报错（邮箱是认号的依据，不能留空）；
+// 第 3 步项目拿不到先留空（项目第一次用时再开通）。
 func (e *Executor) Redeem(ctx context.Context, client *http.Client, code, _, _ string) (cred.Redeemed, error) {
 	var acct cred.Account // 还没有号：值取插件设置
 	api := e.api(acct)
@@ -62,7 +63,11 @@ func (e *Executor) Redeem(ctx context.Context, client *http.Client, code, _, _ s
 		ExpiresAt: e.opt.Now().Add(e.lifetime(acct, t.ExpiresIn)).UTC().Truncate(time.Second), State: cred.StateOK}
 	ctx, cancel := context.WithTimeout(ctx, seconds(api.ProvisionTimeout))
 	defer cancel()
-	c.Email = e.userEmail(ctx, client, c.AccessToken)
+	email, err := e.userEmail(ctx, client, c.AccessToken)
+	if err != nil {
+		return cred.Redeemed{}, err
+	}
+	c.Email = email
 	plan := ""
 	if p, err := e.discover(ctx, client, acct, c, &plan); err == nil {
 		c.ProjectID = p
@@ -70,8 +75,8 @@ func (e *Executor) Redeem(ctx context.Context, client *http.Client, code, _, _ s
 	return cred.Redeemed{Credential: c, Plan: plan}, nil
 }
 
-// userEmail 取登录的邮箱；取不到返回空串。
-func (e *Executor) userEmail(ctx context.Context, client *http.Client, token string) string {
+// userEmail 取登录的邮箱；取不到或空着时报错（照 CPA FetchUserInfo：登录失败，不留一个认不出身份的号）。
+func (e *Executor) userEmail(ctx context.Context, client *http.Client, token string) (string, error) {
 	h := http.Header{}
 	h.Set("Authorization", "Bearer "+token)
 	h.Set("User-Agent", cred.FillVersion(e.api(cred.Account{}).APIHeaders["User-Agent"], e.version(cred.Account{})))
@@ -79,7 +84,11 @@ func (e *Executor) userEmail(ctx context.Context, client *http.Client, token str
 		Email string `json:"email"`
 	}
 	if err := cred.GetJSON(ctx, client, e.api(cred.Account{}).UserInfoURL, h, &info); err != nil {
-		return ""
+		return "", errors.New("取登录的邮箱失败：" + err.Error())
 	}
-	return strings.TrimSpace(info.Email)
+	email := strings.TrimSpace(info.Email)
+	if email == "" {
+		return "", errors.New("取登录的邮箱失败：回复里没有邮箱")
+	}
+	return email, nil
 }

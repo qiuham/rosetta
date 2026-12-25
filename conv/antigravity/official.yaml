@@ -25,7 +25,9 @@ errors:
   - {status: 429, code: INSUFFICIENT_G1_CREDITS_BALANCE, signal: usage_limit}
   # 限流：按 RetryInfo 等，同号再试一次；等的时长超过 max_retry_wait 时核心摘除到那时、换号（CPA 同上：小于 3 秒原号、长的冷却换号）
   - {status: 429, code: RATE_LIMIT_EXCEEDED, signal: retry_after}
-  # 模型容量满（503）：同上，按 RetryInfo 等（CPA conductor_home.go 1771-1805 认这几个 reason；冷却走通用 503，60 秒或 Retry-After）
+  # 模型容量满（503 或 429）：同上，按 RetryInfo 等（CPA conductor_home.go 1771-1805、antigravity_executor_credits.go 212-214
+  # 认这几个 reason；429 也会带 MODEL_CAPACITY_EXHAUSTED）
+  - {status: 429, code: MODEL_CAPACITY_EXHAUSTED, signal: retry_after}
   - {status: 503, code: MODEL_CAPACITY_EXHAUSTED, signal: retry_after}
   - {status: 503, code: CAPACITY_EXHAUSTED, signal: retry_after}
 agy:

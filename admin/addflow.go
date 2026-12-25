@@ -60,9 +60,6 @@ func (a *Admin) check(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if b.MaxConcurrency != nil && *b.MaxConcurrency < 0 {
-		ps = append(ps, Problem{Field: "max_concurrency", Message: "并发数不能是负数"})
-	}
 	res := checkResult{Problems: append([]Problem{}, ps...)}
 	res.OK = len(res.Problems) == 0
 	writeJSON(w, http.StatusOK, res)

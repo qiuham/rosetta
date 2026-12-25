@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"bytes"
 	"strings"
 	"time"
 
@@ -81,8 +82,17 @@ func (e *errField) detail(x *jsonv.Node) {
 
 func errFields(body []byte) errField {
 	var e errField
-	n, err := jsonv.Parse(body)
-	if err != nil || n.Kind() != jsonv.KindObject {
+	n, err := jsonv.Parse(bytes.TrimSpace(body))
+	if err != nil {
+		return e
+	}
+	if n.Kind() == jsonv.KindArray { // Google 流式接口不带 alt=sse 时外面套一层数组：[{"error":{…}}]（同 errors.go）
+		if n.Len() == 0 {
+			return e
+		}
+		n = n.Index(0)
+	}
+	if n.Kind() != jsonv.KindObject {
 		return e
 	}
 	o := n.Get("error")

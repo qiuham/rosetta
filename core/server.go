@@ -41,6 +41,10 @@ type Config[M, E any] struct {
 	SessionTTL time.Duration
 	// BeforeAttempt 在每次真正发出前调用。业务包可用它做前置动作；业务包自己发的 Side 不调用。
 	BeforeAttempt func(context.Context, *Attempt)
+	// RouteKeys 可选：把 Inspect 读出的路由键翻成候选路由键（按顺序试，第一条在快照里有路由的算，选中的键写回
+	// Inspect.RouteKey 给挑号、记录、转换器看）。例：agy 网关把模型和 reasoning_effort 拆开发，业务包按号支持的
+	// 模型目录合成实际模型名，先按目标模型路由，没有号接再退回原来的键。
+	RouteKeys func(caller Caller, req *Req, key string) []string
 	// HeldMax、HeldIdle 是留着的上游 WebSocket 连接（held.go）的上限：最多几条（0 表示 256）、空闲多久关掉（0 表示 10 分钟）。
 	HeldMax  int
 	HeldIdle time.Duration
@@ -121,11 +125,16 @@ func (s *Server[M, E]) Apply(snap *Snapshot) error {
 // Route 按当前快照查路由：入口路径 + 路由键 → 第一条匹配的路由。还没有快照或没有路由时返回 false。
 // 业务包的应用路由（例：本地数 token）要和核心用同一张路由表时用它。
 func (s *Server[M, E]) Route(entryPath, key string) (Route, bool) {
+	return s.RouteFor(entryPath, key, "")
+}
+
+// RouteFor 同 Route，按客户端（Caller.Harness）匹配带 Harness 的键。
+func (s *Server[M, E]) RouteFor(entryPath, key, harness string) (Route, bool) {
 	c := s.snap.Load()
 	if c == nil {
 		return Route{}, false
 	}
-	return c.route(entryPath, key)
+	return c.route(entryPath, key, harness)
 }
 
 // Converters 返回本程序编进来的上游转换器的实现名，排好序。业务包拼快照时用（5.5）。

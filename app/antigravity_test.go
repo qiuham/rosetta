@@ -213,8 +213,8 @@ func TestAntigravityAgyGateway(t *testing.T) {
 	for {
 		rs, err := e.gw.Store.Requests(context.Background(), store.RequestQuery{Limit: 10})
 		if err == nil && len(rs) == 1 {
-			if rs[0].Harness != "agy" {
-				t.Fatalf("请求记录的客户端：%q，要 agy", rs[0].Harness)
+			if rs[0].Harness != "agy" || rs[0].Model != "gemini-4-neon-low" {
+				t.Fatalf("请求记录：%q %q，要 agy gemini-4-neon-low", rs[0].Harness, rs[0].Model)
 			}
 			break
 		}
@@ -222,6 +222,79 @@ func TestAntigravityAgyGateway(t *testing.T) {
 			t.Fatal("等了 5 秒没有请求记录")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// agy 网关的 base 模型名在默认配置（没写 models 白名单、没写 model_map）也能路由：号的清单里只有带档位的全名
+// （gemini-4-neon-high/low），路由按清单拆出的 base 名接住请求，转换器再按 reasoning_effort 合成全名。
+func TestAntigravityAgyGatewayDefaultRouting(t *testing.T) {
+	e := newAGEnvGoogle(t, "proj-1", "client_version: 1.5.18")
+	e.fa.Push(fakeag.Text("你好"))
+	if _, err := e.gw.Catalog.Sync(context.Background(), pluginids.Google); err != nil {
+		t.Fatal(err)
+	}
+	if status, out := agyPost(t, e.srv.URL, "gemini-4-neon", "low"); status != 200 {
+		t.Fatalf("状态 %d：%s", status, out)
+	}
+	if got := e.chats(t)[0]["model"]; got != "gemini-4-neon-low" {
+		t.Fatalf("上游模型 %v", got)
+	}
+	// 目录里没有的档位（minimal）：按号接的最高档回落，不发号没有的 base 名。
+	e.fa.Push(fakeag.Text("你好"))
+	if status, out := agyPost(t, e.srv.URL, "gemini-4-neon", "minimal"); status != 200 {
+		t.Fatalf("不支持的档位状态 %d：%s", status, out)
+	}
+	if got := e.chats(t)[1]["model"]; got != "gemini-4-neon-high" {
+		t.Fatalf("不支持的档位上游模型 %v", got)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rs, err := e.gw.Store.Requests(context.Background(), store.RequestQuery{Limit: 10})
+		if err == nil && len(rs) == 2 {
+			if rs[0].Model != "gemini-4-neon-high" || rs[1].Model != "gemini-4-neon-low" {
+				t.Fatalf("请求记录的模型：%q %q", rs[0].Model, rs[1].Model)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("等了 5 秒没有请求记录")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// 多账号档位不一致：A 只有 low、B 只有 high，agy 请求 high 要路由到 B（不能先选 A 再静默降档）。
+func TestAntigravityAgyGatewayEffortPicksSupportingAccount(t *testing.T) {
+	e := newAGEnvGoogle(t, "proj-1", "client_version: 1.5.18")
+	ctx := context.Background()
+	lowOnly := `models: ["gemini-4-neon-low"]`
+	must(t, e.gw.Store.UpdateAccount(ctx, "ag01", store.AccountChange{Options: &lowOnly}))
+	c2 := store.Credential{AccessToken: "test-ag-access-2", RefreshToken: "test-ag-refresh-2", ExpiresAt: time.Now().Add(time.Hour),
+		ProjectID: "proj-1", State: store.StateOK}
+	e.fa.AddToken(c2.AccessToken, c2.RefreshToken)
+	must(t, e.gw.Store.AddAccount(ctx, store.Account{ID: "ag02", Plugin: pluginids.Google, Auth: account.AuthOAuth,
+		Options: `models: ["gemini-4-neon-high"]`, Enabled: true}, c2))
+	if err := e.gw.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	e.fa.Push(fakeag.Text("你好"), fakeag.Text("你好"))
+	if status, out := agyPost(t, e.srv.URL, "gemini-4-neon", "high"); status != 200 {
+		t.Fatalf("high 状态 %d：%s", status, out)
+	}
+	if got := e.chats(t)[0]["model"]; got != "gemini-4-neon-high" {
+		t.Fatalf("high 上游模型 %v", got)
+	}
+	if auth := e.fa.Calls("streamGenerateContent")[0].Header.Get("Authorization"); auth != "Bearer test-ag-access-2" {
+		t.Fatalf("high 应该走支持 high 的 ag02：%q", auth)
+	}
+	if status, out := agyPost(t, e.srv.URL, "gemini-4-neon", "low"); status != 200 {
+		t.Fatalf("low 状态 %d：%s", status, out)
+	}
+	if got := e.chats(t)[1]["model"]; got != "gemini-4-neon-low" {
+		t.Fatalf("low 上游模型 %v", got)
+	}
+	if auth := e.fa.Calls("streamGenerateContent")[1].Header.Get("Authorization"); auth != "Bearer test-ag-access-0" {
+		t.Fatalf("low 应该走支持 low 的 ag01：%q", auth)
 	}
 }
 

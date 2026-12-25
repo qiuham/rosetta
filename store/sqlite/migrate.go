@@ -296,6 +296,21 @@ UPDATE requests SET upstream_transport = transport, transport = '';
 	`
 ALTER TABLE requests ADD COLUMN harness TEXT NOT NULL DEFAULT '';
 `,
+	// 第 27 版：网页 OAuth 登录还没完成的一行（store.OAuthLogin；plan-web-v2 5.4/5.6）：按 state 存，重启、多副本都能接着完成。
+	`
+CREATE TABLE oauth_logins (
+	state      TEXT PRIMARY KEY,
+	plugin     TEXT NOT NULL,
+	account    TEXT NOT NULL,
+	relogin    INTEGER NOT NULL,
+	verifier   TEXT NOT NULL,
+	user       TEXT NOT NULL,
+	settings   TEXT NOT NULL,
+	proxy      TEXT NOT NULL,
+	created_at BIGINT NOT NULL,
+	expires_at BIGINT NOT NULL
+);
+`,
 }
 
 // migrate 把表结构升到最新。每个版本一个事务；事务一开始就拿写锁（_txlock=immediate），

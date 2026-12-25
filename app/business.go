@@ -106,9 +106,12 @@ func (r reporter) Record(rec core.Record) {
 	if rec.Class == llm.ClassQuotaProbe && rec.Node != "" && rec.Status != 0 {
 		r.g.probed(rec.Node, rec.Start) // 客户端自己发来的额度探测也算
 	}
-	model := rec.RouteKey
-	if c, ok := rec.Opts.(interface{ CommonOptions() *llm.Common }); ok {
-		model = c.CommonOptions().MapModel(model)
+	model := rec.Model
+	if model == "" {
+		model = rec.RouteKey
+		if c, ok := rec.Opts.(interface{ CommonOptions() *llm.Common }); ok {
+			model = c.CommonOptions().MapModel(model)
+		}
 	}
 	plugin, platform := "", ""
 	if m := r.g.nodes.Load(); m != nil && rec.Node != "" {

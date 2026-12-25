@@ -62,9 +62,13 @@ type Node struct {
 }
 
 // Accepts 报告节点接不接路由键 key（见 Keys、Except）。
-func (n *Node) Accepts(key string) bool {
+func (n *Node) Accepts(key string) bool { return n.AcceptsFor(key, "") }
+
+// AcceptsFor 同 Accepts，并且只认适用于这个客户端（Caller.Harness）的键：KeyMatch.Harness 非空时只给那个客户端用
+// （例：Antigravity 的 agy 网关 base 模型名只给 harness=agy 的请求）。
+func (n *Node) AcceptsFor(key, harness string) bool {
 	for _, k := range n.Except {
-		if k.match(key) {
+		if k.matchHarness(key, harness) {
 			return false
 		}
 	}
@@ -72,7 +76,7 @@ func (n *Node) Accepts(key string) bool {
 		return true
 	}
 	for _, k := range n.Keys {
-		if k.match(key) {
+		if k.matchHarness(key, harness) {
 			return true
 		}
 	}
@@ -90,8 +94,8 @@ func (n *Node) has(need Attrs) bool {
 }
 
 // serves 报告节点在路由 r 下能不能接路由键 key：参加挑选、接这个键、有路由要的属性。
-func (n *Node) serves(r *Route, key string) bool {
-	return n.Weight > 0 && n.has(r.Need) && n.Accepts(key)
+func (n *Node) serves(r *Route, key, harness string) bool {
+	return n.Weight > 0 && n.has(r.Need) && n.AcceptsFor(key, harness)
 }
 
 // Pool 是一组可以互相替换的节点。
@@ -121,6 +125,8 @@ type KeyMatch struct {
 	Exact  string
 	Glob   string // 文件名式通配（path.Match 的写法），例："gpt-5*"
 	Prefix string // Exact、Glob 都空时用；空前缀匹配所有键
+	// Harness 非空时只给这个客户端（Caller.Harness）用；空表示不限客户端。路由、挑选时按请求的 harness 过滤。
+	Harness string
 }
 
 func (k KeyMatch) match(key string) bool {
@@ -132,6 +138,10 @@ func (k KeyMatch) match(key string) bool {
 		return err == nil && ok
 	}
 	return strings.HasPrefix(key, k.Prefix)
+}
+
+func (k KeyMatch) matchHarness(key, harness string) bool {
+	return (k.Harness == "" || k.Harness == harness) && k.match(key)
 }
 
 // Route 是入口路径 + 路由键 → 节点池。池里至少有一个节点能接这个键（Node.serves）时路由才算匹配，否则看下一条。
@@ -213,13 +223,13 @@ func compile(s *Snapshot, upstreams, clients map[string]bool) (*compiled, error)
 }
 
 // route 按入口路径和路由键找路由：第一条键匹配、池里有节点能接这个键的。
-func (c *compiled) route(path, key string) (Route, bool) {
+func (c *compiled) route(path, key, harness string) (Route, bool) {
 	for _, r := range c.routes[path] {
-		if !r.Key.match(key) {
+		if !r.Key.matchHarness(key, harness) {
 			continue
 		}
 		for _, n := range c.pools[r.Pool].nodes {
-			if n.serves(&r, key) {
+			if n.serves(&r, key, harness) {
 				return r, true
 			}
 		}

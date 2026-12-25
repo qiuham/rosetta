@@ -240,7 +240,7 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 		}
 	}
 	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.Agy.ChatPath,
-		Header: header(o, client), Body: body, UpstreamStream: true, TLS: o.TLS}
+		Header: header(o, client), Body: body, Model: r.Model, UpstreamStream: true, TLS: o.TLS}
 	rd := &reader{dec: decodeStream(r), o: o, id: a.RequestID, created: a.Start.Unix(), now: a.Now, marks: a.Marks}
 	if title {
 		rd.dec.titleJSON = len(r.OutputFormat) > 0

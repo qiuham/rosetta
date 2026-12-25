@@ -70,10 +70,10 @@ type pickResult struct {
 
 // pick 挑一个节点：只看在路由 r 下能接路由键 key 的（Node.serves），去掉排除的、摘除没到期的；剩下的只留 Tier 最小的一层；
 // 有粘性键按加权最高随机权重散列挑，否则平滑加权轮转。
-func (p *picker) pick(ps *poolState, r *Route, key string, exclude map[nodeKey]bool, sticky string, now time.Time) pickResult {
+func (p *picker) pick(ps *poolState, r *Route, key string, exclude map[nodeKey]bool, sticky string, now time.Time, harness string) pickResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	cand, res := p.candidates(ps, r, key, exclude, now)
+	cand, res := p.candidates(ps, r, key, exclude, now, harness)
 	if len(cand) == 0 {
 		return res
 	}
@@ -86,11 +86,11 @@ func (p *picker) pick(ps *poolState, r *Route, key string, exclude map[nodeKey]b
 // candidates 是能挑的节点：在路由 r 下接路由键 key、没排除、没摘除，只留 Tier 最小的一层。一个也没有时 res 说原因：
 // 没有节点接这个键（ExplainNoNode）、都在摘除（ExplainAllEjected，带最早恢复的时刻）、别的（ExplainNoAvailable）。
 // 调用方拿着 p.mu。
-func (p *picker) candidates(ps *poolState, r *Route, key string, exclude map[nodeKey]bool, now time.Time) (cand []*Node, res pickResult) {
+func (p *picker) candidates(ps *poolState, r *Route, key string, exclude map[nodeKey]bool, now time.Time, harness string) (cand []*Node, res pickResult) {
 	var earliest time.Time
 	ejectedAll, served := true, false
 	for _, n := range ps.nodes {
-		if !n.serves(r, key) {
+		if !n.serves(r, key, harness) {
 			continue
 		}
 		served = true

@@ -22,6 +22,7 @@ const maxErrorBody = 1 << 20
 // attempt 向一个节点发一次请求。成功（回复写完）返回 nil。
 func (c *call[M, E]) attempt(n *Node) *failure {
 	c.transport, c.reused, c.events = "", false, c.events[:0]
+	c.model = ""
 	if !c.out.committed() {
 		// 上一次尝试没提交：丢掉它的写者缓存和还没写出去的头状态。
 		c.w = nil
@@ -42,6 +43,7 @@ func (c *call[M, E]) attempt(n *Node) *failure {
 		}
 		return f
 	}
+	c.sentVersion = cred.Version
 	a := &Attempt{Node: n.ID, NodeAttrs: mergeAttrs(n.Attrs, cred.Attrs), RouteAttrs: c.route.Attrs, Opts: n.Opts, Op: c.ins.Op, Class: c.ins.Class,
 		ClientStream: c.ins.ClientStream, ClientFormat: c.client.Format(), Harness: c.caller.Harness, Caller: c.caller.Name, StickyKey: c.ins.StickyKey, N: c.attempts,
 		RequestID: c.id, Start: c.start, Now: c.s.cfg.Now(), BaseURL: n.Endpoint.BaseURL}
@@ -65,6 +67,7 @@ func (c *call[M, E]) attempt(n *Node) *failure {
 	if err != nil {
 		return &failure{fatal: true, f: Failure{Status: http.StatusBadRequest, Code: CodeInvalidRequest, Message: err.Error()}}
 	}
+	c.model = or.Model
 	actx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
 	to := c.pool.pool.Timeouts

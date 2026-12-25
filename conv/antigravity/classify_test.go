@@ -42,6 +42,10 @@ func TestClassify(t *testing.T) {
 		{"带 details 的 429 查表", 429, ge("RESOURCE_EXHAUSTED", `[{"reason":"RATE_LIMIT_EXCEEDED"}]`),
 			plugin.Signal{Then: plugin.RetrySame, Times: 1, Wait: time.Second, Reason: llm.PresetRetryAfter}},
 		{"带 details、表里没有：回错", 429, ge("RESOURCE_EXHAUSTED", `[{"reason":"SOME_NEW_REASON"}]`), plugin.Signal{Then: plugin.Return}},
+		{"外面套数组的 429 也查表", 429, "[" + ge("RESOURCE_EXHAUSTED", `[{"reason":"RATE_LIMIT_EXCEEDED"}]`) + "]",
+			plugin.Signal{Then: plugin.RetrySame, Times: 1, Wait: time.Second, Reason: llm.PresetRetryAfter}},
+		{"429 模型容量满：按 RetryInfo 等", 429, ge("RESOURCE_EXHAUSTED", `[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"1s"},{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"MODEL_CAPACITY_EXHAUSTED"}]`),
+			plugin.Signal{Then: plugin.RetrySame, Times: 1, Wait: time.Second, Reason: llm.PresetRetryAfter}},
 		{"401 刷新", 401, `{"error":{"code":401,"status":"UNAUTHENTICATED"}}`,
 			plugin.Signal{Then: plugin.RetrySame, Times: 1, CredentialInvalid: true, Reason: llm.PresetCredentialInvalid}},
 		{"按 error.status 查", 503, `{"error":{"code":503,"status":"UNAVAILABLE"}}`, plugin.Signal{Then: plugin.RetryOther, Reason: llm.PresetRetryOther}},
@@ -77,7 +81,7 @@ func TestOptionsValidate(t *testing.T) {
 	if err := d.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if len(d.Errors) != 9 || d.Errors[0] != (errtab.Row{Status: 401, Signal: llm.PresetCredentialInvalid, Cooldown: 1800}) ||
+	if len(d.Errors) != 10 || d.Errors[0] != (errtab.Row{Status: 401, Signal: llm.PresetCredentialInvalid, Cooldown: 1800}) ||
 		len(d.SystemPrompt.Remove) != 1 || d.ClientVersion != "1.5.18" || d.MapModel("claude-opus-5-5") != "claude-opus-5-5" /* 默认值不放映射（11-26） */ ||
 		d.Agy.Prompt != "agy/1.5.18/prompt.json" {
 		t.Errorf("默认值：%+v", d)

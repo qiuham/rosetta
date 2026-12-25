@@ -325,7 +325,7 @@ func (g *Gateway) snapshot() (*core.Snapshot, map[string]nodeInfo, *entryTable) 
 		n := core.Node{ID: a.ID, Gen: a.Gen, Pool: poolName, Endpoint: core.Endpoint{BaseURL: a.BaseURL, HTTP1Only: e.HTTP1, Proxy: a.Proxy},
 			Converter: e.Name, Opts: o, Weight: 1, Tier: a.Priority, Group: e.Name}
 		if c, ok := o.(interface{ CommonOptions() *llm.Common }); ok {
-			n.Keys, n.Except = g.keysOf(a, c.CommonOptions())
+			n.Keys, n.Except = g.keysOf(a, c.CommonOptions(), o)
 		}
 		n.Weight = weight(a, n.Keys)
 		if cfg.SettingsOf(a.Plugin).CountTokens == config.CountUpstream && e.Format == llm.FormatClaude {
@@ -380,7 +380,7 @@ func routesOf(t *entryTable) []core.Route {
 //
 // 例：antigravity 的插件设置写别名 claude-opus-* → gemini-4-neon-high，号 ag01 的清单有 gemini-4-neon-high：
 // ag01 接 gemini-4-neon-high（清单）和 claude-opus-*（别名，前缀）。
-func (g *Gateway) keysOf(a account.Account, c *llm.Common) (keys, except []core.KeyMatch) {
+func (g *Gateway) keysOf(a account.Account, c *llm.Common, o any) (keys, except []core.KeyMatch) {
 	listed, _ := g.Catalog.AccountModels(a)
 	excluded := func(m string) bool { return globAny(c.ExcludeModels, m) }
 	served := func(m string) bool {
@@ -400,6 +400,22 @@ func (g *Gateway) keysOf(a account.Account, c *llm.Common) (keys, except []core.
 		for _, m := range listed {
 			if !excluded(m) {
 				keys = append(keys, core.KeyMatch{Exact: m})
+			}
+		}
+		// agy 网关发 base 模型名 + reasoning_effort（例 gemini-4-neon + low），上游清单里只有带档位的全名。
+		// 转换器知道哪些全名能拆出 base（Options.BaseModels）；这里把 base 加进路由键，只给 harness=agy 的请求用
+		// （别家客户端没配 model_map 时不能被 base 名劫持），并且只拆没被排除的模型。
+		if b, ok := o.(interface{ BaseModels([]string) []string }); ok {
+			allowed := make([]string, 0, len(listed))
+			for _, m := range listed {
+				if !excluded(m) {
+					allowed = append(allowed, m)
+				}
+			}
+			for _, base := range b.BaseModels(allowed) {
+				if !excluded(base) && !slices.Contains(listed, base) {
+					keys = append(keys, core.KeyMatch{Exact: base, Harness: "agy"})
+				}
 			}
 		}
 	}
@@ -445,14 +461,17 @@ func (g *Gateway) relieved(a account.Account) bool {
 
 // candidates 是当前快照里接模型 model 的节点，按优先级（Tier）、再按加号的先后排。本地数 token、GET /v1/models、
 // 没有号接时的错误文字用它。
-func (g *Gateway) candidates(model string) []nodeInfo {
+func (g *Gateway) candidates(model string) []nodeInfo { return g.candidatesFor(model, "") }
+
+// candidatesFor 同 candidates，按客户端（harness）匹配带 Harness 的键。
+func (g *Gateway) candidatesFor(model, harness string) []nodeInfo {
 	m := g.nodes.Load()
 	if m == nil {
 		return nil
 	}
 	var out []nodeInfo
 	for _, n := range *m {
-		if n.node.Weight > 0 && n.node.Accepts(model) {
+		if n.node.Weight > 0 && n.node.AcceptsFor(model, harness) {
 			out = append(out, n)
 		}
 	}

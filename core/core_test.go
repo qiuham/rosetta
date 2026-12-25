@@ -72,17 +72,17 @@ func TestRendezvous(t *testing.T) {
 	}
 	p := newPicker()
 	now := time.Now()
-	first := p.pick(ps, &Route{}, "k", nil, "alice\x00s1", now).node
+	first := p.pick(ps, &Route{}, "k", nil, "alice\x00s1", now, "").node
 	for range 10 {
-		if n := p.pick(ps, &Route{}, "k", nil, "alice\x00s1", now).node; n != first {
+		if n := p.pick(ps, &Route{}, "k", nil, "alice\x00s1", now, "").node; n != first {
 			t.Fatalf("同一个粘性键换了节点：%s → %s", first.ID, n.ID)
 		}
 	}
 	p.eject(first, now.Add(time.Minute), now)
-	if n := p.pick(ps, &Route{}, "k", nil, "alice\x00s1", now).node; n == first {
+	if n := p.pick(ps, &Route{}, "k", nil, "alice\x00s1", now, "").node; n == first {
 		t.Fatal("摘除的节点还被挑中")
 	}
-	if n := p.pick(ps, &Route{}, "k", nil, "alice\x00s1", now.Add(2*time.Minute)).node; n != first {
+	if n := p.pick(ps, &Route{}, "k", nil, "alice\x00s1", now.Add(2*time.Minute), "").node; n != first {
 		t.Fatal("摘除到期以后要回到原节点")
 	}
 }
@@ -131,11 +131,11 @@ func TestTiersAndKeys(t *testing.T) {
 	}
 	p, now := newPicker(), time.Now()
 	pick := func(key string) string {
-		r, ok := cp.route("POST /e", key)
+		r, ok := cp.route("POST /e", key, "")
 		if !ok {
 			return "-"
 		}
-		n := p.pick(cp.pools["p"], &r, key, nil, "", now).node
+		n := p.pick(cp.pools["p"], &r, key, nil, "", now, "").node
 		if n == nil {
 			return "?"
 		}
@@ -158,10 +158,10 @@ func TestTiersAndKeys(t *testing.T) {
 			t.Errorf("%s：挑到 %s，要 %s", c.key, got, c.want)
 		}
 	}
-	if r, _ := cp.route("POST /e", "claude-1"); r.Attrs["count"] != "upstream" {
+	if r, _ := cp.route("POST /e", "claude-1", ""); r.Attrs["count"] != "upstream" {
 		t.Errorf("claude-1 要走带 Need 的路由：%+v", r)
 	}
-	if r, _ := cp.route("POST /e", "gpt-5"); r.Attrs["count"] != "local" {
+	if r, _ := cp.route("POST /e", "gpt-5", ""); r.Attrs["count"] != "local" {
 		t.Errorf("gpt-5 没有带属性的节点，要走第二条路由：%+v", r)
 	}
 	for _, n := range []*Node{cp.nodes["a"], cp.nodes["b"]} {
@@ -175,7 +175,15 @@ func TestTiersAndKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := cp.route("POST /e", "claude-1"); ok {
+	if _, ok := cp.route("POST /e", "claude-1", ""); ok {
 		t.Error("没有节点接 claude-1，路由不该匹配（不参加挑选的节点不算）")
+	}
+}
+
+// 带 Harness 的路由键只匹配那个客户端的请求（例：Antigravity 的 agy 网关 base 模型名不劫持普通客户端）。
+func TestKeyMatchHarness(t *testing.T) {
+	n := &Node{ID: "a", Weight: 1, Keys: []KeyMatch{{Exact: "gemini-4-neon", Harness: "agy"}}}
+	if n.Accepts("gemini-4-neon") || n.AcceptsFor("gemini-4-neon", "claude_code") || !n.AcceptsFor("gemini-4-neon", "agy") {
+		t.Fatal("Harness 不能匹配别的客户端")
 	}
 }

@@ -109,7 +109,10 @@ func (c *Credentials) RefreshDue(ctx context.Context, nodes []string) {
 				return
 			}
 			defer func() { <-c.bg.slots }()
-			_ = r.Refresh(ctx, a.View(), cl, false) // 结果执行器已经记了；号的摘除照旧，等请求用到时按原来的规矩
+			// 已经开始的刷新不跟调用方（进程退出、配置重载、交班）的 ctx 一起取消（也不带它的截止时间）：刷新要自己做完、
+			// 写完结果；超时由执行器管（oauth.refreshTimeout，30 秒）。调用方的 ctx 只决定排队时要不要继续等。
+			rctx := context.WithoutCancel(ctx)
+			_ = r.Refresh(rctx, a.View(), cl, false) // 结果执行器已经记了；号的摘除照旧，等请求用到时按原来的规矩
 		}()
 	}
 }

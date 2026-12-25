@@ -70,6 +70,7 @@ type Record struct {
 	Caller    Caller
 	Route     Route
 	RouteKey  string
+	Model     string // 最后一次尝试实际发给上游的模型名（转换器在 OutRequest.Model 给的；空时业务包按 RouteKey 算）
 	Class     string // 请求类别（Inspect.Class）
 	Node      string // 最后一次尝试的节点
 	Attempts  int

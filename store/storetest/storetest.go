@@ -51,6 +51,7 @@ func Run(t *testing.T, open Open) {
 		{"删用户", userDelete},
 		{"输错密码上锁", logins},
 		{"会话", sessions},
+		{"网页登录状态", oauthLogins},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := open(t)
@@ -1013,5 +1014,66 @@ func migratePlugins(t *testing.T, s store.Store) {
 	must(t, s.MigratePlugins(ctx, m))
 	if rev3, _ := s.Revision(ctx); rev3 != rev2 {
 		t.Fatalf("再跑一遍不该改东西：修订号 %d → %d", rev2, rev3)
+	}
+}
+
+// oauthLogins：网页登录状态存进库、按 state 一次性取出；别的管理员来取不删；过期、重复取都拿不到；刚过期清掉。
+func oauthLogins(t *testing.T, s store.Store) {
+	l := store.OAuthLogin{State: "st-1", Plugin: "p-a", Account: "ag01", Relogin: true, Verifier: "v1", User: "boss",
+		Settings: `{"note":"n"}`, Proxy: "http://proxy", CreatedAt: at, ExpiresAt: at.Add(10 * time.Minute)}
+	must(t, s.SaveOAuthLogin(ctx, l, at))
+	got, forbidden, err := s.TakeOAuthLogin(ctx, "st-1", "other", at.Add(time.Second))
+	must(t, err)
+	if got == nil || !forbidden || got.State != "st-1" || got.Plugin != "p-a" || !got.Relogin || got.Verifier != "v1" ||
+		got.User != "boss" || got.Settings != l.Settings || got.Proxy != l.Proxy || !got.ExpiresAt.Equal(l.ExpiresAt) {
+		t.Fatalf("别的管理员来取：%+v %v", got, forbidden)
+	}
+	got, forbidden, err = s.TakeOAuthLogin(ctx, "st-1", "boss", at.Add(2*time.Second))
+	must(t, err)
+	if got == nil || forbidden || got.State != "st-1" || got.User != "boss" {
+		t.Fatalf("发起的管理员来取：%+v %v", got, forbidden)
+	}
+	if got, forbidden, err = s.TakeOAuthLogin(ctx, "st-1", "boss", at.Add(3*time.Second)); err != nil || got != nil || forbidden {
+		t.Fatalf("再取一次应该没有：%+v %v %v", got, forbidden, err)
+	}
+
+	// 过期（expires_at == now 也算过期）；过期时就算不是本人也返回没有。
+	l2 := l
+	l2.State, l2.User, l2.ExpiresAt = "st-2", "boss", at
+	must(t, s.SaveOAuthLogin(ctx, l2, at))
+	if got, forbidden, err = s.TakeOAuthLogin(ctx, "st-2", "other", at); err != nil || got != nil || forbidden {
+		t.Fatalf("过期时不算别的管理员：%+v %v %v", got, forbidden, err)
+	}
+	if got, forbidden, err = s.TakeOAuthLogin(ctx, "st-2", "boss", at); err != nil || got != nil || forbidden {
+		t.Fatalf("到期边界算过期：%+v %v %v", got, forbidden, err)
+	}
+
+	// 同一个 state 再存会覆盖；两个人同时取只有一个拿得到。
+	must(t, s.SaveOAuthLogin(ctx, l, at))
+	type res struct {
+		got       *store.OAuthLogin
+		forbidden bool
+		err       error
+	}
+	ch := make(chan res, 2)
+	for range 2 {
+		go func() {
+			got, forbidden, err := s.TakeOAuthLogin(ctx, "st-1", "boss", at.Add(time.Second))
+			ch <- res{got, forbidden, err}
+		}()
+	}
+	n := 0
+	for range 2 {
+		r := <-ch
+		must(t, r.err)
+		if r.forbidden {
+			t.Fatalf("本人取不该 403")
+		}
+		if r.got != nil {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("并发取同一个 state 应只有一个拿得到：%d", n)
 	}
 }

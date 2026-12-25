@@ -167,7 +167,8 @@ func busy(err error) *core.CredError {
 		Failure: core.Failure{Status: http.StatusTooManyRequests, Code: core.CodeRateLimit, Message: "账号都忙（并发满了），稍后再试"}}
 }
 
-// othersFree 报告同一个插件里有没有别的号还有空（不在冷却、没到上限）。粗略：不看那个号接不接这次的模型。
+// othersFree 报告同一个插件里有没有别的能接这次请求的号还有空（不在冷却、没到上限、接这次的模型）。
+// 核心把路由键放进了 ctx（core.RouteKeyFrom）；没有路由键时（单测、手发）不按模型过滤。
 func (g *Gateway) othersFree(ctx context.Context, self account.Account) bool {
 	cooling := map[string]bool{}
 	now := g.now()
@@ -176,8 +177,18 @@ func (g *Gateway) othersFree(ctx context.Context, self account.Account) bool {
 			cooling[c.Account] = true
 		}
 	}
+	var serves map[string]bool
+	if model := core.RouteKeyFrom(ctx); model != "" {
+		serves = map[string]bool{}
+		for _, n := range g.candidatesFor(model, core.HarnessFrom(ctx)) {
+			serves[n.acct.ID] = true
+		}
+	}
 	for _, a := range g.roster(ctx).Accounts() {
 		if a.ID == self.ID || a.Plugin != self.Plugin || a.Paused || cooling[a.ID] {
+			continue
+		}
+		if serves != nil && !serves[a.ID] {
 			continue
 		}
 		if limit := g.maxConcurrency(a); limit <= 0 || g.slots.inUse(slotKey{a.ID, a.Gen}) < limit {

@@ -183,6 +183,9 @@ func (d *DB) Revision(ctx context.Context) (int64, error) {
 
 // AddAccount 见 store.Store。
 func (d *DB) AddAccount(ctx context.Context, a store.Account, c store.Credential) error {
+	if a.MaxConcurrency < 0 {
+		return errors.New("并发数不能是负数")
+	}
 	headers, err := json.Marshal(a.Headers)
 	if err != nil {
 		return err

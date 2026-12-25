@@ -15,7 +15,7 @@ import (
 // claude-opus-4-6-thinking，haiku → sonnet）。sub2api 是写死的表；这里按清单算同样的几条规则，清单变了建议跟着变。
 
 // tiers 是档位后缀，越靠前档越高：同一个简称有几档时推荐最高的一档。
-var tiers = []string{"-high", "-thinking", "-medium", "-low"}
+var tiers = []string{"-xhigh", "-high", "-thinking", "-medium", "-low"}
 
 // fallbacks 是“清单里没有这一族就用那一族”：{没有的族, 顶上的族}。例：Antigravity 没有 haiku，claude-haiku-* 换成 sonnet。
 var fallbacks = [][2]string{{"claude-haiku-", "claude-sonnet-"}}
@@ -86,10 +86,10 @@ func newest(models []string, prefix string) string {
 	return best
 }
 
-// rankOf 把档换成能比的数：没有档位后缀的排在最高档后面、别的档前面（推断：不带后缀的是默认档）。
+// rankOf 把档换成能比的数：没有档位后缀的排在 -high 后面、-thinking 前面（推断：不带后缀的是默认档）。
 func rankOf(r int) int {
 	if r < 0 {
-		return 1 // 排在 -high（0）和 -thinking（1）之间：同一版本有 -high 时选 -high
+		return 3 // 在 -high（2）和 -thinking（4）之间：同一版本有 -high 时选 -high
 	}
 	return r * 2
 }

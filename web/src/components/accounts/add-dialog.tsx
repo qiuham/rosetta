@@ -272,10 +272,31 @@ type Guard = ReturnType<typeof useGuard>
 
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
-/** 地址里的 state（贴的是不是这次登录的，先在网页上看一眼）；只有 code 时没有。 */
-function stateOf(text: string) {
-  const q = text.includes("?") ? text.slice(text.indexOf("?") + 1) : text.includes("=") ? text : ""
-  return new URLSearchParams(q).get("state")
+/** 回调地址里的 state（贴的是不是这次登录的，先在网页上看一眼）；整段地址、查询串、Claude 的 code#state 都认。
+ * query 为真表示贴的是一段地址或查询串，原样交给服务端解析；只有 code 时才需要网页补上这次登录的 state。 */
+function callbackInput(text: string): { state: string | null; query: boolean } {
+  const t = text.trim()
+  if (!t) return { state: null, query: false }
+  const isURL = /^[a-z][a-z0-9+.-]*:/i.test(t) || t.startsWith("/") || t.includes("?")
+  if (isURL || t.includes("=")) {
+    try {
+      const u = isURL ? new URL(t, "http://local") : new URL("http://local/?" + t.replace(/^\?/, ""))
+      let state = u.searchParams.get("state")
+      if (!state && u.searchParams.get("code") && u.hash) {
+        const frag = u.hash.slice(1)
+        if (frag && !frag.includes("=")) state = decodeURIComponent(frag)
+      }
+      return { state, query: true }
+    } catch {
+      return { state: null, query: true }
+    }
+  }
+  const i = t.indexOf("#")
+  if (i >= 0) {
+    const state = t.slice(i + 1)
+    return { state: state || null, query: false }
+  }
+  return { state: null, query: false }
 }
 
 /**
@@ -318,14 +339,15 @@ function LoginStep({ plugin, relogin, draft, onBack, onDone, guard }: {
   }, [start])
   const submit = async () => {
     const text = callback.trim()
-    const st = stateOf(text)
-    if (st && started && st !== started.state) {
+    const parsed = callbackInput(text)
+    if (parsed.state && started && parsed.state !== started.state) {
       setStatus({ kind: "failed", text: "回调 URL 与本次登录不符" })
       return
     }
     setStatus({ kind: "redeeming" })
     try {
-      const cb = st ? text : `code=${encodeURIComponent(text)}&state=${started!.state}` // 只有 code：带上这次登录的 state
+      // 只有裸 code 时才补本次登录的 state；查询串、整段地址（包括带 error 的）原样交给服务端解析。
+      const cb = parsed.query || parsed.state ? text : `code=${encodeURIComponent(text)}&state=${started!.state}`
       const r = await guard(() => api.oauthFinish({ callback: cb }))
       const id = relogin?.id ?? draft.id.trim()
       onDone({ account: r.account, email: r.email, plan: r.plan, updated: !!relogin || r.account !== id })

@@ -86,6 +86,9 @@ func (f *fakeAuth) serve(w http.ResponseWriter, r *http.Request) {
 	case "www.googleapis.com/oauth2/v2/userinfo":
 		f.mu.Lock()
 		email, _, _ := who(f.challenge["ag-email"])
+		if strings.Contains(f.challenge["ag-email"], "noemail") {
+			email = ""
+		}
 		f.mu.Unlock()
 		reply(w, map[string]string{"email": email})
 	case "daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist":
@@ -184,6 +187,12 @@ func newOAuthEnv(t *testing.T) (*env, *fakeAuth) {
 	seed(t, filepath.Join(dir, "data", "rosetta.db"), true)
 	c := &clock{now: start}
 	pluginids.Seed(t, dir)
+	return openOAuthGateway(t, f, dir, c), f
+}
+
+// openOAuthGateway 在目录 dir 上起一套新网关（同一个数据库、新的进程内状态），用来验证重启后还能完成登录。
+func openOAuthGateway(t *testing.T, f *fakeAuth, dir string, c *clock) *env {
+	t.Helper()
 	gw, err := app.New(dir, app.Options{Poll: -1, Now: c.Now, Client: f.client()})
 	if err != nil {
 		t.Fatal(err)
@@ -191,9 +200,24 @@ func newOAuthEnv(t *testing.T) (*env, *fakeAuth) {
 	t.Cleanup(func() { _ = gw.Close() })
 	srv := httptest.NewServer(gw.Handler)
 	t.Cleanup(srv.Close)
-	e := &env{t: t, srv: srv, st: gw.Store, clock: c}
+	e := &env{t: t, srv: srv, st: gw.Store, clock: c, dir: dir}
 	e.admin = e.login("boss", adminPassword)
-	return e, f
+	return e
+}
+
+// TestOAuthLoginSurvivesRestart：start 在旧进程里，finish 落在新进程（新的网关、内存里没有这次 login）；靠库里
+// oauth_logins 的这一行接着换令牌、加号（plan-web-v2 5.1：一次登录在库里存一行，不放内存）。
+func TestOAuthLoginSurvivesRestart(t *testing.T) {
+	e, f := newOAuthEnv(t)
+	state, _ := e.startLogin(f, `{"plugin":"p_a00002","account":"cx07"}`, "c-restart")
+	e2 := openOAuthGateway(t, f, e.dir, e.clock)
+	status, r := e2.finish(e2.admin, cb("c-restart", state))
+	if status != http.StatusCreated || r["account"] != "cx07" {
+		t.Fatalf("重启后完成登录：%d %v", status, r)
+	}
+	if a, err := e2.st.Credential(context.Background(), "cx07"); err != nil || a.Email != "user@example.com" {
+		t.Fatalf("新号凭据：%+v %v", a, err)
+	}
 }
 
 // startLogin 调 start，要 200；把地址里的挑战记给 code。返回 state 和授权地址。
@@ -341,6 +365,44 @@ func TestOAuthRelogin(t *testing.T) {
 	}
 }
 
+// 回调 URL 的边界：fragment、Claude 的 code#state（含裸的和整段地址）、带 error 没 state、重复参数、超长、code#state 和 state 不一致。
+func TestOAuthCallbackEdges(t *testing.T) {
+	e, f := newOAuthEnv(t)
+	state, _ := e.startLogin(f, `{"plugin":"p_a00002","account":"cx05"}`, "c-frag")
+	if status, r := e.finish(e.admin, cb("c-frag", state)+"#frag"); status != http.StatusCreated {
+		t.Fatalf("带 fragment 的回调：%d %v", status, r)
+	}
+	state, _ = e.startLogin(f, `{"plugin":"p_a00002","account":"cx06"}`, "c-err")
+	if status, r := e.finish(e.admin, "http://localhost:1455/auth/callback?error=access_denied"); status != http.StatusBadRequest ||
+		!strings.Contains(r["error"], "access_denied") {
+		t.Fatalf("只有 error 没有 state：%d %v", status, r)
+	}
+	state, _ = e.startLogin(f, `{"plugin":"p_a00002","account":"cx06"}`, "c-dup-other")
+	if status, r := e.finish(e.admin, "http://localhost:1455/auth/callback?code=c-dup-other&code=x&state="+state); status != http.StatusBadRequest {
+		t.Fatalf("重复参数要 400：%d %v", status, r)
+	}
+	if status, r := e.finish(e.admin, "http://localhost:1455/auth/callback?code="+strings.Repeat("a", 4096)+"&state="+state); status != http.StatusBadRequest {
+		t.Fatalf("超长的回调要 400：%d %v", status, r)
+	}
+	if status, r := e.finish(e.admin, "http://localhost:1455/auth/callback?code=c-dup-other%23OTHER&state="+state); status != http.StatusBadRequest {
+		t.Fatalf("code#state 和 state 不一致要 400：%d %v", status, r)
+	}
+	if status, r := e.finish(e.admin, cb("c-dup-other", state)); status != http.StatusCreated { // 上面 400 都不该把 state 吃掉
+		t.Fatalf("state 还应能用：%d %v", status, r)
+	}
+	state, _ = e.startLogin(f, `{"plugin":"p_a00001","account":"cc01"}`, "c-hash-url")
+	if status, r := e.finish(e.admin, "http://localhost:54545/callback?code=c-hash-url#"+state); status != http.StatusCreated {
+		t.Fatalf("Claude 整段地址 ?code=…#state：%d %v", status, r)
+	}
+	state, _ = e.startLogin(f, `{"plugin":"p_a00003","account":"ag02"}`, "c-noemail")
+	if status, r := e.finish(e.admin, cb("c-noemail", state)); status == http.StatusCreated {
+		t.Fatalf("Google 取不到邮箱时登录应失败：%d %v", status, r)
+	}
+	if _, err := e.st.Credential(context.Background(), "ag02"); err == nil {
+		t.Fatal("取不到邮箱不该加号")
+	}
+}
+
 // state 过期、不对、用过，code 错，回调带 error，别的管理员来完成，start 的各种错。
 func TestOAuthErrors(t *testing.T) {
 	e, f := newOAuthEnv(t)
@@ -391,6 +453,7 @@ func TestOAuthErrors(t *testing.T) {
 		{`{"plugin":"nope","account":"x01"}`, http.StatusBadRequest},
 		{`{"plugin":"p_a00004","account":"x01"}`, http.StatusBadRequest}, // 兼容接口不收 oauth 号
 		{`{"plugin":"p_a00002","account":"cx01"}`, http.StatusConflict},
+		{`{"plugin":"p_a00002","account":"x01","options":"models: [\"x\""}`, http.StatusBadRequest},
 		{`{"plugin":"p_a00002","account":"bad name"}`, http.StatusBadRequest},
 		{`{"account":"nobody"}`, http.StatusNotFound},
 		{`{"plugin":"p_a00002"}`, http.StatusBadRequest},

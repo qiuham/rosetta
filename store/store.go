@@ -109,6 +109,12 @@ type Store interface {
 	// ActiveSessions 是每个用户 now 时还没过期的会话数。没有会话的用户不在里面。
 	ActiveSessions(ctx context.Context, now time.Time) (map[string]int, error)
 
+	// SaveOAuthLogin 记一次还没完成的网页 OAuth 登录（admin/oauth.go），同时清掉 now 时已经过期的行。
+	SaveOAuthLogin(ctx context.Context, l OAuthLogin, now time.Time) error
+	// TakeOAuthLogin 在一个写事务里按 state 取出这一行并删掉（一次性）。没有或 now 时已过期返回 nil；这一行的
+	// User 不是 user 时不删，返回这一行和 forbidden=true（计划 5.4 第 7 条，照 CPA/sub2api）。
+	TakeOAuthLogin(ctx context.Context, state, user string, now time.Time) (l *OAuthLogin, forbidden bool, err error)
+
 	// SaveCooldown 记下一个账号的冷却，盖掉它以前的那条。
 	SaveCooldown(ctx context.Context, c Cooldown) error
 	// Cooldowns 是 now 时还没到期的冷却，按账号编号排序。
@@ -225,6 +231,20 @@ const (
 	StateRelogin    = cred.StateRelogin
 	StateNeedsHuman = cred.StateNeedsHuman
 )
+
+// OAuthLogin 是一次还没完成的网页 OAuth 登录（admin/oauth.go）；一次登录在库里存一行，不放内存（plan-web-v2 5.1/5.6）。
+type OAuthLogin struct {
+	State     string // 32 个随机字节的 base64url；login 请求带过去的 state
+	Plugin    string
+	Account   string
+	Relogin   bool
+	Verifier  string // PKCE 的 verifier
+	User      string // 发起的管理员
+	Settings  string // 新号的设置（accountSettingsBody 的 JSON；重新登录时不用）
+	Proxy     string // 这次登录换令牌走的代理
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
 
 // Key 是一个客户端 key，只用来发模型请求（和 /status、/sync）。只存 sha256，不存明文。
 type Key struct {

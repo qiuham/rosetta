@@ -6,11 +6,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"rosetta/sdk/cred"
@@ -20,8 +20,8 @@ import (
 )
 
 // 网页登录加号（POST /api/oauth/start、finish）：
-//  1. start：管理员选插件、填名字和号的设置（重新登录已有的号只给编号），这里生成 state 和 PKCE 的 verifier（存在内存里，10 分钟过期），
-//     回授权地址；
+//  1. start：管理员选插件、填名字和号的设置（重新登录已有的号只给编号），这里生成 state 和 PKCE 的 verifier（和这次登录一起存在
+//     库里 oauth_logins，10 分钟过期，重启、多副本都能接着完成），回授权地址；
 //  2. 管理员在浏览器里登录上游，浏览器跳到打不开的 localhost 回调地址；
 //  3. finish：管理员把回调地址贴回来，这里用 code 换令牌（执行器的 cred.Login.Redeem），存成号。
 //
@@ -44,57 +44,22 @@ const loginTTL = 10 * time.Minute
 // loginTimeout 是 finish 换令牌、取身份的上限（Google 取项目编号可能要 10 多秒）。
 const loginTimeout = time.Minute
 
-// pendingLogin 是一次还没完成的登录。
-type pendingLogin struct {
-	admin    string // 发起的管理员：别人不能完成
-	plugin   string
-	account  string
-	settings accountSettingsBody // 新号的设置（备注、代理、地址、优先级……）；重新登录时不用
-	relogin  bool                // 重新登录已有的号
-	verifier string
-	expires  time.Time
-	login    cred.Login
-	client   *http.Client // 这次登录自己的客户端（换令牌、取身份用）
-}
-
-// logins 是还没完成的登录，按 state。
-type logins struct {
-	mu sync.Mutex
-	m  map[string]*pendingLogin
-}
-
-// add 记下一次登录，顺便清掉过期的。
-func (l *logins) add(state string, p *pendingLogin, now time.Time) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.m == nil {
-		l.m = map[string]*pendingLogin{}
+// checkLogin 对照库里已有的号 have（没有是 nil）查这次登录：重新登录要有这个号、是 oauth 号、迁移过（插件取号的）；
+// 加新号时名字不能已有。不过时返回状态码和说给人听的原因。
+func checkLogin(l *store.OAuthLogin, have *store.Account) (int, string) {
+	switch {
+	case l.Relogin && have == nil:
+		return http.StatusNotFound, "账号 " + l.Account + " 不存在"
+	case l.Relogin && have.Auth == account.AuthAPIKey:
+		return http.StatusBadRequest, "账号 " + l.Account + " 是 API Key 账号，不支持授权"
+	case l.Relogin && have.Plugin == "":
+		return http.StatusBadRequest, "账号 " + l.Account + " 未迁移：请先运行 rosetta migrate <配置目录>"
+	case l.Relogin:
+		l.Plugin = have.Plugin
+	case have != nil:
+		return http.StatusConflict, "账号 " + l.Account + " 已存在"
 	}
-	for s, x := range l.m {
-		if !now.Before(x.expires) {
-			delete(l.m, s)
-		}
-	}
-	l.m[state] = p
-}
-
-// take 取出一次登录（只能取一次）。没有或过期返回 nil。
-func (l *logins) take(state string, now time.Time) *pendingLogin {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	p := l.m[state]
-	delete(l.m, state)
-	if p == nil || !now.Before(p.expires) {
-		return nil
-	}
-	return p
-}
-
-// put 把取出的登录放回去（不是发起的管理员来完成时，不让他把这次登录作废）。
-func (l *logins) put(state string, p *pendingLogin) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.m[state] = p
+	return 0, ""
 }
 
 // oauthStartBody 是 POST /api/oauth/start 的正文：加新号写 plugin 和 account（还能写号的设置，同 POST /accounts）；
@@ -141,10 +106,27 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 			have = &accts[i]
 		}
 	}
-	p := &pendingLogin{admin: currentUser(r), plugin: b.Plugin, account: b.Account, relogin: b.Plugin == "", settings: b.accountSettingsBody}
-	if status, msg := p.check(have); status != 0 {
+	p := &store.OAuthLogin{Plugin: b.Plugin, Account: b.Account, Relogin: b.Plugin == "", User: currentUser(r)}
+	if status, msg := checkLogin(p, have); status != 0 {
 		writeError(w, status, msg)
 		return
+	}
+	if b.Plugin != "" && a.d.CheckNew != nil { // 新号：设置和加号同一套检查，别等换完令牌才在 AddAccount 报错
+		x := store.Account{ID: b.Account, Plugin: b.Plugin, Auth: account.AuthOAuth}
+		b.accountSettingsBody.apply(&x)
+		ps, err := a.d.CheckNew(r.Context(), x)
+		if err != nil {
+			if isStoreError(err) {
+				a.storeError(w, "检查账号 "+b.Account, err)
+			} else {
+				writeError(w, http.StatusBadRequest, "检查账号 "+b.Account+" 失败："+err.Error())
+			}
+			return
+		}
+		if len(ps) > 0 {
+			writeError(w, http.StatusBadRequest, ps[0].Message)
+			return
+		}
 	}
 	proxy := ""
 	switch {
@@ -153,35 +135,27 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 	case have != nil:
 		proxy = have.Proxy
 	}
-	if p.login, p.client, err = a.d.Login(p.plugin, proxy); err != nil {
+	login, _, err := a.d.Login(p.Plugin, proxy)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	settings, err := json.Marshal(b.accountSettingsBody)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "登录设置写不成 JSON")
 		return
 	}
 	state, verifier := random(32), random(96)
 	sum := sha256.Sum256([]byte(verifier))
 	now := a.d.Now()
-	p.verifier, p.expires = verifier, now.Add(loginTTL)
-	a.logins.add(state, p, now)
-	writeJSON(w, http.StatusOK, oauthStarted{URL: p.login.AuthURL(state, base64.RawURLEncoding.EncodeToString(sum[:])),
-		State: state, ExpiresAt: stamp(p.expires)})
-}
-
-// check 对照库里已有的号 have（没有是 nil）查这次登录：重新登录要有这个号、是 oauth 号、迁移过（插件取号的）；
-// 加新号时名字不能已有。不过时返回状态码和说给人听的原因。
-func (p *pendingLogin) check(have *store.Account) (int, string) {
-	switch {
-	case p.relogin && have == nil:
-		return http.StatusNotFound, "账号 " + p.account + " 不存在"
-	case p.relogin && have.Auth == account.AuthAPIKey:
-		return http.StatusBadRequest, "账号 " + p.account + " 是 API Key 账号，不支持授权"
-	case p.relogin && have.Plugin == "":
-		return http.StatusBadRequest, "账号 " + p.account + " 未迁移：请先运行 rosetta migrate <配置目录>"
-	case p.relogin:
-		p.plugin = have.Plugin
-	case have != nil:
-		return http.StatusConflict, "账号 " + p.account + " 已存在"
+	p.State, p.Verifier, p.Settings, p.Proxy = state, verifier, string(settings), proxy
+	p.CreatedAt, p.ExpiresAt = now, now.Add(loginTTL)
+	if err := a.d.Store.SaveOAuthLogin(r.Context(), *p, now); err != nil {
+		a.storeError(w, "保存登录状态", err)
+		return
 	}
-	return 0, ""
+	writeJSON(w, http.StatusOK, oauthStarted{URL: login.AuthURL(state, base64.RawURLEncoding.EncodeToString(sum[:])),
+		State: state, ExpiresAt: stamp(p.ExpiresAt)})
 }
 
 // random 是 n 个随机字节写成的 base64url（不补 =）。
@@ -222,26 +196,41 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code, state := q.Get("code"), q.Get("state")
-	if c, s, ok := strings.Cut(code, "#"); ok && state == "" { // Claude 的回调页给 code#state
-		code, state = c, s
+	if c, s, ok := strings.Cut(code, "#"); ok { // Claude 的回调页给 code#state
+		code = c
+		if s != "" {
+			if state != "" && state != s {
+				writeError(w, http.StatusBadRequest, "回调 URL 的 code 和 state 不一致")
+				return
+			}
+			state = s
+		}
 	}
 	if code == "" || state == "" {
 		writeError(w, http.StatusBadRequest, "回调 URL 缺少 code 或 state")
 		return
 	}
-	p := a.logins.take(state, a.d.Now())
+	p, forbidden, err := a.d.Store.TakeOAuthLogin(r.Context(), state, currentUser(r), a.d.Now())
+	if err != nil {
+		a.storeError(w, "读取登录状态", err)
+		return
+	}
 	switch {
+	case forbidden && p != nil:
+		writeError(w, http.StatusForbidden, "本次授权由 "+p.User+" 发起，只能由其完成")
+		return
 	case p == nil:
 		writeError(w, http.StatusGone, "授权已过期或已完成，请重新开始")
 		return
-	case p.admin != currentUser(r):
-		a.logins.put(state, p)
-		writeError(w, http.StatusForbidden, "本次授权由 "+p.admin+" 发起，只能由其完成")
+	}
+	login, client, err := a.d.Login(p.Plugin, p.Proxy)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), loginTimeout)
 	defer cancel()
-	got, err := p.login.Redeem(ctx, p.client, code, p.verifier, state)
+	got, err := login.Redeem(ctx, client, code, p.Verifier, state)
 	if err != nil {
 		status := http.StatusBadGateway
 		if _, ok := errors.AsType[*cred.HTTPError](err); ok {
@@ -254,16 +243,16 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, errOtherAccount):
-			writeError(w, http.StatusConflict, "账号 "+p.account+" 保存失败："+err.Error())
+			writeError(w, http.StatusConflict, "账号 "+p.Account+" 保存失败："+err.Error())
 		case isStoreError(err):
-			a.storeError(w, "保存账号 "+p.account, err)
+			a.storeError(w, "保存账号 "+p.Account, err)
 		default:
-			writeError(w, http.StatusBadRequest, "保存账号 "+p.account+" 失败："+err.Error())
+			writeError(w, http.StatusBadRequest, "保存账号 "+p.Account+" 失败："+err.Error())
 		}
 		return
 	}
 	a.savePlan(ctx, id, got.Plan)
-	a.d.Log.Info("网页登录加号", "account", id, "plugin", p.plugin, "status", status)
+	a.d.Log.Info("网页登录加号", "account", id, "plugin", p.Plugin, "status", status)
 	writeJSON(w, status, oauthFinished{Account: id, Email: got.Credential.Email, Plan: got.Plan})
 }
 
@@ -281,18 +270,24 @@ func (a *Admin) savePlan(ctx context.Context, id, plan string) {
 var errOtherAccount = errors.New("登录的不是原账号，未修改")
 
 // saveLogin 存换到的凭据，返回号的编号和回复的状态码（新号 201，更新已有的号 200）。
-func (a *Admin) saveLogin(ctx context.Context, p *pendingLogin, c store.Credential) (string, int, error) {
-	if p.relogin {
-		cur, err := a.d.Store.Credential(ctx, p.account)
+func (a *Admin) saveLogin(ctx context.Context, p *store.OAuthLogin, c store.Credential) (string, int, error) {
+	if p.Relogin {
+		cur, err := a.d.Store.Credential(ctx, p.Account)
 		if err != nil {
 			return "", 0, err
 		}
 		if conflict(cur, c) {
 			return "", 0, errOtherAccount
 		}
-		return p.account, http.StatusOK, a.d.Relogin(ctx, p.account, c)
+		return p.Account, http.StatusOK, a.d.Relogin(ctx, p.Account, c)
 	}
-	return a.saveCredential(ctx, p.plugin, p.account, account.AuthOAuth, p.settings, c)
+	var settings accountSettingsBody
+	if p.Settings != "" {
+		if err := json.Unmarshal([]byte(p.Settings), &settings); err != nil {
+			return "", 0, errors.New("登录设置解析失败：" + err.Error())
+		}
+	}
+	return a.saveCredential(ctx, p.Plugin, p.Account, account.AuthOAuth, settings, c)
 }
 
 // identity 是用来认号的几项：邮箱（不分大小写）、上游的账号编号、组织。
@@ -300,38 +295,67 @@ func identity(c store.Credential) [3]string {
 	return [3]string{strings.ToLower(strings.TrimSpace(c.Email)), c.AccountID, c.OrganizationUUID}
 }
 
-// conflict 报告两份凭据是不是别的号：有一项两边都知道、而且不一样。
-func conflict(a, b store.Credential) bool {
-	x, y := identity(a), identity(b)
+// conflict 报告重新登录登进去的是不是别的号：原号知道的每一项（邮箱、账号编号、组织），新凭据都要知道而且一样；
+// 新凭据缺了原号知道的项也算别的号（照 CPA 的 recovery target 检查：target 有 Email/AccountID/OrganizationID 时，
+// 新凭据缺这个字段一律拒绝，免得邮箱取不到时静默覆盖成别的号）。
+func conflict(cur, next store.Credential) bool {
+	x, y := identity(cur), identity(next)
 	for i := range x {
-		if x[i] != "" && y[i] != "" && x[i] != y[i] {
+		if x[i] != "" && x[i] != y[i] {
 			return true
 		}
 	}
 	return false
 }
 
-// sameAccount 报告两份凭据是不是同一个号：邮箱都知道而且相同，别的项不冲突。
+// sameAccount 报告两份凭据是不是同一个号：邮箱都知道而且相同，别的项不冲突（两边都知道时不一样才算）。
 // 例：同一个邮箱在两个 Claude 组织里是两个号（组织不同）；Codex 同一个邮箱的个人号和 team 号是两个号（账号编号不同）。
 func sameAccount(a, b store.Credential) bool {
 	x, y := identity(a), identity(b)
-	return x[0] != "" && x[0] == y[0] && !conflict(a, b)
+	if x[0] == "" || x[0] != y[0] {
+		return false
+	}
+	for i := range x {
+		if x[i] != "" && y[i] != "" && x[i] != y[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // parseCallback 读回调地址的查询串：整段地址、只有查询串都认；没有 = 的整段当作 code（例 Claude 回调页给的 code#state）。
+// 服务端自己按 plan-web-v2 5.5 校验：最长 4 KB、同一个参数出现两次回 400；只取 code/state/error/error_description
+// （别的参数如 scope、iss 忽略）。整段地址的 #fragment 不用；只有 query 里 code 没有 state 时，fragment 当作 Claude 的
+// code#state 那一半。
 func parseCallback(s string) (url.Values, error) {
+	const maxLen = 4096
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return nil, errors.New("请粘贴回调 URL")
+	}
+	if len(s) > maxLen {
+		return nil, errors.New("回调 URL 太长（最多 4 KB）")
 	}
 	if i := strings.Index(s, "?"); i >= 0 {
 		s = s[i+1:]
 	} else if !strings.Contains(s, "=") {
 		return url.Values{"code": {s}}, nil
 	}
+	fragment := ""
+	if i := strings.IndexByte(s, '#'); i >= 0 {
+		s, fragment = s[:i], s[i+1:]
+	}
 	q, err := url.ParseQuery(s)
 	if err != nil {
 		return nil, errors.New("回调 URL 格式错误")
+	}
+	for k, vs := range q {
+		if len(vs) > 1 {
+			return nil, errors.New("回调 URL 的参数 " + k + " 出现了两次")
+		}
+	}
+	if q.Get("state") == "" && q.Get("code") != "" && fragment != "" && !strings.Contains(fragment, "=") {
+		q.Set("state", fragment)
 	}
 	return q, nil
 }

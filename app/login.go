@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -50,19 +51,27 @@ func (g *Gateway) loginClient(e core.Endpoint) *http.Client {
 //   - 重拼快照：拼的时候“令牌不可用”冷却中的号凭据能用了就撤掉冷却（relieved）。SaveTokens 不改修订号，
 //     不重拼的话要等下次重拼或冷却到期才会再挑这个号。
 func (g *Gateway) Relogin(ctx context.Context, id string, c store.Credential) error {
-	cur, err := g.Store.Credential(ctx, id)
+	var err error
+	for range 3 {
+		var cur store.Credential
+		cur, err = g.Store.Credential(ctx, id)
+		if err != nil {
+			return err
+		}
+		next := cur
+		next.AccessToken, next.RefreshToken, next.IDToken, next.ExpiresAt, next.State = c.AccessToken, c.RefreshToken, c.IDToken, c.ExpiresAt, store.StateOK
+		if c.AccountID != "" {
+			next.AccountID = c.AccountID
+		}
+		if !c.SubscriptionUntil.IsZero() {
+			next.SubscriptionUntil = c.SubscriptionUntil
+		}
+		err = g.Store.SaveTokens(ctx, id, next)
+		if !errors.Is(err, store.ErrConflict) {
+			break
+		}
+	}
 	if err != nil {
-		return err
-	}
-	next := cur
-	next.AccessToken, next.RefreshToken, next.IDToken, next.ExpiresAt, next.State = c.AccessToken, c.RefreshToken, c.IDToken, c.ExpiresAt, store.StateOK
-	if c.AccountID != "" {
-		next.AccountID = c.AccountID
-	}
-	if !c.SubscriptionUntil.IsZero() {
-		next.SubscriptionUntil = c.SubscriptionUntil
-	}
-	if err := g.Store.SaveTokens(ctx, id, next); err != nil {
 		return err
 	}
 	if err := g.Store.SaveClientIdentity(ctx, id, store.ClientIdentity{AccountID: c.AccountID, Email: c.Email,

@@ -260,3 +260,49 @@ func TestGetErrors(t *testing.T) {
 		t.Fatalf("要重新登录：%v", err)
 	}
 }
+
+// bgProv 是能后台刷新的假 Provider：Refresh 卡住等测试放行，记下拿到的 ctx。
+type bgProv struct {
+	started chan struct{}
+	release chan struct{}
+	done    chan struct{}
+	ctx     context.Context
+}
+
+func (p *bgProv) Credential(context.Context, cred.Account, *http.Client) (core.Credential, error) {
+	return core.Credential{}, nil
+}
+func (p *bgProv) RefreshVersion(context.Context, cred.Account, uint64, *http.Client) error {
+	return nil
+}
+func (p *bgProv) NextRefresh(context.Context, cred.Account) (time.Time, bool) {
+	return time.Now().Add(-time.Hour), true
+}
+func (p *bgProv) Refresh(ctx context.Context, _ cred.Account, _ *http.Client, _ bool) error {
+	p.ctx = ctx
+	close(p.started)
+	<-p.release
+	close(p.done)
+	return nil
+}
+
+// 后台刷新开始以后，调用方的 ctx 取消（进程退出、交班）不能把刷新一起取消：刷新要自己做完。
+func TestRefreshDueDetachedContext(t *testing.T) {
+	p := &bgProv{started: make(chan struct{}), release: make(chan struct{}), done: make(chan struct{})}
+	a := account.Account{ID: "bg01", Plugin: "p", Auth: account.AuthOAuth, Gen: 1}
+	c := auth.New(func(string) (account.Account, auth.Provider, *http.Client, bool) { return a, p, cl01, true }, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	c.RefreshDue(ctx, []string{"bg01"})
+	<-p.started
+	cancel()
+	select {
+	case <-p.done:
+		t.Fatal("调用方取消后刷新不该跟着结束")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(p.release)
+	<-p.done
+	if p.ctx.Err() != nil {
+		t.Fatalf("刷新的 ctx 被调用方取消了：%v", p.ctx.Err())
+	}
+}

@@ -194,8 +194,9 @@ type OutRequest struct {
 	Base           string
 	Header         Header // 按这个顺序交给传输；凭据槽由核心填
 	Body           []byte
-	Chunked        bool // 用分块传输：不写 Content-Length
-	UpstreamStream bool // 上游传输方式：要流式回复（HTTP 时）
+	Model          string // 实际发给上游的模型名（可选；请求记录和日志用，空时业务包按客户端的模型名算）
+	Chunked        bool   // 用分块传输：不写 Content-Length
+	UpstreamStream bool   // 上游传输方式：要流式回复（HTTP 时）
 	// TLS 是 TLS 档案（profile.go）：照官方客户端写 TLS ClientHello；HTTP/1.1 时核心自己写头块，请求头照 Header 的顺序和
 	// 大小写写到线上（Host、长度头排在 SlotTransport 占的位置）；谈成 h2 时用 x/net/http2 的标准实现（头的顺序由它定）。
 	// nil 时用 Go 标准库（crypto/tls、net/http；HTTP/1.1 的头顺序是标准库的）。连接池按档案的内容分。

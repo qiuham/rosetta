@@ -163,8 +163,7 @@ type convertersBody struct {
 
 // Admin 是管理网页和它的接口。
 type Admin struct {
-	d      Deps
-	logins logins // 网页登录还没完成的（oauth.go）
+	d Deps
 }
 
 // New 建一个 Admin。

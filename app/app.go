@@ -202,6 +202,9 @@ func checkFields(cfg *config.Config, a account.Account) []admin.Problem {
 		add("base_url", errors.New("请输入地址"))
 	}
 	add("proxy", checkProxy(a.Proxy))
+	if a.MaxConcurrency < 0 {
+		add("max_concurrency", errors.New("并发数不能是负数"))
+	}
 	for name := range a.Headers {
 		for _, f := range p.fixed {
 			if strings.EqualFold(name, f) {

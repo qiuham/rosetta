@@ -17,6 +17,7 @@ func TestSuggest(t *testing.T) {
 		{[]string{"claude-opus-4-6-low", "claude-opus-4-6-medium", "gemini-3-flash", "gemini-3-flash-high", "claude-sonnet-4-6", "claude-sonnet-5-5-low", "claude-sonnet-5-5"},
 			"map[claude-haiku-*:claude-sonnet-5-5 claude-opus-4-6:claude-opus-4-6-medium]"},
 		{[]string{"claude-haiku-4-5", "claude-sonnet-4-6-thinking"}, "map[claude-sonnet-4-6:claude-sonnet-4-6-thinking]"},
+		{[]string{"gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium"}, "map[gemini-4-hydrogen:gemini-4-hydrogen-xhigh]"},
 		{nil, "map[]"},
 	} {
 		if got := fmt.Sprint(Suggest(c.models)); got != c.want {

@@ -43,6 +43,8 @@ type call[M, E any] struct {
 	marks         []string
 	markConv      string      // marks 是哪个转换器给的
 	cred          *Credential // RetrySame 刷新后拿到的新凭据，下一次尝试用
+	sentVersion   uint64      // 最后一次尝试实际发出去的凭据版本（401 刷新按它去重）
+	model         string      // 最后一次尝试实际发给上游的模型名（OutRequest.Model；记录用）
 	meters        []Meter     // PerRequest 的计量；一开始指向 meterBuf，不多分配
 	meterBuf      [4]Meter    // 例：转换器交出的 4 个 token 数
 	session       []byte      // 这次尝试里读者最后给的 Step.Session
@@ -66,13 +68,27 @@ func (c *call[M, E]) serve() {
 		return
 	}
 	c.ins = ins
-	rt, ok := c.snap.route(c.path, ins.RouteKey)
+	keys := []string{ins.RouteKey}
+	if c.s.cfg.RouteKeys != nil {
+		if ks := c.s.cfg.RouteKeys(c.caller, c.req, ins.RouteKey); len(ks) > 0 {
+			keys = ks
+		}
+	}
+	var rt Route
+	var ok bool
+	for _, key := range keys {
+		if rt, ok = c.snap.route(c.path, key, c.caller.Harness); ok {
+			c.ins.RouteKey = key
+			break
+		}
+	}
 	if !ok {
 		f := c.s.explain(ExplainNoRoute, explainFailure(http.StatusBadRequest, CodeInvalidRequest, "没有路由接 "+ins.RouteKey),
 			ExplainInfo{RequestID: c.id, RouteKey: ins.RouteKey})
 		c.failNow(f)
 		return
 	}
+	c.ctx = context.WithValue(c.ctx, routeKeyKey{}, routeInfo{key: c.ins.RouteKey, harness: c.caller.Harness})
 	c.route, c.pool = rt, c.snap.pools[rt.Pool]
 	c.s.budget.active.Add(1)
 	defer c.s.budget.active.Add(-1)
@@ -136,7 +152,7 @@ func (c *call[M, E]) pick() *Node {
 		sticky = c.caller.Name + "\x00" + c.ins.StickyKey
 	}
 	now := c.s.cfg.Now()
-	r := c.s.picker.pick(c.pool, &c.route, c.ins.RouteKey, c.exclude, sticky, now)
+	r := c.s.picker.pick(c.pool, &c.route, c.ins.RouteKey, c.exclude, sticky, now, c.caller.Harness)
 	if r.node != nil {
 		return r.node
 	}
@@ -278,12 +294,9 @@ func (c *call[M, E]) refresh(n *Node) (*Node, bool) {
 	if wait <= 0 {
 		wait = 10 * time.Second
 	}
-	ver := uint64(0)
-	if c.cred != nil {
-		ver = c.cred.Version
-	} else if cr, err := c.s.cfg.Credentials.Get(c.ctx, n.ID, n.Gen); err == nil {
-		ver = cr.Version
-	}
+	// 用这次尝试实际发出去的版本，不再重读库：并发请求已经刷到下一版时，重读会把新版本当成失效版本，
+	// 让 Invalid 再强制刷一次（防风暴合同，见 host.md、plan-core-sdk.md 5.6）。
+	ver := c.sentVersion
 	ctx, cancel := context.WithTimeout(c.ctx, wait)
 	res := c.s.cfg.Credentials.Invalid(ctx, n.ID, n.Gen, ver)
 	timedOut := ctx.Err() != nil
@@ -335,7 +348,7 @@ func (c *call[M, E]) record() {
 	if r == nil {
 		return
 	}
-	rec := Record{RequestID: c.id, Caller: c.caller, Route: c.route, RouteKey: c.ins.RouteKey, Class: c.ins.Class, Attempts: c.attempts,
+	rec := Record{RequestID: c.id, Caller: c.caller, Route: c.route, RouteKey: c.ins.RouteKey, Model: c.model, Class: c.ins.Class, Attempts: c.attempts,
 		Status: c.out.status, Outcome: c.outcome, Start: c.start, Duration: c.s.cfg.Now().Sub(c.start), Meters: c.meters}
 	if c.outcome == Disconnected {
 		rec.Status = 0
@@ -366,4 +379,24 @@ func (c *call[M, E]) finishWriter() error {
 	c.enter()
 	defer c.leave()
 	return w.Finish(c.out)
+}
+
+// routeKeyKey 把这次请求的路由键和客户端放进 ctx，给业务包的 Credentials.Get 看
+// （例：并发满换号时只问接这个模型、这个客户端的号有没有空）。
+type routeKeyKey struct{}
+
+type routeInfo struct {
+	key, harness string
+}
+
+// RouteKeyFrom 取核心放进 ctx 的路由键；没有时是空串。
+func RouteKeyFrom(ctx context.Context) string {
+	r, _ := ctx.Value(routeKeyKey{}).(routeInfo)
+	return r.key
+}
+
+// HarnessFrom 取核心放进 ctx 的客户端名（Caller.Harness）；没有时是空串。
+func HarnessFrom(ctx context.Context) string {
+	r, _ := ctx.Value(routeKeyKey{}).(routeInfo)
+	return r.harness
 }

@@ -70,7 +70,8 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, e *core.Entry, c
 		reject(w, en, core.Failure{Status: http.StatusBadRequest, Code: core.CodeInvalidRequest, Message: err.Error()})
 		return
 	}
-	rt, ok := g.Core.Route(e.Path, ins.RouteKey)
+	harness := g.harnessOf(e.Path, r)
+	rt, ok := g.routeFor(e.Path, core.Caller{Name: k.Name, User: k.User, Harness: harness}, req, &ins)
 	if !ok {
 		reject(w, en, core.Failure{Status: http.StatusBadRequest, Code: core.CodeInvalidRequest, Message: g.noRoute(ins.RouteKey)})
 		return
@@ -83,7 +84,7 @@ func (g *Gateway) count(w http.ResponseWriter, r *http.Request, e *core.Entry, c
 	model, status := g.localCount(w, en, req, ins.RouteKey)
 	ms := time.Since(start).Milliseconds()
 	g.log.Info("数 token 结束", "model", model, "account", "", "status", status, "ms", ms)
-	g.recorder.Record(store.RequestRecord{At: start, RequestID: newID(), Key: k.Name, User: k.User, Harness: g.harnessOf(e.Path, r), Model: model,
+	g.recorder.Record(store.RequestRecord{At: start, RequestID: newID(), Key: k.Name, User: k.User, Harness: harness, Model: model,
 		Status: status, Millis: ms})
 }
 

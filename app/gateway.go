@@ -146,6 +146,7 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 		Now:           o.Now,
 		Stuck:         g.converterStuck,
 		BeforeAttempt: g.beforeAttempt,
+		RouteKeys:     g.routeKeys,
 	})
 	if err := g.Refresh(); err != nil {
 		return err
