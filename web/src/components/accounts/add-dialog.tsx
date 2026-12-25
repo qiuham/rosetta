@@ -232,7 +232,14 @@ function BasicStep({ plugin, several, method, converter, draft, onDraft, onBack,
   onNext: () => void
 }) {
   const auth = methods[method].auth
-  const { problems: shown, checking } = useLiveCheck({ id: draft.id.trim(), plugin: plugin.id, auth, ...settingsOf(draft) })
+  const { problems, checking } = useLiveCheck({ id: draft.id.trim(), plugin: plugin.id, auth, ...settingsOf(draft) })
+  // 刚进来名称是空的：还没改过名称时不把“名称不能为空”显成红字；用户改过名称后照常显示。
+  const [idTouched, setIdTouched] = React.useState(false)
+  const shown = idTouched || draft.id.trim() !== "" ? problems : problems.filter((p) => p.field !== "id")
+  const onFormDraft = (d: AccountDraft) => {
+    if (d.id !== draft.id) setIdTouched(true)
+    onDraft(d)
+  }
   const seeded = React.useRef(false)
   React.useEffect(() => {
     if (seeded.current || draft.options.model_map) return
@@ -246,7 +253,7 @@ function BasicStep({ plugin, several, method, converter, draft, onDraft, onBack,
   return (
     <div className="grid gap-4">
       <p className="text-sm text-muted-foreground">{headLine(plugin, draft.platform, several)} · {methods[method].title}</p>
-      <AccountForm mode="new" plugin={plugin} converter={converter} draft={draft} onDraft={onDraft} problems={shown} />
+      <AccountForm mode="new" plugin={plugin} converter={converter} draft={draft} onDraft={onFormDraft} problems={shown} />
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>上一步</Button>
         <Button disabled={!ready} onClick={onNext}>{checking ? <Spinner data-icon="inline-start" /> : null}下一步</Button>
