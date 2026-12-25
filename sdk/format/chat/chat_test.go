@@ -237,6 +237,10 @@ func checkMessages(t *testing.T, r *ir.Request) {
 	if len(u) != 2 || u[0].Kind != ir.KindToolResult || u[1].Kind != ir.KindOpaque {
 		t.Fatalf("tool 和 user 并成一条：%+v", u)
 	}
+	if r2, err := (Codec{}).DecodeRequest(jsonv.ParseBody([]byte(`{"model":"m","messages":[{"role":"system","content":[{"text":"无 type"}]}]}`)), nil); err != nil ||
+		len(r2.System) != 1 || r2.System[0].Kind != ir.KindText || r2.System[0].Text.String() != "无 type" {
+		t.Fatalf("没有 type 的 text 部分：%v %+v", err, r2)
+	}
 	if string(r.OutputFormat) != `{"type":"json_schema","name":"n","schema":{"type":"object"}}` {
 		t.Errorf("结构化输出：%s", r.OutputFormat)
 	}

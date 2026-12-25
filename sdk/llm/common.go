@@ -113,6 +113,12 @@ func (c *Common) Validate(presets map[string]errtab.Preset) error {
 	return errors.Join(errs...)
 }
 
+// MatchGlob 报告名字 s 匹配通配 p（path.Match 的写法）：选项 models、exclude_models 的通配。
+func MatchGlob(p, s string) bool {
+	ok, err := path.Match(p, s)
+	return err == nil && ok
+}
+
 // checkGlobs 查选项 name 的每个通配（path.Match 的写法），不许空串。
 func checkGlobs(name string, pats []string) []error {
 	var errs []error

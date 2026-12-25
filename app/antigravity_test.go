@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -31,11 +33,17 @@ type agEnv struct {
 // 空串表示第一次用时开通）。
 func newAGEnv(t *testing.T, project string) *agEnv {
 	t.Helper()
+	return newAGEnvGoogle(t, project, `models: ["gemini-*"], model_map: {"gemini-4-neon": "gemini-4-neon-high"}`)
+}
+
+// newAGEnvGoogle 同 newAGEnv，google 插件的设置（models、model_map 等）由 google 给（写在 base_url、token_url 前面）。
+func newAGEnvGoogle(t *testing.T, project, google string) *agEnv {
+	t.Helper()
 	e := &agEnv{fa: fakeag.New(t)}
 	w := &env{t: t, dir: t.TempDir()}
 	w.write("resources/agy/1.5.18/prompt.json", fakeag.Prompt) // 合成的官方原文（第 1 层默认的资源名）
 	w.write("rosetta.yaml", "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n"+
-		"  google: {models: [\"gemini-*\"], base_url: \""+e.fa.URL+"\", token_url: \""+e.fa.URL+"/token\", "+
+		"  google: {"+google+", base_url: \""+e.fa.URL+"\", token_url: \""+e.fa.URL+"/token\", "+
 		// 上游回 401 时凭据算失效，刷新后同一个号再发一次（以前的 ag.401 规则，plan-antigravity.md 5.2）
 		"errors: [{status: 401, signal: credential_invalid}]}\n"+
 		"limits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s}\n")
@@ -154,5 +162,178 @@ func TestAntigravityResponsesEntry(t *testing.T) {
 	if !strings.Contains(first, "你是写代码的助手。") || !strings.Contains(first, "项目在 /work。") ||
 		!strings.Contains(mustJSON(t, req["systemInstruction"]), "synthetic agy system") {
 		t.Fatalf("系统提示：%s", first)
+	}
+}
+
+// TestAntigravityAgyGateway：agy 1.6.4 企业网关（wireProtocol=openai）发的 Chat 请求 → Antigravity。
+// 模型名和思考档位是拆开的（gemini-4-neon + reasoning_effort=low），按模型目录合回 gemini-4-neon-low；
+// 系统的 content 是 [{text:…}]（不带 type），不挡住请求；流式回复是 Chat 的 [DONE]。
+func TestAntigravityAgyGateway(t *testing.T) {
+	e := newAGEnv(t, "proj-1")
+	e.fa.Push(fakeag.Text("你好"))
+	body := `{"max_completion_tokens":65536,"messages":[` +
+		`{"role":"system","content":[{"text":"agy 自己的系统提示"}]},` +
+		`{"role":"user","content":"<USER_REQUEST>\nhi\n</USER_REQUEST>"}],` +
+		`"model":"gemini-4-neon","reasoning_effort":"low","stream":true,"stream_options":{"include_usage":true},` +
+		`"tools":[{"type":"function","function":{"name":"read_file","description":"读文件","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}}]}`
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, e.srv.URL+"/v1/chat/completions", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testKey)
+	req.Header.Set("User-Agent", "antigravity/cli/1.5.18 (aidev_client; os_type=linux; arch=amd64; cl=1051926885; auth_method=gateway)")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	out, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != 200 || !strings.Contains(string(out), `"content":"你好"`) || !strings.HasSuffix(string(out), "data: [DONE]\n\n") {
+		t.Fatalf("回复 %d：%s", res.StatusCode, out)
+	}
+	up := e.chats(t)[0]
+	if up["model"] != "gemini-4-neon-low" || !strings.Contains(string(e.fa.Calls("streamGenerateContent")[0].Body), `"thinkingLevel":"LOW"`) {
+		t.Fatalf("上游模型或思考档位：%v", up["model"])
+	}
+	inner := up["request"].(map[string]any)
+	first := mustJSON(t, inner["contents"].([]any)[0])
+	if !strings.Contains(first, "agy 自己的系统提示") || !strings.Contains(first, "CLIENT_SYSTEM_PROMPT") ||
+		!strings.Contains(mustJSON(t, inner["systemInstruction"]), "synthetic agy system") {
+		t.Fatalf("系统提示：%s", first)
+	}
+	tools := inner["tools"].([]any)[0].(map[string]any)["functionDeclarations"].([]any)
+	if len(tools) != 1 || tools[0].(map[string]any)["name"] != "read_file" {
+		t.Fatalf("工具：%v", tools)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		rs, err := e.gw.Store.Requests(context.Background(), store.RequestQuery{Limit: 10})
+		if err == nil && len(rs) == 1 {
+			if rs[0].Harness != "agy" {
+				t.Fatalf("请求记录的客户端：%q，要 agy", rs[0].Harness)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("等了 5 秒没有请求记录")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestAntigravityNonAgyKeepsModel：其他 Chat 客户端带 reasoning_effort 时，不按 agy 网关的规则改模型名。
+func TestAntigravityNonAgyKeepsModel(t *testing.T) {
+	e := newAGEnv(t, "proj-1")
+	e.fa.Push(fakeag.Text("你好"))
+	body := `{"model":"gemini-4-neon","reasoning_effort":"low","messages":[{"role":"user","content":"hi"}]}`
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, e.srv.URL+"/v1/chat/completions", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testKey)
+	req.Header.Set("User-Agent", "cursor/1.0")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != 200 {
+		t.Fatalf("状态 %d", res.StatusCode)
+	}
+	if got := e.chats(t)[0]["model"]; got != "gemini-4-neon-high" {
+		t.Fatalf("非 agy 客户端按 model_map 发：%v", got)
+	}
+}
+
+// agyPost 发一个 agy 网关样子的 Chat 请求（给模型、档位；空串表示不写 reasoning_effort）。
+func agyPost(t *testing.T, url, model, effort string) (int, string) {
+	t.Helper()
+	eff := ""
+	if effort != "" {
+		eff = `,"reasoning_effort":"` + effort + `"`
+	}
+	body := `{"model":"` + model + `"` + eff + `,"stream":true,"stream_options":{"include_usage":true},` +
+		`"messages":[{"role":"user","content":"hi"}]}`
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, url+"/v1/chat/completions", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testKey)
+	req.Header.Set("User-Agent", "antigravity/cli/1.5.18 (aidev_client; os_type=linux; arch=amd64; cl=1051926885; auth_method=gateway)")
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	out, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.StatusCode, string(out)
+}
+
+// TestAntigravityAgyGatewayEfforts：没有 models 白名单，靠号的模型清单 + model_map 的 base 别名路由；
+// high、medium、low、xhigh、不带档位、已经是完整模型名时发上游的模型名。
+func TestAntigravityAgyGatewayEfforts(t *testing.T) {
+	e := newAGEnvGoogle(t, "proj-1", `model_map: {"gemini-4-neon": "gemini-4-neon-high"}`)
+	e.fa.SetModels("gemini-4-neon-high", "gemini-4-neon-medium", "gemini-4-neon-low", "gemini-4-neon-xhigh")
+	if _, err := e.gw.Catalog.Sync(context.Background(), pluginids.Google); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ model, effort, want string }{
+		{"gemini-4-neon", "high", "gemini-4-neon-high"},
+		{"gemini-4-neon", "medium", "gemini-4-neon-medium"},
+		{"gemini-4-neon", "low", "gemini-4-neon-low"},
+		{"gemini-4-neon", "xhigh", "gemini-4-neon-xhigh"},
+		{"gemini-4-neon", "", "gemini-4-neon-high"},
+		{"gemini-4-neon-high", "low", "gemini-4-neon-high"}, // 已经是完整名：不二次拼接
+	} {
+		e.fa.Push(fakeag.Text("你好"))
+		n := len(e.chats(t))
+		if status, body := agyPost(t, e.srv.URL, c.model, c.effort); status != 200 {
+			t.Fatalf("%s + %s：%d %s", c.model, c.effort, status, body)
+		}
+		if got := e.chats(t)[n]["model"]; got != c.want {
+			t.Errorf("%s + %s：上游模型 %v，要 %s", c.model, c.effort, got, c.want)
+		}
+	}
+}
+
+// TestAntigravityAgyGatewayUnsupportedEffort：号只有 high 这一个档位时，低档位回落到映射到的 high，不发号没有的模型。
+func TestAntigravityAgyGatewayUnsupportedEffort(t *testing.T) {
+	e := newAGEnvGoogle(t, "proj-1", `model_map: {"gemini-4-neon": "gemini-4-neon-high"}`)
+	e.fa.SetModels("gemini-4-neon-high")
+	if _, err := e.gw.Catalog.Sync(context.Background(), pluginids.Google); err != nil {
+		t.Fatal(err)
+	}
+	e.fa.Push(fakeag.Text("你好"))
+	if status, body := agyPost(t, e.srv.URL, "gemini-4-neon", "low"); status != 200 {
+		t.Fatalf("%d %s", status, body)
+	}
+	if got := e.chats(t)[0]["model"]; got != "gemini-4-neon-high" {
+		t.Fatalf("号只有 high 时发：%v", got)
+	}
+}
+
+// TestAntigravityClaudeCodeEffortMap：Claude Code 带 output_config.effort（即使关掉思考）和精确 model_map 时，
+// 按映射发模型，不会被 agy 网关的档位合名改掉。
+func TestAntigravityClaudeCodeEffortMap(t *testing.T) {
+	e := newAGEnvGoogle(t, "proj-1", `models: ["gemini-*"], model_map: {"claude-opus-5-5": "gemini-4-neon-high"}`)
+	e.fa.Push(fakeag.Text("你好"))
+	body := `{"model":"claude-opus-5-5","max_tokens":100,"thinking":{"type":"disabled"},"output_config":{"effort":"low"},` +
+		`"messages":[{"role":"user","content":"你好"}]}`
+	res := (&env{t: t, srv: e.srv}).post(context.Background(), body)
+	if res.StatusCode != 200 {
+		t.Fatalf("状态 %d", res.StatusCode)
+	}
+	_ = res.Body.Close()
+	if got := e.chats(t)[0]["model"]; got != "gemini-4-neon-high" {
+		t.Fatalf("Claude Code 的模型：%v", got)
 	}
 }

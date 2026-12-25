@@ -155,6 +155,7 @@ type Attempt struct {
 	Class        string    // 同 Inspect.Class
 	ClientStream bool      // 客户端回复方式
 	ClientFormat string    // 客户端转换器的格式名
+	Harness      string    // 客户端目录里的客户端名（例 "agy"）；认不出是空串
 	Caller       string    // 调用方
 	StickyKey    string    // 同 Inspect.StickyKey（原值，没拼调用方）
 	N            int       // 第几次尝试，从 1 起

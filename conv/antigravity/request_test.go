@@ -12,6 +12,7 @@ import (
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
+	"rosetta/sdk/plugin"
 )
 
 // testPrompt 是合成的资源 agy.prompt（真的原文是官方提示，不进仓库）。
@@ -589,4 +590,51 @@ func parsePrompt(b []byte) (*prompt, error) {
 		return nil, err
 	}
 	return (&PromptText{}).parse(*r)
+}
+
+// TestEffortModel：agy 企业网关把 Gemini 模型名的档位拆成 reasoning_effort 发；按目录合回完整模型名。
+// 已经完整的名字、思考关掉、合出来的名字不在目录里时都不改；model_map 映射到别的模型族时不劫持。
+func TestEffortModel(t *testing.T) {
+	a := Defaults().Agy
+	ad := func(e string) ir.Thinking { return ir.Thinking{Mode: ir.ThinkAdaptive, Effort: ir.Effort(e)} }
+	for _, c := range []struct {
+		orig, mapped string
+		th           ir.Thinking
+		want         string
+	}{
+		{"gemini-4-neon", "gemini-4-neon", ad("high"), "gemini-4-neon-high"},
+		{"gemini-4-neon", "gemini-4-neon", ad("low"), "gemini-4-neon-low"},
+		{"gemini-4-neon", "gemini-4-neon", ad("xhigh"), "gemini-4-neon-xhigh"},
+		{"gemini-4-neon", "gemini-4-neon", ir.Thinking{}, "gemini-4-neon"},                                 // 没有档位：不改
+		{"gemini-4-neon", "gemini-4-neon", ir.Thinking{Mode: ir.ThinkOff, Effort: "low"}, "gemini-4-neon"}, // 思考关掉：不改
+		{"gemini-4-neon-high", "gemini-4-neon-high", ad("low"), "gemini-4-neon-high"},                      // 已是完整名：不改
+		{"gemini-4-neon", "gemini-4-neon-high", ad("low"), "gemini-4-neon-low"},                            // 同族默认映射：按档位换
+		{"gemini-4-neon", "gemini-4-neon-high", ir.Thinking{}, "gemini-4-neon-high"},                       // 没档位：用映射
+		{"gemini-4-neon", "gemini-4-carbon-high", ad("low"), "gemini-4-carbon-high"},                       // 跨族映射：不劫持
+		{"claude-opus-5-5", "gemini-4-neon-high", ad("low"), "gemini-4-neon-high"},                         // 跨族映射：不劫持
+		{"gemini-4-neon", "gemini-4-neon-high", ad("max"), "gemini-4-neon-high"},                           // 目录里没有这个档位：用映射
+		{"unknown-model", "unknown-model", ad("high"), "unknown-model"},
+	} {
+		if got := a.effortModel(c.orig, c.mapped, c.th, nil); got != c.want {
+			t.Errorf("%s → %s + %+v：得 %s，要 %s", c.orig, c.mapped, c.th, got, c.want)
+		}
+	}
+}
+
+// TestServes：换出来的档位模型要过号的模型清单、白名单和排除模型。
+func TestServes(t *testing.T) {
+	a := &plugin.Attempt{NodeAttrs: plugin.Attrs{llm.AttrModels: "gemini-4-neon-high,gemini-4-neon-low"}}
+	o := Defaults()
+	if !o.serves("gemini-4-neon-high", a) || o.serves("gemini-4-neon-medium", a) {
+		t.Fatal("按号的模型清单")
+	}
+	o.ExcludeModels = []string{"*-low"}
+	if o.serves("gemini-4-neon-low", a) {
+		t.Fatal("排除模型要拦住")
+	}
+	o = Defaults()
+	o.Models = []string{"gemini-4-neon-*"}
+	if !o.serves("gemini-4-neon-xhigh", a) {
+		t.Fatal("写了白名单按白名单")
+	}
 }

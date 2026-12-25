@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -228,7 +229,11 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 		if a.Session != nil {
 			x.prev = parseState(a.Session.Data)
 		}
-		r.Model = o.MapModel(r.Model)
+		mapped := o.MapModel(r.Model)
+		if a.Harness == "agy" { // agy 网关发 base 模型名 + reasoning_effort；别家客户端不改模型名
+			mapped = o.Agy.effortModel(r.Model, mapped, r.Thinking, func(m string) bool { return o.serves(m, a) })
+		}
+		r.Model = mapped
 		var err error
 		if body, _, err = encodeRequest(r, project, x); err != nil {
 			return nil, nil, err
@@ -243,6 +248,28 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 		rd.state, _ = json.Marshal(x.state)
 	}
 	return out, rd, nil
+}
+
+// serves 报告这个号接不接模型 m：写了模型白名单按白名单；没写按号的模型清单（节点属性 AttrModels）；
+// 拿不到清单（单测、业务包自己造的请求）时算接。
+func (o *Options) serves(m string, a *plugin.Attempt) bool {
+	for _, p := range o.ExcludeModels {
+		if llm.MatchGlob(p, m) {
+			return false
+		}
+	}
+	if len(o.Models) > 0 {
+		for _, p := range o.Models {
+			if llm.MatchGlob(p, m) {
+				return true
+			}
+		}
+		return false
+	}
+	if listed := a.NodeAttrs[llm.AttrModels]; listed != "" {
+		return slices.Contains(strings.Split(listed, ","), m)
+	}
+	return true
 }
 
 // firstUserText 是第一条用户消息的文字（没有粘性键时当会话种子）。

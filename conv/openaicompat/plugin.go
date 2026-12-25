@@ -16,7 +16,7 @@ const Plugin = "openai_compatible"
 
 // OpenAICompatiblePlugin 是插件 openai_compatible 的元数据。
 var OpenAICompatiblePlugin = reg.Plugin{Name: Plugin, Title: "OpenAI 兼容", Version: "1.0.0", Order: -10,
-	Harnesses: []string{"cursor", "opencode", "pi"}}
+	Harnesses: []string{"cursor", "opencode", "pi", "agy"}}
 
 // OpenAICompatible 是客户端转换器的登记。
 var OpenAICompatible = reg.Client[Options]{Name: Plugin, Client: chat.Client{}, Defaults: Defaults, Plugin: Plugin}

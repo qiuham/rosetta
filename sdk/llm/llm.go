@@ -9,6 +9,9 @@ type Format string
 // OpCountTokens 是数 token 的操作名（core.Inspect.Op）：请求转给上游的 count_tokens（POST /v1/messages/count_tokens）。
 const OpCountTokens = "count_tokens"
 
+// AttrModels 是节点属性里这个号的模型清单（模型名用逗号分隔，Catalog 从上游拉到的）：转换器按它确认换出来的模型这个号接不接。
+const AttrModels = "models"
+
 // 格式名。
 const (
 	FormatClaude      Format = "claude"      // Anthropic Messages（POST /v1/messages）

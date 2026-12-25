@@ -405,6 +405,13 @@ func partBlock(p *jsonv.Node) ir.Block {
 		b = ir.Block{Kind: ir.KindText, Text: ir.StrOf(p.Get("text"))}
 	case "refusal":
 		b = ir.Block{Kind: ir.KindText, Text: ir.StrOf(p.Get("refusal"))}
+	case "":
+		// 有的客户端（agy 1.6.4 网关）写 {"text":…} 不写 type：也当文字，否则整段被当成不认识的块丢掉。
+		if t := p.Get("text"); t != nil && t.Kind() == jsonv.KindString {
+			b = ir.Block{Kind: ir.KindText, Text: ir.StrOf(t)}
+			break
+		}
+		return opaqueOf(p)
 	case "image_url":
 		img := p.Get("image_url")
 		m, ok := mediaOf(firstNonEmpty(jsonv.StrField(img, "url"), jsonv.StrField(p, "image_url")), "")

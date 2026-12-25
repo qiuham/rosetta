@@ -43,7 +43,7 @@ func (c *call[M, E]) attempt(n *Node) *failure {
 		return f
 	}
 	a := &Attempt{Node: n.ID, NodeAttrs: mergeAttrs(n.Attrs, cred.Attrs), RouteAttrs: c.route.Attrs, Opts: n.Opts, Op: c.ins.Op, Class: c.ins.Class,
-		ClientStream: c.ins.ClientStream, ClientFormat: c.client.Format(), Caller: c.caller.Name, StickyKey: c.ins.StickyKey, N: c.attempts,
+		ClientStream: c.ins.ClientStream, ClientFormat: c.client.Format(), Harness: c.caller.Harness, Caller: c.caller.Name, StickyKey: c.ins.StickyKey, N: c.attempts,
 		RequestID: c.id, Start: c.start, Now: c.s.cfg.Now(), BaseURL: n.Endpoint.BaseURL}
 	if !c.side && c.s.cfg.BeforeAttempt != nil {
 		c.s.cfg.BeforeAttempt(c.ctx, a)

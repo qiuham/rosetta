@@ -331,6 +331,12 @@ func (g *Gateway) snapshot() (*core.Snapshot, map[string]nodeInfo, *entryTable) 
 		if cfg.SettingsOf(a.Plugin).CountTokens == config.CountUpstream && e.Format == llm.FormatClaude {
 			n.Attrs = core.Attrs{"count": config.CountUpstream}
 		}
+		if listed, _ := g.Catalog.AccountModels(a); len(listed) > 0 {
+			if n.Attrs == nil {
+				n.Attrs = core.Attrs{}
+			}
+			n.Attrs[llm.AttrModels] = strings.Join(listed, ",")
+		}
 		if cd, ok := cool[a.ID]; ok {
 			n.EjectedUntil = cd.Until
 			if cd.Reason == pool.ReasonAuth && g.relieved(a) {

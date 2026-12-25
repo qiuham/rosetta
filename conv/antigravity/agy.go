@@ -137,6 +137,45 @@ func (a *Agy) join(head, body []byte) []byte {
 // unknownEnum 是模型目录里没有的模型写的 model_enum（推断：proto 枚举的零值名）。
 const unknownEnum = "MODEL_UNSPECIFIED"
 
+// effortModel 处理 agy 企业网关（wireProtocol=openai）把 Gemini 的档位从模型名里拆出来的情况：
+// 网关发 base 模型名加 reasoning_effort（例 gemini-4-neon + high），上游请求的模型名要带档位（gemini-4-neon-high）。
+// orig 是客户端发的名字，mapped 是 model_map 换过的名字。规则：
+//   - 思考关掉（ThinkOff）时不改；客户端发了目录里已有的完整模型名时不改；
+//   - 没配 model_map（mapped == orig）时，按 orig + "-" + effort 在目录里找，找得到就用；
+//   - 配了 model_map：映射到同一族的默认档位（例 gemini-4-neon → gemini-4-neon-high）时，可以按 effort 换成同族其他档位；
+//     映射到别的模型（例 claude-opus-5-5 → gemini-4-neon-high）时照映射走，不劫持。
+func (a *Agy) effortModel(orig, mapped string, t ir.Thinking, ok func(string) bool) string {
+	if t.Mode == ir.ThinkOff || t.Effort == "" {
+		return mapped
+	}
+	if _, in := a.Models[orig]; in {
+		return mapped
+	}
+	if mapped != orig && !sameModelFamily(orig, mapped) {
+		return mapped
+	}
+	if cand := orig + "-" + strings.ToLower(string(t.Effort)); a.has(cand) && (ok == nil || ok(cand)) {
+		return cand
+	}
+	return mapped
+}
+
+// sameModelFamily 报告 mapped 是不是 orig 加一个档位后缀（-low、-medium、-high、-xhigh）。
+func sameModelFamily(orig, mapped string) bool {
+	for _, suffix := range []string{"-xhigh", "-medium", "-high", "-low"} {
+		if base, ok := strings.CutSuffix(mapped, suffix); ok && base == orig {
+			return true
+		}
+	}
+	return false
+}
+
+// has 报告模型目录里有没有这个模型名。
+func (a *Agy) has(name string) bool {
+	_, ok := a.Models[name]
+	return ok
+}
+
 // model 取模型目录里的值；没有时 Enum 是 unknownEnum、Name 是模型名，不写 maxOutputTokens、thinkingLevel。
 func (a *Agy) model(name string) Model {
 	if m, ok := a.Models[name]; ok {

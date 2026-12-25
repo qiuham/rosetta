@@ -1,9 +1,6 @@
 # Antigravity 转换器的第 1 层默认值（设计稿 6.4、7.2）：照官方 agy 1.5.18 组装用的值。结构在 Go（agy.go、request.go、parts.go）。
-# 照 agy 1.5.18（Google OAuth，默认的 daily 端点）；2026-11-27 对真实上游录的样本 testdata/private/official/agy/1.5.18/
-# （p-unset：agy -p 的纯文字、带工具、两轮；tui-unset：交互式两轮，含起标题；p-prod：prod 端点，只看结构）。
-# 和 1.5.16（11-24 的样本在旁边）比只差值：版本号、User-Agent 的 cl=、资源（系统提示多一行）、labels 多 trajectory_source、
-# 请求体紧凑（rosetta-experiments/（不在仓库里）capture-agy-1518-report.md 第四节）。切回 1.5.16 的值见 TestOfficialOld。
-# 官方升级时：重新录样本 → 跑第四关（conv/antigravity 的 TestOfficial*）→ 改这里，重新生成资源（scripts/agy-prompt.py）。
+# 1.6.4 的原生 Google OAuth 样本还没录；1.6.4 的版本号、UA cl=、提示原文和新增 labels 只作为插件设置（第 2 层）显式启用，
+# 默认仍用已录样本验证过的 1.5.18。升级流程：重新录样本 → 跑第四关 → 改这里和资源（scripts/agy-prompt.py）。
 # 版本号跟这里走（rosetta 不查、不同步版本号；官方升级用 rosetta official check 看）。
 client_version: 1.5.18
 # 不放模型名映射（用户 11-26 定，照 CPA：插件默认值不放映射，不配就原名发）。要把 Claude Code 的 claude-* 换成
