@@ -94,7 +94,7 @@
       "/backend-api/codex/responses\nAccept: text/event-stream\nAccept-Encoding: gzip\nAuthorization: Bearer test-access-cx01\nChatgpt-Account-Id: acct-cx01\nContent-Type: application/json\nOriginator: codex_cli_rs\nUser-Agent: codex_cli_rs/0.171.0 (Ubuntu 22.4.0; x86_64) xterm-256color\nVersion: 0.171.0\n{\"model\":\"gpt-6.1-sol\",\"instructions\":\"\",\"input\":[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"你好\"}]}],\"parallel_tool_calls\":true,\"reasoning\":{\"effort\":\"medium\"},\"store\":false,\"stream\":true,\"include\":[\"reasoning.encrypted_content\"],\"metadata\":{\"a\":\"b\"}}"
     ],
     "client": [
-      "502 application/json\n{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"太长\"}}",
+      "400 application/json\n{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"太长\"}}",
       "500 text/plain; charset=utf-8\n{\"error\":{\"message\":\"假服务的回复排空了\"}}\n",
       "500 application/json\n{\"error\":{\"message\":\"假服务的回复排空了\",\"type\":\"server_error\",\"param\":null,\"code\":null}}"
     ]

@@ -67,7 +67,7 @@ type Base struct {
 	PassHeaders []string `yaml:"pass_headers" jsonschema:"title=透传请求头,description=原样转发客户端的这些头,section=header,order=14"`
 	// TLS 是 TLS 档案（plugin.TLSProfile）：照官方客户端写 ClientHello。转换器把它放进 OutRequest.TLS。
 	// 没写（或写 tls: null）时用 Go 标准库的 TLS。分层合并时按字段盖（字段里的列表整个换），合完整份查一次（plugin.TLSProfile.Check）。
-	// 例：Codex 的第 1 层默认值（official.yaml）写了 Codex 0.172.0 的档案；上游层写 tls: {cipher_suites: [...]} 只换套件。
+	// 例：Codex 的第 1 层默认值（official.yaml）写了 Codex 0.180.0 的档案；上游层写 tls: {cipher_suites: [...]} 只换套件。
 	TLS *plugin.TLSProfile `yaml:"tls,omitempty" jsonschema:"title=TLS 档案,description=按官方客户端握手,section=connection,order=80"`
 }
 

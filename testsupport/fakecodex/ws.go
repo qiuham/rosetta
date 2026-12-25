@@ -10,7 +10,7 @@ import (
 	"rosetta/core"
 )
 
-// WebSocket（照真上游 Codex 0.172.0 的内置 provider，testdata/private/official/codex/0.172.0/exec-unset 的样本）：
+// WebSocket（照真上游 Codex 0.180.0 的内置 provider，testdata/private/official/codex/0.180.0/exec-unset 的样本）：
 // GET …/responses 升级。一条连接上：
 //   - 预热帧（"generate":false）：回 response.created、response.completed（编号 resp_prewarm_N），不用排好的回复，不记请求。
 //   - 别的 response.create：记一个请求（Header 是握手的头，Body 是这条消息），用排好的下一个回复：
@@ -18,7 +18,7 @@ import (
 //     不是 200 时回包着状态码的错误 {"type":"error","status":…,"error":{…},"headers":{…}}（照官方 responses_websocket.rs）。
 //     200 且有 response.completed 时发完不关，接着收这条连接上的下一条消息（照真上游：交互式 Codex 一条连接发好几轮，
 //     样本 tui-unset）；没有结束事件（测截断）、错误发完关连接；Hang 时等客户端断开。
-//   - 排好的下一个回复是 401 时，握手就回 401（令牌在握手时查；推断），记一个没有请求体的请求；排空了时握手回 500。
+//   - 排好的下一个回复是 401 或 426 时，握手就回对应的 HTTP 状态（401 令牌在握手时查；426 测整会话禁用 WebSocket），记一个没有请求体的请求；排空了时握手回 500。
 
 // serveWS 处理一个 WebSocket 握手。
 func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
@@ -29,7 +29,7 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"message":"假服务的回复排空了"}}`, http.StatusInternalServerError)
 		return
 	}
-	if s.replies[0].Status == http.StatusUnauthorized {
+	if st := s.replies[0].Status; st == http.StatusUnauthorized || st == http.StatusUpgradeRequired {
 		rep := s.replies[0]
 		s.replies = s.replies[1:]
 		s.reqs = append(s.reqs, Recorded{Path: r.URL.Path, Header: r.Header.Clone()})
@@ -55,6 +55,13 @@ func (s *Server) serveWS(w http.ResponseWriter, r *http.Request) {
 		if bytes.Contains(p, []byte(`"generate":false`)) { // 预热帧（不整条解析：量性能时假服务少花时间）
 			id := "resp_prewarm_" + strconv.Itoa(n)
 			_ = c.WriteMessage(core.WSText, []byte(`{"type":"response.created","response":{"id":"`+id+`","status":"in_progress","output":[]}}`))
+			s.mu.Lock()
+			wts := s.warmTurnState
+			s.mu.Unlock()
+			if wts != "" {
+				_ = c.WriteMessage(core.WSText, []byte(mustJSON(map[string]any{
+					"type": "response.metadata", "headers": map[string]string{"x-codex-turn-state": wts}})))
+			}
 			_ = c.WriteMessage(core.WSText, []byte(`{"type":"response.completed","response":{"id":"`+id+`","status":"completed","output":[]}}`))
 			continue
 		}
@@ -99,6 +106,10 @@ func (s *Server) writeWS(c *core.WSConn, rep Reply) bool {
 		_ = c.CloseWith(1000, "")
 		return false
 	}
+	if rep.TurnState != "" {
+		_ = c.WriteMessage(core.WSText, []byte(mustJSON(map[string]any{
+			"type": "response.metadata", "headers": map[string]string{"x-codex-turn-state": rep.TurnState}})))
+	}
 	if rl := rateLimits(rep.Header); rl != nil {
 		_ = c.WriteMessage(core.WSText, []byte(mustJSON(rl)))
 	}
@@ -123,7 +134,11 @@ func (s *Server) writeWS(c *core.WSConn, rep Reply) bool {
 			return true
 		}
 	}
-	_ = c.CloseWith(1000, "") // 没有结束事件（测截断）：发完关连接
+	code := 1000
+	if rep.CloseCode != 0 {
+		code = rep.CloseCode
+	}
+	_ = c.CloseWith(code, "") // 没有结束事件（测截断 / 关闭码）：发完关连接
 	return false
 }
 

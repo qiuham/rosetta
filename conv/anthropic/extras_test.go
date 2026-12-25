@@ -16,10 +16,10 @@ func TestExtras(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := `{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}],` +
-		`"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.331.abc; cc_entrypoint=cli;"}],` +
+		`"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.358.abc; cc_entrypoint=cli;"}],` +
 		`"tools":[{"name":"Agent","input_schema":{}},{"name":"AskUserQuestion","input_schema":{}},{"name":"ScheduleWakeup","input_schema":{}},` +
 		`{"name":"Skill","input_schema":{}}],"thinking":{"type":"adaptive"},"stream":true}`
-	client := plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.331 (external, cli)"}}
+	client := plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, cli)"}}
 	for _, email := range []string{"a@example.com", ""} {
 		b := &ccBuild{o: &o, a: &plugin.Attempt{RequestID: "r", NodeAttrs: plugin.Attrs{AttrEmail: email}}, client: client}
 		out, _, err := b.assemble([]byte(body))
@@ -57,7 +57,7 @@ func TestExtras(t *testing.T) {
 		}
 	}
 	// 缺资源：报出资源名
-	if err := new(SubDefaults()).SetResources(nil); err == nil || !strings.Contains(err.Error(), "claude-code/2.1.331/subscriber-extras.json") {
+	if err := new(SubDefaults()).SetResources(nil); err == nil || !strings.Contains(err.Error(), "claude-code/2.1.358/subscriber-extras.json") {
 		t.Errorf("缺资源要报出资源名：%v", err)
 	}
 }

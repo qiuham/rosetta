@@ -12,7 +12,7 @@ database: data/rosetta.db
 # 键写插件类型（anthropic、openai、google、deepseek）；rosetta serve 启动时改写成插件编号（例 p_3f9a2c），改前备份。
 plugin_settings:
   # Claude 订阅号（Pro、Max）：网页“登录加号”选 Anthropic。Claude Code 发的 claude-* 都能给它。
-  # 官方原文的资源 resources/claude-code/2.1.331/subscriber-extras.json 要自己放（README 第 3 步）。
+  # 官方原文的资源 resources/claude-code/2.1.358/subscriber-extras.json 要自己放（README 第 3 步）。
   anthropic:
     models: ["claude-*"]
 

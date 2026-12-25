@@ -206,7 +206,6 @@ type Prepared struct {
 	Body   []byte
 	Out    *plugin.OutRequest // 插件交出的原样
 	Reader plugin.UpstreamReader[ir.Event]
-	Mode   plugin.Mode
 	Ins    plugin.Inspect
 }
 
@@ -268,15 +267,7 @@ func (c *call) prepare() (*Prepared, *plugin.Failure) {
 	}
 	c.ins = ins
 	up := h.c.Conv.Converter
-	mode := up.Mode(ins.Op, c.entry.Format(), ins.ClientStream)
-	in := plugin.Input[ir.Request]{Raw: c.req}
-	if !mode.RawRequest {
-		m, err := c.entry.Decode(c.req)
-		if err != nil {
-			return nil, &plugin.Failure{Status: http.StatusBadRequest, Code: plugin.CodeInvalidRequest, Message: err.Error()}
-		}
-		in.Mid = m
-	}
+	in := plugin.NewInput[ir.Request](c.req, func() (*ir.Request, error) { return c.entry.Decode(c.req) })
 	now := h.c.Now()
 	a := &plugin.Attempt{Node: "dev", NodeAttrs: h.c.Attrs, Opts: h.opts, Op: ins.Op, Class: ins.Class, ClientStream: ins.ClientStream,
 		ClientFormat: c.entry.Format(), Caller: "dev", StickyKey: ins.StickyKey, N: 1, RequestID: c.id, Start: now, Now: now, BaseURL: h.c.BaseURL}
@@ -304,7 +295,7 @@ func (c *call) prepare() (*Prepared, *plugin.Failure) {
 	if err != nil {
 		return nil, &plugin.Failure{Status: http.StatusInternalServerError, Code: plugin.CodeAPI, Message: "上游地址不对：" + err.Error()}
 	}
-	return &Prepared{Method: method, URL: u.String(), Target: u.RequestURI(), Header: hd, Body: or.Body, Out: or, Reader: rd, Mode: mode, Ins: ins}, nil
+	return &Prepared{Method: method, URL: u.String(), Target: u.RequestURI(), Header: hd, Body: or.Body, Out: or, Reader: rd, Ins: ins}, nil
 }
 
 // fill 填凭据槽（同核心：必填的没有就报错，可省的没有就整行不写），去掉传输占位；插件写了传输管的头就报错。
@@ -385,7 +376,7 @@ func (c *call) serve() {
 	if framer == nil {
 		framer = plugin.WholeBody
 	}
-	rd := &reading{c: c, rd: p.Reader, raw: p.Mode.RawReply, status: res.StatusCode, hdr: plugin.WithoutHop(rh.Only(head.Keep))}
+	rd := &reading{c: c, rd: p.Reader, raw: head.Raw, status: res.StatusCode, hdr: plugin.WithoutHop(rh.Only(head.Keep))}
 	if f := rd.run(framer(res.Body)); f != nil {
 		h.c.Log.Info("回复没读完", "req", c.id, "status", f.Status, "err", f.Message)
 		c.fail(*f)
@@ -480,8 +471,14 @@ func (r *reading) take() *plugin.Failure {
 		r.hdr = append(r.hdr, s.Header...)
 	}
 	if r.raw {
+		if len(s.Events) != 0 {
+			return &plugin.Failure{Status: http.StatusInternalServerError, Code: plugin.CodeAPI, Message: "转换器违规：回复按 Raw 写却给出了中间事件"}
+		}
 		r.rawPend = append(r.rawPend, s.Raw...)
 	} else {
+		if len(s.Raw) != 0 {
+			return &plugin.Failure{Status: http.StatusInternalServerError, Code: plugin.CodeAPI, Message: "转换器违规：回复按转换写却给出了原始帧"}
+		}
 		r.pending = append(r.pending, s.Events...)
 	}
 	if len(s.Send) > 0 {

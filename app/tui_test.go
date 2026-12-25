@@ -15,7 +15,7 @@ import (
 // 客户端收到的回复两种模式逐字节相同。请求带思考参数（主请求；没有思考参数的应用层认作辅助请求，不接着发，见 llm.Classify）。
 
 func tuiBody(entry string, msgs ...string) string {
-	sys := `[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.331.e3f; cc_entrypoint=` + entry + `;"},` +
+	sys := `[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.358.e3f; cc_entrypoint=` + entry + `;"},` +
 		`{"type":"text","text":"你是写代码的助手。"}]`
 	return `{"model":"claude-sonnet-4-5","max_tokens":2000,"stream":true,"thinking":{"type":"adaptive"},"system":` + sys +
 		`,"messages":[` + strings.Join(msgs, ",") + `]}`

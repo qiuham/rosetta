@@ -158,7 +158,7 @@ type wireUsage struct {
 	ReasoningTokens int // output_tokens_details.reasoning_tokens
 }
 
-// 字段照样本（codex/0.172.0 exec-custom/tool/011）：input_tokens 含缓存，input_tokens_details.cached_tokens 是缓存读取；
+// 字段照样本（codex/0.180.0 exec-custom/tool/011）：input_tokens 含缓存，input_tokens_details.cached_tokens 是缓存读取；
 // input_tokens_details.cache_write_tokens 样本里都是 0，不单列（推断它也算在 input_tokens 里，当未缓存输入记，命中率不受影响）。
 // DeepSeek 的 prompt_cache_hit_tokens、prompt_cache_miss_tokens 出现时也认（推断：没有样本）：命中算缓存读取，
 // 没写 input_tokens 时输入是命中加没命中。

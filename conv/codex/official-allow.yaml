@@ -25,11 +25,14 @@
 - {path: body.client_metadata.root_turn_id, reason: 轮次号；编号}
 - {path: body.client_metadata.x-codex-window-id, reason: 会话号加 ":0"；编号}
 - {path: body.client_metadata.x-codex-installation-id, reason: 官方每次安装一个；转换器按节点算；编号}
+- {path: header.x-codex-installation-id, reason: 官方每次安装一个；转换器按节点算；编号}
 - {path: "body.client_metadata.x-codex-turn-metadata#installation_id", reason: 同请求头那份；编号}
 - {path: "body.client_metadata.x-codex-turn-metadata#session_id", reason: 同请求头那份；编号}
 - {path: "body.client_metadata.x-codex-turn-metadata#thread_id", reason: 同请求头那份；编号}
 - {path: "body.client_metadata.x-codex-turn-metadata#turn_id", reason: 同请求头那份；编号}
 - {path: "body.client_metadata.x-codex-turn-metadata#root_turn_id", reason: 同请求头那份；编号}
+- {path: "body.client_metadata.x-codex-turn-metadata#sampling_request_id", reason: 一次逻辑 sampling 的 UUIDv4；转换器按请求编号+节点算}
+- {path: "body.client_metadata.x-codex-turn-metadata#predecessor_response_ids[*]", reason: 同会话上一条上游回复的编号；转换器用会话状态里记的编号，第四关假上游的回复编号和样本不同}
 - {path: "body.client_metadata.x-codex-turn-metadata#window_id", reason: 同请求头那份；编号}
 - {path: "body.client_metadata.x-codex-turn-metadata#context_window_id", reason: 同请求头那份；编号}
 
@@ -49,5 +52,5 @@
 
 # 连接层（sdk/testkit/conn.go 的 CompareConn）。随机数、会话编号、key_share 的公钥、会话票据本来就不比（样本里也没记），
 # GREASE 值按 JA4 的规则换成 0x0a0a 再比（Codex 用 rustls，没有 GREASE）。ClientHello 的长度照比（SNI 相同）。
-- {path: "conn.tls.extensions#order", reason: rustls 每条连接把扩展顺序随机打乱（0.172.0 样本 269 条连接里各位置均匀分布）；比扩展的集合、JA3 的扩展段排序后比、JA4 照比}
+- {path: "conn.tls.extensions#order", reason: rustls 每条连接把扩展顺序随机打乱（0.180.0 样本 269 条连接里各位置均匀分布）；比扩展的集合、JA3 的扩展段排序后比、JA4 照比}
 - {path: conn.h2, reason: 自定义上游那条路谈成 h2 时 HTTP/2 的帧（SETTINGS、WINDOW_UPDATE、伪头和头的顺序）不比：11-24 用户定不做 HTTP/2 指纹，用 x/net/http2 的标准实现（照 CPA）；只比 TLS}

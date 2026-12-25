@@ -53,6 +53,21 @@ func ApplySystem(r *Request, c *llm.Common) {
 	r.System = sys
 }
 
+// FilterSystemText 按 system_prompt.remove 处理一段系统提示文字：返回处理后的文字和是否保留。
+func FilterSystemText(text string, ms []llm.Match) (string, bool) {
+	if segmentMatch(S(text), ms) {
+		return "", false
+	}
+	if !hasUnits(ms) {
+		return text, true
+	}
+	out, _, drop := removeIn(text, ms)
+	if drop {
+		return "", false
+	}
+	return out, true
+}
+
 // segmentMatch 报告整段要不要删（按段匹配的项）。只解码要比的开头，不解码整段。
 func segmentMatch(t Str, ms []llm.Match) bool {
 	for _, m := range ms {
@@ -157,7 +172,7 @@ func sentenceStart(text string, i int) bool {
 	return i >= 2 && text[i-1] == ' ' && text[i-2] == '.'
 }
 
-// billingPrefix 是 Claude Code 的 billing 块的开头；cc_entrypoint=cli 是交互式（Claude Code 2.1.331 样本）。
+// billingPrefix 是 Claude Code 的 billing 块的开头；cc_entrypoint=cli 是交互式（Claude Code 2.1.358 样本）。
 const billingPrefix = "x-anthropic-billing-header:"
 
 // Interactive 报告客户端是交互式的（11-24 用户定：照官方组装的形状跟着客户端的实际模式走）。r 是客户端请求的中间值

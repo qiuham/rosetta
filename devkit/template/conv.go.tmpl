@@ -22,9 +22,6 @@ var _ plugin.Upstream[ir.Request, ir.Event] = Converter{}
 // Format 是上游格式。
 func (Converter) Format() string { return string(llm.FormatChat) }
 
-// Mode 说请求、回复直通还是转换。骨架一律转换：客户端的请求先翻成中间格式，再编成上游的格式。
-func (Converter) Mode(_, _ string, _ bool) plugin.Mode { return plugin.Mode{} }
-
 // Build 组装上游请求，交出这次尝试专用的读者。
 // 请求头的顺序：默认身份头（User-Agent）→ 客户端转来的（pass_headers）→ 选项 headers 改过的 → 固定头和凭据槽。
 // 凭据槽（Slot）的值由框架填（调试宿主按凭据文件填），插件看不到 key。
@@ -36,7 +33,11 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 	if o == nil {
 		o = defaults
 	}
-	r := in.Mid.Clone()
+	mid, err := in.Request()
+	if err != nil {
+		return nil, nil, err
+	}
+	r := mid.Clone()
 	r.Model = o.MapModel(r.Model)
 	if len(r.System) == 0 {
 		if t := o.defaultSystem(); t != "" {
@@ -44,7 +45,7 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 		}
 	}
 	ir.ApplySystem(r, &o.Common)
-	body, _, err := chat.Codec{}.EncodeRequest(r, o.MaxToolName)
+	body, _, err := chat.Codec{}.EncodeRequest(r, chat.EncodeOptions{MaxToolName: o.MaxToolName, ReasoningPassback: chat.ReasoningAlways})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -55,7 +56,7 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 		plugin.Field{Name: "Accept", Value: "text/event-stream"})
 	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.Path, Header: h, Body: body,
 		UpstreamStream: true, TLS: o.TLS}
-	return out, &reader{dec: chat.NewDecoder(r), common: &o.Common, now: a}, nil
+	return out, &reader{dec: (chat.Codec{}).DecodeStream(r), common: &o.Common, now: a}, nil
 }
 
 // reader 读上游回复：SSE 一块一块解成中间格式事件。

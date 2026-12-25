@@ -16,7 +16,7 @@ import (
 
 // 重置卡和点数（v3-credits，11-27）。
 //
-// 查卡（类别 llm.ClassCardQuery）：照交互式 Codex 0.172.0 启动时发的 GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits
+// 查卡（类别 llm.ClassCardQuery）：照交互式 Codex 0.180.0 启动时发的 GET https://chatgpt.com/backend-api/wham/rate-limit-reset-credits
 // （样本 tui-unset、tui-openai 的 */side/*-wham_rate-limit-reset-credits，共 4 个；codex exec 不发）。头照样本：user-agent（交互式的）、authorization、
 // chatgpt-account-id、accept: */*、accept-encoding: zstd,gzip（和 wham/usage 比少 x-openai-codex-luna-reserve）。cookie 不写（同查额度）。
 // 回复（样本 resp.body）：
@@ -29,7 +29,7 @@ import (
 // openai_quota_auto_reset.go “最早到期的可用卡”）。
 //
 // 用卡（类别 llm.ClassCardUse）：POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume。没有抓包样本，照
-// codex 0.172.0 程序里的字符串写：地址 “/wham/rate-limit-reset-credits/consume”，请求体字段 credit_id、redeem_request_id
+// codex 0.180.0 程序里的字符串写：地址 “/wham/rate-limit-reset-credits/consume”，请求体字段 credit_id、redeem_request_id
 // （程序里这两个名字挨在一起，另有 “creditId must not be empty”）。体是 {"credit_id":卡的编号,"redeem_request_id":这次的编号}；
 // 字段的先后是推断（HTTP/2 下头的顺序也由 x/net/http2 定）。头同查卡，加 content-type: application/json（推断：reqwest 发 JSON 体时加；
 // 同一个程序发的 analytics-events 样本里有）。

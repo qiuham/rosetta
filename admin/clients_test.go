@@ -135,7 +135,7 @@ func TestHarnesses(t *testing.T) {
 		e.send(http.MethodPost, path, "", body, map[string]string{"Authorization": "Bearer " + clientKey, "User-Agent": ua})
 	}
 	chat := `{"model":"gpt-6.1-sol","messages":[{"role":"user","content":"hi"}]}`
-	send("/responses", "codex_cli_rs/0.172.0 (Linux)", `{"model":"gpt-6.1-sol","input":"hi"}`)
+	send("/responses", "codex_cli_rs/0.180.0 (Linux)", `{"model":"gpt-6.1-sol","input":"hi"}`)
 	send("/chat/completions", "opencode/1.0", chat)
 	send("/chat/completions", "curl/8.0", chat) // OpenAI 兼容适用三个客户端：认不出
 	wantHarnesses(t, e, "", "opencode", "codex")

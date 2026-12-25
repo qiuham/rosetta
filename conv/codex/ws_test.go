@@ -1,6 +1,7 @@
 package codex_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -30,7 +31,7 @@ const official = "https://chatgpt.com/backend-api/codex"
 func TestTransportChoice(t *testing.T) {
 	for base, want := range map[string]plugin.Transport{official: plugin.TransportWebSocket, "https://chatgpt.com:443/x": plugin.TransportWebSocket,
 		"https://relay.example.com/codex": plugin.TransportHTTP, "http://127.0.0.1:9/backend-api/codex": plugin.TransportHTTP} {
-		out, _, err := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(base))
+		out, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(base))
 		if err != nil || out.Transport != want {
 			t.Errorf("%s：%v %v", base, out.Transport, err)
 		}
@@ -39,7 +40,7 @@ func TestTransportChoice(t *testing.T) {
 	o := *a.Opts.(*codex.Options)
 	o.Transport = codex.TransportHTTP
 	a.Opts = &o
-	if out, _, _ := (codex.Converter{}).Build(plugin.Input[ir.Request]{Mid: unitReq()}, a); out.Transport != plugin.TransportHTTP {
+	if out, _, _ := (codex.Converter{}).Build(plugin.MidInput[ir.Request](nil, unitReq()), a); out.Transport != plugin.TransportHTTP {
 		t.Error("transport: http 没生效")
 	}
 	o.Transport = "grpc"
@@ -51,7 +52,7 @@ func TestTransportChoice(t *testing.T) {
 // WebSocket：预热回复结束时发正式请求帧（previous_response_id 是预热回复的编号）；codex.rate_limits 换成计量；
 // 包着状态码的错误照 HTTP 错误判；只有 WebSocket 才有的事件不交给读者。
 func TestWSReader(t *testing.T) {
-	out, rd, err := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official))
+	out, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
 	if err != nil || !strings.Contains(string(out.Body), `"generate":false`) {
 		t.Fatalf("预热帧：%s %v", out.Body, err)
 	}
@@ -82,22 +83,28 @@ func TestWSReader(t *testing.T) {
 
 // x-codex-turn-state：服务端给了以后，同一个请求里同节点再试时带回（重试标记）；换节点不带。
 func TestTurnState(t *testing.T) {
-	_, rd, _ := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt("https://relay.example.com"))
+	_, rd, _ := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt("https://relay.example.com"))
 	rd.ReadHead(429, plugin.Header{{Name: "x-codex-turn-state", Value: "ts-1"}})
 	v := rd.Classify(&plugin.ErrReply{Status: 429, Header: plugin.Header{{Name: "Retry-After", Value: "1"}},
 		Body: []byte(`{"error":{"type":"rate_limit_exceeded","message":"slow down"}}`)})
 	if v.Signal.Then != plugin.RetrySame || len(v.Signal.Marks) != 1 {
 		t.Fatalf("同节点再试要带标记：%+v", v.Signal)
 	}
-	out, _, _ := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt("https://relay.example.com", v.Signal.Marks...))
+	out, _, _ := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt("https://relay.example.com", v.Signal.Marks...))
 	if out.Header.Get("x-codex-turn-state") != "ts-1" {
 		t.Fatal("再试时没带回 x-codex-turn-state")
 	}
-	ws, _, _ := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official, v.Signal.Marks...))
-	if ws.Header.Get("x-codex-turn-state") != "ts-1" {
-		t.Fatal("WebSocket 再试时没带回 x-codex-turn-state")
+	ws, _, _ := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official, v.Signal.Marks...))
+	if ws.Header.Has("x-codex-turn-state") {
+		t.Fatal("WebSocket 握手头不该带 x-codex-turn-state")
 	}
-	if out, _, _ := (codex.Converter{}).Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt("https://relay.example.com")); out.Header.Has("x-codex-turn-state") {
+	var wb struct {
+		CM map[string]string `json:"client_metadata"`
+	}
+	if err := json.Unmarshal(ws.Body, &wb); err != nil || wb.CM["x-codex-turn-state"] != "ts-1" {
+		t.Fatalf("WebSocket 再试时 client_metadata 要带 x-codex-turn-state：%v %s", err, ws.Body)
+	}
+	if out, _, _ := (codex.Converter{}).Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt("https://relay.example.com")); out.Header.Has("x-codex-turn-state") {
 		t.Fatal("没有标记时不该写")
 	}
 }
@@ -105,7 +112,7 @@ func TestTurnState(t *testing.T) {
 // 上游间歇地在正式请求以后一个字没回就正常关掉 WebSocket（11-30 winter）：照 sub2api 在同一个号上改用 HTTP 再试一次；
 // 带了这个重试标记的尝试走 HTTP。已经回过内容、或正常结束的不改。
 func TestWSFallbackToHTTP(t *testing.T) {
-	_, rd, err := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official))
+	_, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,22 +126,25 @@ func TestWSFallbackToHTTP(t *testing.T) {
 		len(s.Signal.Marks) != 1 || s.Signal.Marks[0] != codex.MarkWSFallback {
 		t.Fatalf("一个字没回就断了：%+v %+v", s.Failure, s.Signal)
 	}
-	out, _, err := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official, codex.MarkWSFallback))
+	out, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official, codex.MarkWSFallback))
 	if err != nil || out.Transport != plugin.TransportHTTP {
 		t.Fatalf("带了标记的再试要走 HTTP：%v %v", out.Transport, err)
 	}
 
 	// 预热还没完就断了：同样改用 HTTP。
-	_, rd, _ = codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official))
+	_, rd, _ = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
 	s = plugin.Step[ir.Event]{}
 	if rd.Finish(&s) || s.Signal.Then != plugin.RetrySame || len(s.Signal.Marks) != 1 {
 		t.Fatalf("预热没完就断了：%+v", s.Signal)
 	}
 }
 
-// 改走 HTTP 成功以后记下“这个对话走 HTTP”；下一回合带着这个会话状态，不再先上 WebSocket。
+// 改走 HTTP 成功以后记下临时回退状态（到 a.Now+300s）；冷却期内下一回合直接走 HTTP，别的对话照常走 WebSocket。
 func TestStickHTTP(t *testing.T) {
-	_, rd, err := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official, codex.MarkWSFallback))
+	t0 := time.Unix(1795491000, 0)
+	a0 := unitAttempt(official, codex.MarkWSFallback)
+	a0.Start, a0.Now = t0, t0
+	_, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,15 +157,24 @@ func TestStickHTTP(t *testing.T) {
 		rd.Feed(plugin.RawEvent{Frame: []byte(ev)}, &s)
 	}
 	s = plugin.Step[ir.Event]{}
-	if !rd.Finish(&s) || string(s.Session) != `{"http":true}` {
-		t.Fatalf("改走 HTTP 成功以后要记下会话状态：%q", s.Session)
+	if !rd.Finish(&s) {
+		t.Fatal("改走 HTTP 没正常结束")
+	}
+	st := parseRawState(t, s.Session)
+	if st["http_until_ms"].(float64) != 1795491300000 || st["r"] != "resp_1" || st["rt"] == nil {
+		t.Fatalf("改走 HTTP 成功以后要记下临时回退状态和回复编号/轮次：%q", s.Session)
 	}
 	a := unitAttempt(official)
+	a.Start, a.Now = t0.Add(time.Minute), t0.Add(time.Minute)
 	a.Session = &plugin.Session{Data: s.Session}
-	if out, _, err := (codex.Converter{}).Build(plugin.Input[ir.Request]{Mid: unitReq()}, a); err != nil || out.Transport != plugin.TransportHTTP {
-		t.Fatalf("这个对话以后走 HTTP：%v %v", out.Transport, err)
+	if out, _, err := (codex.Converter{}).Build(plugin.MidInput[ir.Request](nil, unitReq()), a); err != nil || out.Transport != plugin.TransportHTTP || !out.KeepSession {
+		t.Fatalf("冷却期内要走 HTTP：%v %v keep=%v", out.Transport, err, out.KeepSession)
 	}
-	if out, _, _ := (codex.Converter{}).Build(plugin.Input[ir.Request]{Mid: unitReq()}, unitAttempt(official)); out.Transport != plugin.TransportWebSocket {
+	if out, _, _ := (codex.Converter{}).Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official)); out.Transport != plugin.TransportWebSocket {
 		t.Fatal("别的对话照常走 WebSocket")
+	}
+	a.Start, a.Now = t0.Add(5*time.Minute), t0.Add(5*time.Minute)
+	if out, _, _ := (codex.Converter{}).Build(plugin.MidInput[ir.Request](nil, unitReq()), a); out.Transport != plugin.TransportWebSocket {
+		t.Fatal("到截止时刻要恢复 WebSocket")
 	}
 }

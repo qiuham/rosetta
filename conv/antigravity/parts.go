@@ -30,7 +30,7 @@ type content struct {
 }
 
 // clientPrompt 是客户端的系统提示：系统提示的文字段（已按 system_prompt 选项改过），加对话里 role 是 system 的消息的文字
-// （Claude Code 2.1.331 把环境说明放在第二条消息，role: system），用空行连起来。都挪进第一条用户消息的开头。
+// （Claude Code 2.1.358 把环境说明放在第二条消息，role: system），用空行连起来。都挪进第一条用户消息的开头。
 func (e *encoder) clientPrompt() string {
 	var parts []string
 	for i, b := range e.req.System {

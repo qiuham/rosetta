@@ -36,7 +36,7 @@ func TestUseCardEndpoint(t *testing.T) {
 	if code, b := e.do(http.MethodPost, "/api/accounts/cx01/probe", e.admin, ""); code != http.StatusOK || strings.Contains(b, "cards_error") {
 		t.Fatalf("查额度：%d %s", code, b)
 	}
-	want := `"credits":{"cards":2,"cards_expire_at":"2026-12-02T06:34:30+08:00",`
+	want := `"credits":{"cards":2,"cards_expire_at":"2099-12-02T06:34:30+08:00",`
 	var b string
 	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
 		if _, b = e.do(http.MethodGet, "/api/accounts", e.admin, ""); strings.Contains(b, want) {

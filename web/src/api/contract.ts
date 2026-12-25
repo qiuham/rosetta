@@ -666,7 +666,7 @@ export type PluginState = {
   plugin_version: string
   /** 模拟的官方客户端名（reg.Plugin.Client，例 Claude Code）；不模拟官方客户端的插件是空串，网页不显示“模拟客户端”。 */
   client: string
-  /** 选项 client_version 现在的值（默认值加插件设置）。网页“模拟客户端”写成 client 加它，例 Claude Code 2.1.331。 */
+  /** 选项 client_version 现在的值（默认值加插件设置）。网页“模拟客户端”写成 client 加它，例 Claude Code 2.1.358。 */
   client_version: string
   /** 检查更新（插件页按钮或 rosetta official check --save）查到的最新版；没查过是空串。比 client_version 新时标黄。 */
   latest: string

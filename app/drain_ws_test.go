@@ -126,8 +126,7 @@ var drainTLS = &core.TLSProfile{SupportedVersions: []uint16{0x0304, 0x0303}, Cip
 	KeyShareGroups: []uint16{0x11ec, 0x001d}, SignatureAlgorithms: []uint16{0x0503, 0x0403, 0x0804, 0x0401},
 	ALPNProtocols: []string{"h2", "http/1.1"}, PointFormats: []uint16{0}, PSKModes: []uint16{1}}
 
-func (drainUp) Format() string                      { return "ws" }
-func (drainUp) Mode(string, string, bool) core.Mode { return core.Mode{} }
+func (drainUp) Format() string { return "ws" }
 func (u drainUp) Build(core.Input[int], *core.Attempt) (*core.OutRequest, core.UpstreamReader[int], error) {
 	h := core.Header{{Name: "authorization", Slot: core.SlotRequired}}
 	if u.h2 {

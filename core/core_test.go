@@ -10,8 +10,7 @@ import (
 
 type nopUp struct{}
 
-func (nopUp) Format() string                 { return "x" }
-func (nopUp) Mode(string, string, bool) Mode { return Mode{} }
+func (nopUp) Format() string { return "x" }
 func (nopUp) Build(Input[int], *Attempt) (*OutRequest, UpstreamReader[int], error) {
 	return nil, nil, nil
 }

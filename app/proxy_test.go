@@ -158,7 +158,7 @@ func newProxyGateway(t *testing.T, fa *fakeapi.Server, proxy string) *Gateway {
 		"rosetta.yaml": "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n" +
 			"  anthropic: {base_url: \"http://upstream.invalid\", token_url: \"http://upstream.invalid/v1/oauth/token\", models: [\"claude-*\"]}\n" +
 			"limits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s, max_attempts: 1}\n",
-		"resources/claude-code/2.1.331/subscriber-extras.json": `{"tools":{"cli":[{"name":"Artifact","description":"synthetic","input_schema":{"type":"object"}}]},` +
+		"resources/claude-code/2.1.358/subscriber-extras.json": `{"tools":{"cli":[{"name":"Artifact","description":"synthetic","input_schema":{"type":"object"}}]},` +
 			`"user_email":"<system-reminder>email {email}</system-reminder>"}`,
 	} {
 		p := filepath.Join(dir, name)

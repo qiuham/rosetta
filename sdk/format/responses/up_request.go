@@ -1,58 +1,68 @@
 package responses
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"strconv"
 
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
+	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/llm/toolname"
 )
 
 // EncodeRequest 见 conv.go。只改 r.ToolNames。
 //
-// 请求体的键按固定顺序写：model、instructions、input、tools、tool_choice、parallel_tool_calls、
-// reasoning、store、stream、include、prompt_cache_key、text，最后是 Ext[responses] 里的字段。
+// 请求体的键按固定顺序写：model、instructions（有文字才写）、input、tools（含 tool_choice、
+// parallel_tool_calls，客户端给了才写）、max_output_tokens、temperature、top_p、reasoning、
+// store、stream、include、prompt_cache_key、text，最后是 Ext[responses] 里的字段。
 //
 // 请求体直接拼字节（docs/host.md 17.5）：引用原文的文字、工具 schema 直接复制原始字节，不解码再转义。
-// 丢弃清单的顺序：系统提示、对话、工具、思考参数、没发的采样参数、顶层附加信息。
+// 丢弃清单的顺序：系统提示、对话、工具、思考参数、采样参数、顶层附加信息。
 func (c Codec) encodeRequest(r *ir.Request) ([]byte, ir.Dropped, error) {
 	e := &Encoder{Req: r}
 	for _, t := range r.Tools {
-		switch t.Kind {
-		case ir.ToolWebSearch:
+		if t.Kind == ir.ToolWebSearch && !nativeWebSearch(t) {
 			return nil, nil, ErrWebSearch
-		case ir.ToolFunction:
-			e.hasTools = true
-		case ir.ToolOpaque:
-			e.hasTools = e.hasTools || OwnOpaque(t.Ext)
 		}
 	}
 	e.Names, r.ToolNames = toolname.ShortToolNames(r, MaxToolName)
-	e.hasReasoning = !(r.Thinking.Mode == ir.ThinkBudget && r.Thinking.Budget == -1)
-	e.ext = e.buildExt()
+	e.effort, e.hasReasoning = e.effortOf()
+	e.setupInclude()
+	if extHas(r, "previous_response_id") {
+		e.Drop("previous_response_id", "delete", "previous_response_id", "网关无状态，不使用 previous_response_id")
+	}
 	e.B = make([]byte, 0, SizeHint(r))
 
 	e.B = append(e.B, `{"model":`...)
 	e.B = jsonw.AppendQuoted(e.B, r.Model)
-	e.B = AppendKey(e.B, false, "instructions")
 	e.instructions()
 	e.beginInput()
 	e.messages()
 	e.endInput()
 	e.tools()
+	e.params()
+	e.ext = e.buildExt()
 	e.reasoning()
-	e.B = append(e.B, `,"store":false,"stream":true,"include":["reasoning.encrypted_content"]`...)
+	e.B = append(e.B, `,"store":false,"stream":true`...)
+	e.writeInclude()
 	if r.UpstreamSession != "" {
 		e.B = AppendStr(e.B, "prompt_cache_key", r.UpstreamSession)
 	}
 	e.outputFormat()
-	e.DropUnsent()
 	e.B = appendExtras(e.B, e.ext, false)
 	e.B = append(e.B, '}')
 	e.DropExt(Loc{}, r.Ext)
 	return e.B, e.Drops, nil
+}
+
+// extHas 报告顶层 Ext[responses] 里有没有非 null 的字段 k（已知、不认识的都算）。
+func extHas(r *ir.Request, k string) bool {
+	v, ok := extValue(r, k)
+	return ok && !bytes.Equal(bytes.TrimSpace(v), []byte("null"))
 }
 
 // encoder 是一次 EncodeRequest 的状态。
@@ -62,10 +72,14 @@ type Encoder struct {
 	B     []byte            // 请求体
 	Drops ir.Dropped
 
-	nItems       int     // input 里已经写的项数
-	hasTools     bool    // 有函数工具（会写 tools、tool_choice）
-	hasReasoning bool    // 会写 reasoning
-	ext          *extObj // 要放回的 Ext[responses]；没有时为 nil
+	nItems            int     // input 里已经写的项数
+	effort            string  // 这次写的 reasoning.effort；hasReasoning 为假时不用
+	hasReasoning      bool    // 会写 reasoning
+	includeRaw        []byte  // 这次写的 include 数组原文
+	hasInclude        bool    // 会写 include
+	wroteInstructions bool    // 写了 instructions 键
+	wroteToolChoice   bool    // 写了或明确丢弃了 tool_choice
+	ext               *extObj // 要放回的 Ext[responses]；没有时为 nil
 }
 
 func (e *Encoder) Drop(path, action, what, reason string) {
@@ -130,19 +144,26 @@ func strLen(s ir.Str) int {
 	return len(n.Str()) + 2
 }
 
-// instructions 写 instructions：各段系统提示用空行连起来。不是文字的系统块进丢弃清单。
+// instructions 写 instructions：各段系统提示用空行连起来；没有文字时不写这个键。
+// 不是文字的系统块仍进丢弃清单。
 func (e *Encoder) instructions() {
-	e.B = append(e.B, '"')
-	first := true
+	texts := make([]int, 0, len(e.Req.System))
 	for i, b := range e.Req.System {
-		if !e.SystemText(i, b) {
-			continue
+		if e.SystemText(i, b) {
+			texts = append(texts, i)
 		}
-		if !first {
+	}
+	if len(texts) == 0 {
+		return
+	}
+	e.wroteInstructions = true
+	e.B = AppendKey(e.B, false, "instructions")
+	e.B = append(e.B, '"')
+	for n, i := range texts {
+		if n > 0 {
 			e.B = append(e.B, `\n\n`...)
 		}
-		first = false
-		e.B = b.Text.AppendInner(e.B)
+		e.B = e.Req.System[i].Text.AppendInner(e.B)
 	}
 	e.B = append(e.B, '"')
 }
@@ -158,16 +179,116 @@ func (e *Encoder) SystemText(i int, b ir.Block) bool {
 	return !b.Text.IsEmpty()
 }
 
-// reasoning 写 reasoning.effort，换算表见 effort.go。
+// reasoning 写 reasoning.effort，换算表见 up_effort.go。
 func (e *Encoder) reasoning() {
-	eff, ok := e.Effort()
-	if !ok {
+	if !e.hasReasoning {
 		return
 	}
 	e.B = append(e.B, `,"reasoning":{"effort":`...)
-	e.B = jsonw.AppendQuoted(e.B, eff)
+	e.B = jsonw.AppendQuoted(e.B, e.effort)
 	e.B = appendExtras(e.B, e.ext.sub("reasoning"), false)
 	e.B = append(e.B, '}')
+}
+
+// params 写 max_output_tokens、temperature、top_p；stop 标准 Responses 不支持，记丢弃不写。
+func (e *Encoder) params() {
+	switch n := e.Req.MaxTokens; {
+	case n > 0:
+		e.B = append(e.B, `,"max_output_tokens":`...)
+		e.B = strconv.AppendInt(e.B, int64(n), 10)
+	case n < 0:
+		e.Drop("max_tokens", "delete", "max_tokens", "max_tokens 不能是负数，不写 max_output_tokens")
+	}
+	if t := e.Req.Sampling.Temperature; t != nil {
+		e.B = append(e.B, `,"temperature":`...)
+		e.B = strconv.AppendFloat(e.B, *t, 'g', -1, 64)
+	}
+	if t := e.Req.Sampling.TopP; t != nil {
+		e.B = append(e.B, `,"top_p":`...)
+		e.B = strconv.AppendFloat(e.B, *t, 'g', -1, 64)
+	}
+	stopIR := len(e.Req.Sampling.Stop) > 0
+	raw, _ := extValue(e.Req, "stop")
+	if stopIR || hasJSONValue(raw) {
+		e.Drop("sampling.stop", "delete", "stop", "Responses 协议没有 stop 字段")
+	}
+}
+
+// extValue 取顶层 Ext[responses] 的字段原值（已知、不认识的都算）。
+func extValue(r *ir.Request, k string) (json.RawMessage, bool) {
+	x := r.Ext[llm.FormatResponses]
+	if v, ok := x.Known[k]; ok {
+		return v, true
+	}
+	v, ok := x.Unknown[k]
+	return v, ok
+}
+
+// hasJSONValue 报告字段有没有实际值：null、空串、空数组、空对象不算。
+func hasJSONValue(raw json.RawMessage) bool {
+	t := bytes.TrimSpace(raw)
+	if len(t) == 0 || bytes.Equal(t, []byte("null")) {
+		return false
+	}
+	switch t[0] {
+	case '"':
+		return len(t) > 2
+	case '[', '{':
+		if n, err := jsonv.Parse(t); err == nil {
+			return n.Len() > 0
+		}
+	}
+	return true
+}
+
+// setupInclude 定这次写的 include：客户端原值保留；写出了 reasoning 时并集加入
+// reasoning.encrypted_content（客户端没有才加），不覆盖其它值、不重复。
+func (e *Encoder) setupInclude() {
+	raw := bytes.TrimSpace(e.Req.Ext[llm.FormatResponses].Known["include"])
+	if !e.hasReasoning {
+		if len(raw) > 0 {
+			e.includeRaw, e.hasInclude = raw, true
+		}
+		return
+	}
+	var list []string
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &list); err != nil {
+			e.Drop("include", "rewrite", "include", "原来的 include 不是字符串数组，只写 reasoning.encrypted_content")
+			list = nil
+		}
+	}
+	seen := make(map[string]bool, len(list)+1)
+	clean := make([]string, 0, len(list)+1)
+	for _, s := range list {
+		if seen[s] {
+			continue
+		}
+		seen[s] = true
+		clean = append(clean, s)
+	}
+	if !seen["reasoning.encrypted_content"] {
+		clean = append(clean, "reasoning.encrypted_content")
+	}
+	list = clean
+	b := make([]byte, 0, 32+len(list)*32)
+	b = append(b, '[')
+	for i, s := range list {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		b = jsonw.AppendQuoted(b, s)
+	}
+	b = append(b, ']')
+	e.includeRaw, e.hasInclude = b, true
+}
+
+func (e *Encoder) writeInclude() {
+	if !e.hasInclude {
+		return
+	}
+	e.B = append(e.B, `,"include":`...)
+	e.B = AppendCompact(e.B, e.includeRaw)
 }
 
 // outputFormat 把结构化输出的 schema 写成 text.format。
@@ -208,25 +329,6 @@ func OutputSchemaNamed(of []byte, name string) (schema []byte, outName string, s
 		}
 	}
 	return schema, outName, strict
-}
-
-// dropUnsent 记下中间格式里有、但 responses 请求体不写的采样参数。
-// sub2api 发 Codex 订阅号前删掉 max_output_tokens、temperature、top_p、stop_sequences
-// （openai_codex_transform.go 的 openAICodexOAuthUnsupportedFields），推断后端不收。
-func (e *Encoder) DropUnsent() {
-	const why = "Codex 订阅后端不收这个参数（照 sub2api）"
-	if e.Req.MaxTokens > 0 {
-		e.DropRoutine("max_tokens", "delete", "max_tokens", why)
-	}
-	if e.Req.Sampling.Temperature != nil {
-		e.DropRoutine("sampling.temperature", "delete", "temperature", why)
-	}
-	if e.Req.Sampling.TopP != nil {
-		e.DropRoutine("sampling.top_p", "delete", "top_p", why)
-	}
-	if len(e.Req.Sampling.Stop) > 0 {
-		e.DropRoutine("sampling.stop", "delete", "stop", why)
-	}
 }
 
 func sha8(s string) string {

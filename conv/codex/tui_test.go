@@ -17,7 +17,7 @@ import (
 // tuiReq 是交互式 Claude Code 的请求：billing 块（cc_entrypoint=cli）+ 系统提示 + 消息（user、assistant 交替，从 user 起）。
 func tuiReq(texts ...string) *ir.Request {
 	r := &ir.Request{Model: "gpt-6.2-sol"}
-	r.System = []ir.Block{{Kind: ir.KindText, Text: ir.S("x-anthropic-billing-header: cc_version=2.1.331.e3f; cc_entrypoint=cli;")},
+	r.System = []ir.Block{{Kind: ir.KindText, Text: ir.S("x-anthropic-billing-header: cc_version=2.1.358.e3f; cc_entrypoint=cli;")},
 		{Kind: ir.KindText, Text: ir.S("你是助手。")}}
 	for i, t := range texts {
 		role := ir.RoleUser
@@ -61,7 +61,7 @@ func answer(id, text string) []string {
 
 func build(t *testing.T, r *ir.Request, a *core.Attempt) (*core.OutRequest, core.UpstreamReader[ir.Event]) {
 	t.Helper()
-	out, rd, err := codex.Converter{}.Build(core.Input[ir.Request]{Mid: r}, a)
+	out, rd, err := codex.Converter{}.Build(core.MidInput[ir.Request](nil, r), a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestTUISide(t *testing.T) {
 	}
 	// 一次性客户端（claude -p：sdk-cli）：codex exec 的形状。
 	r := tuiReq("hi")
-	r.System[0].Text = ir.S("x-anthropic-billing-header: cc_version=2.1.331.e3f; cc_entrypoint=sdk-cli;")
+	r.System[0].Text = ir.S("x-anthropic-billing-header: cc_version=2.1.358.e3f; cc_entrypoint=sdk-cli;")
 	out, _ := build(t, r, unitAttempt(official))
 	if out.Keep || out.Header.Get("originator") != "codex_exec" || turnMeta(t, out.Header) != "prewarm/" {
 		t.Errorf("claude -p：keep %v originator %s", out.Keep, out.Header.Get("originator"))
@@ -237,7 +237,7 @@ func TestTUIResponsesEntry(t *testing.T) {
 		if orig != "" {
 			raw.Header = core.Header{{Name: "originator", Value: orig}}
 		}
-		out, _, err := codex.Converter{}.Build(core.Input[ir.Request]{Mid: unitReq(), Raw: raw}, a)
+		out, _, err := codex.Converter{}.Build(core.MidInput[ir.Request](raw, unitReq()), a)
 		if err != nil {
 			t.Fatal(err)
 		}

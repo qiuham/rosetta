@@ -150,6 +150,7 @@ func (d *Decoder) apply(it *item, w *wireEvent) {
 		d.flushArgs(it)
 	case "response.function_call_arguments.done":
 		it.setArgs(w.Arguments)
+		it.argsDelta = true
 		d.flushArgs(it)
 	}
 }

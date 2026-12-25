@@ -50,7 +50,7 @@ func TestPipelinePerf(t *testing.T) {
 		var runs []time.Duration
 		for p := 0; p <= passes; p++ {
 			req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewReader(c.Body))
-			req.Header.Set("User-Agent", "claude-cli/2.1.331 (external, cli)")
+			req.Header.Set("User-Agent", "claude-cli/2.1.358 (external, cli)")
 			req.Header.Set("X-Claude-Code-Session-Id", "9444afb1-dd56-4887-aa90-e08b351b6da6")
 			req.Header.Set("Anthropic-Beta", "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14")
 			rec := httptest.NewRecorder()

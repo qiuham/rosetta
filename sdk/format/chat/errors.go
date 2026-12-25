@@ -36,10 +36,14 @@ var openaiErrs = map[ir.ErrType]openaiErr{
 }
 
 func openaiErrOf(e ir.ErrorInfo) openaiErr {
-	if c, ok := openaiErrs[e.Type]; ok {
-		return c
+	c, ok := openaiErrs[e.Type]
+	if !ok {
+		c = openaiErrs[ir.ErrAPI]
 	}
-	return openaiErrs[ir.ErrAPI]
+	if e.Code != "" {
+		c.code = e.Code
+	}
+	return c
 }
 
 // errorStatus 是错误该用的状态码：有就用，没有按种类取默认值。

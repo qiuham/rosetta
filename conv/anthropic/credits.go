@@ -14,7 +14,7 @@ import (
 )
 
 // Claude 订阅号的查额度（类别 llm.ClassQuotaQuery）和用重置卡（类别 llm.ClassCardUse），v3-credits（11-27）。
-// 没有抓包样本：请求照 Claude Code 2.1.332 的程序代码写（本机 ~/.local/share/claude/versions/2.1.332 里的字符串）。
+// 没有抓包样本：请求照 Claude Code 2.1.332 的程序代码写（本机 ~/.local/share/claude/versions/2.1.332 里的字符串；本轮 2.1.358 未重核）。
 //
 // 查额度：GET https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1。
 //   - 地址：程序里 We() 的 case"cedar_ember":return"/api/oauth/usage?cedar_ember=1&skip_spend=1"（后台查有没有没用的卡用这个）。
@@ -32,7 +32,7 @@ import (
 // 头：两个请求都走程序的通用请求函数 Xr()（axios）：{"User-Agent":f6(),...认证头,...调用方的头}，认证头是
 // {Authorization: Bearer 令牌, "anthropic-beta": "oauth-2025-04-20"}（sY()），调用方给 {"Content-Type":"application/json"}；
 // axios 在前面放 Accept: application/json, text/plain, */*，后面放 Accept-Encoding: gzip, compress, deflate, br。
-// 头的顺序照同一个函数发的、有样本的请求（2.1.331 p-unset/plain/side/030-organizations_metrics_enabled、
+// 头的顺序照同一个函数发的、有样本的请求（2.1.331 历史样本 p-unset/plain/side/030-organizations_metrics_enabled、
 // tui-official/tool/side/013-organizations_marketplaces、p-local/plain/side/017-claude_code_metrics）：
 // Accept、Content-Type、User-Agent、Authorization、anthropic-beta、（POST 时）Content-Length、Accept-Encoding、Host。
 // 样本里最后还有 Connection: close；核心的传输只写 keep-alive 或不写，这里不写（差别写在报告里）。

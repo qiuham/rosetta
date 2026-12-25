@@ -115,7 +115,7 @@ func encodeCheckpoint(project, model string, x *agyCtx, text string, media []*ir
 	return x.agy.join(head, b)
 }
 
-// titlePrefix、titleSuffix 包着 Claude Code 起标题请求里用户的原话（Claude Code 2.1.331 样本 tui-local/turn1/L002）。
+// titlePrefix、titleSuffix 包着 Claude Code 起标题请求里用户的原话（Claude Code 2.1.358 样本 tui-local/turn1/L002）。
 const (
 	titlePrefix = "<session>\n"
 	titleSuffix = "\n</session>"
@@ -319,7 +319,7 @@ func (e *encoder) workspace() (string, string) {
 }
 
 // findWorkspace 在几块文字里找客户端给的工作目录（见 workspace）：workspaceLine 开头的那一行（选项 agy.workspace_line，
-// 默认是 Claude Code 2.1.331 环境说明里的“Primary working directory: ”），或 Codex 的 <cwd>…</cwd>；没有返回空串。
+// 默认是 Claude Code 2.1.358 环境说明里的“Primary working directory: ”），或 Codex 的 <cwd>…</cwd>；没有返回空串。
 func findWorkspace(blocks []ir.Block, workspaceLine string) string {
 	for _, b := range blocks {
 		if b.Kind != ir.KindText {

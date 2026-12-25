@@ -26,7 +26,7 @@ func TestAccountSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 写了 anthropic 的插件设置，加载配置时要读它的资源：放一份合成的（同 app/anthropic_test.go）
-	res := filepath.Join(dir, "resources/claude-code/2.1.331")
+	res := filepath.Join(dir, "resources/claude-code/2.1.358")
 	if err := os.MkdirAll(res, 0o700); err != nil {
 		t.Fatal(err)
 	}

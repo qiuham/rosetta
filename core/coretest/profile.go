@@ -72,7 +72,6 @@ func (profileWriter) Fail(o core.Out, f core.Failure) error {
 func (profileWriter) StreamError(core.Out, core.Failure) error { return nil }
 func (profileWriter) Finish(o core.Out) error                  { return o.Write([]byte("ok")) }
 func (p profileUp) Format() string                             { return "x" }
-func (p profileUp) Mode(string, string, bool) core.Mode        { return core.Mode{} }
 func (profileReader) ReadHead(int, core.Header) core.Head      { return core.Head{} }
 func (profileReader) Classify(e *core.ErrReply) core.Verdict {
 	return core.Verdict{Failure: core.Failure{Status: e.Status}}

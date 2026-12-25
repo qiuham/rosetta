@@ -17,7 +17,7 @@ import (
 	"rosetta/sdk/llm/toolname"
 )
 
-// 照官方 Codex 0.172.0（订阅登录、codex exec、Responses Lite）组装请求体；客户端是交互式时照交互式 codex（tui.go：
+// 照官方 Codex 0.180.0（订阅登录、codex exec、Responses Lite）组装请求体；客户端是交互式时照交互式 codex（tui.go：
 // originator、turn_trigger 不同，同一会话一条连接只发增量）。两种形状（shape）：
 //   - shapeWS：内置 provider（订阅号的 chatgpt 端点），WebSocket。每个请求一条新连接：先发预热帧（generate:false，
 //     input 为空），预热的回复结束后再发完整历史（previous_response_id 写预热回复的编号）。每一项带
@@ -25,8 +25,8 @@ import (
 //     x-codex-ws-stream-request-start-ms；正式请求最后有 access_programs。
 //   - shapeHTTP：自定义 provider（base_url 指向别的服务），HTTP POST + SSE，请求体不压缩。各项没有元数据，
 //     client_metadata 少上面几样，没有 type、generate、previous_response_id、access_programs。
-// 依据：testdata/private/official/codex/0.172.0/exec-unset、exec-openai（shapeWS）、exec-custom（shapeHTTP）的真实样本；
-// codex-rs 源码（0.172.0）的 ResponseCreateWsRequest、ResponsesApiRequest、ResponseItem、responses_metadata.rs。
+// 依据：codex-rs 源码（0.180.0）的 ResponseCreateWsRequest、ResponsesApiRequest、ResponseItem、responses_metadata.rs；
+// 0.180.0 私有样本待补（testdata/private/official/codex/0.180.0/），0.172.0 历史样本仅作对照。
 //
 // 请求体的键顺序（shapeWS 正式请求）：type, model, stream, [service_tier], previous_response_id, input, tool_choice,
 // parallel_tool_calls, reasoning, store, include, prompt_cache_key, text, client_metadata, access_programs。
@@ -40,7 +40,7 @@ import (
 //     官方是同一个 UUIDv7（样本里四处相等）；这里由上游会话值（llm/session）算出 UUID 形状的值。
 //   - 轮次号（turn_id、root_turn_id）：一条用户消息开一轮（只有工具结果的不算），按“会话 + 第几轮”算。
 //   - 各项的 id：按“会话 + 第几项”算；工具调用、调用结果按 call_id 算；推理项用签名里带回的 rs_ 编号。
-//     服务端给的编号（助手消息 msg_、工具调用 fc_、推理 rs_）是 50 位十六进制（0.172.0 真实样本）。
+//     服务端给的编号（助手消息 msg_、工具调用 fc_、推理 rs_）是 50 位十六进制（0.172.0 历史样本；0.180.0 源码未改编号格式）。
 //   - create_time、turn_started_at_unix_ms：用收到请求的时刻（官方保留各项生成时的时刻，进程重开也不变；网关不记状态，
 //     做不到，见报告）。x-codex-ws-stream-request-start-ms 用这次尝试开始的时刻。
 //   - installation_id：按节点算（官方是每次安装一个 UUIDv4）。
@@ -62,14 +62,16 @@ const (
 
 // ids 是一次请求里按会话算出的各种编号。
 type ids struct {
-	seed    string    // 会话值（llm/session）；没有时用请求编号
-	base    [2]uint64 // sha256(seed) 的前 16 字节：按“第几项”算的编号由它混出来（不用每项算一次 sha256）
-	thread  string    // 会话号（UUID 形状）
-	install string    // installation_id
-	turn    []string
-	created []byte // create_time 的 JSON 数字
-	startMS int64
-	nowMS   int64 // 这次尝试开始的时刻（x-codex-ws-stream-request-start-ms）
+	seed         string    // 会话值（llm/session）；没有时用请求编号
+	base         [2]uint64 // sha256(seed) 的前 16 字节：按“第几项”算的编号由它混出来（不用每项算一次 sha256）
+	thread       string    // 会话号（UUID 形状）
+	install      string    // installation_id
+	turn         []string
+	created      []byte // create_time 的 JSON 数字
+	startMS      int64
+	nowMS        int64    // 这次尝试开始的时刻（x-codex-ws-stream-request-start-ms）
+	sampling     string   // 内部 metadata 的 sampling_request_id；空表示不写（自定义 HTTP provider 或未设置）
+	predecessors []string // 同 turn 前序回复编号（official predecessor_response_ids；空也写 []）
 }
 
 func newIDs(seed, node string, start, now time.Time) *ids {
@@ -93,6 +95,11 @@ func (x *ids) turnID(i int) string {
 		x.turn = append(x.turn, uuidOf(7, "turn", x.seed, strconv.Itoa(len(x.turn))))
 	}
 	return x.turn[i]
+}
+
+// replyID 是第 i 个模型回复项的轮次号：官方回复项带服务端给的 turn_id，和客户端这一轮的 turn_id 不同。
+func (x *ids) replyID(i int) string {
+	return uuidOf(7, "reply", x.seed, strconv.Itoa(i))
 }
 
 // uuidOf 按 parts 的 sha256 算一个 UUID 形状的值，版本号写 ver（7 或 4），变体写 RFC 9562 的 10xx。
@@ -209,7 +216,12 @@ type offState struct {
 	nItem     int  // input 里第几项（算编号用）
 	shape     shape
 	trigger   string     // turn_trigger：codex exec 是 exec，交互式是 user（tui.go）
+	orig      string     // 生效 originator（codex_exec / codex-tui），client_metadata 用
+	turnState string     // 本轮生效的 x-codex-turn-state（只写进 shapeWS 的 client_metadata）
 	spans     []itemSpan // shapeWS：input 每一项在请求体里的位置（交互式只发增量时切，tui.go）
+	wroteTS   bool       // clientMetadata 已写过 x-codex-turn-state
+	replySeq  int        // 已经用到的回复项轮次号个数
+	replyTurn string     // 当前这一段模型回复项的 turn_id；空表示还没进入回复项
 }
 
 // itemSpan 是 input 里一项在请求体里的位置：[start, end)；meta、metaEnd 是它的 internal_chat_message_metadata_passthrough
@@ -226,6 +238,8 @@ type officialBody struct {
 	// shapeWS 时各段的位置（交互式只发增量、不带 previous_response_id 时用，tui.go）：head 是 ,"previous_response_id": 的开头，
 	// mid 是 input 的 ] 后面，tail 是 client_metadata 的开头；spans 是 input 每一项的位置。
 	head, mid, tail int
+	metaEnd         int  // client_metadata 在 body 里的结束偏移（紧跟在它的 } 后面），预热后补写 turn-state 用
+	hasTurnState    bool // body 的 client_metadata 里是否已经写了 x-codex-turn-state
 	spans           []itemSpan
 }
 
@@ -237,9 +251,30 @@ func (o *officialBody) frame(prev string) []byte {
 	return append(b, o.body[o.cut:]...)
 }
 
+// frameToken 同 frame，另外在 client_metadata 里补写 x-codex-turn-state（构造时没写、预热响应才给 token 时用）。
+// 已有 token 时不重复写；metaEnd 是原始 body 里 client_metadata 的结束偏移。
+func (o *officialBody) frameToken(prev, token string) []byte {
+	b := o.frame(prev)
+	if token == "" || o.hasTurnState || o.metaEnd <= 0 {
+		return b
+	}
+	shift := len(b) - len(o.body)
+	pos := o.metaEnd + shift - 1 // client_metadata 的 } 位置
+	if pos < 1 || pos >= len(b) || b[pos] != '}' {
+		return b
+	}
+	key := []byte(`,"x-codex-turn-state":`)
+	val := jsonw.AppendQuoted(nil, token)
+	out := make([]byte, 0, len(b)+len(key)+len(val))
+	out = append(out, b[:pos]...)
+	out = append(out, key...)
+	out = append(out, val...)
+	return append(out, b[pos:]...)
+}
+
 // officialRequest 照官方组装请求体（shapeWS 时连预热帧）。只改 r.ToolNames。
-func officialRequest(o *Options, r *ir.Request, x *ids, keepNames bool, sh shape, trigger string) (*officialBody, ir.Dropped, error) {
-	e := &encoder{Encoder: &responses.Encoder{Req: r}, off: &offState{o: o, ids: x, keepNames: keepNames, shape: sh, trigger: trigger}}
+func officialRequest(o *Options, r *ir.Request, x *ids, keepNames bool, sh shape, trigger, orig, turnState string) (*officialBody, ir.Dropped, error) {
+	e := &encoder{Encoder: &responses.Encoder{Req: r}, off: &offState{o: o, ids: x, keepNames: keepNames, shape: sh, trigger: trigger, orig: orig, turnState: turnState}}
 	for _, t := range r.Tools {
 		if t.Kind == ir.ToolWebSearch {
 			return nil, nil, responses.ErrWebSearch
@@ -249,7 +284,7 @@ func officialRequest(o *Options, r *ir.Request, x *ids, keepNames bool, sh shape
 		e.Names, r.ToolNames = toolname.ShortToolNames(r, responses.MaxToolName)
 	}
 	e.B = make([]byte, 0, officialHint(r))
-	eff, hasEffort := e.Effort()
+	eff, hasEffort := e.codexEffort()
 	out := &officialBody{effort: effortOr(eff, hasEffort)}
 
 	if sh == shapeWS {
@@ -280,6 +315,7 @@ func officialRequest(o *Options, r *ir.Request, x *ids, keepNames bool, sh shape
 	e.params(eff, hasEffort)
 	tail := len(e.B)
 	e.clientMetadata(eff, hasEffort, false)
+	metaEnd := len(e.B)
 	if sh == shapeWS && len(e.off.o.AccessPrograms) > 0 {
 		e.B = appendStrMap(append(e.B, `,"access_programs":`...), e.off.o.AccessPrograms)
 	}
@@ -289,7 +325,8 @@ func officialRequest(o *Options, r *ir.Request, x *ids, keepNames bool, sh shape
 	}
 	out.body = e.B
 	out.head, out.mid, out.tail, out.spans = head, mid, tail, e.off.spans
-	e.DropUnsent()
+	out.metaEnd, out.hasTurnState = metaEnd, e.off.wroteTS
+	e.dropUnsent()
 	e.dropOffExt()
 	return out, e.Drops, nil
 }
@@ -309,11 +346,21 @@ func (e *encoder) params(eff string, hasEffort bool) {
 		e.B = append(e.B, `"summary":`...)
 		e.B = responses.AppendCompact(e.B, s)
 		e.B = append(e.B, ',')
+	} else if e.off.trigger == triggerUser && e.off.o.TUIReasoningSummary != "" {
+		e.B = append(e.B, `"summary":`...)
+		e.B = jsonw.AppendQuoted(e.B, e.off.o.TUIReasoningSummary)
+		e.B = append(e.B, ',')
 	}
 	e.B = append(e.B, `"context":`...)
 	e.B = jsonw.AppendQuoted(e.B, e.off.o.ReasoningContext)
 	e.B = append(e.B, '}')
-	e.B = append(e.B, `,"store":false,"include":["reasoning.encrypted_content"]`...)
+	e.B = append(e.B, `,"store":false`...)
+	if e.off.trigger == triggerUser && e.off.o.TUIReasoningSummaryDelivery != "" {
+		e.B = append(e.B, `,"stream_options":{"reasoning_summary_delivery":`...)
+		e.B = jsonw.AppendQuoted(e.B, e.off.o.TUIReasoningSummaryDelivery)
+		e.B = append(e.B, '}')
+	}
+	e.B = append(e.B, `,"include":["reasoning.encrypted_content"]`...)
 	e.B = responses.AppendStr(e.B, "prompt_cache_key", e.off.ids.thread)
 	e.offText()
 }
@@ -466,7 +513,7 @@ func (e *encoder) offTool(i int) {
 		e.B = t.Description.AppendJSON(e.B)
 	}
 	e.B = append(e.B, `,"strict":false,"parameters":`...)
-	e.B = append(e.B, responses.NormalizeSchema(t.Schema)...)
+	e.B = append(e.B, normalizeSchema(t.Schema)...)
 	e.B = append(e.B, '}')
 }
 
@@ -495,10 +542,31 @@ func (e *encoder) appendItemID() {
 	e.B = append(e.B, '"')
 }
 
-// meta 写 internal_chat_message_metadata_passthrough。kinds 为空表示不写 content_item_kinds；
+// replyTurn 取当前回复项用的轮次号：同一段连续模型回复项共用一个，新的回复段换一个。
+func (e *encoder) replyTurn() string {
+	if e.off.replyTurn == "" {
+		e.off.replyTurn = e.off.ids.replyID(e.off.replySeq)
+		e.off.replySeq++
+	}
+	return e.off.replyTurn
+}
+
+// meta 写客户端产生的项（用户、开发者、工具结果）的 internal_chat_message_metadata_passthrough；
+// 模型回复项（助手消息、思考、工具调用）用 metaReply。
+func (e *encoder) meta(created bool, kinds []string, prov string) {
+	e.off.replyTurn = ""
+	e.metaTurn(e.off.ids.turnID(e.off.turn), created, kinds, prov)
+}
+
+// metaReply 写模型回复项的 internal_chat_message_metadata_passthrough（turn_id 用回复段的号）。
+func (e *encoder) metaReply(created bool, kinds []string, prov string) {
+	e.metaTurn(e.replyTurn(), created, kinds, prov)
+}
+
+// metaTurn 写 internal_chat_message_metadata_passthrough。kinds 为空表示不写 content_item_kinds；
 // prov 是每个内容部分的 provenance（空表示不写 content_item_metadata）；created 表示写 create_time。
 // shapeHTTP 不写（自定义 provider 的请求没有元数据）。
-func (e *encoder) meta(created bool, kinds []string, prov string) {
+func (e *encoder) metaTurn(turn string, created bool, kinds []string, prov string) {
 	if e.off.shape == shapeHTTP {
 		return
 	}
@@ -506,7 +574,7 @@ func (e *encoder) meta(created bool, kinds []string, prov string) {
 	sp.meta = len(e.B)
 	defer func() { sp.metaEnd = len(e.B) }()
 	e.B = append(e.B, `,"internal_chat_message_metadata_passthrough":{"turn_id":`...)
-	e.B = jsonw.AppendQuoted(e.B, e.off.ids.turnID(e.off.turn))
+	e.B = jsonw.AppendQuoted(e.B, turn)
 	if created {
 		e.B = append(e.B, `,"create_time":`...)
 		e.B = append(e.B, e.off.ids.created...)
@@ -655,7 +723,7 @@ func (e *encoder) offFlush(cur *offMsg) {
 			phase = finalAnswer
 		}
 		e.B = responses.AppendStr(e.B, "phase", phase)
-		e.meta(true, cur.kinds, "")
+		e.metaReply(true, cur.kinds, "")
 	} else {
 		e.meta(true, cur.kinds, userProvenance)
 	}
@@ -713,13 +781,14 @@ func (e *encoder) offOpaque(cur *offMsg, path responses.Loc, b ir.Block) {
 	default:
 		e.offFlush(cur)
 		e.offItem()
+		e.off.replyTurn = "" // opaque 项结束一段回复，后面的回复项不算同一段
 		e.B = responses.AppendOpaque(e.B, x.Known)
 	}
 }
 
 // offThinking 把带 Ext[responses] 的思考块还原成 reasoning 项：
-// {"type":"reasoning","id","summary":[…],"content":null,"encrypted_content","internal_chat_message_metadata_passthrough":{"turn_id","create_time"}}。
-// create_time 是推断（0.172.0 服务端给的输出项都带 create_time，官方照样带回；推理项没有样本）。
+// {"type":"reasoning","id","summary":[…],"encrypted_content","internal_chat_message_metadata_passthrough":{"turn_id","create_time"}}。
+// create_time 是推断（0.180.0 服务端给的输出项都带 create_time，官方照样带回；推理项没有样本）。
 // id 用签名里带回的 rs_ 编号（官方照写服务端给的编号）；签名里没有时按会话算一个同形状的。
 func (e *encoder) offThinking(path responses.Loc, role ir.Role, b ir.Block) {
 	if role != ir.RoleAssistant {
@@ -752,15 +821,15 @@ func (e *encoder) offThinking(path responses.Loc, role ir.Role, b ir.Block) {
 	if !b.Text.IsEmpty() {
 		e.B = responses.AppendTextPart(e.B, "summary_text", b.Text)
 	}
-	e.B = append(e.B, `],"content":null,"encrypted_content":`...)
+	e.B = append(e.B, `],"encrypted_content":`...)
 	e.B = append(e.B, enc...)
-	e.meta(true, nil, "")
+	e.metaReply(true, nil, "")
 	e.B = append(e.B, '}')
 }
 
 // offToolUse 写 function_call：{"type","status":"completed","id","name","arguments","call_id",元数据{turn_id,create_time}}。
 // id 是服务端给的 fc_ 编号，客户端不带回，按 call_id 算一个同形状的。键顺序照源码 ResponseItem::FunctionCall；
-// create_time 是推断（0.172.0 的 custom_tool_call 输出项带 create_time；function_call 没有样本）。
+// create_time 是推断（0.180.0 的 custom_tool_call 输出项带 create_time；function_call 没有样本）。
 func (e *encoder) offToolUse(path responses.Loc, b ir.Block) {
 	if b.ToolUse == nil {
 		e.Drop(path.String(), "delete", "block.tool_use", "tool_use 块缺内容")
@@ -780,7 +849,7 @@ func (e *encoder) offToolUse(path responses.Loc, b ir.Block) {
 		e.B = jsonw.AppendQuotedBytes(e.B, args)
 	}
 	e.B = responses.AppendStr(e.B, "call_id", cid)
-	e.meta(true, nil, "")
+	e.metaReply(true, nil, "")
 	e.B = append(e.B, '}')
 }
 
@@ -831,12 +900,14 @@ func (e *encoder) offText() {
 }
 
 // clientMetadata 写 client_metadata（官方是 HashMap，键的顺序每次不同；这里固定一个顺序）。
-// 键：shapeHTTP 8 个；shapeWS 多 guardian_credits_requested、ws_request_header_x_openai_internal_codex_responses_lite、
-// x-codex-ws-stream-request-start-ms；预热帧的 turn_id 是空串、没有 root_turn_id。
+// 0.180 去掉 mcp_attribution、加 originator；shapeHTTP 8 个；shapeWS 多 guardian_credits_requested、
+// ws_request_header_x_openai_internal_codex_responses_lite、x-codex-ws-stream-request-start-ms；
+// 预热帧的 turn_id 是空串、没有 root_turn_id。sampling_request_id 由 ids.sampling 控制（正式请求且内置 provider 才有，
+// 0.180 只在内部 create body 的 canonical turn metadata 里发）；predecessor_response_ids 普通请求写空数组，client session 仍不产生。
 func (e *encoder) clientMetadata(eff string, hasEffort, prewarm bool) {
 	x := e.off.ids
 	turn := x.turnID(e.off.turn)
-	tm := turnMetadata(&e.off.o.TurnMetadata, x, turn, e.Req.Model, eff, hasEffort, prewarm, e.off.trigger)
+	tm := turnMetadata(&e.off.o.TurnMetadata, x, turn, e.Req.Model, eff, hasEffort, prewarm, e.off.trigger, x.sampling)
 	if prewarm {
 		turn = ""
 	}
@@ -850,8 +921,12 @@ func (e *encoder) clientMetadata(eff string, hasEffort, prewarm bool) {
 	e.B = responses.AppendStr(e.B, "x-codex-window-id", x.thread+":0")
 	e.B = responses.AppendStr(e.B, "x-codex-installation-id", x.install)
 	e.B = responses.AppendStr(e.B, "x-codex-turn-metadata", tm)
-	e.B = responses.AppendStr(e.B, "mcp_attribution", e.off.o.MCPAttribution)
+	e.B = responses.AppendStr(e.B, "originator", e.off.orig)
 	if e.off.shape == shapeWS {
+		if e.off.turnState != "" {
+			e.B = responses.AppendStr(e.B, "x-codex-turn-state", e.off.turnState)
+			e.off.wroteTS = true
+		}
 		e.B = responses.AppendStr(e.B, "guardian_credits_requested", e.off.o.GuardianCredits)
 		e.B = responses.AppendStr(e.B, "ws_request_header_x_openai_internal_codex_responses_lite", e.off.o.ResponsesLite)
 		e.B = responses.AppendStr(e.B, "x-codex-ws-stream-request-start-ms", strconv.FormatInt(x.nowMS, 10))
@@ -859,11 +934,12 @@ func (e *encoder) clientMetadata(eff string, hasEffort, prewarm bool) {
 	e.B = append(e.B, '}')
 }
 
-// turnMetadata 是 x-codex-turn-metadata 的值（请求头和 client_metadata 里各一份，相同）。键顺序照样本。
+// turnMetadata 是 x-codex-turn-metadata 的值（请求头是兼容形式，总是 sampling 为空；请求体 client_metadata 里正式请求
+// 按 ids.sampling 带 sampling_request_id）。键顺序照样本。
 // 预热（request_kind=prewarm）的 turn_id 是空串，没有 root_turn_id、turn_trigger、turn_started_at_unix_ms。
 // trigger 是 turn_trigger：codex exec 是 exec，交互式是 user（样本 tui-unset）。
 // 描述客户端环境的值（agent_name、sandbox 等）在 m（选项 turn_metadata）。
-func turnMetadata(m *TurnMeta, x *ids, turn, model, eff string, hasEffort, prewarm bool, trigger string) string {
+func turnMetadata(m *TurnMeta, x *ids, turn, model, eff string, hasEffort, prewarm bool, trigger, sampling string) string {
 	b := make([]byte, 0, 900)
 	b = append(b, `{"installation_id":`...)
 	b = jsonw.AppendQuoted(b, x.install)
@@ -883,6 +959,17 @@ func turnMetadata(m *TurnMeta, x *ids, turn, model, eff string, hasEffort, prewa
 	} else {
 		b = append(b, `,"request_kind":"turn","history_initialization":"new"`...)
 		b = responses.AppendStr(b, "root_turn_id", turn)
+		if sampling != "" {
+			b = responses.AppendStr(b, "sampling_request_id", sampling)
+			b = append(b, `,"predecessor_response_ids":[`...)
+			for i, id := range x.predecessors {
+				if i > 0 {
+					b = append(b, ',')
+				}
+				b = jsonw.AppendQuoted(b, id)
+			}
+			b = append(b, ']')
+		}
 		b = append(b, `,"thread_source":"user","turn_trigger":`...)
 		b = jsonw.AppendQuoted(b, trigger)
 	}
@@ -899,6 +986,9 @@ func turnMetadata(m *TurnMeta, x *ids, turn, model, eff string, hasEffort, prewa
 	b = responses.AppendStr(b, "model", model)
 	if hasEffort {
 		b = responses.AppendStr(b, "reasoning_effort", eff)
+	}
+	if !prewarm && trigger == triggerUser && m.WorkspaceKind != "" {
+		b = responses.AppendStr(b, "workspace_kind", m.WorkspaceKind)
 	}
 	return string(append(b, '}'))
 }

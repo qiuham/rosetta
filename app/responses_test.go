@@ -140,14 +140,26 @@ func TestResponsesDirectCompatible(t *testing.T) {
 		t.Fatalf("流式回复 %d：\n%s", status, body)
 	}
 	reqs := e.models("/responses")
-	if string(reqs[0].Body) != in || reqs[0].Header.Get("Authorization") != "Bearer test-api-key" {
-		t.Fatalf("上游收到：%s", reqs[0].Body)
+	if len(reqs) != 1 {
+		t.Fatalf("流式上游收到 %d 个请求", len(reqs))
+	}
+	if string(reqs[0].Body) != in || reqs[0].Header.Get("Authorization") != "Bearer test-api-key" ||
+		reqs[0].Header.Get("Accept") != "text/event-stream" {
+		t.Fatalf("流式上游收到：%s %v", reqs[0].Body, reqs[0].Header)
 	}
 	whole := `{"id":"resp_4","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"你好"}]}]}`
+	nonIn := piBody("deepseek-v4-pro", false)
 	e.fa.Push(fakeapi.Reply{Status: 200, Body: whole})
-	status, h, body := postResponses(t, e.srv.URL, piBody("deepseek-v4-pro", false))
+	status, h, body := postResponses(t, e.srv.URL, nonIn)
 	if status != 200 || body != whole || h.Get("Content-Type") != "application/json" {
 		t.Fatalf("非流式回复 %d %v：%s", status, h, body)
+	}
+	reqs = e.models("/responses")
+	if len(reqs) != 2 {
+		t.Fatalf("非流式上游收到 %d 个请求", len(reqs))
+	}
+	if string(reqs[1].Body) != nonIn || reqs[1].Header.Get("Accept") != "" {
+		t.Fatalf("非流式直通要原文、不带 SSE Accept：%s %v", reqs[1].Body, reqs[1].Header)
 	}
 	e.fa.Push(fakeapi.Reply{Status: 429, Body: `{"error":{"message":"slow down","type":"rate_limit_error"}}`})
 	if status, _, body := postResponses(t, e.srv.URL, in); status != 429 || body != `{"error":{"message":"slow down","type":"rate_limit_error"}}` {

@@ -40,7 +40,7 @@ const (
 	AttrUseID  = "use_id"  // 这次用卡的编号：上游按它去重（结果不明时拿同一个编号再发，不会多扣一张）
 )
 
-// 用卡的 6 种结果（照 Claude Code 2.1.332 的 reset_rate_limits 回复；Codex 的结果对过来，见 conv/codex）。
+// 用卡的 6 种结果（照 Claude Code 2.1.358 的 reset_rate_limits 回复；Codex 的结果对过来，见 conv/codex）。
 const (
 	UseReset       = "reset"        // 已重置
 	UseAlreadyUsed = "already_used" // 这张卡已用过

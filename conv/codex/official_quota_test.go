@@ -17,7 +17,7 @@ import (
 	"rosetta/sdk/testkit"
 )
 
-// 第四关：查额度（类别 quota_query，app/probe.go 手动查额度的样子）经转换器、核心（core.Server.Send）发出，和交互式 Codex 0.172.0
+// 第四关：查额度（类别 quota_query，app/probe.go 手动查额度的样子）经转换器、核心（core.Server.Send）发出，和交互式 Codex 0.180.0
 // 的 GET /backend-api/wham/usage 比（样本 tui-unset、tui-openai 的 side/*-wham_usage.req.headers，共 8 个）：
 // 请求行、头的名字和值（HTTP/2 不比顺序）、没有请求体，允许清单外 0 差异（这里没有允许清单：一项都不许差）；
 // 连接层和样本里 chatgpt.com 的 HTTP 连接（ALPN h2、http/1.1）比 ClientHello。cookie 不比（同对话请求，见 skipCookie）。
@@ -73,11 +73,11 @@ func sendQuota(t *testing.T, off *testkit.Wire, o *codex.Options) (*testkit.Wire
 
 var quotaRules = testkit.Rules{UnorderedHeaders: true, SkipHeaders: []string{"cookie"}}
 
-// sampleOpts 是第 1 层默认值，只把 platform 换成采集机器的值（Debian 13.0.0）：这样 User-Agent 也逐字节比。
+// sampleOpts 是第 1 层默认值，只把 platform 换成采集机器的值（Ubuntu 24.4.0; x86_64）：这样 User-Agent 也逐字节比。
 // 默认值的 platform 是中性的（对话请求的允许清单 header.user-agent 同理），TestOfficialQuota 另查默认值只差 User-Agent。
 func sampleOpts() *codex.Options {
 	o := codex.Defaults()
-	o.Platform = "Debian 13.0.0; x86_64"
+	o.Platform = "Ubuntu 24.4.0; x86_64"
 	return &o
 }
 
@@ -119,7 +119,7 @@ func TestOfficialQuota(t *testing.T) {
 	if len(d) != 1 || d[0].Path != "header.user-agent" {
 		t.Errorf("默认值要只差 User-Agent：%v", d)
 	}
-	if ua := w.Header.Get("user-agent"); ua != "codex-tui/0.172.0 (Ubuntu 22.4.0; x86_64) xterm-256color (codex-tui; 0.172.0)" {
+	if ua := w.Header.Get("user-agent"); ua != "codex-tui/0.180.0 (Ubuntu 22.4.0; x86_64) xterm-256color (codex-tui; 0.180.0)" {
 		t.Errorf("默认值的 User-Agent：%s", ua)
 	}
 }

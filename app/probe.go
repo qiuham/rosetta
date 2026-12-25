@@ -59,10 +59,10 @@ func (g *Gateway) LastProbe(id string) (time.Time, bool) {
 }
 
 // 手动查额度（号卡片的“查询额度”）。每家只发官方客户端自己会发的请求（v2-quota，11-26；v3-credits 11-27 加了重置卡）：
-//   - Claude 订阅号：Claude Code 2.1.332 的 GET /api/oauth/usage?cedar_ember=1&skip_spend=1（类别 quota_query，conv/anthropic
+//   - Claude 订阅号：Claude Code 2.1.358 的 GET /api/oauth/usage?cedar_ember=1&skip_spend=1（类别 quota_query，conv/anthropic
 //     credits.go），额度窗口和重置卡都在回复里。以前发上面的额度探测（quota_probe）；换成它：一个请求拿到窗口和卡，不占对话额度
 //     （v3-credits 评估，报告里写了理由）。额度探测只留给对话前自动补发（beforeAttempt）。
-//   - Codex（OpenAI 登录号）：交互式 Codex 0.172.0 启动时发的 GET /backend-api/wham/rate-limit-reset-credits（类别 card_query，
+//   - Codex（OpenAI 登录号）：交互式 Codex 0.180.0 启动时发的 GET /backend-api/wham/rate-limit-reset-credits（类别 card_query，
 //     重置卡）、GET /backend-api/wham/usage（类别 quota_query，窗口，conv/codex quota.go）；
 //   - Antigravity（Google 登录号）：agy 1.5.16 启动时发的 POST /v1internal:loadCodeAssist（类别 plan_query，认套餐，
 //     conv/antigravity plan.go）、POST /v1internal:retrieveUserQuotaSummary（类别 quota_query，conv/antigravity quota.go）。

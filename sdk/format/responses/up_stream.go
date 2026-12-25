@@ -1,7 +1,6 @@
 package responses
 
 import (
-	"encoding/json"
 	"fmt"
 
 	"rosetta/sdk/jsonv"
@@ -120,13 +119,9 @@ func (d *Decoder) dispatch(w *wireEvent) {
 	case "response.completed", "response.incomplete":
 		d.terminal(w)
 	case "response.failed":
-		var body json.RawMessage
-		if r := w.response(); r != nil {
-			body = r.Error
-		}
-		d.fail(body)
+		d.failEvent(RawOf(w.data), responseFailedError(w))
 	case "error":
-		d.fail(errorEventBody(w))
+		d.failEvent(RawOf(w.data), errorEventBody(w))
 	case "keepalive":
 		d.emit(ir.Event{Kind: ir.EvPing})
 	default:

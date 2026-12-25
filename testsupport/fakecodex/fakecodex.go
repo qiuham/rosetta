@@ -35,7 +35,7 @@ import (
 	"testing"
 )
 
-// WhamUsage 是 /wham/usage 的回复：形状照官方 Codex 0.172.0 样本（side/*-wham_usage.resp.body），值是编的。
+// WhamUsage 是 /wham/usage 的回复：形状照官方 Codex 0.180.0 样本（side/*-wham_usage.resp.body），值是编的。
 // 5 小时窗口用了 42%（1795976634 重置），7 天窗口用了 18.5%（1796000000 重置）。
 const WhamUsage = `{"plan_type":"plus","rate_limit":{"allowed":true,"limit_reached":false,` +
 	`"primary_window":{"used_percent":42,"limit_window_seconds":18000,"reset_after_seconds":600,"reset_at":1795976634},` +
@@ -43,11 +43,11 @@ const WhamUsage = `{"plan_type":"plus","rate_limit":{"allowed":true,"limit_reach
 	`"code_review_rate_limit":null,"additional_rate_limits":null,` +
 	`"credits":{"has_credits":true,"unlimited":false,"overage_limit_reached":false,"balance":"62500.0000000000"}}`
 
-// ResetCredits 是 /wham/rate-limit-reset-credits 的回复：形状照官方 Codex 0.172.0 样本（tui-unset/tool/side/004），值是编的。
-// 两张能用的卡（cr_late 12-12 到期、cr_soon 12-01 到期），一张用过的（cr_used）。
+// ResetCredits 是 /wham/rate-limit-reset-credits 的回复：形状照官方 Codex 0.180.0 样本（tui-unset/tool/side/004），值是编的。
+// 两张能用的卡（cr_late 2099-12-12 到期、cr_soon 2099-12-01 到期；日期放远，不随运行时间过期），一张用过的（cr_used）。
 const ResetCredits = `{"credits":[` +
-	`{"id":"cr_late","reset_type":"codex_rate_limits","is_supported_by_plan":true,"status":"available","granted_at":"2026-11-12T22:29:08.063080Z","expires_at":"2026-12-12T22:29:08.063080Z","redeem_started_at":null,"redeemed_at":null,"title":"Full reset"},` +
-	`{"id":"cr_soon","reset_type":"codex_rate_limits","is_supported_by_plan":true,"status":"available","granted_at":"2026-11-01T22:34:30.091427Z","expires_at":"2026-12-01T22:34:30.091427Z","redeem_started_at":null,"redeemed_at":null,"title":"Full reset"},` +
+	`{"id":"cr_late","reset_type":"codex_rate_limits","is_supported_by_plan":true,"status":"available","granted_at":"2026-11-12T22:29:08.063080Z","expires_at":"2099-12-12T22:29:08.063080Z","redeem_started_at":null,"redeemed_at":null,"title":"Full reset"},` +
+	`{"id":"cr_soon","reset_type":"codex_rate_limits","is_supported_by_plan":true,"status":"available","granted_at":"2026-11-01T22:34:30.091427Z","expires_at":"2099-12-01T22:34:30.091427Z","redeem_started_at":null,"redeemed_at":null,"title":"Full reset"},` +
 	`{"id":"cr_used","reset_type":"codex_rate_limits","is_supported_by_plan":true,"status":"redeemed","granted_at":"2026-10-01T00:00:00Z","expires_at":"2026-11-30T00:00:00Z","redeem_started_at":null,"redeemed_at":"2026-11-02T00:00:00Z","title":"Full reset"}],` +
 	`"available_count":2,"total_earned_count":0,"immediate_reset_purchase_eligible":false,"history_enabled":true}`
 
@@ -57,14 +57,15 @@ type Server struct {
 
 	srv *httptest.Server
 
-	mu       sync.Mutex
-	replies  []Reply
-	tokens   []Reply
-	consume  []Reply
-	reqs     []Recorded
-	wsConns  int // WebSocket 连接数（给连接编号）
-	canceled int
-	models   []CatalogModel
+	mu            sync.Mutex
+	replies       []Reply
+	tokens        []Reply
+	consume       []Reply
+	reqs          []Recorded
+	wsConns       int // WebSocket 连接数（给连接编号）
+	canceled      int
+	models        []CatalogModel
+	warmTurnState string // WebSocket 预热回复里 response.metadata 带的 x-codex-turn-state
 }
 
 // CatalogModel 是模型清单里的一项。字段名照真上游 /models 的回复（真回复还有很多别的字段）。
@@ -93,11 +94,13 @@ var DefaultModels = []CatalogModel{
 
 // Reply 是一次回复。Status 是 200 时按 Events 写 SSE，否则写 Body。
 type Reply struct {
-	Status int
-	Header http.Header
-	Body   string  // 非流式回复体，例如 429 的错误 JSON
-	Events []Event // 流事件，按顺序写，每条 flush
-	Hang   bool    // 写完 Events 后不结束流，等客户端断开（测断开取消）
+	Status    int
+	Header    http.Header
+	Body      string  // 非流式回复体，例如 429 的错误 JSON
+	Events    []Event // 流事件，按顺序写，每条 flush
+	Hang      bool    // 写完 Events 后不结束流，等客户端断开（测断开取消）
+	CloseCode int     // WebSocket 没有结束事件时关连接的关闭码；0 用 1000（例 1009 测消息过大）
+	TurnState string  // 非空时：HTTP 响应头 / WS response.metadata 带 x-codex-turn-state
 }
 
 // Event 是一条 SSE 事件。
@@ -149,6 +152,13 @@ func (s *Server) SetModels(m ...CatalogModel) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.models = m
+}
+
+// SetWarmTurnState 设置 WebSocket 预热回复里 response.metadata 带的 x-codex-turn-state。
+func (s *Server) SetWarmTurnState(ts string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.warmTurnState = ts
 }
 
 // Requests 返回收到的全部请求（含 /oauth/token），按到达顺序。
@@ -230,6 +240,9 @@ func writeRaw(w http.ResponseWriter, body string) {
 }
 
 func (s *Server) write(w http.ResponseWriter, r *http.Request, rep Reply) {
+	if rep.TurnState != "" {
+		w.Header().Set("x-codex-turn-state", rep.TurnState)
+	}
 	for k, vs := range rep.Header {
 		for _, v := range vs {
 			w.Header().Add(k, v)
@@ -276,7 +289,7 @@ func (s *Server) listModels(version string) []CatalogModel {
 }
 
 // tooOld：请求的模型在清单里、最低版本高于请求头 Version 时，回真上游那样的 400。调用方持锁。
-// 没有 Version 头时不查（真上游这样：0.172.0 自定义 provider 不发 Version 头，请求 gpt-6.2-sol 照样 200，样本 exec-custom）。
+// 没有 Version 头时不查（真上游这样：0.180.0 自定义 provider 不发 Version 头，请求 gpt-6.2-sol 照样 200，样本 exec-custom）。
 func (s *Server) tooOld(body []byte, version string) (Reply, bool) {
 	if version == "" {
 		return Reply{}, false

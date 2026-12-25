@@ -28,26 +28,32 @@ type call[M, E any] struct {
 	w    ClientWriter[E] // 当前尝试的写者；没提交时每次尝试新建
 	slot *slot           // 转换器看门狗的格子；看门狗没开时为 nil
 
-	exclude    map[nodeKey]bool
-	sameCount  map[string]int // RetrySame 按 Reason 数
-	last       *failure       // 最近一次失败
-	lastReal   *failure       // 最近一次真实的上游错误
-	attempts   int
-	node       *Node // 最后一次尝试的节点
-	marks      []string
-	markConv   string      // marks 是哪个转换器给的
-	cred       *Credential // RetrySame 刷新后拿到的新凭据，下一次尝试用
-	meters     []Meter     // PerRequest 的计量；一开始指向 meterBuf，不多分配
-	meterBuf   [4]Meter    // 例：转换器交出的 4 个 token 数
-	session    []byte      // 这次尝试里读者最后给的 Step.Session
-	keep       *heldWS     // 这次尝试成功后要留下的连接（OutRequest.Keep）
-	outcome    Outcome
-	transport  string   // 这次尝试怎么连的上游（Record.UpstreamTransport）；每次尝试开始时清空
-	reused     bool     // 这次尝试用的是留着的 WebSocket 连接（没新握手）
-	events     []string // 这次尝试收到的消息种类（eventType），最多 maxEvents 条
-	recorded   bool
-	side       bool    // 业务包自己发的请求（side.go）：不读不改会话状态
-	sideMeters []Meter // Send 时回复头交出的计量（放进 SideResult）
+	lazyIn     Input[M] // 懒解析输入：整个请求共享，Decode 结果和错误只算一次
+	inputReady bool
+
+	exclude       map[nodeKey]bool
+	sameCount     map[string]int // RetrySame 按 Reason 数
+	fallbackAllow bool           // RetrySame 耗尽改走 Exhausted 时允许这一回合超出 MaxAttempts
+	fallbackUsed  bool           // Exhausted 是否已经用过（只一次）
+	skey          string         // 当前尝试的会话键（Exhausted 带 Session 时写入）
+	last          *failure       // 最近一次失败
+	lastReal      *failure       // 最近一次真实的上游错误
+	attempts      int
+	node          *Node // 最后一次尝试的节点
+	marks         []string
+	markConv      string      // marks 是哪个转换器给的
+	cred          *Credential // RetrySame 刷新后拿到的新凭据，下一次尝试用
+	meters        []Meter     // PerRequest 的计量；一开始指向 meterBuf，不多分配
+	meterBuf      [4]Meter    // 例：转换器交出的 4 个 token 数
+	session       []byte      // 这次尝试里读者最后给的 Step.Session
+	keep          *heldWS     // 这次尝试成功后要留下的连接（OutRequest.Keep）
+	outcome       Outcome
+	transport     string   // 这次尝试怎么连的上游（Record.UpstreamTransport）；每次尝试开始时清空
+	reused        bool     // 这次尝试用的是留着的 WebSocket 连接（没新握手）
+	events        []string // 这次尝试收到的消息种类（eventType），最多 maxEvents 条
+	recorded      bool
+	side          bool    // 业务包自己发的请求（side.go）：不读不改会话状态
+	sideMeters    []Meter // Send 时回复头交出的计量（放进 SideResult）
 }
 
 // serve 处理请求：看请求 → 选路由 → 尝试循环。
@@ -97,10 +103,11 @@ func (c *call[M, E]) loop() {
 	rp := c.pool.pool.Retry
 	var same *Node
 	for {
-		if c.attempts >= max(rp.MaxAttempts, 1) || (rp.MaxTotal > 0 && c.s.cfg.Now().Sub(c.start) > rp.MaxTotal) {
+		if (c.attempts >= max(rp.MaxAttempts, 1) || (rp.MaxTotal > 0 && c.s.cfg.Now().Sub(c.start) > rp.MaxTotal)) && !c.fallbackAllow {
 			c.giveUp(c.last)
 			return
 		}
+		c.fallbackAllow = false
 		n := same
 		if n == nil {
 			if n = c.pick(); n == nil {
@@ -236,6 +243,19 @@ func (c *call[M, E]) retrySame(n *Node, f *failure) (*Node, bool) {
 	}
 	c.sameCount[sig.Reason]++
 	if c.sameCount[sig.Reason] > max(sig.Times, 1) || c.attempts >= max(rp.MaxAttempts, 1) || !c.s.budget.allow(rp.BudgetRatio) {
+		if sig.Exhausted != nil && !c.fallbackUsed {
+			ex := *sig.Exhausted
+			c.fallbackUsed, c.fallbackAllow = true, true
+			if ex.Wait > 0 && !sleep(c.ctx, ex.Wait) {
+				c.outcome = Disconnected
+				return nil, true
+			}
+			if ex.Session != nil {
+				c.s.sessions.put(c.skey, ex.Session, c.s.cfg.Now())
+			}
+			c.marks, c.markConv = ex.Marks, n.Converter
+			return n, false
+		}
 		c.reply(f)
 		return nil, true
 	}

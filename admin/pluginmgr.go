@@ -87,7 +87,7 @@ type PluginState struct {
 	Status string `json:"status"`
 	// PluginVersion 是插件自己的版本（reg.Plugin.Version，例 1.0.0；state.json 记着装的是哪个版本）；没声明的是空串。
 	PluginVersion string `json:"plugin_version"`
-	// Client、ClientVersion 是模拟的官方客户端（网页“模拟客户端”写成 "Claude Code 2.1.331"）：Client 是 reg.Plugin.Client，
+	// Client、ClientVersion 是模拟的官方客户端（网页“模拟客户端”写成 "Claude Code 2.1.358"）：Client 是 reg.Plugin.Client，
 	// ClientVersion 是选项 client_version 现在的值（默认值加插件设置）。不模拟官方客户端的插件都是空串。
 	Client        string `json:"client"`
 	ClientVersion string `json:"client_version"`

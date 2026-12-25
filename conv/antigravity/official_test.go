@@ -25,7 +25,7 @@ import (
 // 第四关（设计稿 7.4）：照官方 agy 1.5.18 组装的请求，经核心真正的传输（TLS 档案、HTTP/1.1 头块）写到本机的假上游，
 // 拿线上的字节和官方 agy 的样本比。只离线，不发真实请求。
 //
-// 输入：Claude Code 2.1.331 指向本机时真的发出的请求（形状对应：claude -p 的 p-local、p-local-key → agy -p 的 p-unset；
+// 输入：Claude Code 2.1.358 指向本机时真的发出的请求（形状对应：claude -p 的 p-local、p-local-key → agy -p 的 p-unset；
 // 交互式的 tui-local → agy 交互式的 tui-unset，含起标题）。Responses 入口用同样的对话改写成 Responses 请求（toResponses）。
 // 答案：agy 样本 testdata/private/official/agy/1.5.18/ 里同一种请求（对照：1.5.16 的样本配 1.5.16 的选项值，TestOfficialOld）。一段对话共用一个核心（会话状态留着），
 // 假上游照 agy 样本回（官方真回的）。
@@ -48,7 +48,7 @@ import (
 const (
 	agyVersion    = "1.5.18" // 现在照的版本（official.yaml 的 client_version）
 	agyOldVersion = "1.5.16" // 对照：选项切回这一版的值，和这一版的样本比（TestOfficialOld）
-	ccVersion     = "2.1.331"
+	ccVersion     = "2.1.358"
 	agyHost       = "daily-cloudcode-pa.googleapis.com"
 	agyProject    = "aicode-consumers" // 订阅号的项目编号（样本 loadCodeAssist 回的 cloudaicompanionProject）
 )

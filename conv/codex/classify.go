@@ -37,6 +37,9 @@ func classify(c *llm.Common, status int, h plugin.Header, body []byte, now time.
 	if m, ok := c.Disabled(e.Message); ok {
 		return preset(c, errtab.Row{Signal: llm.PresetDisable, Code: m}, f, "")
 	}
+	if responses.IsContextLengthField(e) {
+		return plugin.Signal{Then: plugin.Return, Reason: "codex.context-too-large"}
+	}
 	if status == 429 {
 		if s, ok := classify429(c, code, e, h, f); ok {
 			return s

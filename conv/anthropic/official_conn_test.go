@@ -1,7 +1,6 @@
 package anthropic_test
 
 import (
-	"path/filepath"
 	"testing"
 
 	"rosetta/conv/anthropic"
@@ -11,14 +10,13 @@ import (
 	"rosetta/sdk/opt"
 	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
-	"rosetta/sdk/testkit/perfcap"
 )
 
 // 第四关的连接层（设计稿 7.4）：anthropic-sub、anthropic-key 经核心的传输（档案来自 official.yaml 的 tls）发到本机只收字节的
-// TLS 服务（证书签给 api.anthropic.com），和 Claude Code 2.1.331 的样本比 ClientHello，允许清单外 0 差异。
+// TLS 服务（证书签给 api.anthropic.com），和 Claude Code 2.1.358 的样本比 ClientHello，允许清单外 0 差异。
 // 请求层这次不比（请求“照官方”另做）。只离线，不发真实请求。
 //
-// 样本：testdata/private/official/claude-code/2.1.331/*/conn.json（私有，不提交；没有时跳过）。
+// 样本：testdata/private/official/claude-code/2.1.358/*/conn.json（私有，不提交；没有时跳过）。
 
 const officialHost = "api.anthropic.com"
 
@@ -27,7 +25,7 @@ var claudeReq = []byte(`{"model":"claude-x","max_tokens":16,"stream":true,"messa
 
 // sampleConns 是样本里 Claude Code 发 /v1/messages 的那套 TLS 的连接（只报 http/1.1）。
 func sampleConns(t *testing.T) []*testkit.Conn {
-	return testkit.SampleConns(t, filepath.Join(perfcap.PrivateDir("official"), "claude-code"), officialHost, "http/1.1")
+	return testkit.SampleConns(t, ccDir(), officialHost, "http/1.1")
 }
 
 // sendConn 经转换器和真的核心发一个 Claude 入口请求，返回这次请求走的连接。
@@ -71,18 +69,16 @@ func TestOfficialConn(t *testing.T) {
 // TestOfficialConnCatches：反例。上游层换一个套件的顺序、关掉档案（Go 默认握手）、claude 格式的通用上游（claude.Upstream，不写档案），连接层都报差异。
 func TestOfficialConnCatches(t *testing.T) {
 	off := sampleConns(t)[0]
-	swapped, err := opt.Load(anthropic.SubDefaults(), []byte("tls: {cipher_suites: [0x1302, 0x1301, 0x1303, 0xc02b, 0xc02f, 0xc02c, "+
-		"0xc030, 0xcca9, 0xcca8, 0xc009, 0xc013, 0xc00a, 0xc014, 0x009c, 0x009d, 0x002f, 0x0035]}\n"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	swapped := anthropic.SubDefaults()
+	swapped.TLS = swapped.TLS.Clone()
+	swapped.TLS.CipherSuites[0], swapped.TLS.CipherSuites[1] = swapped.TLS.CipherSuites[1], swapped.TLS.CipherSuites[0]
 	off2, err := opt.Load(anthropic.SubDefaults(), []byte("tls: null\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	compat := claude.DefaultOptions()
 	for name, ours := range map[string]*testkit.Conn{
-		"换套件顺序":           sendConn(t, anthropic.Sub{}, swapped, subCred),
+		"换套件顺序":           sendConn(t, anthropic.Sub{}, &swapped, subCred),
 		"tls: null":       sendConn(t, anthropic.Sub{}, off2, subCred),
 		"claude.Upstream": sendConn(t, claude.Upstream{}, &compat, keyCred),
 	} {

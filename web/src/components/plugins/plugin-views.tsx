@@ -80,7 +80,7 @@ export function Version({ row: r }: { row: PluginState }) {
 }
 
 /**
- * 模拟客户端：客户端名加 client_version，后面接检查更新查到的最新版，例“Claude Code 2.1.331 · 最新 2.1.332”；
+ * 模拟客户端：客户端名加 client_version，后面接检查更新查到的最新版，例“Claude Code 2.1.358 · 最新 2.1.359”；
  * 落后时最新版标黄。没有客户端时不画（调用方决定写不写这一项）。
  */
 export function ClientVersion({ row: r }: { row: PluginState }) {

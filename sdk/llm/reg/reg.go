@@ -133,7 +133,7 @@ type Plugin struct {
 	// 和它模拟的官方客户端的版本（选项 client_version）是两回事。插件目录（state.json）记下装的是哪个版本。
 	Version string
 	// Client 是插件模拟的官方客户端名，例 "Claude Code"、"Codex"、"agy"；不模拟官方客户端的（例 deepseek）不写。
-	// 网页的“模拟客户端”写成 Client 加选项 client_version 的值，例 "Claude Code 2.1.331"。
+	// 网页的“模拟客户端”写成 Client 加选项 client_version 的值，例 "Claude Code 2.1.358"。
 	Client string
 	// StartMap 是推荐模型名映射的起点（可以不写）：加号时号还没拉到模型清单，网页先按这张表预填映射（客户端发的名字 →
 	// 发给上游的名字），用户可改可删。拉到清单以后按清单算（catalog.Suggest），不用这张表。

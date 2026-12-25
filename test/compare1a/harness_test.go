@@ -32,12 +32,8 @@ type replayConv struct {
 
 func (replayConv) Format() string { return codex.Converter{}.Format() }
 
-func (replayConv) Mode(op, entry string, stream bool) core.Mode {
-	return codex.Converter{}.Mode(op, entry, stream)
-}
-
 func (c replayConv) Build(in core.Input[ir.Request], a *core.Attempt) (*core.OutRequest, core.UpstreamReader[ir.Event], error) {
-	if (codex.Converter{}).Mode(a.Op, a.ClientFormat, a.ClientStream).RawReply {
+	if a.ClientFormat == "responses" && a.ClientStream {
 		return codex.Converter{}.Build(in, a) // 回复直通：照 codex 转换器原样做
 	}
 	out := &core.OutRequest{Transport: core.TransportHTTP, Method: http.MethodPost, Path: "/responses", Body: []byte(`{}`),

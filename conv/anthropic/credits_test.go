@@ -20,8 +20,8 @@ import (
 // （POST /api/organizations/{组织}/reset_rate_limits）经转换器、核心（core.Server.Send）发出，和期望值逐项比（请求行、头的名字、
 // 值、顺序、大小写、请求体），0 差异。
 //
-// 没有抓包样本：期望值照 Claude Code 2.1.332 程序代码写（conv/anthropic credits.go 开头），头的顺序照同一个请求函数发的、
-// 有样本的请求（2.1.331 p-unset/plain/side/030-organizations_metrics_enabled 等）。样本里最后的 Connection: close 不比
+// 没有抓包样本：期望值原照 Claude Code 2.1.332 程序代码写（conv/anthropic credits.go 开头；版本号用 official.yaml 的 2.1.358），
+// 头的顺序照同一个请求函数发的、有样本的请求（2.1.331 历史样本 p-unset/plain/side/030-organizations_metrics_enabled 等）。样本里最后的 Connection: close 不比
 // （核心的传输不写 close，见 credits.go）。连接层没比（没有这两个请求的连接样本；用和对话请求同一份 TLS 档案）。
 
 const testOrg = "00000000-0000-4000-8000-0000000000c3" // 假的组织编号
@@ -30,7 +30,7 @@ const testOrg = "00000000-0000-4000-8000-0000000000c3" // 假的组织编号
 const usageWant = "GET /api/oauth/usage?cedar_ember=1&skip_spend=1 HTTP/1.1\n" +
 	"Accept: application/json, text/plain, */*\n" +
 	"Content-Type: application/json\n" +
-	"User-Agent: claude-cli/2.1.331 (external, cli)\n" +
+	"User-Agent: claude-cli/2.1.358 (external, cli)\n" +
 	"Authorization: Bearer test\n" +
 	"anthropic-beta: oauth-2025-04-20\n" +
 	"Accept-Encoding: gzip, compress, deflate, br\n" +
@@ -42,7 +42,7 @@ const claimBody = `{"program":"cedar_ember","grant_id":"grant_x","request_id":"0
 var claimWant = "POST /api/organizations/" + testOrg + "/reset_rate_limits HTTP/1.1\n" +
 	"Accept: application/json, text/plain, */*\n" +
 	"Content-Type: application/json\n" +
-	"User-Agent: claude-cli/2.1.331 (external, cli)\n" +
+	"User-Agent: claude-cli/2.1.358 (external, cli)\n" +
 	"Authorization: Bearer test\n" +
 	"anthropic-beta: oauth-2025-04-20\n" +
 	"Content-Length: " + strconv.Itoa(len(claimBody)) + "\n" +
@@ -153,12 +153,12 @@ func TestOfficialCardClaimRefuses(t *testing.T) {
 		"没有编号":    {},
 	} {
 		a := &core.Attempt{Node: "n1", NodeAttrs: core.Attrs{anthropic.AttrOrgUUID: testOrg}, RouteAttrs: attrs, Class: llm.ClassCardUse, Now: now}
-		if _, _, err := (anthropic.Sub{}).Build(core.Input[ir.Request]{Mid: &ir.Request{}, Raw: &core.Req{}}, a); err == nil {
+		if _, _, err := (anthropic.Sub{}).Build(core.MidInput[ir.Request](&core.Req{}, &ir.Request{}), a); err == nil {
 			t.Errorf("%s：要不发", name)
 		}
 	}
 	a := &core.Attempt{Node: "n1", NodeAttrs: core.Attrs{}, RouteAttrs: claimAttrs, Class: llm.ClassCardUse, Now: now}
-	if _, _, err := (anthropic.Sub{}).Build(core.Input[ir.Request]{Mid: &ir.Request{}, Raw: &core.Req{}}, a); err == nil {
+	if _, _, err := (anthropic.Sub{}).Build(core.MidInput[ir.Request](&core.Req{}, &ir.Request{}), a); err == nil {
 		t.Error("没有组织编号：要不发")
 	}
 }

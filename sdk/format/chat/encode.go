@@ -5,11 +5,14 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 
+	"rosetta/sdk/format/openai"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
+	"rosetta/sdk/llm/schema"
 	"rosetta/sdk/llm/toolname"
 )
 
@@ -19,10 +22,10 @@ import (
 //	system 角色的消息          → {"role":"system"}
 //	user 消息的文字、图片、文件 → {"role":"user","content":…}：只有一段文字时写字符串，否则写内容部分的数组
 //	                            （image_url 写 data URL 或网址；file 写 file_data 的 data URL 或 file_id）
-//	user 消息的 tool_result   → 先写 {"role":"tool","tool_call_id","content"}（文字连起来），再写这条消息别的内容；
-//	                            工具结果里的图片、文件挪到后面那条 user 消息里（chat 的 tool 消息只收文字）
+//	user 消息的 tool_result   → 配对后按调用顺序写成连续的 {"role":"tool","tool_call_id","content"}，再写提升出来的图片/文件
+//	                            和剩下的 user 内容（chat 的 tool 消息只收文字；is_error 写成 "Error: " 前缀）
 //	assistant 消息            → {"role":"assistant","content":文字,"reasoning_content":思考文字,"tool_calls":[…]}
-//	                            （思考文字照 CPA 写成 reasoning_content，DeepSeek、Kimi 多轮工具调用要它；签名丢掉）
+//	                            （reasoning_content 按 reasoning_passback 策略回传；签名丢掉）
 //	Tools（function）         → {"type":"function","function":{"name","description","parameters"}}；名字超过 64 字节时缩短
 //	ToolChoice                → auto、none、required（any）、{"type":"function","function":{"name"}}（tool）
 //	ParallelTools             → parallel_tool_calls
@@ -33,22 +36,52 @@ import (
 //	                          → 一律 "stream":true,"stream_options":{"include_usage":true}（要用量）
 //
 // 网页搜索工具报错（chat 没有）；opaque 工具、opaque 块（别家格式的）、思考块的签名丢掉，进丢弃清单。
-// maxName 是工具名的最大长度（选项 max_tool_name），超长的缩短。
-func (Codec) encodeRequest(r *ir.Request, maxName int) ([]byte, ir.Dropped, error) {
+// 选项：max_tool_name 是工具名最大长度；reasoning_passback 控制思考回传（tool_calls 默认、always、never）。
+
+// 思考回传策略。
+const (
+	ReasoningToolCalls = "tool_calls"
+	ReasoningAlways    = "always"
+	ReasoningNever     = "never"
+)
+
+// EncodeOptions 是 Chat 上游编码选项。零值用默认：工具名上限 64、思考回传 tool_calls。
+type EncodeOptions struct {
+	MaxToolName       int
+	ReasoningPassback string
+}
+
+func (o EncodeOptions) maxName() int {
+	if o.MaxToolName > 0 {
+		return o.MaxToolName
+	}
+	return 64
+}
+
+func (o EncodeOptions) passback() string {
+	switch o.ReasoningPassback {
+	case ReasoningAlways, ReasoningNever:
+		return o.ReasoningPassback
+	}
+	return ReasoningToolCalls
+}
+
+func (Codec) encodeRequest(r *ir.Request, opts EncodeOptions) ([]byte, ir.Dropped, error) {
 	for _, t := range r.Tools {
 		if t.Kind == ir.ToolWebSearch {
 			return nil, nil, errWebSearch
 		}
 	}
-	e := &encoder{req: r}
-	e.names, r.ToolNames = toolname.ShortToolNames(r, maxName)
+	view := normalizeForChat(r, opts.passback())
+	e := &encoder{req: r, drops: view.drops}
+	e.names, r.ToolNames = toolname.ShortToolNames(r, opts.maxName())
 	e.b = make([]byte, 0, 1024+sizeHint(r))
 	e.b = append(e.b, `{"model":`...)
 	e.b = jsonw.AppendQuoted(e.b, r.Model)
 	e.b = append(e.b, `,"messages":[`...)
 	e.system()
-	for i := range r.Messages {
-		e.message(i, &r.Messages[i])
+	for i := range view.messages {
+		e.viewMessage(&view.messages[i])
 	}
 	e.b = append(e.b, ']')
 	e.tools()
@@ -156,66 +189,180 @@ func (e *encoder) system() {
 	e.b = append(e.b, '}')
 }
 
-func (e *encoder) message(i int, m *ir.Message) {
-	path := "messages[" + strconv.Itoa(i) + "]"
-	switch m.Role {
+func (e *encoder) viewMessage(vm *viewMessage) {
+	switch vm.role {
 	case ir.RoleSystem:
+		if len(vm.blocks) == 0 {
+			return
+		}
 		e.msgStart("system")
 		e.b = append(e.b, `,"content":`...)
-		e.joinText(m.Blocks, `\n\n`)
+		e.joinRefText(vm.blocks, `\n\n`)
 		e.b = append(e.b, '}')
 	case ir.RoleAssistant:
-		e.assistant(path, m.Blocks)
+		e.assistantView(vm.blocks)
+	case roleTool:
+		e.toolView(vm)
 	default:
-		e.user(path, m.Blocks)
+		e.userView(vm.blocks)
 	}
 }
 
-// user 写 user 消息：工具结果先各写一条 tool 消息，别的内容（连同工具结果里的图片、文件）写成后面一条 user 消息。
-func (e *encoder) user(path string, bs []ir.Block) {
-	var rest []ir.Block
-	for j, b := range bs {
-		switch b.Kind {
-		case ir.KindToolResult:
-			if b.ToolResult == nil {
-				continue
-			}
-			e.msgStart("tool")
-			e.b = jsonw.AppendStr(e.b, "tool_call_id", b.ToolResult.ToolUseID)
-			e.b = append(e.b, `,"content":`...)
-			e.joinText(b.ToolResult.Content, `\n`)
-			e.b = append(e.b, '}')
-			for _, c := range b.ToolResult.Content {
-				if c.Kind != ir.KindText {
-					rest = append(rest, c)
-				}
-			}
-		case ir.KindThinking:
-			e.drop(path+".blocks["+strconv.Itoa(j)+"]", "delete", "thinking", "chat 的 user 消息没有思考")
-		default:
-			rest = append(rest, b)
+// joinRefText 把几条文字块写成一个 JSON 字符串，用 sep 连。
+func (e *encoder) joinRefText(bs []blockRef, sep string) {
+	e.b = append(e.b, '"')
+	first := true
+	for _, ref := range bs {
+		if ref.block.Kind != ir.KindText || ref.block.Text.IsEmpty() {
+			continue
 		}
+		if !first {
+			e.b = append(e.b, sep...)
+		}
+		first = false
+		e.b = ref.block.Text.AppendInner(e.b)
 	}
-	if len(rest) == 0 {
+	e.b = append(e.b, '"')
+}
+
+func (e *encoder) userView(bs []blockRef) {
+	if len(bs) == 0 {
 		return
 	}
-	if len(rest) == 1 && rest[0].Kind == ir.KindText {
+	if len(bs) == 1 && bs[0].block.Kind == ir.KindText {
 		e.msgStart("user")
 		e.b = append(e.b, `,"content":`...)
-		e.b = rest[0].Text.AppendJSON(e.b)
+		e.b = bs[0].block.Text.AppendJSON(e.b)
 		e.b = append(e.b, '}')
 		return
 	}
 	e.msgStart("user")
 	e.b = append(e.b, `,"content":[`...)
 	k := 0
-	for j, b := range rest {
-		if !e.part(path+".blocks["+strconv.Itoa(j)+"]", b, k == 0) {
+	for _, ref := range bs {
+		if !e.part(ref.path, ref.block, k == 0) {
 			continue
 		}
 		k++
 	}
 	e.b = append(e.b, "]}"...)
+}
+
+func (e *encoder) toolView(vm *viewMessage) {
+	e.msgStart("tool")
+	e.b = append(e.b, `,"tool_call_id":`...)
+	e.b = jsonw.AppendQuoted(e.b, vm.toolCallID)
+	e.b = append(e.b, `,"content":`...)
+	hasText := false
+	for _, ref := range vm.blocks {
+		if ref.block.Kind == ir.KindText && !ref.block.Text.IsEmpty() {
+			hasText = true
+			break
+		}
+	}
+	if !hasText {
+		if vm.isError {
+			e.b = append(e.b, '"')
+			e.b = append(e.b, strings.TrimSpace(openai.ErrorPrefix)...)
+			e.b = append(e.b, '"')
+		} else {
+			e.b = append(e.b, `""`...)
+		}
+		e.b = append(e.b, '}')
+		return
+	}
+	e.b = append(e.b, '"')
+	if vm.isError {
+		e.b = append(e.b, openai.ErrorPrefix...)
+	}
+	first := true
+	for _, ref := range vm.blocks {
+		if ref.block.Kind != ir.KindText || ref.block.Text.IsEmpty() {
+			continue
+		}
+		if !first {
+			e.b = append(e.b, `\n`...)
+		}
+		first = false
+		e.b = ref.block.Text.AppendInner(e.b)
+	}
+	e.b = append(e.b, '"')
+	e.b = append(e.b, '}')
+}
+
+func (e *encoder) assistantView(bs []blockRef) {
+	var hasText, hasThink, hasCall bool
+	for _, ref := range bs {
+		b := ref.block
+		switch b.Kind {
+		case ir.KindText:
+			hasText = hasText || !b.Text.IsEmpty()
+		case ir.KindThinking:
+			hasThink = hasThink || !b.Text.IsEmpty()
+		case ir.KindToolUse:
+			hasCall = hasCall || b.ToolUse != nil
+		}
+	}
+	if !hasText && !hasThink && !hasCall {
+		return
+	}
+	e.msgStart("assistant")
+	e.b = append(e.b, `,"content":`...)
+	switch {
+	case hasText:
+		e.joinRefText(bs, "")
+	case hasCall:
+		e.b = append(e.b, "null"...)
+	default:
+		e.b = append(e.b, `""`...)
+	}
+	if hasThink {
+		e.b = append(e.b, `,"reasoning_content":"`...)
+		first := true
+		for _, ref := range bs {
+			if ref.block.Kind != ir.KindThinking || ref.block.Text.IsEmpty() {
+				continue
+			}
+			if !first {
+				e.b = append(e.b, `\n`...)
+			}
+			first = false
+			e.b = ref.block.Text.AppendInner(e.b)
+		}
+		e.b = append(e.b, '"')
+	}
+	if hasCall {
+		e.toolCalls(bs)
+	}
+	e.b = append(e.b, '}')
+}
+
+// toolCalls 写 assistant 消息的 tool_calls。参数 JSON 写成字符串。
+func (e *encoder) toolCalls(bs []blockRef) {
+	e.b = append(e.b, `,"tool_calls":[`...)
+	k := 0
+	for _, ref := range bs {
+		b := ref.block
+		if b.Kind != ir.KindToolUse || b.ToolUse == nil {
+			continue
+		}
+		if k > 0 {
+			e.b = append(e.b, ',')
+		}
+		k++
+		args := b.ToolUse.Input
+		if len(args) == 0 {
+			args = json.RawMessage("{}")
+		}
+		e.b = append(e.b, `{"id":`...)
+		e.b = jsonw.AppendQuoted(e.b, b.ToolUse.ID)
+		e.b = append(e.b, `,"type":"function","function":{"name":`...)
+		e.b = jsonw.AppendQuoted(e.b, e.toolName(b.ToolUse.Name))
+		e.b = append(e.b, `,"arguments":`...)
+		e.b = jsonw.AppendQuotedBytes(e.b, compact(args))
+		e.b = append(e.b, "}}"...)
+	}
+	e.b = append(e.b, ']')
 }
 
 // part 写一个内容部分。写不了的进丢弃清单，返回 false。
@@ -298,73 +445,6 @@ func (e *encoder) appendOpaque(known map[string]json.RawMessage) {
 	e.b = append(e.b, '}')
 }
 
-// assistant 写 assistant 消息：文字连起来写 content，思考文字连起来写 reasoning_content，工具调用写 tool_calls。
-func (e *encoder) assistant(path string, bs []ir.Block) {
-	var hasText, hasThink, hasCall bool
-	for j, b := range bs {
-		switch b.Kind {
-		case ir.KindText:
-			hasText = hasText || !b.Text.IsEmpty()
-		case ir.KindThinking:
-			hasThink = hasThink || !b.Text.IsEmpty()
-		case ir.KindToolUse:
-			hasCall = hasCall || b.ToolUse != nil
-		default:
-			e.drop(path+".blocks["+strconv.Itoa(j)+"]", "delete", "block."+string(b.Kind), "chat 格式表示不了这种内容")
-		}
-	}
-	e.msgStart("assistant")
-	e.b = append(e.b, `,"content":`...)
-	switch {
-	case hasText:
-		e.joinText(bs, "")
-	case hasCall:
-		e.b = append(e.b, "null"...)
-	default:
-		e.b = append(e.b, `""`...)
-	}
-	if hasThink {
-		e.b = append(e.b, `,"reasoning_content":"`...)
-		for _, b := range bs {
-			if b.Kind == ir.KindThinking {
-				e.b = b.Text.AppendInner(e.b)
-			}
-		}
-		e.b = append(e.b, '"')
-	}
-	if hasCall {
-		e.toolCalls(bs)
-	}
-	e.b = append(e.b, '}')
-}
-
-// toolCalls 写 assistant 消息的 tool_calls。参数 JSON 写成字符串。
-func (e *encoder) toolCalls(bs []ir.Block) {
-	e.b = append(e.b, `,"tool_calls":[`...)
-	k := 0
-	for _, b := range bs {
-		if b.Kind != ir.KindToolUse || b.ToolUse == nil {
-			continue
-		}
-		if k > 0 {
-			e.b = append(e.b, ',')
-		}
-		k++
-		args := b.ToolUse.Input
-		if len(args) == 0 {
-			args = json.RawMessage("{}")
-		}
-		e.b = append(e.b, `{"id":`...)
-		e.b = jsonw.AppendQuoted(e.b, b.ToolUse.ID)
-		e.b = append(e.b, `,"type":"function","function":{"name":`...)
-		e.b = jsonw.AppendQuoted(e.b, e.toolName(b.ToolUse.Name))
-		e.b = append(e.b, `,"arguments":`...)
-		e.b = jsonw.AppendQuotedBytes(e.b, compact(args))
-		e.b = append(e.b, "}}"...)
-	}
-	e.b = append(e.b, ']')
-}
-
 // compact 去掉参数 JSON 里的空白（参数写成字符串时少带换行）；本来就紧凑的原样返回。
 func compact(raw json.RawMessage) []byte {
 	n, err := jsonv.Parse(raw)
@@ -375,6 +455,7 @@ func compact(raw json.RawMessage) []byte {
 }
 
 // tools 写 tools、tool_choice、parallel_tool_calls。只有函数工具写进去；别的丢掉。
+// 工具参数走通用的 schema.FunctionParameters；没有可用工具时不写 tool_choice 和 parallel_tool_calls。
 func (e *encoder) tools() {
 	k := 0
 	for i, t := range e.req.Tools {
@@ -395,34 +476,55 @@ func (e *encoder) tools() {
 			e.b = t.Description.AppendJSON(e.b)
 		}
 		e.b = append(e.b, `,"parameters":`...)
-		if len(t.Schema) > 0 {
-			e.b = append(e.b, t.Schema...)
-		} else {
-			e.b = append(e.b, `{"type":"object","properties":{}}`...)
-		}
+		e.b = append(e.b, schema.FunctionParameters(t.Schema)...)
 		if s := t.Ext[llm.FormatChat].Known["strict"]; len(s) > 0 {
 			e.b = append(e.b, `,"strict":`...)
 			e.b = append(e.b, s...)
 		}
 		e.b = append(e.b, "}}"...)
 	}
-	if k > 0 {
-		e.b = append(e.b, ']')
+	if k == 0 {
+		if e.req.ToolChoice.Mode != "" {
+			e.drop("tool_choice", "delete", "tool_choice", "没有可用工具，不写 tool_choice")
+		}
+		return
 	}
-	switch tc := e.req.ToolChoice; tc.Mode {
-	case "auto", "none":
-		e.b = jsonw.AppendStr(e.b, "tool_choice", tc.Mode)
-	case "any":
-		e.b = jsonw.AppendStr(e.b, "tool_choice", "required")
-	case "tool":
-		e.b = append(e.b, `,"tool_choice":{"type":"function","function":{"name":`...)
-		e.b = jsonw.AppendQuoted(e.b, e.toolName(tc.Name))
-		e.b = append(e.b, "}}"...)
+	e.b = append(e.b, ']')
+	if tc := e.req.ToolChoice; tc.Mode != "" {
+		write := true
+		if tc.Mode == "tool" && !e.visibleToolNamed(tc.Name) {
+			write = false
+			e.drop("tool_choice", "delete", "tool_choice", "指定的工具不在工具表里")
+		}
+		if write {
+			switch tc.Mode {
+			case "auto", "none":
+				e.b = jsonw.AppendStr(e.b, "tool_choice", tc.Mode)
+			case "any":
+				e.b = jsonw.AppendStr(e.b, "tool_choice", "required")
+			case "tool":
+				e.b = append(e.b, `,"tool_choice":{"type":"function","function":{"name":`...)
+				e.b = jsonw.AppendQuoted(e.b, e.toolName(tc.Name))
+				e.b = append(e.b, "}}"...)
+			}
+		}
 	}
 	if p := e.req.ParallelTools; p != nil {
 		e.b = append(e.b, `,"parallel_tool_calls":`...)
 		e.b = strconv.AppendBool(e.b, *p)
 	}
+}
+
+func (e *encoder) visibleToolNamed(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, t := range e.req.Tools {
+		if t.Kind == ir.ToolFunction && t.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // params 写 max_tokens、采样参数、reasoning_effort、response_format。

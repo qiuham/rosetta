@@ -154,7 +154,7 @@ func loadGolden(t *testing.T, path string) map[string]observed {
 	return m
 }
 
-// 第 2 步：Codex 照官方 0.172.0 组装，上游请求有意变了（照官方的握手头、WebSocket 消息；fakecodex 记握手的头和正式请求帧）。
+// 第 2 步：Codex 照官方 0.180.0 组装，上游请求有意变了（照官方的握手头、WebSocket 消息；fakecodex 记握手的头和正式请求帧）。
 // 上游请求的期望值用 ROSETTA_RECORD2=1 重新生成进 testdata/golden2/codex-e2e.json（待用户批）；客户端回复不许变，照旧和第 1 步的比。
 // 请求里按时刻、随机请求编号算的值（UUID、create_time、turn_started_at_unix_ms、服务端形状的编号）对照前换成固定串。
 const e2eGolden2 = "testdata/golden2/codex-e2e.json"

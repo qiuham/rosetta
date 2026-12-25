@@ -31,9 +31,12 @@ func TestFormats(t *testing.T) {
 		if c.conv.Format() != c.format {
 			t.Errorf("%s：格式 %s", c.format, c.conv.Format())
 		}
-		in := plugin.Input[ir.Request]{Raw: &plugin.Req{Body: []byte(`{"model":"deepseek-v4","messages":[]}`)}}
-		if !c.raw {
-			in.Mid = mid.Clone()
+		raw := &plugin.Req{Body: []byte(`{"model":"deepseek-v4","messages":[]}`)}
+		var in plugin.Input[ir.Request]
+		if c.raw {
+			in = plugin.NewInput[ir.Request](raw, nil)
+		} else {
+			in = plugin.MidInput[ir.Request](raw, mid.Clone())
 		}
 		out, _, err := c.conv.Build(in, &plugin.Attempt{Opts: c.opts, ClientFormat: c.entry})
 		if err != nil {

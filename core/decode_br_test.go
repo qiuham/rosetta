@@ -39,7 +39,7 @@ func TestDecodePerfBR(t *testing.T) {
 	if os.Getenv("ROSETTA_PERF") != "1" {
 		t.Skip("ROSETTA_PERF=1 才跑")
 	}
-	root := filepath.Join("..", "testdata", "private", "official", "claude-code", "2.1.331")
+	root := filepath.Join("..", "testdata", "private", "official", "claude-code", "2.1.358")
 	var bodies [][]byte
 	_ = filepath.Walk(root, func(p string, _ os.FileInfo, err error) error {
 		if err != nil || !strings.HasSuffix(p, ".resp.headers") {

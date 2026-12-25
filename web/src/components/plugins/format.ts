@@ -23,7 +23,7 @@ export function versionOf(s: Pick<PluginState, "plugin_version" | "version">) {
   return { main: s.plugin_version || own, hash: s.plugin_version ? own : "" }
 }
 
-/** 比两个 x.y.z 版本：a 新返回正数，一样返回 0，a 旧返回负数。认不出的段当 0。例：compareVersions("2.1.331", "2.1.332") < 0。 */
+/** 比两个 x.y.z 版本：a 新返回正数，一样返回 0，a 旧返回负数。认不出的段当 0。例：compareVersions("2.1.358", "2.1.359") < 0。 */
 export function compareVersions(a: string, b: string) {
   const x = a.split(".").map((n) => Number.parseInt(n, 10) || 0)
   const y = b.split(".").map((n) => Number.parseInt(n, 10) || 0)
@@ -35,7 +35,7 @@ export function compareVersions(a: string, b: string) {
 }
 
 /**
- * 模拟客户端：客户端名加 client_version，例 "Claude Code 2.1.331"；latest 是检查更新查到的最新版（没查过是空串），
+ * 模拟客户端：客户端名加 client_version，例 "Claude Code 2.1.358"；latest 是检查更新查到的最新版（没查过是空串），
  * behind 是照的版本落后于它（网页标黄）。没有客户端时 text 为空串。
  */
 export function clientOf(s: Pick<PluginState, "client" | "client_version" | "latest">) {

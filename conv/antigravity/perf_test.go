@@ -82,7 +82,7 @@ func TestBuildPerf(t *testing.T) {
 		var runs []time.Duration
 		for p := 0; p <= 20; p++ {
 			t0 := time.Now()
-			out, _, err := antigravity.Converter{}.Build(core.Input[ir.Request]{Mid: mids[i]}, a)
+			out, _, err := antigravity.Converter{}.Build(core.MidInput[ir.Request](nil, mids[i]), a)
 			if d := time.Since(t0); p > 0 {
 				runs = append(runs, d)
 			}
@@ -98,7 +98,7 @@ func TestBuildPerf(t *testing.T) {
 	runtime.ReadMemStats(&ms)
 	before := ms.TotalAlloc
 	for i := range mids {
-		_, _, _ = antigravity.Converter{}.Build(core.Input[ir.Request]{Mid: mids[i]}, a)
+		_, _, _ = antigravity.Converter{}.Build(core.MidInput[ir.Request](nil, mids[i]), a)
 	}
 	runtime.ReadMemStats(&ms)
 	sort.Slice(per, func(x, y int) bool { return per[x] < per[y] })

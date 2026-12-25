@@ -2,33 +2,36 @@ package responses
 
 import "rosetta/sdk/llm/ir"
 
-// codexEfforts 是推断 Codex 收的档位（max 没有，换成 xhigh）。没核实。
-var codexEfforts = map[ir.Effort]bool{
-	"minimal": true, "low": true, "medium": true, "high": true, "xhigh": true,
-}
-
-// effort 按设计稿 9.6 把思考参数换成 reasoning.effort。第二个返回值为假表示不写 reasoning。
+// effort 按通用 Responses 协议换算思考参数。第二个返回值为假表示不写 reasoning。
 //
-//	没写          → medium（照 CPA 的默认值）
-//	off           → none（推断 Codex 收，没核实）
-//	budget n > 0  → n < 2048 low，n < 16384 medium，其余 high；进丢弃清单（rewrite）
-//	budget -1     → 不写；进丢弃清单
-//	adaptive + 档位 → 原样；max 换成 xhigh，不认识的换成 medium，都进丢弃清单
-//	adaptive 没档位 → high（Claude 的 adaptive 默认档位是 high）
-func (e *Encoder) Effort() (string, bool) {
+//	没写思考（Mode、Effort 都空） → 不写
+//	Mode 空、有 Effort（Claude output_config.effort）→ 按 adaptive 档位处理
+//	off                          → 不写，记丢弃（兼容接口不一定收 none，同 Chat 转换）
+//	budget -1                    → 不写，记丢弃
+//	budget <= 0                  → 不写，记丢弃
+//	budget n > 0                 → n < 2048 low，n < 16384 medium，其余 high；记改写
+//	adaptive 空档位               → high（Claude adaptive 默认），记改写
+//	adaptive 标准档位              → 原样写（minimal、low、medium、high、xhigh）
+//	adaptive max、其它未知档位      → high，记改写（不把来源字符串当通用协议值发上游）
+//	未知思考模式                   → 不写，记丢弃
+func (e *Encoder) effortOf() (string, bool) {
 	t := e.Req.Thinking
 	switch t.Mode {
 	case "":
-		return "medium", true
+		if t.Effort == "" {
+			return "", false
+		}
+		return e.adaptiveEffort(t.Effort), true
 	case ir.ThinkOff:
-		return "none", true
+		e.Drop("thinking.mode", "delete", "thinking.mode", "responses 兼容接口不一定收 effort: none，不写 reasoning")
+		return "", false
 	case ir.ThinkBudget:
 		return e.budgetEffort(t.Budget)
 	case ir.ThinkAdaptive:
 		return e.adaptiveEffort(t.Effort), true
 	}
-	e.Drop("thinking.mode", "rewrite", "thinking.mode", "不认识的思考模式 "+string(t.Mode)+"，按 medium 发")
-	return "medium", true
+	e.Drop("thinking.mode", "delete", "thinking.mode", "不认识的思考模式 "+string(t.Mode)+"，不写 reasoning")
+	return "", false
 }
 
 func (e *Encoder) budgetEffort(n int) (string, bool) {
@@ -37,7 +40,8 @@ func (e *Encoder) budgetEffort(n int) (string, bool) {
 		e.Drop("thinking.budget", "delete", "thinking.budget", "responses 格式没有“上游自己定”，不写 reasoning.effort")
 		return "", false
 	case n <= 0:
-		return "none", true
+		e.Drop("thinking.budget", "delete", "thinking.budget", "预算 "+itoa(n)+" 不是正数，不写 reasoning.effort")
+		return "", false
 	}
 	eff := "high"
 	switch {
@@ -51,15 +55,16 @@ func (e *Encoder) budgetEffort(n int) (string, bool) {
 }
 
 func (e *Encoder) adaptiveEffort(eff ir.Effort) string {
-	switch {
-	case eff == "":
+	switch eff {
+	case "":
+		e.Drop("thinking.effort", "rewrite", "thinking.effort", "adaptive 没写档位，按 Claude 默认 high 写")
 		return "high"
-	case codexEfforts[eff]:
+	case "minimal", "low", "medium", "high", "xhigh":
 		return string(eff)
-	case eff == "max":
-		e.Drop("thinking.effort", "rewrite", "thinking.effort", "responses 格式没有 max，换成 xhigh")
-		return "xhigh"
+	case "max":
+		e.Drop("thinking.effort", "rewrite", "thinking.effort", "通用 responses 不保证收 max，换成 high")
+		return "high"
 	}
-	e.Drop("thinking.effort", "rewrite", "thinking.effort", "不认识的档位 "+string(eff)+"，换成 medium")
-	return "medium"
+	e.Drop("thinking.effort", "rewrite", "thinking.effort", "不认识的档位 "+string(eff)+"，换成 high")
+	return "high"
 }

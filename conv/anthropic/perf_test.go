@@ -47,7 +47,7 @@ func TestBuildPerf(t *testing.T) {
 	}
 	o := anthropic.SubDefaults()
 	at := time.Unix(1795491000, 123456789)
-	hdr := plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.331 (external, sdk-cli)"}, {Name: "X-Claude-Code-Session-Id", Value: "9444afb1-dd56-4887-aa90-e08b351b6da6"},
+	hdr := plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, sdk-cli)"}, {Name: "X-Claude-Code-Session-Id", Value: "9444afb1-dd56-4887-aa90-e08b351b6da6"},
 		{Name: "X-Stainless-Lang", Value: "js"}, {Name: "Anthropic-Beta", Value: "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14"},
 		{Name: "Anthropic-Version", Value: "2023-06-01"}, {Name: "X-App", Value: "cli"}}
 	for _, entry := range []string{string(llm.FormatClaude), "responses"} {
@@ -56,9 +56,12 @@ func TestBuildPerf(t *testing.T) {
 		per := make([]time.Duration, len(bodies))
 		sizes := make([]int, len(bodies))
 		build := func(i int) int {
-			in := plugin.Input[ir.Request]{Raw: &plugin.Req{Header: hdr, Body: bodies[i]}}
-			if entry != string(llm.FormatClaude) {
-				in.Mid = mids[i]
+			raw := &plugin.Req{Header: hdr, Body: bodies[i]}
+			var in plugin.Input[ir.Request]
+			if entry == string(llm.FormatClaude) {
+				in = plugin.NewInput[ir.Request](raw, nil)
+			} else {
+				in = plugin.MidInput[ir.Request](raw, mids[i])
 			}
 			out, _, err := anthropic.Sub{}.Build(in, a)
 			if err != nil {

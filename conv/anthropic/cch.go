@@ -8,7 +8,7 @@ import (
 
 // billing 块里的 cch：Claude Code 在请求体写好以后，把 system[0] 里的 "cch=00000" 换成请求体的散列（Bun 的 fetch 里做，不在 JS 里）。
 // 算法照 CPA（~/src-ref/CLIProxyAPI/internal/runtime/executor/claude_signing.go，说是对 2.1.220 实测的），本次核对过：
-//   - 种子 0x4D659218E32A3268 在 2.1.331 的二进制里（movabs 立即数，偏移 53100819）；
+//   - 种子 0x4D659218E32A3268 在 2.1.358 的二进制里（movabs 立即数，文件偏移 29515539，指令 0x357af11）；
 //   - 二进制里紧挨着的字符串是 "system":[、"model":"、"fallbacks":、"max_tokens":、"fallback_credit_token":，和 CPA 的规则对得上。
 // 样本里的 cch 没法离线核对：样本的 metadata.user_id 打了码，请求体不是原文（报告“没验证的”）。
 //

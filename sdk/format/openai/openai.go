@@ -1,4 +1,4 @@
-// Package openai 是 OpenAI 接口里 Responses、Chat 两种格式共用的写法（名字暂定）。现在只有模型列表。
+// Package openai 是 OpenAI 接口里 Responses、Chat 两种格式共用的写法（名字暂定）。包括模型列表和工具错误前缀。
 package openai
 
 import (

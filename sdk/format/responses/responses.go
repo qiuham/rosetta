@@ -58,10 +58,7 @@ func (Client) Decode(r *plugin.Req) (*ir.Request, error) {
 
 // Writer 见 plugin.Client。
 func (Client) Writer(ins plugin.Inspect) plugin.ClientWriter[ir.Event] {
-	clientStream := ins.ClientStream
-	w := &writer{stream: clientStream}
-	w.enc = Codec{}.encodeStream(&w.s, clientStream)
-	return w
+	return Codec{}.EncodeStream(ins)
 }
 
 // sink 是编码器写回复的出口（sse.Out 实现它）。

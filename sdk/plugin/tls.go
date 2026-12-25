@@ -9,7 +9,7 @@ import (
 
 // TLS 档案（名字暂定）：按官方客户端的样子写 TLS ClientHello。核心不认识任何上游，只照档案写（core/profile.go）。
 // 档案是值：转换器的通用选项 tls（sdk/opt 的 Base，所有转换器都有）就是这个类型。第 1 层默认值写在转换器的 official.yaml 里
-// （例：Codex 0.172.0 的档案），运维能在上游层、账号层改，改了下一条新连接就生效，不用编译（11-24 用户定，照 sub2api）。
+// （例：Codex 0.180.0 的档案），运维能在上游层、账号层改，改了下一条新连接就生效，不用编译（11-24 用户定，照 sub2api）。
 // 转换器在 OutRequest.TLS 里给这次的档案；没写 tls 时为 nil，用 Go 标准库。
 //
 // 用 utls（github.com/refraction-networking/utls）写 ClientHello；证书照常校验（只用节点客户端的根证书，

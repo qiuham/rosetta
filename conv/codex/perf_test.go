@@ -58,7 +58,7 @@ func buildPerf(t *testing.T, mids []*ir.Request, a *plugin.Attempt, passes int) 
 	per := make([]time.Duration, len(mids))
 	sizes := make([]int, len(mids))
 	build := func(m *ir.Request) int {
-		out, rd, err := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: m}, a)
+		out, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, m), a)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -72,10 +72,10 @@ func checkMigrated(t *testing.T, dir, printed string, got map[string]store.Accou
 	t.Helper()
 	_, seg, _ := strings.Cut(printed, "plugin_settings:")
 	writeConf(t, dir, "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:"+seg)
-	if err := os.MkdirAll(filepath.Join(dir, "resources", "claude-code", "2.1.331"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "resources", "claude-code", "2.1.358"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "resources", "claude-code", "2.1.331", "subscriber-extras.json"),
+	if err := os.WriteFile(filepath.Join(dir, "resources", "claude-code", "2.1.358", "subscriber-extras.json"),
 		[]byte(`{"tools":{"cli":[]},"user_email":"x {email}"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}

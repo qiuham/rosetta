@@ -24,7 +24,7 @@ func TestResourceMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := config.NewLoader(dir, Wiring, checkOptions, nil); err == nil ||
-		!strings.Contains(err.Error(), "缺资源 claude-code/2.1.331/subscriber-extras.json") {
+		!strings.Contains(err.Error(), "缺资源 claude-code/2.1.358/subscriber-extras.json") {
 		t.Fatalf("要报缺哪个资源：%v", err)
 	}
 	if _, err := config.ReadResource(dir, "../rosetta.yaml"); err == nil {

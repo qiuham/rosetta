@@ -130,7 +130,7 @@ func newBuild(c reqCase, marks ...string) (*core.OutRequest, error) {
 	}
 	a := attempt(&o)
 	a.Marks = marks
-	out, rd, err := codex.Converter{}.Build(core.Input[ir.Request]{Mid: r}, a)
+	out, rd, err := codex.Converter{}.Build(core.MidInput[ir.Request](nil, r), a)
 	if err != nil || out.Transport != core.TransportWebSocket {
 		return out, err
 	}

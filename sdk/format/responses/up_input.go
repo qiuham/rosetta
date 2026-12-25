@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"rosetta/sdk/format/openai"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm"
@@ -100,6 +101,15 @@ func AppendTextPart(dst []byte, typ string, s ir.Str) []byte {
 //   - thinking 块还原成 reasoning 项，tool_use 写成 function_call，tool_result 写成 function_call_output。
 //   - 中途的 system 消息改成 user 消息（照 CPA），进丢弃清单（rewrite）。
 func (e *Encoder) messages() {
+	pairing := ir.PairTools(e.Req.Messages)
+	callDrops := make(map[ir.ToolPos]ir.ToolCallDrop, len(pairing.DropCalls))
+	for _, d := range pairing.DropCalls {
+		callDrops[d.Pos] = d
+	}
+	resultDrops := make(map[ir.ToolPos]ir.ToolResultDrop, len(pairing.DropResults))
+	for _, d := range pairing.DropResults {
+		resultDrops[d.Pos] = d
+	}
 	for mi, m := range e.Req.Messages {
 		mpath := At("messages", mi)
 		role := string(m.Role)
@@ -109,6 +119,27 @@ func (e *Encoder) messages() {
 		}
 		cur := msgState{role: role}
 		for bi, b := range m.Blocks {
+			pos := ir.ToolPos{Msg: mi, Block: bi}
+			if b.Kind == ir.KindToolUse {
+				if _, ok := pairing.ByCall[pos]; !ok {
+					what, reason := "tool_use", "tool_use 只能出现在 assistant 消息里"
+					if d, ok := callDrops[pos]; ok {
+						what, reason = openai.ToolCallProblemText(d.Problem)
+					}
+					e.Drop(mpath.Block(bi).String(), "delete", what, reason)
+					continue
+				}
+			}
+			if b.Kind == ir.KindToolResult {
+				if _, ok := pairing.ByResult[pos]; !ok {
+					what, reason := "tool_result", "tool_result 只能出现在 user 消息里"
+					if d, ok := resultDrops[pos]; ok {
+						what, reason = openai.ToolResultProblemText(d.Problem)
+					}
+					e.Drop(mpath.Block(bi).String(), "delete", what, reason)
+					continue
+				}
+			}
 			e.block(&cur, mpath.Block(bi), m.Role, b)
 		}
 		e.flush(&cur)
@@ -386,20 +417,39 @@ func (e *Encoder) toolUse(path Loc, b ir.Block) {
 	e.B = append(e.B, '}')
 }
 
-// errorPrefix 是 is_error 的工具结果前面加的字。responses 格式没有 is_error，靠它让模型知道这次调用失败了。
-const ErrorPrefix = "Error: "
+// withoutEmptyText 去掉工具结果里的空文字块：和 Chat 一样，别把空文本写成单独的内容部分。
+func withoutEmptyText(bs []ir.Block) []ir.Block {
+	hasEmpty := false
+	for i := range bs {
+		if bs[i].Kind == ir.KindText && bs[i].Text.IsEmpty() {
+			hasEmpty = true
+			break
+		}
+	}
+	if !hasEmpty {
+		return bs
+	}
+	out := make([]ir.Block, 0, len(bs))
+	for _, b := range bs {
+		if b.Kind == ir.KindText && b.Text.IsEmpty() {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
 
 // toolResult 写 function_call_output。内容只有一段文字时写成字符串；
 // 有几段、或有图片文件时写成内容部分的数组（照 CPA）。
-// responses 格式没有 is_error：为真时在第一段文字前加 errorPrefix（没有文字就补一段），丢弃清单记一条改写。
-// 例子：is_error 为真、内容 "exit 1"，发出的 output 是 "Error: exit 1"。
+// responses 格式没有 is_error：为真时在第一段文字前加 ErrorPrefix（没有文字就补一段），丢弃清单记一条改写。
 func (e *Encoder) toolResult(path Loc, b ir.Block) {
 	tr := b.ToolResult
 	if tr == nil {
 		e.Drop(path.String(), "delete", "block.tool_result", "tool_result 块缺内容")
 		return
 	}
-	content, prefixAt := tr.Content, -1
+	content := withoutEmptyText(tr.Content)
+	prefixAt := -1
 	if tr.IsError {
 		content, prefixAt = MarkError(content)
 		e.DropRoutine(path.Sub("tool_result.is_error"), "rewrite", "tool_result.is_error", "responses 格式没有这个字段，改成输出前加 "+ErrorPrefix)
@@ -412,18 +462,11 @@ func (e *Encoder) toolResult(path Loc, b ir.Block) {
 	e.B = append(e.B, '}')
 }
 
-// markError 找第一段文字，返回它的下标（写的时候在前面加 errorPrefix）。
-// 没有文字块时在最前面补一段 "Error:"，返回补过的副本和 -1。
-func MarkError(content []ir.Block) ([]ir.Block, int) {
-	for i := range content {
-		if content[i].Kind == ir.KindText {
-			return content, i
-		}
-	}
-	out := make([]ir.Block, 0, len(content)+1)
-	out = append(out, ir.Block{Kind: ir.KindText, Text: ir.S(strings.TrimSpace(ErrorPrefix))})
-	return append(out, content...), -1
-}
+// ErrorPrefix 和 MarkError 是 OpenAI 格式共用的工具错误前缀写法（sdk/format/openai）。
+// 保留这里的导出名，给已有插件（例 conv/codex）用。
+const ErrorPrefix = openai.ErrorPrefix
+
+func MarkError(content []ir.Block) ([]ir.Block, int) { return openai.MarkError(content) }
 
 // appendResultText 写一段工具结果的文字；prefix 为真时前面加 errorPrefix。
 func appendResultText(dst []byte, s ir.Str, prefix bool) []byte {

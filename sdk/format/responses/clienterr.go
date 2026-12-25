@@ -29,10 +29,14 @@ var clientErrs = map[ir.ErrType]clientErr{
 }
 
 func clientErrOf(e ir.ErrorInfo) clientErr {
-	if c, ok := clientErrs[e.Type]; ok {
-		return c
+	c, ok := clientErrs[e.Type]
+	if !ok {
+		c = clientErrs[ir.ErrAPI]
 	}
-	return clientErrs[ir.ErrAPI]
+	if e.Code != "" {
+		c.code = e.Code
+	}
+	return c
 }
 
 // errorStatus 是错误该用的状态码：有就用，没有按种类取默认值。
@@ -54,7 +58,8 @@ func ErrorBody(e ir.ErrorInfo) []byte {
 	return append(b, "}}"...)
 }
 
-// appendFailedError 写 response.failed 里的 error 对象 {"code","message"}。没有 code 时写 type（同 sub2api mapResponsesErrorCode）。
+// appendFailedError 写 response.failed 里的 error 对象 {"code","message"}。没有 code 时写 type（同 sub2api mapResponsesErrorCode）；
+// 带具体 Code（如 context_length_exceeded）时也写 type，和 OpenAI 流式错误一致；其它错误形状不变。
 func appendFailedError(b []byte, e ir.ErrorInfo) []byte {
 	c := clientErrOf(e)
 	code := c.code
@@ -63,6 +68,9 @@ func appendFailedError(b []byte, e ir.ErrorInfo) []byte {
 	}
 	b = append(b, `{"code":`...)
 	b = jsonw.AppendQuoted(b, code)
+	if e.Code != "" {
+		b = AppendStr(b, "type", c.typ)
+	}
 	b = AppendStr(b, "message", e.Message)
 	return append(b, '}')
 }

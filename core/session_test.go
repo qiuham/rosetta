@@ -26,8 +26,8 @@ func TestSessionsTable(t *testing.T) {
 	if g := s.get(k1, now); g == nil || string(g.Data) != "a" || !g.At.Equal(now) {
 		t.Fatalf("取回 %v", g)
 	}
-	if sessionKey("c", "s1", "n2") == k1 {
-		t.Fatal("换节点的键应该不同")
+	if sessionKey("c", "s1", "n2") == k1 || sessionKey("d", "s1", "n1") == k1 {
+		t.Fatal("换节点、换调用方的键应该不同")
 	}
 	s.put(k1, []byte("b"), now)
 	if g := s.get(k1, now); string(g.Data) != "b" {
@@ -46,13 +46,18 @@ func TestSessionsTable(t *testing.T) {
 	if s.get(k3, now.Add(2*time.Minute)) != nil || s.len() != 0 {
 		t.Fatal("过期了还在")
 	}
+	// put 刷新 At：距第一次超过 TTL，但距最近一次 put 没超过。
+	s.put(k1, []byte("a"), now)
+	s.put(k1, []byte("b"), now.Add(40*time.Second))
+	if g := s.get(k1, now.Add(99*time.Second)); g == nil || string(g.Data) != "b" {
+		t.Fatal("最近一次 put 应刷新过期时刻")
+	}
 }
 
 // sessUp 是测会话状态的假上游转换器：请求头 x-prev 写交还的状态，回复成功时把上游回的 x-state 头记成新状态。
 type sessUp struct{}
 
-func (sessUp) Format() string                 { return "s" }
-func (sessUp) Mode(string, string, bool) Mode { return Mode{} }
+func (sessUp) Format() string { return "s" }
 func (sessUp) Build(_ Input[int], a *Attempt) (*OutRequest, UpstreamReader[int], error) {
 	prev := "-"
 	if a.Session != nil {

@@ -35,19 +35,22 @@ func testDefaults() testOptions {
 
 type testConv struct{}
 
-func (testConv) Format() string                       { return string(llm.FormatChat) }
-func (testConv) Mode(_, _ string, _ bool) plugin.Mode { return plugin.Mode{} }
+func (testConv) Format() string { return string(llm.FormatChat) }
 func (testConv) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
 	o := opt.Of[testOptions](a)
-	r := in.Mid.Clone()
-	body, _, err := chat.Codec{}.EncodeRequest(r, 64)
+	mid, err := in.Request()
+	if err != nil {
+		return nil, nil, err
+	}
+	r := mid.Clone()
+	body, _, err := chat.Codec{}.EncodeRequest(r, chat.EncodeOptions{MaxToolName: 64, ReasoningPassback: chat.ReasoningAlways})
 	if err != nil {
 		return nil, nil, err
 	}
 	h := append(o.Pass(plugin.Header{{Name: "User-Agent", Value: o.UserAgent}}, in.Raw.Header), plugin.Field{Name: "Authorization", Slot: plugin.SlotRequired},
 		plugin.Field{Name: "Content-Type", Value: "application/json"}, plugin.Field{Name: "Host", Slot: plugin.SlotTransport})
 	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.Path, Header: h, Body: body, UpstreamStream: true},
-		&testReader{dec: chat.NewDecoder(r)}, nil
+		&testReader{dec: (chat.Codec{}).DecodeStream(r)}, nil
 }
 
 type testReader struct{ dec *chat.Decoder }

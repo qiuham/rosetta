@@ -18,9 +18,9 @@ import (
 )
 
 // 第四关（v3-credits）：
-//   - 查卡 GET /backend-api/wham/rate-limit-reset-credits 和交互式 Codex 0.172.0 的样本（tui-unset、tui-openai 的 side/*-wham_rate-limit-reset-credits，
+//   - 查卡 GET /backend-api/wham/rate-limit-reset-credits 和交互式 Codex 0.180.0 的样本（tui-unset、tui-openai 的 side/*-wham_rate-limit-reset-credits，
 //     共 4 个）比：请求行、头的名字和值（HTTP/2 不比顺序）、没有请求体，0 差异；cookie 不比（同查额度）。回复照样本的形状读出卡。
-//   - 用卡 POST /backend-api/wham/rate-limit-reset-credits/consume 没有抓包样本：期望值照 codex 0.172.0 程序字符串写
+//   - 用卡 POST /backend-api/wham/rate-limit-reset-credits/consume 没有抓包样本：期望值照 codex 0.180.0 程序字符串写
 //     （conv/codex credits.go 开头）：头同查卡加 content-type，体 {"credit_id","redeem_request_id"}。
 
 // creditsReply 是查卡的回复：形状照样本 side/004（值是编的）：两张能用的、一张用过的、一张套餐不支持的。

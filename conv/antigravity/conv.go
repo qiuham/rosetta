@@ -25,7 +25,7 @@ const Name = "antigravity"
 // （loadCodeAssist 的 cloudaicompanionProject；agy 样本里订阅号是 aicode-consumers）。
 const AttrProject = "project"
 
-// tuiOriginator 是交互式 Codex 的 originator（Codex 0.172.0 样本；同 conv/codex 的选项 tui_originator 的默认值）：
+// tuiOriginator 是交互式 Codex 的 originator（Codex 0.180.0 样本；同 conv/codex 的选项 tui_originator 的默认值）：
 // Responses 入口的客户端带这个头才算交互式（ir.Interactive）。
 const tuiOriginator = "codex-tui"
 
@@ -179,9 +179,6 @@ var _ plugin.Upstream[ir.Request, ir.Event] = Converter{}
 // Format 返回 antigravity。
 func (Converter) Format() string { return string(llm.FormatAntigravity) }
 
-// Mode 见 plugin.Upstream：没有 Antigravity 格式的入口，请求、回复都走转换。
-func (Converter) Mode(string, string, bool) plugin.Mode { return plugin.Mode{} }
-
 // Build 见 plugin.Upstream。照官方 agy 组装（agy.go）：每次尝试从只读的中间值复制一份再改：认形状、按 system_prompt 改系统提示、
 // 换模型名，再生成请求体。起标题（请求类别 title）照 agy 的起标题请求组装（encodeCheckpoint）。
 // 上游只走流式：POST /v1internal:streamGenerateContent?alt=sse。查额度（类别 quota_query）另组装（quota.go），查套餐（plan_query）也是（plan.go）。
@@ -200,7 +197,11 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 	if project == "" {
 		return nil, nil, fmt.Errorf("节点 %s 没有项目编号（%s）", a.Node, AttrProject)
 	}
-	r := in.Mid.Clone()
+	mid, err := in.Request()
+	if err != nil {
+		return nil, nil, err
+	}
+	r := mid.Clone()
 	var client plugin.Header
 	orig := ""
 	if in.Raw != nil {

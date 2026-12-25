@@ -262,12 +262,12 @@ func TestOfficialTUI(t *testing.T) {
 	}
 }
 
-// TestOfficialTUICountTokens：/context 触发的 36 个数 token，本机样本（tui-local/context/L007–L042）对直连官方的
-// tui-unset/two-turn/029–064 按先后配对：头逐个比（允许清单外 0 差异）；请求体照本机样本原样发。
+// TestOfficialTUICountTokens：/context 触发的 15 个数 token，本机样本（tui-local/context/L007–L021）对直连官方的
+// tui-unset/two-turn/029–043 按先后配对：头逐个比（允许清单外 0 差异）；请求体照本机样本原样发。
 func TestOfficialTUICountTokens(t *testing.T) { countTokens(t, "tui-local", false) }
 
 // countTokens 比一份本机样本的数 token（见 TestOfficialTUICountTokens）。some 为真时本机样本可以比官方的少（key 登录的客户端
-// 工具少，/context 数的次数少：26 个），按先后和官方的前几个配对，只比头。
+// 工具少，/context 数的次数少：14 个对官方 15 个），按先后和官方的前几个配对，只比头。
 func countTokens(t *testing.T, dir string, some bool) {
 	locals, _ := filepath.Glob(filepath.Join(ccDir(dir, "context"), "L*-local_messages_count_tokens.req.wire"))
 	offs, _ := filepath.Glob(filepath.Join(ccDir("tui-unset", "two-turn"), "*-messages_count_tokens.req.headers"))
@@ -277,6 +277,10 @@ func countTokens(t *testing.T, dir string, some bool) {
 		t.Skipf("数 token 的本机样本 %d 个、官方样本 %d 个：第四关没验证", len(locals), len(offs))
 	}
 	r := tuiRules(t)
+	// 数 token 的 x-stainless-timeout 是客户端按请求体大小算的（20–22 秒）：key 登录的工具比 OAuth 少一个，
+	// 同一组（工具多时）算出来不同；请求体本来就照本机样本原样发，这个头只比类型。
+	r.Allow = append(append([]testkit.Allow(nil), r.Allow...),
+		testkit.Allow{Path: "header.x-stainless-timeout", Compare: "type", Reason: "客户端按请求体大小算的超时；key 的工具数比 OAuth 少"})
 	now := time.Date(2026, 11, 24, 8, 38, 0, 0, time.UTC)
 	run := runner(&now, nil)
 	defer run.Close()

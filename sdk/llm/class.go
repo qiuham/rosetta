@@ -27,10 +27,10 @@ type View struct {
 	Subagent     bool   // 客户端自己标了是子代理（例：Claude Code 的 billing 块 cc_is_subagent=true）
 }
 
-// followupPrefix 是下一句建议请求最后一条用户消息的开头（Claude Code 2.1.331 样本 tui-unset/tool/025）。
+// followupPrefix 是下一句建议请求最后一条用户消息的开头（Claude Code 2.1.358 样本 tui-unset/tool/025）。
 const followupPrefix = "[SUGGESTION MODE:"
 
-// Classify 认请求的类别。规则照 Claude Code 2.1.331 直连官方的样本（tui-unset）推的：
+// Classify 认请求的类别。规则照 Claude Code 2.1.358 直连官方的样本（tui-unset）推的：
 //   - 额度探测：没有系统提示、max_tokens 1、只有一条用户消息、内容是 "quota"（two-turn/009）；
 //   - 起标题：没有思考参数、输出格式是只有 title 的 json_schema（two-turn/022）；
 //   - 别的没有思考参数的：辅助请求（摘要等）；

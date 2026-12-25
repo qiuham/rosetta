@@ -81,7 +81,7 @@ func TestPlanClaudeProbe(t *testing.T) {
 		t.Fatalf("先后：%s", got)
 	}
 	h := prof[len(prof)-1].Header
-	if h.Get("User-Agent") != "claude-code/2.1.331" || h.Get("Cache-Control") != "no-cache" || h.Get("Anthropic-Beta") != "" {
+	if h.Get("User-Agent") != "claude-code/2.1.358" || h.Get("Cache-Control") != "no-cache" || h.Get("Anthropic-Beta") != "" {
 		t.Fatalf("profile 的头：%v", h)
 	}
 	waitPlan(t, e.gw, "cc01", "Max 20x")

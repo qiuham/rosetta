@@ -97,6 +97,15 @@ func keyClient(t *testing.T, w *testkit.Wire) *testkit.Wire {
 	if err != nil || n.Kind() != jsonv.KindObject {
 		return w
 	}
+	if tl := n.Get("tools"); tl != nil && tl.Kind() == jsonv.KindArray {
+		var vals []*jsonv.Node
+		for i := range tl.Len() {
+			if x := tl.Index(i); !(x.Get("type") == nil && str(x.Get("name")) == "RemoteTrigger") {
+				vals = append(vals, x)
+			}
+		}
+		n = n.SetKey("tools", jsonv.NewArray(vals))
+	}
 	if ms := n.Get("messages"); ms != nil && ms.Kind() == jsonv.KindArray {
 		n = n.SetKey("messages", keyMessages(ms))
 	}
@@ -166,7 +175,7 @@ func keyInput(t *testing.T, w *testkit.Wire) *testkit.Wire {
 	if tl := n.Get("tools"); tl != nil && tl.Kind() == jsonv.KindArray {
 		var vals []*jsonv.Node
 		for i := range tl.Len() {
-			if x := tl.Index(i); !(x.Get("type") == nil && contains(keyOnlyTools, str(x.Get("name")))) {
+			if x := tl.Index(i); !(x.Get("type") == nil && (contains(keyOnlyTools, str(x.Get("name"))) || str(x.Get("name")) == "RemoteTrigger")) {
 				vals = append(vals, x)
 			}
 		}
@@ -334,5 +343,5 @@ func TestOfficialTUIKey(t *testing.T) {
 	}
 }
 
-// TestOfficialTUIKeyCountTokens：key 登录的 /context 数 token（26 个），头和官方的前 26 个逐个比。
+// TestOfficialTUIKeyCountTokens：key 登录的 /context 数 token（14 个），头和官方的前 14 个逐个比。
 func TestOfficialTUIKeyCountTokens(t *testing.T) { countTokens(t, "tui-local-key", true) }

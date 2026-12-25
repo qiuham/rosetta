@@ -11,9 +11,9 @@ import (
 
 // Claude 订阅号的套餐（类别 llm.ClassPlanQuery，v4-plans，11-27）。
 //
-// 套餐不在 /api/oauth/usage 的回复里（Claude Code 2.1.332 程序里这个回复的 zod 定义 Di() 只有窗口、extra_usage、limits），
+// 套餐不在 /api/oauth/usage 的回复里（Claude Code 2.1.332 程序里这个回复的 zod 定义 Di() 只有窗口、extra_usage、limits；本轮 2.1.358 未重核），
 // 在账号资料里：GET https://api.anthropic.com/api/oauth/profile。这是官方已有的请求：Claude Code 启动时发（样本
-// 2.1.331 tui-official/two-turn/side/004-oauth_profile），换令牌、刷新令牌后也发（程序 Qfe() 刷新后调 C9n() 取 profile）；
+// 2.1.331 历史样本 tui-official/two-turn/side/004-oauth_profile），换令牌、刷新令牌后也发（程序 Qfe() 刷新后调 C9n() 取 profile）；
 // rosetta 的执行器在登录、缺账号编号时也发同一个（executor/anthropic identity.go profile）。
 // 头照样本 004 的先后：Accept、Content-Type、User-Agent: claude-code/{版本}、Authorization、Cache-Control: no-cache、
 // Accept-Encoding、Host（样本最后的 Connection: close 不写，同 credits.go）。没有 anthropic-beta（程序 yE() 只给这几个头）。

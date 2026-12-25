@@ -24,30 +24,29 @@ var exempt = map[llm.Format]map[string]bool{
 // stop_sequences、stream，最后是 Ext[claude] 里的字段。
 // 丢弃清单的顺序：对话、系统提示、工具、思考参数、顶层附加信息。
 func encodeRequest(r *ir.Request, maxTokens int) ([]byte, ir.Dropped, error) {
-	e := &reqWriter{b: make([]byte, 0, sizeHint(r)), maxTokens: maxTokens}
+	view := normalizeForClaude(r)
+	e := &reqWriter{b: make([]byte, 0, sizeHint(r)), maxTokens: maxTokens, drops: view.drops}
 	x := e.objExt(r.Ext)
 	o := newObj()
 	e.b = append(e.b, '{')
 	e.str(&o, "model", r.Model)
 	e.key(&o, "messages")
 	e.b = append(e.b, '[')
-	for i := range r.Messages {
+	for i := range view.messages {
 		if i > 0 {
 			e.b = append(e.b, ',')
 		}
-		e.message(&r.Messages[i], wpath{top: atMessages, i: i})
+		m := &view.messages[i]
+		e.message(m, wpath{top: atMessages, i: m.origMsg})
 	}
 	e.b = append(e.b, ']')
 	sh := r.Ext[llm.FormatClaude].Shape
-	if len(r.System) > 0 || sh["system"] != "" {
+	if len(view.system) > 0 || sh["system"] != "" {
 		e.key(&o, "system")
-		e.content(r.System, sh["system"], wpath{top: atSystem, i: -1})
+		e.content(view.system, sh["system"], wpath{top: atSystem, i: -1}, view.systemSrc)
 	}
-	if len(r.Tools) > 0 {
-		e.key(&o, "tools")
-		e.tools(r.Tools)
-	}
-	e.params(r, &o, x.ents)
+	nTools := e.tools(&o, r.Tools)
+	e.params(r, &o, x.ents, nTools > 0)
 	e.end(&o, x, wpath{i: -1})
 	return e.b, e.drops, nil
 }
@@ -150,19 +149,19 @@ func strLen(s ir.Str) int {
 	return len(n.Str()) + 2
 }
 
-func (e *reqWriter) message(m *ir.Message, path wpath) {
-	x := e.objExt(m.Ext)
+func (e *reqWriter) message(m *claudeMessage, path wpath) {
+	x := e.objExt(m.msg.Ext)
 	o := newObj()
 	e.b = append(e.b, '{')
-	e.str(&o, "role", string(m.Role))
+	e.str(&o, "role", string(m.msg.Role))
 	e.key(&o, "content")
-	e.content(m.Blocks, m.Ext[llm.FormatClaude].Shape["content"], path)
+	e.content(m.msg.Blocks, m.msg.Ext[llm.FormatClaude].Shape["content"], path, m.src)
 	e.end(&o, x, path)
 }
 
 // content 写内容：原文是字符串、并且现在只有一个没有附加信息的文字块时写回字符串，否则写块数组。
-// 写不了的块不写，进丢弃清单。
-func (e *reqWriter) content(bs []ir.Block, sh string, path wpath) {
+// 写不了的块不写，进丢弃清单。src 给了时（消息和顶层系统提示的块）路径用原始位置。
+func (e *reqWriter) content(bs []ir.Block, sh string, path wpath, src []blockSrc) {
 	if sh == "string" {
 		if len(bs) == 0 {
 			e.b = append(e.b, `""`...)
@@ -176,7 +175,11 @@ func (e *reqWriter) content(bs []ir.Block, sh string, path wpath) {
 	e.b = append(e.b, '[')
 	first := true
 	for i := range bs {
-		e.block(&bs[i], &first, path.block(i))
+		bp := path.block(i)
+		if src != nil {
+			bp = src[i].path()
+		}
+		e.block(&bs[i], &first, bp)
 	}
 	e.b = append(e.b, ']')
 }
@@ -229,23 +232,40 @@ func (e *reqWriter) block(b *ir.Block, first *bool, path wpath) {
 // thinkingType 返回思考块写成哪种类型：thinking 或 redacted_thinking。
 // 签名只来自别家（没有 Ext[claude] 的签名）时返回空串，整块不写：claude 认不出别家的签名。
 func (e *reqWriter) thinkingType(b *ir.Block, path wpath) string {
+	if reason := thinkingDropReason(b); reason != "" {
+		e.drop(path, "delete", "thinking.signature", reason)
+		return ""
+	}
 	cl := b.Ext[llm.FormatClaude]
 	if cl.Shape["type"] == "redacted_thinking" {
 		return "redacted_thinking"
 	}
-	_, own := cl.Known["signature"]
-	if _, data := cl.Known["data"]; !own && data { // 从 Anthropic 流读来的 redacted_thinking（upstream.go）
-		return "redacted_thinking"
-	}
-	if !own {
-		for fm, d := range b.Ext {
-			if fm != llm.FormatClaude && len(d.Known) > 0 {
-				e.drop(path, "delete", "thinking.signature", "签名来自别家格式")
-				return ""
-			}
+	if _, own := cl.Known["signature"]; !own {
+		if _, data := cl.Known["data"]; data { // 从 Anthropic 流读来的 redacted_thinking（upstream.go）
+			return "redacted_thinking"
 		}
 	}
 	return "thinking"
+}
+
+// thinkingDropReason 说思考块的签名是不是只来自别家（claude 认不出），是的话返回丢弃原因。
+func thinkingDropReason(b *ir.Block) string {
+	cl := b.Ext[llm.FormatClaude]
+	if cl.Shape["type"] == "redacted_thinking" {
+		return ""
+	}
+	if _, own := cl.Known["signature"]; own {
+		return ""
+	}
+	if _, data := cl.Known["data"]; data {
+		return ""
+	}
+	for fm, d := range b.Ext {
+		if fm != llm.FormatClaude && len(d.Known) > 0 {
+			return "签名来自别家格式"
+		}
+	}
+	return ""
 }
 
 // media 写图片、文档的 source 对象。块的附加信息里 source. 开头的条目补在这个对象里。
@@ -295,7 +315,7 @@ func (e *reqWriter) toolResult(b *ir.Block, o *obj, path wpath) {
 	sh := b.Ext[llm.FormatClaude].Shape
 	if len(t.Content) > 0 || sh["content"] != "" {
 		e.key(o, "content")
-		e.content(t.Content, sh["content"], path)
+		e.content(t.Content, sh["content"], path, nil)
 	}
 	if t.IsError || sh["is_error"] == "false" {
 		e.key(o, "is_error")

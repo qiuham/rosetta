@@ -453,7 +453,7 @@ func originalsOf(cfg *config.Config, e *reg.UpstreamConv) json.RawMessage {
 
 // ClientVersion 是 rosetta 照的官方客户端 client 的版本：模拟它的插件（reg.Plugin.Client）的转换器第 1 层默认值的
 // client_version（official.yaml 写的）。没有插件模拟它时是空串。检查更新（rosetta official check、网页）用它。
-// 例：ClientVersion("Claude Code") = "2.1.331"。
+// 例：ClientVersion("Claude Code") = "2.1.358"。
 func ClientVersion(client string) string {
 	for _, e := range registry {
 		if p := plugins[e.Plugin]; p != nil && p.Client == client && e.Version != "" {

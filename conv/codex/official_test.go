@@ -24,10 +24,10 @@ import (
 	"rosetta/sdk/testkit/perfcap"
 )
 
-// 第四关（设计稿 7.4）：官方 Codex 0.172.0（订阅登录、codex exec）对真实上游录的请求，和 codex 转换器经核心的传输
+// 第四关（设计稿 7.4）：官方 Codex 0.180.0（订阅登录、codex exec）对真实上游录的请求，和 codex 转换器经核心的传输
 // 发到本机假上游的请求比。
 //
-// 样本（私有，不提交）在 testdata/private/official/codex/0.172.0/（说明见 rosetta-experiments/（不在仓库里）capture-real-report.md）：
+// 样本（私有，不提交）在 testdata/private/official/codex/0.180.0/（说明见 rosetta-experiments/（不在仓库里）capture-real-report.md）：
 //   - exec-unset、exec-openai：内置 provider，WebSocket。比握手的头（顺序、大小写、值）和前两条消息（预热帧、正式请求帧）。
 //     tool 一段官方在同一条连接上还发了第三条（只带工具结果的增量）：网关每个请求新开连接、发完整历史，这条没法比，没验证。
 //   - exec-custom：自定义 provider，HTTP/2 POST。比头的名字和值（HTTP/2 不比顺序，见 testkit.Rules.UnorderedHeaders）和请求体。
@@ -43,7 +43,7 @@ import (
 // 输入和答案分开：客户端请求（Claude 格式、Responses 格式）由本文件按去掉以后的官方请求反推（toClaude、toResponses），
 // 不用被测转换器的代码。反推只取对话内容，编号、元数据、请求头都由转换器自己生成。
 
-const version = "0.172.0"
+const version = "0.180.0"
 
 func sampleDir(parts ...string) string {
 	return filepath.Join(append([]string{perfcap.PrivateDir("official"), "codex", version}, parts...)...)
@@ -490,6 +490,9 @@ func runner(off *testkit.Wire, ws bool, opts *codex.Options) *coretest.Official[
 		Cred: core.Header{{Name: "Authorization", Value: off.Header.Get("authorization")},
 			{Name: "Chatgpt-Account-Id", Value: off.Header.Get("chatgpt-account-id")}},
 		Reply: []byte("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n" +
+			"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"" + respID + "\",\"status\":\"in_progress\"}}\n\n" +
+			"event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\n" +
+			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":\"ok\"}\n\n" +
 			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"" + respID + "\",\"status\":\"completed\",\"output\":[]}}\n\n"),
 		WSReply: wsReply,
 		Now:     func() time.Time { return start }, NewID: func() string { return "req0123456789abc" }}
@@ -498,8 +501,13 @@ func runner(off *testkit.Wire, ws bool, opts *codex.Options) *coretest.Official[
 // send 把官方请求反推成 entry 格式的客户端请求，经转换器发出，返回线上的请求。
 func send(t *testing.T, s sample, entry string, opts *codex.Options) *testkit.Wire {
 	t.Helper()
+	return sendOn(t, runner(s.off, s.ws, opts), s, entry)
+}
+
+// sendOn 在已有的发送器上发一个客户端请求（Keep 时几次请求共用一个核心、留着会话状态）。
+func sendOn(t *testing.T, r *coretest.Official[ir.Request, ir.Event], s sample, entry string) *testkit.Wire {
+	t.Helper()
 	c := conversationOf(t, s.conv)
-	r := runner(s.off, s.ws, opts)
 	var w *testkit.Wire
 	switch entry {
 	case "claude":
@@ -538,27 +546,43 @@ func allSamples(t *testing.T) []sample {
 func TestOfficial(t *testing.T) {
 	used := map[string]bool{}
 	var allow []testkit.Allow
-	for _, s := range allSamples(t) {
+	check := func(s sample, entry string, w *testkit.Wire) {
 		r := rules(t, s.ws)
 		allow = r.Allow
-		for _, entry := range []string{"claude", "responses"} {
-			w := send(t, s, entry, nil)
-			d := testkit.Compare(s.off, w, r)
-			d = append(d, testkit.CompareConn(s.conn, w.Conn, r, shuffled(t, s.ws))...)
-			var keep []testkit.Diff
-			for _, x := range d {
-				if x.Kind == "允许清单这一行没用上" {
-					continue // 每段只用到一部分；全部跑完再查
-				}
-				keep = append(keep, x)
+		d := testkit.Compare(s.off, w, r)
+		d = append(d, testkit.CompareConn(s.conn, w.Conn, r, shuffled(t, s.ws))...)
+		var keep []testkit.Diff
+		for _, x := range d {
+			if x.Kind == "允许清单这一行没用上" {
+				continue // 每段只用到一部分；全部跑完再查
 			}
-			report(t, s.name+"/"+entry, keep)
-			for _, a := range r.Allow {
-				if !hasDiff(d, a.Path, "允许清单这一行没用上") {
-					used[a.Path] = true
-				}
+			keep = append(keep, x)
+		}
+		report(t, s.name+"/"+entry, keep)
+		for _, a := range r.Allow {
+			if !hasDiff(d, a.Path, "允许清单这一行没用上") {
+				used[a.Path] = true
 			}
 		}
+	}
+	// 自定义 provider 的 tool 两段是同一个客户端会话里接着的两条请求：第二段要带上一段回复编号
+	// （predecessor_response_ids），用同一个核心发。
+	for _, s := range allSamples(t) {
+		if strings.HasPrefix(s.name, "exec-custom/tool#") {
+			continue
+		}
+		for _, entry := range []string{"claude", "responses"} {
+			check(s, entry, send(t, s, entry, nil))
+		}
+	}
+	tool := httpSamples(t, "exec-custom", "tool")
+	for _, entry := range []string{"claude", "responses"} {
+		r := runner(tool[0].off, false, nil)
+		r.Keep = true
+		for _, s := range tool {
+			check(s, entry, sendOn(t, r, s, entry))
+		}
+		r.Close()
 	}
 	for _, a := range allow {
 		if !used[a.Path] {
@@ -568,7 +592,7 @@ func TestOfficial(t *testing.T) {
 }
 
 // shuffled 报告官方样本里这种连接（WebSocket 的不带 ALPN、别的带 h2、http/1.1）的扩展顺序是不是每条连接随机：
-// 用 0.172.0 全部样本里同一种的连接一起看（每段 WebSocket 只有一条连接）。
+// 用 0.180.0 全部样本里同一种的连接一起看（每段 WebSocket 只有一条连接）。
 func shuffled(t *testing.T, ws bool) bool {
 	t.Helper()
 	files, _ := filepath.Glob(filepath.Join(sampleDir(), "*", "*", "conn.json"))

@@ -22,7 +22,7 @@ import (
 // 只补主请求、下一句建议（带完整历史、工具表的两种）；子代理、起标题、额度探测不补（推断：子代理的工具表官方样本里没有）。
 //
 // 内容是官方提示原文，不进仓库：选项 claude_code.subscriber_extras（暂定）写资源名（第 1 层默认
-// claude-code/2.1.331/subscriber-extras.json），原文是配置目录 resources/ 下的这个文件，运维用 scripts/cc-subscriber-extras.py
+// claude-code/2.1.358/subscriber-extras.json），原文是配置目录 resources/ 下的这个文件，运维用 scripts/cc-subscriber-extras.py
 // 从自己录的官方样本生成；加载配置时读，缺了加载报错（设计稿 6.4“私有的长文本放哪”）。文件的格式：
 //
 //	{"tools": {"cli": [<工具定义>…], "sdk-cli": [<工具定义>…]}, "user_email": "<块的文字，邮箱写成 {email}>"}

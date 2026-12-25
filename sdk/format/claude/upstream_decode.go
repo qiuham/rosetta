@@ -167,7 +167,7 @@ func (d *streamDecoder) blockStop() {
 
 // readUsage 把 Anthropic 的 usage 读进 dst，有值的字段覆盖（口径见 ir.Usage）。message_start 带输入，message_delta 带累计的
 // 输出（新版也带输入）。
-// input_tokens 不含缓存（样本 claude-code/2.1.331 tui-unset/tool/022：input_tokens 2、cache_read_input_tokens 30729、
+// input_tokens 不含缓存（样本 claude-code/2.1.358 tui-unset/tool/022：input_tokens 2、cache_read_input_tokens 30729、
 // cache_creation_input_tokens 12320、output_tokens 82）。DeepSeek 的 prompt_cache_hit_tokens、prompt_cache_miss_tokens
 // 出现时也认：命中算缓存读取，没命中算未缓存输入（推断：没有样本，照 DeepSeek 文档的字段名）。
 func readUsage(u *jsonv.Node, dst *ir.Usage) {

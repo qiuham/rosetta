@@ -212,5 +212,6 @@ const (
 type ErrorInfo struct {
 	Status  int
 	Type    ErrType
+	Code    string // 客户端错误体里更具体的 wire code（可选）；空时用格式自己的默认值
 	Message string
 }

@@ -104,7 +104,7 @@ func LatestJSON(ctx context.Context, client *http.Client, u string) (string, err
 // ErrNotInstalled 是本机没装这个命令。
 var ErrNotInstalled = errors.New("没装")
 
-// versionRe 找输出里的第一个 x.y.z。例子：“2.1.332 (Claude Code)”“codex-cli 0.172.0”“1.5.16”。
+// versionRe 找输出里的第一个 x.y.z。例子：“2.1.358 (Claude Code)”“codex-cli 0.180.0”“1.5.16”。
 var versionRe = regexp.MustCompile(`\b\d+\.\d+\.\d+\b`)
 
 // localTimeout 是跑一次 <命令> --version 的上限。

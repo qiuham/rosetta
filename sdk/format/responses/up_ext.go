@@ -6,12 +6,13 @@ import (
 	"strconv"
 	"strings"
 
+	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 )
 
 // notCarried 是别家格式里“按设计不带”的字段，生成 responses 请求时不写、也不进丢弃清单（设计稿 9.8）。
-//   - cache_control：推断 Codex 按前缀自己管缓存，这个字段没有意义。
+//   - cache_control：上游按前缀自己管缓存，这个字段没有意义。
 //   - metadata：里面的 user_id 已经变成会话键。
 //   - signature、data：思考块的签名，已经按 thinking.signature 单独记了一条（见 input.go）。
 var notCarried = map[string]bool{
@@ -182,27 +183,44 @@ func (o *extObj) setMissing(path string, v json.RawMessage) {
 	}
 }
 
-// buildExt 建放回用的对象：先按本包要写的字段占位，再按键名排序放 Known、Unknown。
-// 没有 Ext[responses] 时返回 nil。
+// buildExt 建放回用的对象：只按这次实际写出或明确丢弃的字段占位，
+// 再按键名排序放 Known、Unknown。没有 Ext[responses] 时返回 nil。
+// 显式 IR 决定删或降级的字段不会再被同名 Ext 补回来；没由 IR 表达、也没被禁止的扩展保留。
 func (e *Encoder) buildExt() *extObj {
 	x, ok := e.Req.Ext[e.Format()]
 	if !ok || len(x.Known)+len(x.Unknown) == 0 {
 		return nil
 	}
 	top := &extObj{}
-	for _, k := range []string{"model", "instructions", "input"} {
+	for _, k := range []string{"model", "input", "store", "stream", "stop", "previous_response_id"} {
 		top.leaf(k)
 	}
-	if e.hasTools {
+	if e.wroteInstructions || len(e.Req.System) > 0 {
+		top.leaf("instructions")
+	}
+	if len(e.Req.Tools) > 0 {
 		top.leaf("tools")
+	}
+	if e.wroteToolChoice || e.Req.ToolChoice.Mode != "" {
 		top.leaf("tool_choice")
 	}
-	top.leaf("parallel_tool_calls")
+	if e.Req.ParallelTools != nil {
+		top.leaf("parallel_tool_calls")
+	}
+	if e.Req.MaxTokens != 0 {
+		top.leaf("max_output_tokens")
+	}
+	if e.Req.Sampling.Temperature != nil {
+		top.leaf("temperature")
+	}
+	if e.Req.Sampling.TopP != nil {
+		top.leaf("top_p")
+	}
+	if e.hasInclude {
+		top.leaf("include")
+	}
 	if e.hasReasoning {
 		top.child("reasoning", true).leaf("effort")
-	}
-	for _, k := range []string{"store", "stream", "include"} {
-		top.leaf(k)
 	}
 	if e.Req.UpstreamSession != "" {
 		top.leaf("prompt_cache_key")
@@ -213,13 +231,53 @@ func (e *Encoder) buildExt() *extObj {
 			f.leaf(k)
 		}
 	}
-	for _, k := range SortedKeys(x.Known) {
-		top.setMissing(k, x.Known[k])
+	known := filterReasoningExt(x.Known, e.hasReasoning)
+	unknown := filterReasoningExt(x.Unknown, e.hasReasoning)
+	for _, k := range SortedKeys(known) {
+		top.setMissing(k, known[k])
 	}
-	for _, k := range SortedKeys(x.Unknown) {
-		top.setMissing(k, x.Unknown[k])
+	for _, k := range SortedKeys(unknown) {
+		top.setMissing(k, unknown[k])
 	}
 	return top
+}
+
+// filterReasoningExt 把顶层扩展里完整的 reasoning 对象按成员拆成点号路径（IR 写的 effort 优先），
+// 本次不写 reasoning.effort 时删掉 Known/Unknown 里的 reasoning.effort 和对象里的 effort；
+// 其它字段（如 reasoning.summary）保留。
+func filterReasoningExt(m map[string]json.RawMessage, keepEffort bool) map[string]json.RawMessage {
+	if len(m) == 0 {
+		return m
+	}
+	var out map[string]json.RawMessage
+	put := func(k string, v json.RawMessage) {
+		if out == nil {
+			out = make(map[string]json.RawMessage, len(m))
+		}
+		out[k] = v
+	}
+	for k, v := range m {
+		if !keepEffort && k == "reasoning.effort" {
+			continue
+		}
+		if k == "reasoning" {
+			if n, err := jsonv.Parse(v); err == nil && n.Kind() == jsonv.KindObject {
+				for i := range n.Len() {
+					mk := n.Key(i)
+					if !keepEffort && mk == "effort" {
+						continue
+					}
+					put("reasoning."+mk, RawOf(n.Index(i)))
+				}
+				continue
+			}
+		}
+		put(k, v)
+	}
+	if out == nil {
+		return map[string]json.RawMessage{}
+	}
+	return out
 }
 
 // sub 返回本包对象 k 下面的放回对象；o 为 nil 时返回 nil。

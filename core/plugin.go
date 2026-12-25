@@ -17,7 +17,7 @@ type (
 	Out                   = plugin.Out
 	ClientWriter[E any]   = plugin.ClientWriter[E]
 	Upstream[M, E any]    = plugin.Upstream[M, E]
-	Mode                  = plugin.Mode
+	Once                  = plugin.Once
 	Input[M any]          = plugin.Input[M]
 	Attempt               = plugin.Attempt
 	Transport             = plugin.Transport
@@ -69,6 +69,15 @@ const (
 
 // ErrNotSent 见 plugin.ErrNotSent。
 var ErrNotSent = plugin.ErrNotSent
+
+// NewInput、MidInput 是 sdk/plugin 的两个构造方法（泛型函数不能直接赋给变量，这里包一层）。
+func NewInput[M any](raw *Req, decode func() (*M, error)) Input[M] {
+	return plugin.NewInput(raw, decode)
+}
+
+func MidInput[M any](raw *Req, mid *M) Input[M] {
+	return plugin.MidInput(raw, mid)
+}
 
 // 工具函数（sdk/plugin）。
 var (

@@ -195,7 +195,7 @@ func cardEnv(t *testing.T) *apiEnv {
 	return e
 }
 
-// Claude：用卡发 POST /api/organizations/{组织}/reset_rate_limits（照 Claude Code 2.1.332 程序）；6 种结果原样回，认不出的算
+// Claude：用卡发 POST /api/organizations/{组织}/reset_rate_limits（照 Claude Code 2.1.358 程序）；6 种结果原样回，认不出的算
 // 暂不可用；每次只发一次；结果明确后换新编号，再查一次额度。
 func TestUseCardClaude(t *testing.T) {
 	e := cardEnv(t)

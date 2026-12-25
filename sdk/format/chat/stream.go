@@ -2,6 +2,7 @@ package chat
 
 import (
 	"bytes"
+	"sort"
 	"strconv"
 
 	"rosetta/sdk/jsonv"
@@ -14,34 +15,53 @@ import (
 //	第一块                               → message_start（id、model、created）
 //	delta.reasoning_content / reasoning  → 思考块（DeepSeek、Kimi 的写法）
 //	delta.content                        → 文字块
-//	delta.tool_calls[i]                  → 工具调用块：带 id 或新的 index 开一个块，arguments 是参数增量；工具名按 r.ToolNames 换回原名
+//	delta.tool_calls[i]                  → 工具调用块：按 index（缺省时按 id；都没有时接到最近收到片段的调用）归到各自调用，arguments 是参数增量；工具名按 r.ToolNames 换回原名
 //	finish_reason                        → 关掉开着的块，记下停止原因
 //	usage（include_usage 时在最后一块，choices 为空） → 用量
 //	data: [DONE]                         → message_delta（停止原因、用量）、message_stop
 //	{"error":{…}}                        → 不产出中间格式事件，只记下失败（Failure）
 //
-// 同一时刻只开一个块：思考、文字、工具调用来回切换时先关上一个块。几个工具调用的参数交错到达时（OpenAI 文档没说会这样），
-// 已经关掉的那个调用后来的参数片段丢掉（推断不会出现）。
+// 同一时刻只开一个块：思考、文字、工具调用来回切换时先关上一个块。工具调用的参数片段先按 index 或 id 攒着，
+// 等流结束（end）时按出现顺序补发成块；同一调用的后到片段不会因为中途穿插文字而丢失。
 // 结束：见过 [DONE] 算完整；没有 [DONE]、但见过 finish_reason 的，流读完时也算完整（有的兼容接口不发 [DONE]，推断）。
 type decoder struct {
 	names map[string]string // 上游工具名 → 客户端原名
 
-	started bool
-	next    int          // 下一个块的序号
-	open    ir.BlockKind // 开着的块；空串是没有
-	tool    int          // 开着的工具调用块对应的 tool_calls index
-	tools   int          // 开过几个工具调用块
-	stop    string       // finish_reason
-	stopped bool         // 见过 finish_reason
-	done    bool         // 写过 message_stop
-	usage   *ir.Usage
-	failure *ir.Failure
+	started  bool
+	next     int          // 下一个块的序号
+	open     ir.BlockKind // 开着的块；空串是没有
+	byIndex  map[int]*toolCall
+	byID     map[string]*toolCall
+	order    []*toolCall // 工具调用出现的先后
+	last     *toolCall   // 最近收到片段的调用（没有 index/id 的片段接到它）
+	seq      int         // 片段到达顺序，合并别名时保持参数顺序
+	nextCall int         // 下一个调用的出现序号（只增不减）
+	tools    int         // 出现的工具调用个数
+	stop     string      // finish_reason
+	stopped  bool        // 见过 finish_reason
+	done     bool        // 写过 message_stop
+	usage    *ir.Usage
+	failure  *ir.Failure
 
 	out []ir.Event
 }
 
+// toolCall 是一个工具调用在流里攒下的状态。
+type toolCall struct {
+	id      string
+	name    string
+	created int       // 出现顺序
+	args    []toolArg // 参数增量，按到达顺序
+	done    bool      // 已经补发成块
+}
+
+type toolArg struct {
+	seq  int
+	text string
+}
+
 func newDecoder(r *ir.Request) *decoder {
-	return &decoder{names: r.ToolNames, tool: -1}
+	return &decoder{names: r.ToolNames, byIndex: map[int]*toolCall{}, byID: map[string]*toolCall{}}
 }
 
 // Feed 收一块。返回这一块产出的中间格式事件；什么都没产出时返回一个只带原事件的事件（EvRaw）。
@@ -109,7 +129,7 @@ func (d *decoder) chunk(n *jsonv.Node) {
 	if delta := c.Get("delta"); delta != nil && delta.Kind() == jsonv.KindObject {
 		d.delta(delta)
 	}
-	if fr := c.Get("finish_reason"); fr != nil && fr.Kind() == jsonv.KindString {
+	if fr := c.Get("finish_reason"); fr != nil && fr.Kind() == jsonv.KindString && fr.Str() != "" {
 		d.closeBlock()
 		d.stop, d.stopped = fr.Str(), true
 	}
@@ -130,7 +150,7 @@ func (d *decoder) delta(n *jsonv.Node) {
 		return
 	}
 	for i := range tc.Len() {
-		d.toolDelta(tc.Index(i), i)
+		d.toolDelta(tc.Index(i))
 	}
 }
 
@@ -142,27 +162,123 @@ func reasoningOf(n *jsonv.Node) string {
 	return jsonv.StrField(n, "reasoning")
 }
 
-// toolDelta 读一个工具调用片段。index 没写时用它在数组里的位置。
-func (d *decoder) toolDelta(c *jsonv.Node, pos int) {
-	idx := pos
-	if x, ok := intField(c, "index"); ok {
-		idx = x
-	}
+// toolDelta 读一个工具调用片段。有 index 按 index 认调用；没 index 时按 id 认；都没有就接到最近收到片段的调用上。
+func (d *decoder) toolDelta(c *jsonv.Node) {
 	f := c.Get("function")
-	if d.open != ir.KindToolUse || d.tool != idx {
-		if idx < d.tools && d.tool != idx {
-			return // 关掉的调用后来的片段，见 decoder 的说明
+	id := jsonv.StrField(c, "id")
+	name := jsonv.StrField(f, "name")
+	idx, hasIdx := intField(c, "index")
+	args := jsonv.StrField(f, "arguments")
+	if !hasIdx && id == "" && name == "" && args == "" {
+		return
+	}
+
+	var tc *toolCall
+	switch {
+	case hasIdx && id != "":
+		ic, dc := d.byIndex[idx], d.byID[id]
+		switch {
+		case ic != nil && dc != nil && ic != dc:
+			tc = d.mergeToolCalls(ic, dc)
+		case ic != nil:
+			tc = ic
+		case dc != nil:
+			tc = dc
 		}
-		name := jsonv.StrField(f, "name")
+	case hasIdx:
+		tc = d.byIndex[idx]
+	case id != "":
+		tc = d.byID[id]
+	default:
+		tc = d.last
+	}
+	if tc == nil {
+		tc = &toolCall{created: d.nextCall}
+		d.nextCall++
+		d.order = append(d.order, tc)
+	}
+	if hasIdx {
+		d.byIndex[idx] = tc
+	}
+	if id != "" {
+		if tc.id == "" {
+			tc.id = id
+		}
+		d.byID[id] = tc
+	}
+	if tc.name == "" && name != "" {
+		tc.name = name
+	}
+	d.last = tc
+	if args != "" {
+		d.seq++
+		tc.args = append(tc.args, toolArg{seq: d.seq, text: args})
+	}
+}
+
+// mergeToolCalls 把同一个调用的两份状态合起来（index 和 id 分别先到、后来才关联上）：参数按到达顺序拼，
+// 编号和名字取非空的，映射里所有别名指向留下的那一份。
+func (d *decoder) mergeToolCalls(a, b *toolCall) *toolCall {
+	if a == b {
+		return a
+	}
+	// 留下先出现的那份，块的顺序才稳定。
+	if b.created < a.created {
+		a, b = b, a
+	}
+	if a.id == "" {
+		a.id = b.id
+	}
+	if a.name == "" {
+		a.name = b.name
+	}
+	a.args = append(a.args, b.args...)
+	sort.SliceStable(a.args, func(i, j int) bool { return a.args[i].seq < a.args[j].seq })
+	// b 已经被合并，不再单独补发。
+	b.done = true
+	for i, c := range d.order {
+		if c == b {
+			d.order = append(d.order[:i], d.order[i+1:]...)
+			break
+		}
+	}
+	for k, c := range d.byIndex {
+		if c == b {
+			d.byIndex[k] = a
+		}
+	}
+	for k, c := range d.byID {
+		if c == b {
+			d.byID[k] = a
+		}
+	}
+	if d.last == b {
+		d.last = a
+	}
+	return a
+}
+
+// flushTools 结束当前块，把所有攒着的工具调用按出现顺序补发成块。重复调用无副作用。
+func (d *decoder) flushTools() {
+	d.closeBlock()
+	for _, tc := range d.order {
+		if tc.done {
+			continue
+		}
+		tc.done = true
+		if tc.id == "" && tc.name == "" && len(tc.args) == 0 {
+			continue
+		}
+		d.tools++
+		name := tc.name
 		if orig, ok := d.names[name]; ok {
 			name = orig
 		}
-		d.openBlock(ir.KindToolUse, &ir.ToolUse{ID: jsonv.StrField(c, "id"), Name: name})
-		d.tool = idx
-		d.tools = idx + 1
-	}
-	if a := jsonv.StrField(f, "arguments"); a != "" {
-		d.emit(ir.Event{Kind: ir.EvBlockDelta, Index: d.next - 1, Delta: ir.Delta{ArgsJSON: a}})
+		d.openBlock(ir.KindToolUse, &ir.ToolUse{ID: tc.id, Name: name})
+		for _, a := range tc.args {
+			d.emit(ir.Event{Kind: ir.EvBlockDelta, Index: d.next - 1, Delta: ir.Delta{ArgsJSON: a.text}})
+		}
+		d.closeBlock()
 	}
 }
 
@@ -182,7 +298,7 @@ func (d *decoder) closeBlock() {
 		return
 	}
 	d.emit(ir.Event{Kind: ir.EvBlockStop, Index: d.next - 1})
-	d.open, d.tool = "", -1
+	d.open = ""
 }
 
 // end 写结束事件：停止原因、用量、message_stop。只写一次。
@@ -190,7 +306,7 @@ func (d *decoder) end() {
 	if d.done || !d.started {
 		return
 	}
-	d.closeBlock()
+	d.flushTools()
 	d.done = true
 	d.emit(ir.Event{Kind: ir.EvMessageDelta, Stop: stopReason(d.stop, d.tools > 0), Usage: d.usage})
 	d.emit(ir.Event{Kind: ir.EvMessageStop})

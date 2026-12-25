@@ -24,9 +24,9 @@ import (
 	"rosetta/sdk/testkit/perfcap"
 )
 
-// 第四关（设计稿 7.4）：官方 Claude Code 2.1.331 直连官方时录的请求，和 anthropic-sub 经核心的传输发到本机假上游的请求比。
+// 第四关（设计稿 7.4）：官方 Claude Code 2.1.358 直连官方时录的请求，和 anthropic-sub 经核心的传输发到本机假上游的请求比。
 //
-// 样本（私有，不提交）在 testdata/private/official/claude-code/2.1.331/（说明见 rosetta-experiments/（不在仓库里）capture-real-report.md）：
+// 样本（私有，不提交；2.1.358 私有样本待补，本轮用临时抓包核对）在 testdata/private/official/claude-code/2.1.358/（说明见 rosetta-experiments/（不在仓库里）capture-real-report.md）：
 //   - p-unset、p-official：claude -p（plain、tool、two-turn）；
 //   - tui-unset：交互式（tool、two-turn；含 Haiku 额度探测和起标题、下一句建议、/context 触发的数 token）——交互式的输入用
 //     真本机样本 tui-local，按结构比（official_tui_test.go）；
@@ -43,7 +43,7 @@ import (
 // 一段对话的几个请求用同一个核心（coretest.Official.Keep），假上游照样本回上一个回复（含回复头 request-id）：网关记的会话状态
 // 和官方客户端记的一样，下一个请求的 thread、diagnostics、cc_prev_req 才能和样本比。
 
-const ccVersion = "2.1.331"
+const ccVersion = "2.1.358"
 
 func ccDir(parts ...string) string {
 	return filepath.Join(append([]string{perfcap.PrivateDir("official"), "claude-code", ccVersion}, parts...)...)
@@ -97,7 +97,8 @@ var (
 		"x-claude-code-request-class", "x-claude-code-sandy-plover", "x-client-request-id",
 		"x-claude-code-prev-tool-durations"} // 第 7 个：工具结果后才有，本机纯文字样本看不出；源码 Gfo() 同样只在第一方时写
 	firstPartyBetas = []string{"prompt-caching-scope-2026-01-05", "mid-conversation-system-clear-at-2026-08-21",
-		"thinking-binding-controls-2026-08-01", "cache-diagnosis-2026-04-07", "message-threads-2026-08-12"}
+		"thinking-binding-controls-2026-08-01", "cache-diagnosis-2026-04-07", "message-threads-2026-08-12",
+		"tool-provenance-2026-10-26"}
 	// 传输和凭据：本机收到时由客户端的连接定，网关不转。
 	transportHeaders = []string{"host", "connection", "content-length", "accept-encoding", "authorization"}
 )
@@ -146,7 +147,8 @@ type conv struct {
 //  2. billing 块只留 cc_version、cc_entrypoint（和 cc_workload、cc_is_subagent）；
 //  3. system：带 scope: global 的块和下一块用空行接成一块（缓存标记去掉 scope），身份句带上同样的缓存标记；
 //  4. 工具：去掉 advisor 工具和 eager_input_streaming；
-//  5. thread: continue 的请求：消息接上前面的完整历史和上一个回复，system 和（没发时的）工具照上一个请求。
+//  5. thread: continue 的请求：消息接上前面的完整历史和上一个回复，system 和（没发时的）工具照上一个请求；
+//  6. metadata.user_id：2.1.358 指向本机时多一个 cc_entrypoint（和 billing 块的一致），官方直连不写。
 func localBody(t *testing.T, body []byte, c *conv) []byte {
 	t.Helper()
 	n, err := jsonv.Parse(body)
@@ -155,8 +157,22 @@ func localBody(t *testing.T, body []byte, c *conv) []byte {
 	}
 	cont := str(n.Get("thread").Get("type")) == "continue"
 	n = n.DelKey("thread").DelKey("diagnostics")
+	entry := ""
 	if sys := n.Get("system"); sys != nil && sys.Len() > 0 {
+		for _, part := range strings.Split(strings.TrimPrefix(str(sys.Index(0).Get("text")), "x-anthropic-billing-header:"), ";") {
+			if k, v, ok := strings.Cut(strings.TrimSpace(part), "="); ok && k == "cc_entrypoint" {
+				entry = v
+			}
+		}
 		n = n.SetKey("system", localSystem(sys, cont, c))
+	}
+	if md := n.Get("metadata"); entry != "" && md != nil && md.Kind() == jsonv.KindObject {
+		if uid := md.Get("user_id"); uid != nil && uid.Kind() == jsonv.KindString {
+			if j, err := jsonv.Parse([]byte(uid.Str())); err == nil && j.Kind() == jsonv.KindObject && j.Lookup("cc_entrypoint") < 0 {
+				j = j.SetKey("cc_entrypoint", jsonv.NewString(entry))
+				n = n.SetKey("metadata", md.SetKey("user_id", jsonv.NewString(string(j.AppendCompact(nil)))))
+			}
+		}
 	}
 	if tl := n.Get("tools"); tl != nil {
 		var vals []*jsonv.Node

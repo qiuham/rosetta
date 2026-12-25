@@ -43,7 +43,7 @@ func otherItem(ev *sse.Event) bool {
 func (w *Watcher) wholeEvents(n *jsonv.Node) []ir.Event {
 	switch StrField(n, "status") {
 	case "failed":
-		w.fail(RawOf(n.Get("error")))
+		w.failEvent(RawOf(n), firstValidError(RawOf(n.Get("error"))))
 		return nil
 	case "completed", "incomplete":
 		w.done = true

@@ -42,7 +42,7 @@ scripts/build.sh
    ```
    scripts/cc-subscriber-extras.py <样本>/tui-unset/two-turn/023-v1_messages.req.body \
      <样本>/p-unset/plain/027-v1_messages.req.body \
-     > examples/all/resources/claude-code/2.1.331/subscriber-extras.json
+     > examples/all/resources/claude-code/2.1.358/subscriber-extras.json
    ```
 
 2. Antigravity（插件 `google`），同 `examples/antigravity/README.md` 第 5 步：

@@ -88,7 +88,7 @@ func newIR(t testing.TB) []record {
 		r.Model = model
 		a := &core.Attempt{Node: irNode, NodeAttrs: core.Attrs{antigravity.AttrProject: project}, Caller: irCaller, ClientFormat: "claude",
 			StickyKey: irSticky, N: 1, RequestID: fixedID, Start: time.Unix(1763600000, 0), Now: time.Unix(1763600000, 0), Opts: o}
-		out, _, err := antigravity.Converter{}.Build(core.Input[ir.Request]{Mid: r}, a)
+		out, _, err := antigravity.Converter{}.Build(core.MidInput[ir.Request](nil, r), a)
 		if err != nil {
 			return "", err
 		}

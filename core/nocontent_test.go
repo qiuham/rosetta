@@ -9,7 +9,7 @@ import (
 )
 
 // TestNoContentRetriesOther：还没有可写出的内容时，连不上、首字节超时、空回复、流在可写出前断了，都换节点再试，
-// 不摘除坏的节点；已经写给客户端的照旧不再试；Mode.Once 的不换节点。
+// 不摘除坏的节点；已经写给客户端的照旧不再试；Once 的不换节点。
 func TestNoContentRetriesOther(t *testing.T) {
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) }))
 	defer good.Close()
@@ -65,7 +65,7 @@ func TestNoContentRetriesOther(t *testing.T) {
 		ts := nodeServer(t, nodeUp{once: true}, rep, Pool{Retry: RetryPolicy{MaxAttempts: 4}},
 			Node{ID: "bad", Endpoint: Endpoint{BaseURL: dead}}, Node{ID: "good", Endpoint: Endpoint{BaseURL: good.URL}})
 		if st, _ := postX(t, ts.URL); st != http.StatusBadGateway {
-			t.Fatalf("Mode.Once 不换节点，要回 502：%d", st)
+			t.Fatalf("Once 不换节点，要回 502：%d", st)
 		}
 	})
 	t.Run("已写给客户端", func(t *testing.T) {

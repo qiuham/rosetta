@@ -3,6 +3,7 @@ package claude
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,16 +24,174 @@ import (
 // Upstream：POST {地址}{messages_path}，鉴权头 X-Api-Key，默认身份只有 anthropic-version。Claude 入口来的请求、数 token 两头直通
 // （请求原文只按 model_map 换模型名，回复头全转）；别的入口走中间格式。错误只查错误表（默认是空的：上游的错误一律回给客户端）。
 
-// EncodeRequest 从中间格式生成 claude 请求体（见 encodeRequest）。maxTokens 是请求没写 max_tokens 时补的值。
-func EncodeRequest(r *ir.Request, maxTokens int) ([]byte, ir.Dropped, error) {
-	return encodeRequest(r, maxTokens)
+// EncodeOptions 是 Claude 请求编码选项。
+type EncodeOptions struct {
+	// MaxTokens 是请求没写 max_tokens 时补的值。
+	MaxTokens int
+}
+
+// PassOptions 是同格式报文直通/轻改选项；不配置时 PassRequest 恒等返回原字节。
+type PassOptions struct {
+	ModelMap      map[string]string
+	SystemPrompt  llm.SystemPrompt
+	StripThinking bool
+}
+
+// EncodeRequest 从中间格式生成 claude 请求体。
+func (Codec) EncodeRequest(r *ir.Request, opts EncodeOptions) ([]byte, ir.Dropped, error) {
+	return encodeRequest(r, opts.MaxTokens)
+}
+
+// PassRequest 把一条 Claude 请求原文按同格式直通处理：model_map、system_prompt、strip_thinking；无配置时零解析返回原字节。
+func (Codec) PassRequest(raw []byte, opts PassOptions) ([]byte, ir.Dropped, error) {
+	body := raw
+	if len(opts.ModelMap) > 0 {
+		body = (&llm.Common{ModelMap: opts.ModelMap}).MapBodyModel(body)
+	}
+	sp := opts.SystemPrompt
+	if sp.Replace == "" && len(sp.Remove) == 0 && len(sp.Prepend) == 0 && !opts.StripThinking {
+		return body, nil, nil
+	}
+	n, err := jsonv.Parse(body)
+	if err != nil || n.Kind() != jsonv.KindObject {
+		return body, nil, nil
+	}
+	changed := string(body) != string(raw)
+	if sp.Replace != "" || len(sp.Remove) > 0 || len(sp.Prepend) > 0 {
+		n, changed = applySystemRaw(n, sp, changed)
+	}
+	if opts.StripThinking {
+		var did bool
+		if n, did = stripThinkingRaw(n); did {
+			changed = true
+		}
+	}
+	if !changed {
+		return body, nil, nil
+	}
+	return n.Encode(nil), nil, nil
+}
+
+// applySystemRaw 在 Claude 请求原文上应用 system_prompt（保持未改块的原样，只改 system）。
+func applySystemRaw(n *jsonv.Node, sp llm.SystemPrompt, changed bool) (*jsonv.Node, bool) {
+	sys := n.Get("system")
+	var blocks []*jsonv.Node
+	var wasString bool
+	if sys != nil && sys.Kind() == jsonv.KindString {
+		wasString = true
+		if sys.Str() != "" {
+			blocks = append(blocks, jsonv.NewObject([]string{"type", "text"}, []*jsonv.Node{jsonv.NewString("text"), jsonv.NewString(sys.Str())}))
+		}
+	} else if sys != nil && sys.Kind() == jsonv.KindArray {
+		for i := range sys.Len() {
+			blocks = append(blocks, sys.Index(i))
+		}
+	}
+	sysChanged := false
+	if sp.Replace != "" {
+		blocks = []*jsonv.Node{textBlock(sp.Replace)}
+		sysChanged = true
+	} else if len(sp.Remove) > 0 {
+		kept := make([]*jsonv.Node, 0, len(blocks))
+		for _, b := range blocks {
+			if b.Kind() == jsonv.KindObject {
+				typ, text := strField(b, "type"), strField(b, "text")
+				if (typ == "" || typ == "text") && text != "" {
+					out, ok := ir.FilterSystemText(text, sp.Remove)
+					if !ok {
+						sysChanged = true
+						continue
+					}
+					if out != text {
+						b = b.SetKey("text", jsonv.NewString(out))
+						sysChanged = true
+					}
+				}
+			}
+			kept = append(kept, b)
+		}
+		blocks = kept
+	}
+	if len(sp.Prepend) > 0 {
+		head := make([]*jsonv.Node, 0, len(sp.Prepend)+len(blocks))
+		for _, t := range sp.Prepend {
+			head = append(head, textBlock(t))
+		}
+		blocks = append(head, blocks...)
+		sysChanged = true
+	}
+	if !sysChanged {
+		return n, changed
+	}
+	if wasString && len(blocks) == 1 && strField(blocks[0], "type") == "text" && blocks[0].Len() == 2 {
+		return n.SetKey("system", jsonv.NewString(strField(blocks[0], "text"))), true
+	}
+	return n.SetKey("system", jsonv.NewArray(blocks)), true
+}
+
+func textBlock(text string) *jsonv.Node {
+	return jsonv.NewObject([]string{"type", "text"}, []*jsonv.Node{jsonv.NewString("text"), jsonv.NewString(text)})
+}
+
+func strField(n *jsonv.Node, k string) string {
+	if v := n.Get(k); v != nil && v.Kind() == jsonv.KindString {
+		return v.Str()
+	}
+	return ""
+}
+
+// stripThinkingRaw 删掉消息内容里的 thinking/redacted_thinking 块；返回是否改动。
+func stripThinkingRaw(n *jsonv.Node) (*jsonv.Node, bool) {
+	msgs := n.Get("messages")
+	if msgs == nil || msgs.Kind() != jsonv.KindArray {
+		return n, false
+	}
+	changed := false
+	for i := range msgs.Len() {
+		m := msgs.Index(i)
+		if m.Kind() != jsonv.KindObject {
+			continue
+		}
+		c := m.Get("content")
+		if c == nil || c.Kind() != jsonv.KindArray {
+			continue
+		}
+		kept := make([]*jsonv.Node, 0, c.Len())
+		for j := range c.Len() {
+			b := c.Index(j)
+			t := ""
+			if b.Kind() == jsonv.KindObject {
+				t = strField(b, "type")
+			}
+			if t == "thinking" || t == "redacted_thinking" {
+				changed = true
+				continue
+			}
+			kept = append(kept, b)
+		}
+		if len(kept) != c.Len() {
+			_ = kept
+			msgs = msgs.SetIndex(i, m.SetKey("content", jsonv.NewArray(kept)))
+		}
+	}
+	if changed {
+		n = n.SetKey("messages", msgs)
+	}
+	return n, changed
 }
 
 // Decoder 把 Anthropic 流事件解成中间格式事件（见 streamDecoder）。
 type Decoder = streamDecoder
 
-// NewDecoder 建一个解码器。r 是发给上游的中间值（事件的 Model 写它的模型）。
-func NewDecoder(r *ir.Request) *Decoder { return decodeStream(r) }
+// DecodeStream 建一个协议解码器。r 是发给上游的中间值（事件的 Model 写它的模型）。
+func (Codec) DecodeStream(r *ir.Request) *Decoder { return decodeStream(r) }
+
+// EncodeStream 按客户端回复参数建客户端写者。
+func (Codec) EncodeStream(ins plugin.Inspect) plugin.ClientWriter[ir.Event] {
+	w := &writer{}
+	w.enc = Codec{}.encodeStream(&w.s, ins.ClientStream)
+	return w
+}
 
 // Watcher 是回复直通时看流用的（见 watcher）：零值可用。
 type Watcher = watcher
@@ -189,16 +348,8 @@ var _ Steps = Upstream{}
 // Format 返回 claude。
 func (Upstream) Format() string { return string(llm.FormatClaude) }
 
-// Mode 见 plugin.Upstream：数 token 直通且不重试、不换号；Claude 入口两头直通；别的入口转换。
-func (Upstream) Mode(op, entry string, _ bool) plugin.Mode {
-	if op == llm.OpCountTokens {
-		return plugin.Mode{RawRequest: true, RawReply: true, Once: true}
-	}
-	if entry == string(llm.FormatClaude) {
-		return plugin.Mode{RawRequest: true, RawReply: true}
-	}
-	return plugin.Mode{}
-}
+// Once 见 plugin.Once：数 token 只试一次、不重试、不换号、不摘除。
+func (Upstream) Once(op, _ string) bool { return op == llm.OpCountTokens }
 
 // Options 见 Steps：Attempt.Opts 嵌了 Options 时取它，否则用标准值。
 func (Upstream) Options(a *plugin.Attempt) *Options {
@@ -245,23 +396,45 @@ func BuildWith(s Steps, in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin
 	switch a.Op {
 	case "":
 	case llm.OpCountTokens:
-		out.Path, out.Body = o.CountPath, o.MapBodyModel(in.Raw.Body)
+		if in.Raw == nil {
+			return nil, nil, fmt.Errorf("claude 格式的数 token 缺少原文")
+		}
+		body, _, err := Codec{}.PassRequest(in.Raw.Body, PassOptions{ModelMap: o.ModelMap, SystemPrompt: o.SystemPrompt,
+			StripThinking: slices.Contains(a.Marks, llm.MarkStripThinking)})
+		if err != nil {
+			return nil, nil, err
+		}
+		out.Path, out.Body = o.CountPath, body
 		return out, &CountReader{HeadHook: head}, nil
 	default:
 		return nil, nil, fmt.Errorf("claude 格式的上游不认识操作 %q", a.Op)
 	}
 	sig := s.Signal(o, a)
-	if in.Mid == nil {
-		out.Body, out.UpstreamStream = o.MapBodyModel(in.Raw.Body), a.ClientStream
+	if rawRequest(in, a) {
+		body, _, err := Codec{}.PassRequest(in.Raw.Body, PassOptions{ModelMap: o.ModelMap, SystemPrompt: o.SystemPrompt,
+			StripThinking: slices.Contains(a.Marks, llm.MarkStripThinking)})
+		if err != nil {
+			return nil, nil, err
+		}
+		out.Body, out.UpstreamStream = body, a.ClientStream
 		return out, &RawReader{Sig: sig, HeadHook: head}, nil
 	}
-	r := ir.Prepare(in.Mid, &o.Common, a)
-	body, _, err := encodeRequest(r, o.MaxTokens)
+	mid, err := in.Request()
+	if err != nil {
+		return nil, nil, err
+	}
+	r := ir.Prepare(mid, &o.Common, a)
+	body, _, err := Codec{}.EncodeRequest(r, EncodeOptions{MaxTokens: o.MaxTokens})
 	if err != nil {
 		return nil, nil, err
 	}
 	out.Body, out.UpstreamStream = body, true
-	return out, &Reader{Dec: decodeStream(r), ID: a.RequestID, Created: a.Start.Unix(), Sig: sig, HeadHook: head}, nil
+	return out, &Reader{Dec: Codec{}.DecodeStream(r), ID: a.RequestID, Created: a.Start.Unix(), Sig: sig, HeadHook: head}, nil
+}
+
+// rawRequest 报告这次请求按原文直通：正常 Claude 客户端请求（业务旁路没有原文体）。
+func rawRequest(in plugin.Input[ir.Request], a *plugin.Attempt) bool {
+	return in.Raw != nil && len(in.Raw.Body) > 0 && a.ClientFormat == string(llm.FormatClaude)
 }
 
 // Signaler 按上游的错误算信号：状态码、回复头、错误体。
@@ -331,14 +504,13 @@ type RawReader struct {
 // ReadHead 见 plugin.UpstreamReader。
 func (r *RawReader) ReadHead(_ int, h plugin.Header) plugin.Head {
 	r.Hdr = h
-	return headHook(r.HeadHook, h, plugin.Head{Framer: framerOf(h)})
+	return headHook(r.HeadHook, h, plugin.Head{Framer: framerOf(h), Raw: true})
 }
 
 // Feed 见 plugin.UpstreamReader。
 func (r *RawReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 	out.Raw = append(out.Raw, ev)
 	evs := r.Watch.Feed(sse.Of(ev))
-	out.Events = append(out.Events, evs...)
 	out.Flush = ir.HasContent(evs)
 	out.Meter = ir.UsageMeters(out.Meter, evs)
 	if fl := r.Watch.fail; fl != nil {
@@ -363,7 +535,7 @@ type CountReader struct {
 
 // ReadHead 见 plugin.UpstreamReader：整个报文体算一个事件。
 func (r *CountReader) ReadHead(_ int, h plugin.Header) plugin.Head {
-	return headHook(r.HeadHook, h, plugin.Head{Framer: plugin.WholeBody})
+	return headHook(r.HeadHook, h, plugin.Head{Framer: plugin.WholeBody, Raw: true})
 }
 
 // Feed 见 plugin.UpstreamReader：报文体就是回复，马上可写出。

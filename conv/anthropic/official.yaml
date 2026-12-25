@@ -1,11 +1,11 @@
 # anthropic-sub、anthropic-key 的第 1 层默认值里随官方版本变的值（设计稿 6.4、7.2）。compatible-claude 连第三方服务，不用这里的值。
 # anthropic-key 用 tls、errors、disable_messages 和末尾的路径、转发头几项（KeyDefaults）；别的是 anthropic-sub 照官方 Claude Code 组装用的值（结构在 Go：official.go、assemble.go、thread.go）。
-# 照 Claude Code 2.1.331（原生安装），订阅 OAuth；2026-11-24 对真实上游录的样本 testdata/private/official/claude-code/2.1.331/
-# （p-unset、p-official：claude -p；tui-unset、tui-official：交互式；p-local、tui-local：指向本机时发出的样子；p-local-key、
-# tui-local-key：用 key 登录、指向本机时发出的样子）。
+# 照 Claude Code 2.1.358（原生安装），订阅 OAuth；2026-12-23 用本机 2.1.358 对假上游抓包核对（临时抓包不进仓库；私有对照样本目录
+# testdata/private/official/claude-code/2.1.358/ 待补，p-official、tui-official 直连官方形状，p-local、tui-local 指向本机形状，
+# p-local-key、tui-local-key 用 key 登录指向本机形状；2.1.331 历史样本只作旧值出处）。
 # 官方升级时：重新录样本 → 跑第四关（conv/anthropic 的 TestOfficial*）→ 改这里。
 # 版本号跟这里走（rosetta 不查、不同步版本号；官方升级用 rosetta official check 看）。
-client_version: 2.1.331
+client_version: 2.1.358
 # 错误表（设计稿 6.3；anthropic-sub、anthropic-key 共用）：状态码 + 错误码（error.type）→ 信号预设。cooldown 是秒：
 # 上游没给重置时刻（anthropic-ratelimit-unified-*-reset）、Retry-After 时的默认冷却。
 errors:
@@ -36,18 +36,19 @@ claude_code:
   # 官方 anthropic-beta 的先后（样本里全部对话请求的并集）。补回的 beta 按它找位置。
   beta_order: [claude-code-20250219, oauth-2025-04-20, interleaved-thinking-2025-05-14, redact-thinking-2026-02-12,
     context-management-2025-06-27, prompt-caching-scope-2026-01-05, per-turn-control-2026-07-01,
-    mid-conversation-tool-changes-2026-07-01, inline-tools-2026-09-15, advisor-tool-2026-03-01, thinking-token-count-2026-05-13,
-    advanced-tool-use-2025-11-20, mid-conversation-system-clear-at-2026-08-21, claude-code-side-query-2026-09-29, effort-2025-11-24,
+    mid-conversation-tool-changes-2026-07-01, inline-tools-2026-09-15, tool-provenance-2026-10-26, advisor-tool-2026-03-01,
+    thinking-token-count-2026-05-13, advanced-tool-use-2025-11-20, mid-conversation-system-clear-at-2026-08-21,
+    cyber-verification-status-2026-10-26, claude-code-side-query-2026-09-29, effort-2025-11-24,
     structured-outputs-2025-12-15, server-side-fallback-2026-07-01, fallback-credit-2026-06-01, dangerous-tool-use-2026-09-03,
     thinking-binding-controls-2026-08-01, thinking-display-updates-2026-08-18, afk-mode-2026-01-31, extended-cache-ttl-2025-04-11,
     cache-diagnosis-2026-04-07, message-threads-2026-08-12]
-  # 官方 Claude Code 发、指向本机或用 key 登录时不发的 beta：指向本机去掉的（p-local/plain 对 p-unset/plain 的 5 个；tui-local
-  # 对 tui-unset 多出起标题的 claude-code-side-query、下一句建议的 server-side-fallback），用 key 登录再少的 3 个
-  # （p-local-key、tui-local-key 对 p-local、tui-local；oauth-2025-04-20 另补）。补给谁见 official.go 的 firstPartyBetas。
+  # 官方 Claude Code 发、指向本机或用 key 登录时不发的 beta：指向本机去掉的（p-local 对 p-official 的 6 个，含 claude -p 的
+  # tool-provenance；tui-local 对 tui-official 多出起标题的 claude-code-side-query、下一句建议的 server-side-fallback），
+  # 用 key 登录再少的 3 个（p-local-key、tui-local-key 对 p-local、tui-local；oauth-2025-04-20 另补）。补给谁见 official.go 的 firstPartyBetas。
   first_party_betas: [prompt-caching-scope-2026-01-05, mid-conversation-system-clear-at-2026-08-21,
     thinking-binding-controls-2026-08-01, cache-diagnosis-2026-04-07, message-threads-2026-08-12,
     claude-code-side-query-2026-09-29, server-side-fallback-2026-07-01,
-    inline-tools-2026-09-15, advisor-tool-2026-03-01, extended-cache-ttl-2025-04-11]
+    inline-tools-2026-09-15, tool-provenance-2026-10-26, advisor-tool-2026-03-01, extended-cache-ttl-2025-04-11]
   # 额度探测、起标题直连官方时用的模型（tui-unset 样本）；指向本机时 Claude Code 改用主模型（tui-local 样本），网关换回来
   quota_model: claude-haiku-4-5-20251001
   title_model: claude-haiku-5-5
@@ -57,18 +58,21 @@ claude_code:
   # 秒：网关按多久以内的上一轮接着 continue。官方是服务端开关 tengu_jaunty_charm 的默认 ttl_seconds 300（源码 sPt()，范围
   # 300–3600）；网关提前 10 秒：11-24 真实验证，上一轮后约 299 秒发的 continue 上游已回 404（没有 thread），白花一次请求
   thread_ttl: 290
-  # Claude Code 系统提示第一段“会话”段开头 32 字节的 sha256（两种模式的样本相同）：本机形状把共享段和会话段接成一块，在这里拆开。
-  system_split: a5d00a6c0f815aa29e8d97a37984bef237d6cca1edc9bcd8f1517313511179b0
+  # Claude Code 系统提示第一段“会话”段开头 32 字节的 sha256（按 cc_entrypoint 分）：本机形状把共享段和会话段接成一块，在这里拆开。
+  # 2.1.358 的交互式（cli）仍是旧开头；claude -p（sdk-cli）的 SDK 提示在会话段前多了 "# Text output" 一段，哈希变了。
+  system_split: {cli: a5d00a6c0f815aa29e8d97a37984bef237d6cca1edc9bcd8f1517313511179b0,
+    sdk-cli: 45bcce80e63ee0c5da5b2659e43e6c235291c1d671c7eb394659104738ff850d}
   # 照官方。br、deflate、gzip 核心自带解码；zstd 由业务包接上（sdk/zstd）。
   accept_encoding: "gzip, deflate, br, zstd"
   # 订阅登录的 Claude Code 才发的工具和 userEmail 块：资源名，原文在配置目录 resources/ 下（不进仓库；extras.go）
-  subscriber_extras: claude-code/2.1.331/subscriber-extras.json
+  subscriber_extras: claude-code/2.1.358/subscriber-extras.json
   advisor: true # 主请求加 advisor 服务端工具（官方第一方端点加；见报告“要用户定的事”）
+  advisor_model: claude-opus-5-6 # advisor 服务端工具的 model 字段（2.1.358 实测主模型 sonnet-5-6、opus-5-6 都写 claude-opus-5-6）
   auto_probe_after: 18000 # 暂定：对话前距上次额度探测超过此时长就补一次
   # 下面只在客户端不是 Claude Code 时用（装成 claude -p）：照样本 p-unset 的值；平台照样本（Linux、x64）。
   betas: [claude-code-20250219, oauth-2025-04-20, interleaved-thinking-2025-05-14, context-management-2025-06-27,
     per-turn-control-2026-07-01, mid-conversation-tool-changes-2026-07-01, inline-tools-2026-09-15, advisor-tool-2026-03-01,
-    thinking-token-count-2026-05-13, advanced-tool-use-2025-11-20, effort-2025-11-24, extended-cache-ttl-2025-04-11]
+    thinking-token-count-2026-05-13, effort-2025-11-24, extended-cache-ttl-2025-04-11]
   identity: "You are a Claude agent, built on Anthropic's Claude Agent SDK."
   os: Linux
   arch: x64
@@ -83,7 +87,7 @@ claude_code:
   # 装成 claude -p 时数 token 的 anthropic-beta（tui-unset/two-turn/029）
   count_betas: [claude-code-20250219, oauth-2025-04-20, interleaved-thinking-2025-05-14, context-management-2025-06-27,
     token-counting-2024-11-01]
-  # Claude Code 2.1.331 发 /v1/messages 的头，官方的顺序和大小写（p-unset/plain/027 的 .req.headers、conn.json 的 h1_blocks）。
+  # Claude Code 2.1.358 发 /v1/messages 的头，官方的顺序和大小写（2.1.358 抓包核对；旧样本见 2.1.331 历史的 p-unset/plain/027）。
   # 数 token 是同一套的子集（tui-unset/two-turn/029）。
   header_order: [Accept, Authorization, Content-Type, User-Agent, X-Claude-Code-Session-Id, X-Stainless-Arch, X-Stainless-Lang,
     X-Stainless-OS, X-Stainless-Package-Version, X-Stainless-Retry-Count, X-Stainless-Runtime, X-Stainless-Runtime-Version,
@@ -117,10 +121,11 @@ forward_prefixes: [Anthropic-, X-Stainless-, X-Claude-Code-, X-Claude-Remote-]
 forward_headers: [User-Agent, X-App, X-Client-Request-Id, X-Client-App, X-Anthropic-Additional-Protection, Accept-Language,
   Sec-Fetch-Mode]
 reply_headers: [Content-Type, Cache-Control, Retry-After, Retry-After-Ms, X-Should-Retry]
-# TLS 档案：照 Claude Code 发 /v1/messages 的那套 TLS（推断是 Bun 的 fetch；样本 */conn.json）。
+# TLS 档案：照 Claude Code 2.1.358 发 /v1/messages 的那套 TLS（推断是 Bun 的 fetch；样本 */conn.json）。
 # 官方升级时：重新抓包 → 跑第四关的连接层（conv/anthropic 的 TestOfficialConn）→ 改这里。
-# 没有 GREASE，扩展顺序固定，只报 http/1.1。key_share 带 X25519MLKEM768 和 X25519（用长度核对：api.anthropic.com 1508 字节）。
-# Claude Code 另一套 TLS（设置类请求，JA4 t13d181000_…）不用：转换器只发 /v1/messages。
+# 没有 GREASE，扩展顺序固定，只报 http/1.1。key_share 带 X25519MLKEM768 和 X25519（api.anthropic.com 1514 字节）。
+# 2.1.358：/v1/messages 的套件顺序有变（0xc02b 在 0xc02f 前面），扩展带 5 和 18；签名算法前面有 ML-DSA 0x0904–0x0906。
+# Claude Code 的设置类请求是另一套 TLS（1503 字节、不带 5 和 18），转换器只发 /v1/messages，不用。
 tls:
   supported_versions: [0x0304, 0x0303]
   cipher_suites: [0x1301, 0x1302, 0x1303, 0xc02b, 0xc02f, 0xc02c, 0xc030, 0xcca9, 0xcca8, 0xc009, 0xc013, 0xc00a, 0xc014,
@@ -128,7 +133,7 @@ tls:
   extensions: [0, 23, 65281, 10, 11, 35, 16, 5, 13, 18, 51, 45, 43]
   curves: [0x11ec, 0x001d, 0x0017, 0x0018]
   key_share_groups: [0x11ec, 0x001d]
-  signature_algorithms: [0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601, 0x0807, 0x0603, 0x0201]
+  signature_algorithms: [0x0905, 0x0906, 0x0904, 0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501, 0x0806, 0x0601, 0x0807, 0x0603, 0x0201]
   alpn_protocols: [http/1.1]
   point_formats: [0]
   psk_modes: [1]
@@ -146,7 +151,7 @@ refresh_headers:
   - {name: Accept, value: "application/json, text/plain, */*"}
   - {name: Content-Type, value: application/json}
   - {name: User-Agent, value: axios/1.15.2}
-# 离过期不到 5 分钟就刷新：照官方 Claude Code 2.1.332 的 isOAuthTokenExpired（打包后的函数 Lv：return n+300000>=e）
+# 离过期不到 5 分钟就刷新：照官方 Claude Code 2.1.332 的 isOAuthTokenExpired（打包后的函数 Lv：return n+300000>=e；本轮 2.1.358 未重核）
 refresh_skew: 300
 refresh_wait_min: 5
 refresh_wait_max: 300
@@ -170,7 +175,7 @@ api_headers:
 models_path: /v1/models
 models_pages: 20
 # 套餐名表（v4-plans，anthropic-sub 用）：套餐编号 → 卡片上显示的名字。编号由 /api/oauth/profile 的回复认出（plan.go）：
-#   Team、Enterprise：organization_type 加座位类型（Claude Code 2.1.332 程序里座位 seat_tier → premium、standard 的表），
+#   Team、Enterprise：organization_type 加座位类型（Claude Code 2.1.332 程序里座位 seat_tier → premium、standard 的表；本轮 2.1.358 未重核），
 #     先查 claude_team.premium，再查 claude_team；
 #   Max：organization.rate_limit_tier（default_claude_max_20x、default_claude_max_5x），认不出倍数时 claude_max；
 #   Pro：claude_pro；都不是：free。

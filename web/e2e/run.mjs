@@ -61,8 +61,8 @@ const log = (...a) => console.log("[e2e]", ...a)
 // ───────────── 假上游：Anthropic Messages ─────────────
 
 const upstreamHits = []
-// 检查更新（v5-detail）：client_updates 指向这里，Claude Code 的“最新版”是 2.1.332（合成的，比照的 2.1.331 新）。
-const fakeLatest = "2.1.332"
+// 检查更新（v5-detail）：client_updates 指向这里，Claude Code 的“最新版”是 2.1.359（合成的，比照的 2.1.358 新）。
+const fakeLatest = "2.1.359"
 // 错误表（v5-detail）：下几条 POST /v1/messages 回这个状态码（测处理方式生效）；n 用完照常回。
 const failNext = { status: 0, n: 0 }
 const goodRefresh = "test-e2e-refresh-cc11" // 合成的
@@ -199,7 +199,7 @@ client_updates:
   fs.writeFileSync(path.join(dir, "cc11.json"), JSON.stringify({ access_token: "test-e2e-access-cc11", refresh_token: goodRefresh, expires_at: exp }))
   fs.writeFileSync(path.join(dir, "cc12.json"), JSON.stringify({ access_token: "test-e2e-access-cc12", refresh_token: "test-e2e-refresh-cc12", expires_at: exp }))
   // anthropic 转换器加载时要这份资源（订阅号补的工具和提示）；api key 号用不到，放一份合成的（同 app/anthropic_test.go 的 syntheticExtras）。
-  const res = path.join(dir, "resources/claude-code/2.1.331")
+  const res = path.join(dir, "resources/claude-code/2.1.358")
   fs.mkdirSync(res, { recursive: true })
   fs.writeFileSync(path.join(res, "subscriber-extras.json"), JSON.stringify({
     tools: { cli: [{ name: "Artifact", description: "synthetic", input_schema: { type: "object" } }] },
@@ -997,7 +997,7 @@ async function main() {
   if (tocNames.join(",") !== "连接,模型,请求头,身份,请求体,系统提示,错误处理,登录与刷新,额度,其他") throw new Error(`目录不对：${tocNames.join(",")}`)
   const authTags = await page.locator('[data-slot="plugin-info"]').innerText()
   if (!/OAuth/i.test(authTags) || !/API Key/i.test(authTags)) throw new Error(`页头没有认证方式标签：${authTags}`)
-  // 检查更新：查本机假发布源，最新 2.1.332 比照的 2.1.331 新，标黄。
+  // 检查更新：查本机假发布源，最新 2.1.359 比照的 2.1.358 新，标黄。
   await page.getByRole("button", { name: "检查更新", exact: true }).click()
   await page.locator('[data-slot="plugin-info"] [data-latest="behind"]').getByText(`最新 ${fakeLatest}`).waitFor({ timeout: 15000 })
   if (!upstreamHits.includes("GET /release/claude-code")) throw new Error("检查更新没查本机假发布源")
@@ -1258,7 +1258,7 @@ async function main() {
   }
   log("账号设置对话框：同一套分组；改模型映射，确认框按项 diff，存好")
 
-  // 8d2. 编辑插件对话框（认证方式只能从实现了的里勾）、插件卡片的版本提示（最新 2.1.332 标黄）。
+  // 8d2. 编辑插件对话框（认证方式只能从实现了的里勾）、插件卡片的版本提示（最新 2.1.359 标黄）。
   current = "plugins·编辑认证方式"
   await page.goto(`${base}/plugins/${anth}`)
   await toc().waitFor({ timeout: 10000 })
@@ -1288,7 +1288,7 @@ async function main() {
   await page.waitForTimeout(500)
   await shot("v5-plugin-cards-dark")
   await page.emulateMedia({ colorScheme: "light" })
-  log("编辑插件：认证方式只列实现了的；插件卡片“模拟 Claude Code 2.1.331 · 最新 2.1.332”标黄")
+  log("编辑插件：认证方式只列实现了的；插件卡片“模拟 Claude Code 2.1.358 · 最新 2.1.359”标黄")
 
   // 8e. 令牌刷新（v2-refresh）：号卡片的令牌一行；卡片上“刷新令牌”：cc11 刷成功，cc12 授权已撤销；批量刷新。
   current = "accounts·刷新令牌"

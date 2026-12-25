@@ -15,7 +15,7 @@ import (
 
 // 服务端会话（thread）和“上一条”的编号（11-24 用户定：形状跟客户端，交互式要 thread: continue 只发增量，网关记会话状态）。
 //
-// Claude Code 2.1.331 直连官方时（源码的 tether：go()、Do()、planFor()、settle()）：
+// Claude Code 2.1.358 直连官方时（源码的 tether：go()、Do()、planFor()、settle()）：
 //   - 第一个请求 thread: {type: create}，发完整历史；
 //   - 回复完整读完后记下回复的编号、请求编号、已发出的历史的摘要和回答的摘要；
 //   - 下一个请求：历史以记下的为前缀、紧跟的回答对得上、thread 没过期（官方 300 秒，网关按 290 秒算）、系统提示没变时，
@@ -52,22 +52,25 @@ type threadState struct {
 	Sys   string `json:"s"` // 系统提示的摘要（不含 billing 块）
 	Tools string `json:"t"` // 工具的摘要（网关加工以前的）
 	Model string `json:"o"`
+	Entry string `json:"e,omitempty"` // cc_entrypoint：cli 和 sdk-cli 的 continue 形状不同，入口不同不能续
+	Safe  string `json:"g,omitempty"` // 上一次主请求的 safeguards 原文（指向本机时客户端只有第一轮带；下一轮新用户消息补回）
 }
 
 // threadPlan 是这个请求的决定。
 type threadPlan struct {
-	cont      bool   // thread: continue
-	from      int    // continue 时只发 messages[from:]
-	omitTools bool   // continue 且工具没变：不发 tools
-	prevMsg   string // diagnostics.previous_message_id、thread.previous_message_id
-	prevReq   string // billing 的 cc_prev_req
-	record    bool   // 回复成功后记会话状态
-	toolTime  string // x-claude-code-prev-tool-durations（见 toolTime）
-	next      threadState
+	cont       bool   // thread: continue
+	from       int    // continue 时只发 messages[from:]
+	omitTools  bool   // continue 且工具没变：不发 tools
+	prevMsg    string // diagnostics.previous_message_id、thread.previous_message_id
+	prevReq    string // billing 的 cc_prev_req
+	record     bool   // 回复成功后记会话状态
+	toolTime   string // x-claude-code-prev-tool-durations（见 toolTime）
+	next       threadState
+	safeguards *jsonv.Node // 本请求缺 safeguards 时从上一轮补回的原文
 }
 
 // plan 定这个请求怎么接（规则见文件开头）。
-func plan(st *plugin.Session, body *jsonv.Node, class reqClass, model string, now time.Time, ttl time.Duration) threadPlan {
+func plan(st *plugin.Session, body *jsonv.Node, class reqClass, model, entrypoint string, now time.Time, ttl time.Duration) threadPlan {
 	msgs := body.Get("messages")
 	p := threadPlan{record: class == classMain}
 	if class != classMain && class != classFollowup {
@@ -78,14 +81,25 @@ func plan(st *plugin.Session, body *jsonv.Node, class reqClass, model string, no
 		n-- // 预填的助手消息不算已发出的历史（推断）
 	}
 	ds := messageDigests(msgs)
-	p.next = threadState{N: n, Hist: histOf(ds, n), Sys: digestSystem(body.Get("system")), Tools: digestOf(body.Get("tools")), Model: model}
-	old, ans := matchPrev(st, msgs, ds, model)
+	old, ans := matchPrev(st, msgs, ds, model, entrypoint)
+	safe := ""
+	if s := body.Get("safeguards"); s != nil {
+		safe = nodeText(s)
+	} else if ans != nil && class == classMain {
+		safe = old.Safe
+	}
+	p.next = threadState{N: n, Hist: histOf(ds, n), Sys: digestSystem(body.Get("system")), Tools: digestOf(body.Get("tools")), Model: model, Entry: entrypoint, Safe: safe}
 	if ans == nil {
 		return p
 	}
 	p.prevMsg, p.prevReq = old.Msg, old.Req
 	if class == classMain {
 		p.toolTime = toolTime(ans, lastNonSystem(msgs), now.Sub(st.At))
+		if body.Get("safeguards") == nil && old.Safe != "" && isNewPrompt(lastNonSystem(msgs)) {
+			if sg, err := jsonv.Parse([]byte(old.Safe)); err == nil {
+				p.safeguards = sg
+			}
+		}
 	}
 	if class == classMain && now.Sub(st.At) < ttl && old.N+1 < msgs.Len() && p.next.Sys == old.Sys {
 		p.cont, p.from, p.omitTools = true, old.N+1, p.next.Tools == old.Tools
@@ -93,9 +107,22 @@ func plan(st *plugin.Session, body *jsonv.Node, class reqClass, model string, no
 	return p
 }
 
+// nodeText 是节点原文（解析来的直接用原字节）。
+func nodeText(n *jsonv.Node) string {
+	if r := n.Raw(); r != nil {
+		return string(r)
+	}
+	return string(n.Encode(nil))
+}
+
+// isNewPrompt 报告消息是用户新发的话（不是工具结果）：官方直连时交互式的新一轮请求带 safeguards，工具结果的续请求不带。
+func isNewPrompt(m *jsonv.Node) bool {
+	return str(m.Get("role")) == "user" && !onlyToolResults(m.Get("content"))
+}
+
 // matchPrev 对记下的状态：模型相同、客户端的历史以记下的为前缀、紧跟的是记下的那个回答时返回状态和那条回答；对不上时 ans 是 nil。
-func matchPrev(st *plugin.Session, msgs *jsonv.Node, ds []uint64, model string) (old threadState, ans *jsonv.Node) {
-	if st == nil || json.Unmarshal(st.Data, &old) != nil || old.N <= 0 || old.N >= msgs.Len() || old.Model != model {
+func matchPrev(st *plugin.Session, msgs *jsonv.Node, ds []uint64, model, entrypoint string) (old threadState, ans *jsonv.Node) {
+	if st == nil || json.Unmarshal(st.Data, &old) != nil || old.N <= 0 || old.N >= msgs.Len() || old.Model != model || old.Entry != entrypoint {
 		return old, nil
 	}
 	ans = msgs.Index(old.N)

@@ -8,7 +8,7 @@ import (
 	"rosetta/sdk/plugin"
 )
 
-// 额度探测（类别 llm.ClassQuotaProbe）照官方组装：交互式 Claude Code 2.1.331 启动时发的那一个（源码 qt()，source "quota_check"；
+// 额度探测（类别 llm.ClassQuotaProbe）照官方组装：交互式 Claude Code 2.1.358 启动时发的那一个（源码 qt()，source "quota_check"；
 // 样本 tui-unset/two-turn/009）。请求体只有四个键，不流式：
 //
 //	{"model":"claude-haiku-4-5-20251001","max_tokens":1,"messages":[{"role":"user","content":"quota"}],
@@ -23,10 +23,15 @@ import (
 func (b *ccBuild) buildQuota(in plugin.Input[ir.Request], out *plugin.OutRequest, sig claude.Signaler) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
 	b.class, b.cloaked = classQuota, !b.o.isClaudeCode(b.client)
 	b.session, b.toolsHdr = sessionOf(b.client, b.a), "[]"
-	raw := in.Raw.Body
-	if in.Mid != nil {
-		var err error
-		if raw, _, err = claude.EncodeRequest(in.Mid, b.o.MaxTokens); err != nil {
+	var raw []byte
+	if rawInput(in, b.a) {
+		raw = in.Raw.Body
+	} else {
+		mid, err := in.Request()
+		if err != nil {
+			return nil, nil, err
+		}
+		if raw, _, err = (claude.Codec{}).EncodeRequest(mid, claude.EncodeOptions{MaxTokens: b.o.MaxTokens}); err != nil {
 			return nil, nil, err
 		}
 	}

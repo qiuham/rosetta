@@ -2,12 +2,12 @@
 // 两个转换器共用这个包的代码：
 //
 //	anthropic-key      Anthropic 官方 API key。POST {地址}/v1/messages?beta=true，鉴权头 X-Api-Key，默认身份只有 anthropic-version
-//	anthropic-sub      Claude 订阅号（Pro、Max）。同一个地址，鉴权头 Authorization: Bearer；照官方 Claude Code 2.1.331 组装
+//	anthropic-sub      Claude 订阅号（Pro、Max）。同一个地址，鉴权头 Authorization: Bearer；照官方 Claude Code 2.1.358 组装
 //	                   （official.go、assemble.go、thread.go），anthropic-beta 一定带 oauth-2025-04-20
 //
 // Claude 入口来的请求两头直通：请求体从原文改（anthropic-sub 照官方组装；anthropic-key 原样发），回复原样写回
 // （anthropic-sub、anthropic-key 的回复头只留 replyHeaders，去掉上游的身份头）。
-// 别的入口（Responses）走中间格式：请求由 claude.EncodeRequest 生成，回复由 claude.Decoder 读（claude 格式的编解码在 SDK 的
+// 别的入口（Responses）走中间格式：请求由 claude.Codec.EncodeRequest 生成，回复由 claude.Decoder 读（claude 格式的编解码在 SDK 的
 // rosetta/sdk/format/claude，v5-deepseek 从本包搬去）。
 // 数 token（操作 count_tokens）也直通，路径换成 count_tokens，上游的回复整个原样回（回复头同上）。
 //
@@ -16,6 +16,7 @@ package anthropic
 
 import (
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -77,7 +78,7 @@ var subDefaults = func() *SubOptions {
 
 // KeyDefaults 是 anthropic-key 第 1 层默认值：TLS 档案、错误表、disable_messages（official.yaml，和 anthropic-sub 同一套）。
 func KeyDefaults() KeyOptions {
-	return KeyOptions{Options: claude.Options{Base: opt.Base{TLS: subDefaults.TLS}, Wire: subDefaults.Wire, KeyWire: claude.DefaultKeyWire(),
+	return KeyOptions{Options: claude.Options{Base: opt.Base{TLS: subDefaults.TLS.Clone()}, Wire: subDefaults.Wire, KeyWire: claude.DefaultKeyWire(),
 		Common: llm.Common{Errors: subDefaults.Errors, DisableMessages: subDefaults.DisableMessages}},
 		Relay: Relay{ForwardPrefixes: slices.Clone(subDefaults.ForwardPrefixes), ForwardHeaders: slices.Clone(subDefaults.ForwardHeaders),
 			ReplyHeaders: slices.Clone(subDefaults.ReplyHeaders)}}
@@ -87,9 +88,11 @@ func KeyDefaults() KeyOptions {
 // 映射给新的一份：分层加载按键盖映射，会改到 YAML 解进去的那个映射。
 func SubDefaults() SubOptions {
 	o := *subDefaults
+	o.TLS = subDefaults.TLS.Clone()
 	o.ModelMap = maps.Clone(o.ModelMap)
 	o.Params = maps.Clone(o.Params)
 	o.ClaudeCode.SynthHeaders = maps.Clone(o.ClaudeCode.SynthHeaders)
+	o.ClaudeCode.SystemSplit = maps.Clone(o.ClaudeCode.SystemSplit)
 	o.ClaudeCode.RequestClass = maps.Clone(o.ClaudeCode.RequestClass)
 	o.ClaudeCode.FirstPartyClass = maps.Clone(o.ClaudeCode.FirstPartyClass)
 	o.APIHeaders = maps.Clone(o.APIHeaders)
@@ -114,8 +117,11 @@ func (o *SubOptions) Validate() error {
 	if cc.ThreadTTL < 0 {
 		errs = append(errs, errors.New("claude_code.thread_ttl 不能是负数"))
 	}
-	if cc.SystemSplit != "" && len(cc.SystemSplit) != 64 {
-		errs = append(errs, errors.New("claude_code.system_split 要是 64 位十六进制（sha256）"))
+	for ep, h := range cc.SystemSplit {
+		b, err := hex.DecodeString(h)
+		if strings.TrimSpace(ep) == "" || ep != strings.TrimSpace(ep) || err != nil || len(b) != 32 {
+			errs = append(errs, errors.New("claude_code.system_split 的入口名不能为空或带空白、哈希要是 64 位十六进制（sha256）"))
+		}
 	}
 	for _, b := range cc.FirstPartyBetas {
 		if !slices.Contains(cc.BetaOrder, b) {

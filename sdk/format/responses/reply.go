@@ -604,6 +604,14 @@ func (e *replyEncoder) StreamError(x ir.ErrorInfo) {
 	}
 	e.failed = true
 	b := e.eventHead("response.failed")
+	if x.Code != "" {
+		// 上下文超限这类带具体 code 的已提交失败：精简错误事件，不带之前的输出项和用量。
+		b = append(b, `,"response":{"id":"","object":"response","created_at":0,"status":"failed","output":[],"error":`...)
+		b = appendFailedError(b, x)
+		e.out.Event(&sse.Event{Name: "response.failed", Data: jsonv.ParseBodyTrusted(append(b, "}}"...))})
+		e.closed = true
+		return
+	}
 	b = append(b, `,"response":`...)
 	b = e.appendResponse(b, "failed", "")
 	b = b[:len(b)-1] // 去掉 response 对象的 }，补 error

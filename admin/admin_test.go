@@ -241,10 +241,10 @@ func TestConverters(t *testing.T) {
 	for _, c := range body.Converters {
 		names = append(names, c.Name)
 		if c.Name == "codex" {
-			if c.Defaults["client_version"] != "0.172.0" || c.Schema.Properties["client_version"].Default != "0.172.0" {
+			if c.Defaults["client_version"] != "0.180.0" || c.Schema.Properties["client_version"].Default != "0.180.0" {
 				t.Errorf("codex 的默认值：%v；Schema 的 client_version：%+v", c.Defaults, c.Schema.Properties["client_version"])
 			}
-			// TLS 档案（通用选项 tls）：Schema 里有，默认值是 Codex 0.172.0 的档案（套件第一个 0x1302 = 4866）。
+			// TLS 档案（通用选项 tls）：Schema 里有，默认值是 Codex 0.180.0 的档案（套件第一个 0x1302 = 4866）。
 			tls, _ := c.Defaults["tls"].(map[string]any)
 			if cs, _ := tls["cipher_suites"].([]any); len(cs) != 10 || cs[0] != 4866.0 || tls["shuffle_extensions"] != true {
 				t.Errorf("codex 默认的 tls：%v", c.Defaults["tls"])

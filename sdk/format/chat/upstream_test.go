@@ -21,7 +21,7 @@ func TestUpstreamOptions(t *testing.T) {
 	}
 	build := func(o *Options) *plugin.OutRequest {
 		t.Helper()
-		out, _, err := Upstream{}.Build(plugin.Input[ir.Request]{Mid: req(), Raw: &plugin.Req{}}, &plugin.Attempt{Opts: o})
+		out, _, err := Upstream{}.Build(plugin.MidInput[ir.Request](&plugin.Req{}, req()), &plugin.Attempt{Opts: o})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,5 +77,88 @@ func TestTokenMeters(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// reasoning_passback 选项：默认 tool_calls 只回传带工具调用的轮次；always 总回传；非法值加载报错。
+func TestReasoningPassbackOption(t *testing.T) {
+	req := func() *ir.Request {
+		return &ir.Request{Messages: []ir.Message{
+			{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("q")}}},
+			{Role: ir.RoleAssistant, Blocks: []ir.Block{
+				{Kind: ir.KindThinking, Text: ir.S("想")},
+				{Kind: ir.KindText, Text: ir.S("答")},
+			}},
+		}}
+	}
+	build := func(o *Options) string {
+		t.Helper()
+		out, _, err := Upstream{}.Build(plugin.MidInput[ir.Request](&plugin.Req{}, req()), &plugin.Attempt{Opts: o})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out.Body)
+	}
+	d, err := opt.Load(DefaultOptions())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.ReasoningPassback != ReasoningToolCalls {
+		t.Fatalf("默认 reasoning_passback=%q", d.ReasoningPassback)
+	}
+	if body := build(d); strings.Contains(body, "reasoning_content") {
+		t.Errorf("默认 tool_calls 下纯文本轮次不该回传思考：%s", body)
+	}
+	o, err := opt.Load(DefaultOptions(), []byte("reasoning_passback: always\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := build(o); !strings.Contains(body, `"reasoning_content":"想"`) {
+		t.Errorf("always 要回传思考：%s", body)
+	}
+	if _, err := opt.Load(DefaultOptions(), []byte("reasoning_passback: sometimes\n")); err == nil {
+		t.Error("非法 reasoning_passback 要报错")
+	}
+}
+
+func TestChatPassRequest(t *testing.T) {
+	raw := []byte(`{"model":"a","messages":[]}`)
+	out, drops, err := (Codec{}).PassRequest(raw, PassOptions{})
+	if err != nil || len(drops) != 0 || len(out) != len(raw) || &out[0] != &raw[0] {
+		t.Fatalf("恒等要返回原字节、不复制：%v %v", out, err)
+	}
+	out, _, err = (Codec{}).PassRequest(raw, PassOptions{ModelMap: map[string]string{"a": "b"}})
+	if err != nil || string(out) != `{"model":"b","messages":[]}` {
+		t.Fatalf("model_map：%s %v", out, err)
+	}
+}
+
+func TestChatAcceptByActualStreaming(t *testing.T) {
+	raw := []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`)
+	mid := &ir.Request{Model: "m", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}}
+	for _, c := range []struct {
+		name   string
+		client string
+		body   []byte
+		stream bool
+		want   string
+	}{
+		{"同格式非流式直通", "chat", raw, false, ""},
+		{"同格式流式直通", "chat", raw, true, "text/event-stream"},
+		{"跨格式转换", "claude", raw, false, "text/event-stream"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := plugin.NewInput[ir.Request](&plugin.Req{Body: c.body}, func() (*ir.Request, error) { return mid, nil })
+			out, _, err := Upstream{}.Build(in, &plugin.Attempt{ClientFormat: c.client, ClientStream: c.stream})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := out.Header.Get("Accept"); got != c.want {
+				t.Fatalf("Accept=%q，要 %q", got, c.want)
+			}
+			if c.client == "chat" && string(out.Body) != string(raw) {
+				t.Errorf("直通请求体要原样：%s", out.Body)
+			}
+		})
 	}
 }

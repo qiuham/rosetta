@@ -22,7 +22,6 @@ responses_path: /v2/responses
 verbosity: high
 reasoning_context: this_turn
 access_programs: {cyber: elevated}
-mcp_attribution: '{"status":"x"}'
 turn_metadata: {sandbox: none, analytics_enabled: false}
 `))
 	if err != nil {
@@ -31,7 +30,7 @@ turn_metadata: {sandbox: none, analytics_enabled: false}
 	// HTTP
 	a := unitAttempt("https://relay.example.com/codex")
 	a.Opts = o
-	out, _, err := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, a)
+	out, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,16 +47,19 @@ turn_metadata: {sandbox: none, analytics_enabled: false}
 		t.Errorf("accept：%q", out.Header.Get("accept"))
 	}
 	body := string(out.Body)
-	for _, want := range []string{`"verbosity":"high"`, `"context":"this_turn"`, `"mcp_attribution":"{\"status\":\"x\"}"`,
+	for _, want := range []string{`"verbosity":"high"`, `"context":"this_turn"`, `"originator":"codex_exec"`,
 		`\"sandbox\":\"none\"`, `\"analytics_enabled\":false`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("请求体里没有 %s：%s", want, body)
 		}
 	}
+	if strings.Contains(body, "mcp_attribution") {
+		t.Errorf("0.180 不再发送 mcp_attribution：%s", body)
+	}
 	// WebSocket
 	a = unitAttempt(official)
 	a.Opts = o
-	out, _, err = codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, a)
+	out, _, err = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +74,10 @@ turn_metadata: {sandbox: none, analytics_enabled: false}
 	if _, err := opt.Load(codex.Defaults(), []byte(`quota_path: wham`)); err == nil {
 		t.Error("quota_path 不以 / 开头要报错")
 	}
+	// 0.180 删掉的旧字段：未知键拒绝，不做兼容读取
+	if _, err := opt.Load(codex.Defaults(), []byte(`mcp_attribution: '{"status":"x"}'`)); err == nil {
+		t.Error("旧 mcp_attribution 配置要按未知键报错")
+	}
 }
 
 // 默认值下头的先后和不排时一样（第四关另外比样本）：两种头顺序列表的默认值把组装出的头全列到了。
@@ -80,7 +86,7 @@ func TestDefaultHeaderOrderComplete(t *testing.T) {
 	for base, order := range map[string][]string{official: d.WSHeaderOrder, "https://relay.example.com/codex": d.HTTPHeaderOrder} {
 		a := unitAttempt(base)
 		a.StickyKey = "s1"
-		out, _, err := codex.Converter{}.Build(plugin.Input[ir.Request]{Mid: unitReq()}, a)
+		out, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
 		if err != nil {
 			t.Fatal(err)
 		}

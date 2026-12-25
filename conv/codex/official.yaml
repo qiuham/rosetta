@@ -1,8 +1,9 @@
 # Codex 转换器的第 1 层默认值里随官方版本变的值（设计稿 6.4、7.2）。结构在 Go（official.go、conv.go、ws.go）。
-# 照官方 Codex 0.172.0（npm @openai/codex），订阅登录，codex exec；2026-11-24 对真实上游录的样本
-# （testdata/private/official/codex/0.172.0/exec-unset、exec-openai：内置 provider 走 WebSocket；exec-custom：自定义 provider 走 HTTP）。
+# 照官方 Codex 0.180.0（npm @openai/codex），订阅登录，codex exec；0.180.0 私有样本路径
+# （testdata/private/official/codex/0.180.0/exec-unset、exec-openai：内置 provider 走 WebSocket；exec-custom：自定义 provider 走 HTTP；
+# 历史 0.172.0 样本说明见 git 历史）。
 # 官方升级时：重新录样本 → 跑第四关（conv/codex 的 TestOfficial*）→ 改这里。
-client_version: 0.172.0
+client_version: 0.180.0
 originator: codex_exec
 # 交互式 Codex（codex，TUI）的 originator：客户端是交互式时用它（Claude Code 交互式、originator 是它的 Responses 客户端；
 # 样本 tui-unset、tui-openai，capture-real-report 第三节）。
@@ -14,19 +15,28 @@ beta_features: remote_compaction_v2
 # 照官方组装用的值（结构在 Go：conv.go 的 ws、http，official.go）。样本 exec-unset（WebSocket）、exec-custom（HTTP）。
 # User-Agent：官方 get_codex_user_agent 的拼法。
 user_agent: "{originator}/{version} ({platform}) {terminal} ({originator}; {version})"
-# WebSocket 握手头的先后（样本 exec-unset 的 GET /backend-api/codex/responses）。x-codex-turn-state 的位置是推断（照 HTTP）。
+# WebSocket 握手头的先后（样本 exec-unset 的 GET /backend-api/codex/responses）。x-codex-turn-state 不在握手头里（放 WS 请求体
+# client_metadata，见 official.go）。
 ws_header_order: [Host, Connection, Upgrade, Sec-WebSocket-Version, Sec-WebSocket-Key, chatgpt-account-id, authorization,
-  user-agent, originator, version, x-codex-beta-features, x-client-request-id, session-id, thread-id, x-codex-window-id,
-  x-codex-turn-metadata, x-codex-turn-state, x-codex-routing-hint, openai-beta, sec-websocket-extensions]
+  user-agent, originator, version, x-codex-exclude-stream-fields, x-codex-exclude, x-codex-beta-features,
+  x-client-request-id, session-id, thread-id, x-codex-window-id, x-codex-turn-metadata, x-codex-routing-hint,
+  openai-beta, x-codex-installation-id, sec-websocket-extensions]
 # HTTP 请求头的先后（样本 exec-custom）。
-http_header_order: [x-codex-beta-features, x-codex-window-id, x-codex-turn-metadata, x-codex-turn-state,
-  x-openai-internal-codex-responses-lite, x-client-request-id, session-id, thread-id, accept, content-type, authorization,
-  chatgpt-account-id, originator, user-agent, accept-encoding, host, content-length]
+http_header_order: [x-codex-exclude-stream-fields, x-codex-exclude, x-codex-beta-features, x-codex-window-id,
+  x-codex-turn-metadata, x-codex-turn-state, x-openai-internal-codex-responses-lite, x-client-request-id, session-id, thread-id,
+  accept, content-type, authorization, chatgpt-account-id, originator, x-codex-installation-id, user-agent, accept-encoding, host,
+  content-length]
 openai_beta: responses_websockets=2026-02-06
 ws_extensions: "permessage-deflate; client_max_window_bits"
 responses_lite: "true"
 accept: text/event-stream
 accept_encoding: zstd,gzip # 对话（HTTP）、查额度、查卡都用它
+# Codex 0.180.0 新增的两个响应排除头（HTTP 和 WS 握手都发，不进请求体）：x-codex-exclude 默认
+# UsageAttributionPolicy::Exclude = tools,usage.attribution（改成 tools 相当于 Retain）；x-codex-exclude-stream-fields
+# 默认 delta.sequence_number,reasoning.added.encrypted_content。空串不写；headers 选项仍可覆盖/空值/删除。
+# 头顺序按源码插入顺序推断（Rust http HeaderMap 线上顺序不稳定，待 0.180 私有抓包校正）。
+exclude: "tools,usage.attribution"
+exclude_stream_fields: "delta.sequence_number,reasoning.added.encrypted_content"
 responses_path: /responses
 quota_path: /wham/usage # 样本 tui-unset 的 side/*-wham_usage
 credits_path: /wham/rate-limit-reset-credits # 样本 tui-unset 的 side/*-wham_rate-limit-reset-credits；用卡加 /consume
@@ -36,8 +46,9 @@ access_programs: {cyber: standard}
 # Codex 收的 service_tier（sub2api openai_gateway_request_body.go 1799-1817）；fast 写成 priority，别的值不发。
 service_tiers: {priority: priority, flex: flex, auto: auto, default: default, scale: scale, ultrafast: ultrafast, fast: priority}
 output_schema_name: codex_output_schema
-mcp_attribution: '{"status":"none"}'
 guardian_credits: "true"
+tui_reasoning_summary: auto
+tui_reasoning_summary_delivery: sequential_cutoff
 turn_metadata:
   agent_name: /root
   sandbox: seccomp
@@ -46,9 +57,11 @@ turn_metadata:
   node_repl_auto_review_required: true
   node_repl_disabled: false
   analytics_enabled: true
+  workspace_kind: projectless
 # auto：节点地址的主机是 chatgpt.com 时走 WebSocket（官方内置 provider 的形状），别的地址走 HTTP（官方自定义 provider 的形状）。
 transport: auto
 ws_host: chatgpt.com
+ws_fallback_cooldown: 300 # 临时回退到 HTTP 的冷却秒数（Codex 0.180.0 WEBSOCKET_FALLBACK_COOLDOWN = 5 分钟）
 system_prompt:
   remove:
     - {prefix: "x-anthropic-billing-header:"}

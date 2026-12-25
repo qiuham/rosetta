@@ -15,8 +15,7 @@ import (
 // meterUp 是假上游转换器：读者每个事件交 n 个 PerRequest 计量（替换），例：转换器交的 4 个 token 数。
 type meterUp struct{ n int }
 
-func (meterUp) Format() string                 { return "m" }
-func (meterUp) Mode(string, string, bool) Mode { return Mode{} }
+func (meterUp) Format() string { return "m" }
 func (u meterUp) Build(Input[int], *Attempt) (*OutRequest, UpstreamReader[int], error) {
 	return &OutRequest{Transport: TransportHTTP, Method: "POST", Path: "/up", Header: Header{{Name: "authorization", Slot: SlotRequired}},
 		Body: []byte("{}")}, &meterReader{n: u.n}, nil

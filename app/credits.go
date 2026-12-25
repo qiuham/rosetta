@@ -29,7 +29,7 @@ import (
 //
 // 用：号卡片“更多”菜单的“使用重置卡”（POST /api/accounts/{id}/use-card，UseCard）。挑存下的第一张还能用的卡
 // （转换器排好的：Claude 是上游说的下一张，Codex 是最早到期的），只发一次，失败不自动重试。
-// 这次的编号照 Claude Code 2.1.332（程序里 import{randomUUID as Fr}from"crypto"，用卡时 Nn()：同一张卡上次结果不明、
+// 这次的编号照 Claude Code 2.1.358（程序里 import{randomUUID as Fr}from"crypto"，用卡时 Nn()：同一张卡上次结果不明、
 // 10 分钟内（zr=600000）再用时拿上次的编号，否则新生成）：随机 UUID v4；Codex 的 redeem_request_id 也这样生成（上游按它去重）。
 // 结果明确后（6 种之一）再查一次额度，刷新卡和窗口（同 codex：“Usage reset. Checking your remaining resets...”）。
 

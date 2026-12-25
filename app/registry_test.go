@@ -51,7 +51,7 @@ func TestPlugins(t *testing.T) {
 		http1    bool
 	}
 	want := map[string]info{
-		// 第 2 步：Codex 照官方 0.172.0 组装，固定头换成官方的小写头名、按请求算出来的头和 WebSocket 握手的头。
+		// 第 2 步：Codex 照官方 0.180.0 组装，固定头换成官方的小写头名、按请求算出来的头和 WebSocket 握手的头。
 		"openai": {"openai", []llm.Format{llm.FormatResponses}, []string{"authorization", "chatgpt-account-id", "content-type",
 			"accept", "accept-encoding", "session-id", "thread-id", "x-client-request-id", "x-codex-window-id", "x-codex-turn-metadata",
 			"x-codex-turn-state", "openai-beta", "sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions"},
@@ -212,7 +212,6 @@ func Defaults() Options { return Options{Greeting: "hi"} }
 type Converter struct{}
 
 func (Converter) Format() string                       { return "fake" }
-func (Converter) Mode(string, string, bool) core.Mode { return core.Mode{} }
 func (Converter) Build(core.Input[ir.Request], *core.Attempt) (*core.OutRequest, core.UpstreamReader[ir.Event], error) {
 	return nil, nil, errors.New("fake")
 }
@@ -285,7 +284,7 @@ func TestSnapshotRejectsBadConverter(t *testing.T) {
 // 只有 api key 转换器的（compatible）是空串。
 func TestClientVersion(t *testing.T) {
 	for conf, want := range map[string]map[string]string{
-		"": {pluginids.OpenAI: "0.172.0", pluginids.DeepSeek: "", "nope": ""},
+		"": {pluginids.OpenAI: "0.180.0", pluginids.DeepSeek: "", "nope": ""},
 		"plugin_settings:\n  openai: {client_version: 0.180.0}\n": {pluginids.OpenAI: "0.180.0"},
 	} {
 		dir := t.TempDir()
@@ -303,7 +302,7 @@ func TestClientVersion(t *testing.T) {
 			}
 		}
 	}
-	if ClientVersion("Codex") != "0.172.0" || ClientVersion("agy") != "1.5.18" || ClientVersion("nope") != "" {
+	if ClientVersion("Codex") != "0.180.0" || ClientVersion("agy") != "1.5.18" || ClientVersion("nope") != "" {
 		t.Errorf("照的客户端版本：Codex %q，agy %q", ClientVersion("Codex"), ClientVersion("agy"))
 	}
 }

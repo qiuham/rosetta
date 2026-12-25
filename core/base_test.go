@@ -12,8 +12,7 @@ import (
 // baseUp 的请求写 OutRequest.Base：地址不接节点地址，接 Base。
 type baseUp struct{ base string }
 
-func (baseUp) Format() string                 { return "b" }
-func (baseUp) Mode(string, string, bool) Mode { return Mode{} }
+func (baseUp) Format() string { return "b" }
 func (u baseUp) Build(Input[int], *Attempt) (*OutRequest, UpstreamReader[int], error) {
 	return &OutRequest{Transport: TransportHTTP, Method: "GET", Base: u.base, Path: "/wham/usage",
 		Header: Header{{Name: "authorization", Slot: SlotRequired}}}, &sessReader{}, nil

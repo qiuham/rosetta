@@ -679,7 +679,7 @@ const ResourceMax = 256 << 10
 var resourceName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$`)
 
 // ReadResource 读选项里写的资源（私有的长文本，设计稿 6.2、6.4）：只从配置目录的 resources/ 下读，资源名就是相对路径
-// （例：claude-code/2.1.331/subscriber-extras.json → <配置目录>/resources/claude-code/2.1.331/subscriber-extras.json）；
+// （例：claude-code/2.1.358/subscriber-extras.json → <配置目录>/resources/claude-code/2.1.358/subscriber-extras.json）；
 // 名字只许字母、数字、. _ - 和分段的 /，不许出目录；一个最多 ResourceMax。
 func ReadResource(dir, name string) ([]byte, error) {
 	if !resourceName.MatchString(name) || strings.Contains(name, "..") {

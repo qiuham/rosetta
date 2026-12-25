@@ -21,6 +21,11 @@ type Signal struct {
 	CredentialInvalid bool          // 凭据失效：调 Credentials.Invalid，等新凭据
 	Marks             []string      // 下一次尝试交给同一个转换器的标记，例："strip_thinking"
 	Reason            string        // 日志和记录用，也是 Times 的计数键，例："usage_limit"
+	// Session 是失败时也要记下的会话状态（nil 表示不更新；失败被取消时不写）。成功时的状态仍走 Step.Session。
+	// 转换器自己负责完整编码，写了以后不再改。
+	Session []byte
+	// Exhausted 是 RetrySame 次数/预算用完后改用的信号（可选；只用一次，例 WebSocket 流错误重试耗尽改走 HTTP）。
+	Exhausted *Signal
 }
 
 // MaxEject 是一次摘除的上限：8 天。

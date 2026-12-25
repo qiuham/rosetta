@@ -142,7 +142,7 @@ func checkStoredNoReload(t *testing.T, e *env, before config.Status) {
 	}
 }
 
-// checkAfterSync：拉到清单以后能接模型；Version 头跟第 1 层默认值（0.172.0）；/status 有清单数，不带清单本身。
+// checkAfterSync：拉到清单以后能接模型；Version 头跟第 1 层默认值（0.180.0）；/status 有清单数，不带清单本身。
 func checkAfterSync(t *testing.T, e *env) {
 	t.Helper()
 	e.fc.Push(fakecodex.Text("resp_1", "好的。"))
@@ -152,8 +152,8 @@ func checkAfterSync(t *testing.T, e *env) {
 		t.Fatalf("拉到清单以后：%d %v", res.StatusCode, content)
 	}
 	r := e.responses()[0]
-	if upstreamBody(t, r)["model"] != "gpt-6.1-sol" || r.Header.Get("Version") != "0.172.0" ||
-		r.Header.Get("User-Agent") != "codex_exec/0.172.0 (Ubuntu 22.4.0; x86_64) xterm-256color (codex_exec; 0.172.0)" {
+	if upstreamBody(t, r)["model"] != "gpt-6.1-sol" || r.Header.Get("Version") != "0.180.0" ||
+		r.Header.Get("User-Agent") != "codex_exec/0.180.0 (Ubuntu 22.4.0; x86_64) xterm-256color (codex_exec; 0.180.0)" {
 		t.Fatalf("上游请求：%v %v", upstreamBody(t, r)["model"], r.Header)
 	}
 
@@ -169,7 +169,7 @@ func checkAfterSync(t *testing.T, e *env) {
 }
 
 // 自动补拉（Catalog.Run）：号还没有清单时 rosetta 自己拉一次，不用手动同步；拉清单的 client_version 和 Version 头
-// 是转换器照的版本号（official.yaml 的 0.172.0），和发对话一样。之后加的号（数据库里多一个号）也补上。
+// 是转换器照的版本号（official.yaml 的 0.180.0），和发对话一样。之后加的号（数据库里多一个号）也补上。
 func TestAutoFillModels(t *testing.T) {
 	e, _ := newSyncEnv(t, "", []string{"cx01"}, nil)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -196,7 +196,7 @@ func TestAutoFillModels(t *testing.T) {
 			models = append(models, r)
 		}
 	}
-	if len(models) != 1 || models[0].Header.Get("Version") != "0.172.0" {
+	if len(models) != 1 || models[0].Header.Get("Version") != "0.180.0" {
 		t.Fatalf("自动补拉应该拉 1 次，用转换器照的版本号：%d 次 %v", len(models), models)
 	}
 	// 命令行加号（rosetta account add）：另一个进程写数据库，这里另开一个连接写
@@ -251,7 +251,7 @@ func TestUnlistedModelWarns(t *testing.T) {
 // 插件设置的 headers 是选项的写法（名字、值的列表，不换 {version}）；号的头是映射，值里的 {version} 换成版本号。
 func TestHeaderLayersEndToEnd(t *testing.T) {
 	e, _ := newSyncEnv(t, `models: ["gpt-*"], replace_headers: true, pass_headers: ["x-trace-*"], `+
-		`headers: [{name: User-Agent, value: "mine/0.172.0"}, {name: X-Who, value: plugin}]`,
+		`headers: [{name: User-Agent, value: "mine/0.180.0"}, {name: X-Who, value: plugin}]`,
 		[]string{"cx01"}, map[string]map[string]string{"cx01": {"X-Who": "cx01-{version}"}})
 	e.fc.Push(fakecodex.Text("resp_1", "好的。"))
 	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/v1/messages", strings.NewReader(round1Body()))
@@ -265,7 +265,7 @@ func TestHeaderLayersEndToEnd(t *testing.T) {
 	_ = readAll(t, res.Body)
 	_ = res.Body.Close()
 	h := e.responses()[0].Header
-	if h.Get("User-Agent") != "mine/0.172.0" || h.Get("X-Who") != "cx01-0.172.0" || h.Get("X-Other") != "" || h.Get("X-Api-Key") != "" {
+	if h.Get("User-Agent") != "mine/0.180.0" || h.Get("X-Who") != "cx01-0.180.0" || h.Get("X-Other") != "" || h.Get("X-Api-Key") != "" {
 		t.Fatalf("上游收到的头：%v", h)
 	}
 	bearer(t, e.responses()[0], "test-access-cx01")

@@ -20,8 +20,7 @@ import (
 // 上游回 "end" 算读完；回 "fail" 算流里失败。
 type heldUp struct{}
 
-func (heldUp) Format() string                 { return "h" }
-func (heldUp) Mode(string, string, bool) Mode { return Mode{} }
+func (heldUp) Format() string { return "h" }
 func (heldUp) Build(in Input[int], a *Attempt) (*OutRequest, UpstreamReader[int], error) {
 	mode := in.Raw.Header.Get("X-Mode")
 	if mode == "http" {

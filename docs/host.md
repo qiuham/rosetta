@@ -485,7 +485,7 @@ api key 号只写一项：`{"api_key": "sk-…"}`，存进 `access_token` 列，
 6. **数据库不进热加载的哈希。**刷新会改凭据，不能因此重编规则。
 6a. **主动刷新（v2-refresh，11-26）。**没请求的号也要在令牌过期前刷：
    - 后台每 5 秒看一遍当前快照里的号（照 CPA `conductor_refresh.go` 第 29 行），离过期不到执行器的提前量（`Skew`）就刷，最多同时 16 个。停用的号不在快照里，不刷；`state` 不是 `ok` 的号不刷。用的是请求里同一份刷新代码（规矩 2 到 5、租约），所以交班时新旧进程只发一次。
-   - 提前量照官方客户端：anthropic 5 分钟（Claude Code 2.1.332 的 `isOAuthTokenExpired`：`now+300000>=expiresAt`）；google 10 秒（agy 带 golang.org/x/oauth2，库默认 `defaultExpiryDelta` 10 秒，推断 agy 没改）；openai 照旧 3 分钟（sub2api）：codex 是 Rust 二进制，样本里没有刷新请求，官方的时机没核实。
+   - 提前量照官方客户端：anthropic 5 分钟（Claude Code 2.1.332 的 `isOAuthTokenExpired`：`now+300000>=expiresAt`；本轮 2.1.358 未重核）；google 10 秒（agy 带 golang.org/x/oauth2，库默认 `defaultExpiryDelta` 10 秒，推断 agy 没改）；openai 照旧 3 分钟（sub2api）：codex 是 Rust 二进制，样本里没有刷新请求，官方的时机没核实。
    - 管理员能手动刷新（`POST /api/accounts/{id}/refresh`、批量 `action: refresh`）：不看过期时刻马上刷；稍后再刷约好的时刻没到时也不刷。
    - 每次真的发了刷新请求，结果记进凭据的两列（`refreshed_at`、`refresh_error`，`store.RefreshResult`）：原因是分类后的中文（`oauth.Why`，例“授权已撤销”“连不上刷新地址”）。新令牌写进库（`SaveTokens` 写 `ok`）时清掉原因。下次刷新的时刻不存，现算（`oauth.Tokens.Next`）。
 7. 本步只用假服务。不读 `~/.codex/auth.json` 等真实凭据。
@@ -1583,7 +1583,7 @@ func AppendJSON(dst []byte, r *Request) []byte     // 手写的追加，键名�
   - `User-Agent: codex_cli_rs/{version} (Ubuntu 22.4.0; x86_64) xterm-256color`
   - `Originator: codex_cli_rs`
   - `Version: {version}`
-- 生效的版本号（11-25 起）：上游 oauth 号的转换器选项的 `client_version`。例子：Codex 是 `conv/codex/official.yaml` 的 0.172.0；上游写 `options: {client_version: 0.180.0}` 就用 0.180.0。`app.clientVersion` 算，交给执行器的 `Options.Version`。
+- 生效的版本号（11-25 起）：上游 oauth 号的转换器选项的 `client_version`。例子：Codex 是 `conv/codex/official.yaml` 的 0.180.0；上游写 `options: {client_version: 0.180.0}` 就用 0.180.0。`app.clientVersion` 算，交给执行器的 `Options.Version`。
 - 执行器单独用（测试）、没给 `Options.Version` 时用执行器的 `DefaultVersion`。
 - 以前的做法（11-25 删掉）：配置 `version` > 同步到的 > 数据库里的 > 代码默认值，后三个只升不降；后台按 `sync_every` 查 GitHub 最新正式版。查 GitHub 的约定（只认 `rust-v` 开头的正式版，`latest` 不行扫 `?per_page=30`）挪到了 `rosetta official check`（`official.LatestRelease`）。
 - 刷新令牌的请求也换 `{version}`，但只用默认身份的 `User-Agent`、`Originator`，不受配置的头影响（和以前一样）。
@@ -2147,7 +2147,7 @@ sub2api 的路径省掉 `sub2api-release-0214/backend/`，CPA 的省掉 `CLIProx
 6. **oauth 号不固定每个号的“设备指纹”：**两家不一致。sub2api 默认给每个 oauth 号存一份指纹（`User-Agent`、`x-stainless-*`），第一次见到的客户端的值存下来，以后都用它盖掉客户端的（`identity_service.go` 第 174 行 `GetOrCreateFingerprint`、第 328 行 `ApplyFingerprint`；`gateway_upstream_request.go` 第 88 到 103、194 到 197 行；同一处还按指纹改写请求体的 `metadata.user_id`，我们也不做）。CPA 的同类功能（`StabilizeDeviceProfile`）默认关，默认用客户端自己的值（`helps/claude_device_profile.go` 第 107 到 112 行，`claude_executor_request.go` 第 1636 到 1650 行）。选 CPA 的默认：不加每个号的状态和升级规则；以后要固定再单独做。
 7. 拉模型清单没有客户端，用默认身份（`OAuthProfile`，`User-Agent` 里是转换器照的版本号，18.2）。
 8. **请求类别和额度探测（11-24 用户定）：**请求类别（`llm.Class*`：main、subagent、title、quota_probe、followup、summary，名字暂定）是应用层的概念：入口转换器只读出几样（`llm.View`），`llm.Classify` 认类别，放进 `core.Inspect.Class`，核心原样交给上游转换器（`core.Attempt.Class`），anthropic-sub 按类别照官方组装（请求类别头、beta、换模型）。核心、sdk 只转交字符串（`scripts/check-layers.sh` 查）。额度探测改成手动（11-24 用户定：用户的客户端平时一直开着，官方只在客户端启动时发一次，网关按会话自动发反而比官方多）：管理接口 `POST /api/accounts/{id}/probe`（要登录）让应用层（`app/probe.go`）造一个中间格式的额度探测（类别 quota_probe），用 `core.Server.Send` 在这个号上走同一条转换器和核心发出去；报文照官方的额度探测（模型 `quota_model`，beta `quota_betas`，头照交互式 Claude Code），回复不给任何客户端；回复头 `anthropic-ratelimit-unified-5h/7d-*` 交成计量记进号的用量（普通请求的回复头也记），接口返回状态码和读到的 5 小时、7 天用量。上游的错误按转换器的信号处理这个号（例：429 摘除）。客户端自己发来的额度探测照旧按类别组装转发。应用层记每个号最近一次额度探测的时刻（手动的、客户端自己发来的都算；`Gateway.LastProbe`，探测接口的 `last_probe_at`；只在内存里，换进程不迁移），给以后“X 小时内没探测过就在下一次对话前补一次”的规则用（另做）。sub2api、CPA 没有这种做法（sub2api 另调 `/api/oauth/usage`，CPA 只读普通回复的头）。
-9. **用 key 登录的 Claude Code（11-24 用户定补）：**它比订阅登录的少三个工具（交互式 Artifact、SendFeedback、ShareOnboardingGuide；`claude -p` 只有 ShareOnboardingGuide）和第一条用户消息开头的 userEmail 块。anthropic-sub 照官方样本补上，邮箱用上游号自己的（profile 存下的、导入凭据 JSON 的 `email`，或账号层 `identity` 的 `email`；都没有就不补这块）。claude.ai 连接器的工具不补。客户端调到补上的工具时回 `is_error` 的工具结果接着跑（离线验过）。工具定义和块的文字是官方提示原文，不进仓库：选项 `claude_code.subscriber_extras`（暂定名）只写资源名（第 1 层默认 `claude-code/2.1.331/subscriber-extras.json`），原文是配置目录 `resources/` 下的这个文件，用 `scripts/cc-subscriber-extras.py` 从自己录的官方样本生成。资源在加载配置时读（单个最多 256 KB，名字不许出目录），缺文件时加载就报错、报出资源名（设计稿 6.4“私有的长文本放哪”）。
+9. **用 key 登录的 Claude Code（11-24 用户定补）：**它比订阅登录的少三个工具（交互式 Artifact、SendFeedback、ShareOnboardingGuide；`claude -p` 只有 ShareOnboardingGuide）和第一条用户消息开头的 userEmail 块。anthropic-sub 照官方样本补上，邮箱用上游号自己的（profile 存下的、导入凭据 JSON 的 `email`，或账号层 `identity` 的 `email`；都没有就不补这块）。claude.ai 连接器的工具不补。客户端调到补上的工具时回 `is_error` 的工具结果接着跑（离线验过）。工具定义和块的文字是官方提示原文，不进仓库：选项 `claude_code.subscriber_extras`（暂定名）只写资源名（第 1 层默认 `claude-code/2.1.358/subscriber-extras.json`），原文是配置目录 `resources/` 下的这个文件，用 `scripts/cc-subscriber-extras.py` 从自己录的官方样本生成。资源在加载配置时读（单个最多 256 KB，名字不许出目录），缺文件时加载就报错、报出资源名（设计稿 6.4“私有的长文本放哪”）。
 
 例子规则只剩 error 阶段：
 
@@ -2726,7 +2726,6 @@ plugin_settings:
 | OpenAI | `access_programs` | 访问计划 | codex | official.yaml |
 | OpenAI | `service_tiers` | 服务档位 | codex | official.yaml |
 | OpenAI | `output_schema_name` | 输出格式名 | codex | official.yaml |
-| OpenAI | `mcp_attribution` | MCP 归属 | codex | official.yaml |
 | OpenAI | `guardian_credits` | 守护点数 | codex | official.yaml |
 | OpenAI | `turn_metadata.agent_name` | 代理名 | codex | official.yaml |
 | OpenAI | `turn_metadata.sandbox` | 沙箱 | codex | official.yaml |

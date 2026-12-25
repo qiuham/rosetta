@@ -125,7 +125,7 @@ func newEncode(c encCase) encResult {
 	if err == nil {
 		var out *core.OutRequest
 		now := time.Unix(1763600000, 0)
-		out, _, err = anthropic.Key{}.Build(core.Input[ir.Request]{Mid: r, Raw: &core.Req{}},
+		out, _, err = anthropic.Key{}.Build(core.MidInput[ir.Request](&core.Req{}, r),
 			&core.Attempt{Node: acctID, ClientFormat: "responses", Caller: callerKey, StickyKey: sticky, N: 1, RequestID: "req0123456789abc", Start: now, Now: now})
 		if err == nil {
 			return encResult{Name: c.name, Body: bodyText(out.Body, c.digest)}

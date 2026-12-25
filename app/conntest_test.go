@@ -100,7 +100,7 @@ func TestConnTestAnthropic(t *testing.T) {
 	res, err = e.gw.TestAccount(ctx, "cc01", "claude-t2")
 	testOK(t, res, err, "你好")
 	up = e.models("/v1/messages")
-	if r := up[1]; r.Header.Get("Authorization") != "Bearer test-oauth-access-0" || !strings.HasPrefix(r.Header.Get("User-Agent"), "claude-cli/2.1.331 ") ||
+	if r := up[1]; r.Header.Get("Authorization") != "Bearer test-oauth-access-0" || !strings.HasPrefix(r.Header.Get("User-Agent"), "claude-cli/2.1.358 ") ||
 		!strings.Contains(string(r.Body), "x-anthropic-billing-header") {
 		t.Fatalf("订阅号要照官方组装：%v %s", r.Header, r.Body)
 	}

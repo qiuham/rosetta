@@ -214,14 +214,26 @@ func TestChatDirectCompatible(t *testing.T) {
 		t.Fatalf("流式回复 %d：\n%s", status, body)
 	}
 	reqs := e.models("/chat/completions")
-	if r := reqs[0]; r.Path != "/v1/chat/completions" || string(r.Body) != in || r.Header.Get("Authorization") != "Bearer test-api-key" {
+	if len(reqs) != 1 {
+		t.Fatalf("流式上游收到 %d 个请求", len(reqs))
+	}
+	if r := reqs[0]; r.Path != "/v1/chat/completions" || string(r.Body) != in || r.Header.Get("Authorization") != "Bearer test-api-key" ||
+		r.Header.Get("Accept") != "text/event-stream" {
 		t.Fatalf("上游收到 %s：%s %v", r.Path, r.Body, r.Header)
 	}
 	whole := fakeapi.ChatCompletion("chatcmpl-k2", "kimi-k2", "你好")
+	nonIn := chatBody("kimi-k2", false, false)
 	e.fa.Push(fakeapi.Reply{Status: 200, Body: whole})
-	status, h, body := postChat(t, e.srv.URL, testKey, chatBody("kimi-k2", false, false))
+	status, h, body := postChat(t, e.srv.URL, testKey, nonIn)
 	if status != 200 || body != whole || h.Get("Content-Type") != "application/json" {
 		t.Fatalf("非流式回复 %d %v：%s", status, h, body)
+	}
+	reqs = e.models("/chat/completions")
+	if len(reqs) != 2 {
+		t.Fatalf("非流式上游收到 %d 个请求", len(reqs))
+	}
+	if r := reqs[1]; string(r.Body) != nonIn || r.Header.Get("Accept") != "" {
+		t.Fatalf("非流式直通要原文、不带 SSE Accept：%s %v", r.Body, r.Header)
 	}
 	e.fa.Push(fakeapi.Reply{Status: 429, Body: `{"error":{"message":"slow down","type":"rate_limit_reached_error"}}`})
 	if status, _, body := postChat(t, e.srv.URL, testKey, in); status != 429 || body != `{"error":{"message":"slow down","type":"rate_limit_reached_error"}}` {

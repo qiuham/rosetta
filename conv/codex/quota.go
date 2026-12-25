@@ -15,7 +15,7 @@ import (
 
 // 查额度（请求类别 llm.ClassQuotaQuery：管理员在号卡片上点“查额度”，app/probe.go）。
 //
-// 照交互式 Codex 0.172.0 启动时发的 GET https://chatgpt.com/backend-api/wham/usage（样本 tui-unset、tui-openai 的
+// 照交互式 Codex 0.180.0 启动时发的 GET https://chatgpt.com/backend-api/wham/usage（样本 tui-unset、tui-openai 的
 // side/*-wham_usage.*，每段两次；codex exec 的样本里没有这个请求）。HTTP/2，头照样本：user-agent（交互式的，
 // originator 是 tui_originator）、authorization、chatgpt-account-id、x-openai-codex-luna-reserve: 1、accept: */*、
 // accept-encoding: zstd,gzip。cookie 不写：官方的 cookie 是别的附带请求里服务端设的，网关不发那些请求（同对话请求，见 conv.go）。

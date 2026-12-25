@@ -156,23 +156,36 @@ type instrumented[M, E any] struct {
 
 func (x *instrumented[M, E]) Format() string { return x.up.Format() }
 
-func (x *instrumented[M, E]) Mode(op, entry string, stream bool) core.Mode {
-	return x.up.Mode(op, entry, stream)
+func (x *instrumented[M, E]) Once(op, entry string) bool {
+	if o, ok := x.up.(core.Once); ok {
+		return o.Once(op, entry)
+	}
+	return false
 }
 
 func (x *instrumented[M, E]) Build(in core.Input[M], a *core.Attempt) (*core.OutRequest, core.UpstreamReader[E], error) {
-	var before []byte
-	if in.Mid != nil {
-		before, _ = json.Marshal(in.Mid)
+	var raw []byte
+	if in.Raw != nil {
+		raw = append([]byte(nil), in.Raw.Body...)
 	}
-	raw := append([]byte(nil), in.Raw.Body...)
-	out, rd, err := x.up.Build(in, a)
-	if in.Mid != nil {
-		if after, _ := json.Marshal(in.Mid); !bytes.Equal(before, after) {
+	var before []byte
+	var decoded *M
+	wrapped := core.NewInput[M](in.Raw, func() (*M, error) {
+		m, err := in.Request()
+		if err != nil {
+			return nil, err
+		}
+		decoded = m
+		before, _ = json.Marshal(m)
+		return m, nil
+	})
+	out, rd, err := x.up.Build(wrapped, a)
+	if decoded != nil {
+		if after, _ := json.Marshal(decoded); !bytes.Equal(before, after) {
 			x.t.Errorf("第 %d 次尝试：Build 改了中间值", a.N)
 		}
 	}
-	if !bytes.Equal(raw, in.Raw.Body) {
+	if in.Raw != nil && !bytes.Equal(raw, in.Raw.Body) {
 		x.t.Errorf("第 %d 次尝试：Build 改了客户端原文", a.N)
 	}
 	if err != nil {

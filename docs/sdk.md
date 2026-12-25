@@ -19,9 +19,9 @@
 | `sdk/llm` | 大模型的通用选项：上游插件的 `llm.Common`，客户端插件的 `llm.ClientCommon`（地址、密钥位置、模型列表地址）；格式名、请求类别、额度和重置卡、错误预设 | `llm.Common`、`llm.ClientCommon`、`llm.ClassQuotaQuery` |
 | `sdk/llm/ir` | 中间格式：请求、事件 | `ir.Request`、`ir.Event` |
 | `sdk/llm/reg` | 转换器和插件的登记约定（convgen 按它生成登记表）：上游插件登记 `reg.Upstream`，客户端插件登记 `reg.Client`，一个插件只登记一种 | `reg.Upstream`、`reg.Client`、`reg.Plugin` |
-| `sdk/llm/session`、`toolname`、`schema` | 会话值、工具名缩短、工具 schema 清洗 | `toolname.ShortToolNames` |
-| `sdk/format/claude`、`sdk/format/responses`、`sdk/format/chat` | 三种格式的编解码：客户端转换器（`Client`，带模型列表 `ModelList` 等可选接口），和上游方向的编码、解码、错误体、格式通用的上游转换器（`Upstream`，选项 `Options`，插件的选项结构嵌它再加自己的项；v5-deepseek 从 `conv/anthropic`、`conv/codex`、`conv/chat` 搬来）。插件 openai 照官方 Codex 组装时用 responses 的导出编码器（`responses.Encoder`） | `claude.Client`、`chat.Upstream`、`responses.NewDecoder` |
-| `sdk/format/openai` | Responses、Chat 两种格式共用的 OpenAI 写法（现在只有模型列表） | `openai.ModelList` |
+| `sdk/llm/session`、`toolname`、`schema` | 会话值、工具名缩短、工具参数 schema 基础整理（Common Chat/Responses 写法，不删合法约束；Codex 专属清理在 `conv/codex`） | `toolname.ShortToolNames`、`schema.FunctionParameters` |
+| `sdk/format/claude`、`sdk/format/responses`、`sdk/format/chat` | 三种格式的固定方法（`Codec.DecodeRequest`/`EncodeRequest`/`PassRequest`/`DecodeStream`/`EncodeStream`）和编解码：客户端转换器（`Client`，带模型列表 `ModelList` 等可选接口），和上游方向的编码、解码、错误体、格式通用的上游转换器（`Upstream`，选项 `Options`，插件的选项结构嵌它再加自己的项；v5-deepseek 从 `conv/anthropic`、`conv/codex`、`conv/chat` 搬来）。插件 openai 照官方 Codex 组装时用 responses 的导出编码器（`responses.Encoder`） | `claude.Client`、`chat.Upstream`、`(claude.Codec{}).DecodeStream` |
+| `sdk/format/openai` | Responses、Chat 两种格式共用的 OpenAI 写法（模型列表、工具错误前缀） | `openai.ModelList`、`openai.ErrorPrefix` |
 | `sdk/devhost` | 调试宿主（v4-devkit，名字暂定）：不要框架主体，把一个转换器接到本机端口上调试；`Prepare` 只生成上游请求不发 | `devhost.Main(reg.OfUpstream(echo.Chat))` |
 | `sdk/errtab` | 错误表：状态码 + 错误码 → 信号预设 | `errtab.Table` |
 | `sdk/sse`、`jsonv`、`jsonw`、`zstd` | SSE 分帧和写出、JSON 只读树和写出器、zstd 编码 | `sse.Framer` |
@@ -35,7 +35,7 @@
 
 | 接口 | 谁实现 | 做什么 |
 |---|---|---|
-| `Upstream[M, E]` | 上游转换器 | `Mode` 定直通还是转换；`Build` 生成上游请求和这次尝试的读者 |
+| `Upstream[M, E]` | 上游转换器 | `Build` 生成上游请求和这次尝试的读者；要中间值调懒解析 `Input.Request()`，要原文只用 `Input.Raw`；可选 `Once` 表示只试一次 |
 | `UpstreamReader[E]` | `Build` 交出的读者 | `ReadHead`、`Feed`、`Finish` 读回复；`Classify` 把错误回复翻成信号 |
 | `Client[M, E]`、`ClientWriter[E]` | 客户端转换器（客户端插件登记） | 读客户端请求、写客户端回复（`sdk/format/*` 已有三个：`claude.Client`、`responses.Client`、`chat.Client`） |
 | `Operator`（可选） | 客户端转换器 | 按路径说是哪种操作，例 Claude 的 `…/count_tokens` 是数 token |
@@ -43,6 +43,13 @@
 
 大模型插件里 `M`、`E` 是 `ir.Request`、`ir.Event`。
 转换器的方法是同步的纯函数：不读时钟、不做 IO、不开协程。
+
+- `Input.Raw` 是客户端原文；`Input.Request()` 按需懒解析中间值（一个请求最多一次）。按原文直通或局部改写时使用 `Raw`；需要协议转换或基于 IR 重新组装时调用 `Request()`（同格式也可以重新组装，例如 Codex）。
+- 回复类型由读者在 `ReadHead` 返回的 `Head.Raw` 决定：`true` 只写 `Step.Raw`，`false` 只写 `Step.Events`；混用是转换器错误。
+- 可选 `Once` 接口：某些操作只试一次，不重试、不换号、不刷凭据、不摘除（例 Claude `count_tokens`）。
+- 格式包的固定方法是 `Codec.DecodeRequest` / `EncodeRequest` / `PassRequest` / `DecodeStream` / `EncodeStream`。
+
+**2026-12-23 起 SDK 导出收回（Batch B，与 Batch A 一起记升级说明）。** `responses.NormalizeSchema`、`responses.Encoder.DropUnsent`、`responses.Encoder.Effort` 是 Codex 订阅后端专属逻辑，已迁入 `conv/codex` 私有实现，SDK 不再导出。通用 `sdk/format/responses` 只做协议映射：`instructions` 为空不写；`max_tokens` 写 `max_output_tokens`；`temperature`/`top_p` 有值写；`stop` 记丢弃；没给思考配置不写 `reasoning`，`off`/非正 budget/未知模式不写并记丢弃，`max` 和未知档位落到 `high` 并记改写；写 `store:false`；写出 reasoning 时 `include` 合并 `reasoning.encrypted_content`；工具 `strict` 显式值保留、缺省写 `false`；`parallel_tool_calls` 和 `tool_choice` 客户端给了才写；推理输入项不写 `id`；原生 `web_search` 定义原样写回，非原生报 `ErrWebSearch`。`responses`/`chat` 上游同格式非流式直通不再发 `Accept: text/event-stream`。Codex 官方组装保持原有默认 effort、`max→xhigh`、schema 清理、`strict:false`、推理项写 `id` 等行为。
 
 **继承再改写（标准写法，用户 11-30 定）。** Go 没有类继承，用嵌入：插件的转换器嵌 SDK 里同一种格式的转换器，自动有它的全部方法；
 哪里和标准格式不同，就写一个同名方法改写那一个，别的照用。例：

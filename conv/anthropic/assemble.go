@@ -21,7 +21,10 @@ import (
 // buildSub 是 anthropic-sub 的 Build（照官方 Claude Code 组装，见 official.go）。
 func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
 	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.MessagesPath, TLS: o.TLS}
-	b := &ccBuild{o: o, a: a, client: in.Raw.Header}
+	b := &ccBuild{o: o, a: a}
+	if in.Raw != nil {
+		b.client = in.Raw.Header
+	}
 	sig := signal(&o.Common, a)
 	switch a.Op {
 	case "":
@@ -36,8 +39,11 @@ func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*p
 			return buildCardUse(a, o)
 		}
 	case llm.OpCountTokens:
-		// 数 token：请求体照客户端（样本 tui-unset/two-turn/029–064 的体就是 {model, messages, tools}），头照官方补。
-		out.Path, out.Body = o.CountPath, in.Raw.Body
+		// 数 token：请求体照客户端（样本 tui-unset/two-turn/029–043 的体就是 {model, messages, tools}），头照官方补。
+		if in.Raw == nil {
+			return nil, nil, fmt.Errorf("anthropic 数 token 缺少原文")
+		}
+		out.Path, out.Body = o.CountPath, b.passRaw(in.Raw.Body)
 		b.cloaked = !o.isClaudeCode(in.Raw.Header)
 		b.session = sessionOf(b.client, a)
 		out.Header = b.headers(true)
@@ -47,15 +53,19 @@ func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*p
 	}
 	var raw []byte
 	var dec *claude.Decoder
-	if in.Mid == nil {
-		raw = in.Raw.Body
+	if rawInput(in, a) {
+		raw = b.passRaw(in.Raw.Body)
 	} else {
-		r := ir.Prepare(in.Mid, &o.Common, a)
-		body, _, err := claude.EncodeRequest(r, o.MaxTokens)
+		mid, err := in.Request()
 		if err != nil {
 			return nil, nil, err
 		}
-		raw, dec = body, claude.NewDecoder(r)
+		r := ir.Prepare(mid, &o.Common, a)
+		body, _, err := (claude.Codec{}).EncodeRequest(r, claude.EncodeOptions{MaxTokens: o.MaxTokens})
+		if err != nil {
+			return nil, nil, err
+		}
+		raw, dec = body, claude.Codec{}.DecodeStream(r)
 	}
 	body, tp, err := b.assemble(raw)
 	if err != nil {
@@ -73,9 +83,23 @@ func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*p
 		track: tr, plan: tp}, nil
 }
 
+// passRaw 对 Claude 原文应用同格式选项：model_map、system_prompt、重试标记 strip_thinking。
+func (b *ccBuild) passRaw(raw []byte) []byte {
+	body, _, _ := claude.Codec{}.PassRequest(raw, claude.PassOptions{
+		ModelMap: b.o.ModelMap, SystemPrompt: b.o.SystemPrompt,
+		StripThinking: slices.Contains(b.a.Marks, llm.MarkStripThinking),
+	})
+	return body
+}
+
 // isClaudeCode 报告请求头像 Claude Code 发的（数 token 没有 billing 块，按头认；UA 前缀是选项 claude_code.cli_ua_prefix）。
 func (o *SubOptions) isClaudeCode(h plugin.Header) bool {
 	return h.Has("X-Claude-Code-Session-Id") || bytes.HasPrefix([]byte(h.Get("User-Agent")), []byte(o.ClaudeCode.CLIPrefix))
+}
+
+// rawInput 报告这次请求从客户端原文走（正常 Claude 入口请求；业务旁路没有原文体）。
+func rawInput(in plugin.Input[ir.Request], a *plugin.Attempt) bool {
+	return in.Raw != nil && len(in.Raw.Body) > 0 && (a.ClientFormat == string(llm.FormatClaude) || a.ClientFormat == "")
 }
 
 // assemble 照官方组装请求体（official.go 开头的清单），返回请求体和会话的决定。请求体不是 JSON 对象时原样发（上游回 400）。
@@ -89,7 +113,7 @@ func (b *ccBuild) assemble(raw []byte) ([]byte, *threadPlan, error) {
 	n = b.ownIdentity(n)
 	if b.class == classFollowup && n.Get("fallbacks") == nil {
 		// 下一句建议直连官方时带 fallbacks: "default"，排在 output_config 前面（样本 tui-unset/tool/025）；本机形状没有（L006）
-		n = insertKey(n, "fallbacks", jsonv.NewString("default"), "output_config")
+		n = insertBeforeOutputConfig(n, "fallbacks", jsonv.NewString("default"))
 	}
 	msgs := n.Get("messages")
 	if msgs == nil || msgs.Kind() != jsonv.KindArray {
@@ -102,8 +126,11 @@ func (b *ccBuild) assemble(raw []byte) ([]byte, *threadPlan, error) {
 	b.toolsHdr = toolsUsed(msgs)
 	model := str(n.Get("model"))
 	cc := &b.o.ClaudeCode
-	tp := plan(b.a.Session, n, b.class, model, b.a.Now, time.Duration(cc.ThreadTTL)*time.Second)
+	tp := plan(b.a.Session, n, b.class, model, b.billing.entrypoint, b.a.Now, time.Duration(cc.ThreadTTL)*time.Second)
 	b.thread = tp
+	if tp.safeguards != nil {
+		n = insertBeforeOutputConfig(n, "safeguards", tp.safeguards)
+	}
 
 	set := b.rewrites(n, msgs, &tp, turn, ok)
 	add, addVals := b.threadFields(&tp)
@@ -128,23 +155,29 @@ func (b *ccBuild) assemble(raw []byte) ([]byte, *threadPlan, error) {
 func (b *ccBuild) rewrites(n, msgs *jsonv.Node, tp *threadPlan, turn turnPos, hasBilling bool) map[string]*jsonv.Node {
 	cc := &b.o.ClaudeCode
 	set := map[string]*jsonv.Node{}
+	minimal := tp.cont && b.billing.entrypoint == epCLI // 交互式直连官方 continue 只留 billing 和增量；claude -p 仍发完整 system/tools（样本 p-unset/tool/017、tui-unset/two-turn/026）
 	if hasBilling {
 		sys := n.Get("system")
 		bill := sys.Index(0).SetKey("text", jsonv.NewString(b.billing.text(b, tp.prevReq, turn)))
-		if tp.cont {
+		if minimal {
 			set["system"] = jsonv.NewArray([]*jsonv.Node{bill})
 		} else {
-			set["system"] = splitSystem(sys.SetIndex(0, bill), cc)
+			set["system"] = splitSystem(sys.SetIndex(0, bill), cc, b.billing.entrypoint)
 		}
 	}
 	if tp.cont {
 		set["messages"] = jsonv.NewArray(sliceNodes(msgs, tp.from))
-		if tp.omitTools {
+		if minimal && tp.omitTools {
 			set["tools"] = nil
 		}
 	}
-	if t := n.Get("tools"); t != nil && !(tp.cont && tp.omitTools) {
-		set["tools"] = eager(t, str(n.Get("model")), when(cc.Advisor && (b.class == classMain || b.class == classFollowup), cc.AdvisorType))
+	if t := n.Get("tools"); t != nil && !(minimal && tp.omitTools) {
+		am := when(cc.Advisor && (b.class == classMain || b.class == classFollowup), cc.AdvisorType)
+		model := cc.AdvisorModel
+		if model == "" {
+			model = str(n.Get("model"))
+		}
+		set["tools"] = eager(t, model, am)
 	}
 	if m := b.auxModel(); m != "" {
 		set["model"] = jsonv.NewString(m)
@@ -203,6 +236,17 @@ func (b *ccBuild) threadFields(tp *threadPlan) ([]string, map[string]*jsonv.Node
 // insertKey 在键 before 前面插 k（before 没有时加在最后）。
 func insertKey(n *jsonv.Node, k string, v *jsonv.Node, before string) *jsonv.Node {
 	return withKeys(n, nil, []string{k}, map[string]*jsonv.Node{k: v}, before)
+}
+
+// insertBeforeOutputConfig 把 k 插在 output_config 前（没有 output_config 时插在 stream 前，不排到 stream 后面）。
+func insertBeforeOutputConfig(n *jsonv.Node, k string, v *jsonv.Node) *jsonv.Node {
+	if n.Get("output_config") != nil {
+		return insertKey(n, k, v, "output_config")
+	}
+	if n.Get("stream") != nil {
+		return insertKey(n, k, v, "stream")
+	}
+	return insertKey(n, k, v, "")
 }
 
 func sliceNodes(a *jsonv.Node, from int) []*jsonv.Node {
@@ -264,23 +308,37 @@ func (b *ccBuild) cloakSystem(sys *jsonv.Node, bf billingFields) *jsonv.Node {
 }
 
 // ownIdentity 把客户端 metadata.user_id 里的 device_id、account_uuid 换成上游号自己的（凭据的 Attrs，见 AttrDeviceID）；
-// 号没有的那项照客户端的。别的键（session_id 等）和顺序不动，写法照 JSON.stringify（紧凑）。
+// 号没有的那项照客户端的。2.1.358 指向本机时客户端会多写 cc_entrypoint，直连官方时不写，这里去掉。别的键（session_id 等）
+// 和顺序不动，写法照 JSON.stringify（紧凑）。
 func (b *ccBuild) ownIdentity(n *jsonv.Node) *jsonv.Node {
 	md := n.Get("metadata")
+	if md == nil || md.Kind() != jsonv.KindObject {
+		return n
+	}
 	uid := md.Get("user_id")
-	dev, acct := b.a.NodeAttrs[AttrDeviceID], b.a.NodeAttrs[AttrAccountUUID]
-	if uid == nil || uid.Kind() != jsonv.KindString || dev == "" && acct == "" {
+	if uid == nil || uid.Kind() != jsonv.KindString {
 		return n
 	}
 	j, err := jsonv.Parse([]byte(uid.Str()))
 	if err != nil || j.Kind() != jsonv.KindObject {
 		return n
 	}
+	changed := false
+	if j.Lookup("cc_entrypoint") >= 0 {
+		j = j.DelKey("cc_entrypoint")
+		changed = true
+	}
+	dev, acct := b.a.NodeAttrs[AttrDeviceID], b.a.NodeAttrs[AttrAccountUUID]
 	if dev != "" && j.Lookup("device_id") >= 0 {
 		j = j.SetKey("device_id", jsonv.NewString(dev))
+		changed = true
 	}
 	if acct != "" && j.Lookup("account_uuid") >= 0 {
 		j = j.SetKey("account_uuid", jsonv.NewString(acct))
+		changed = true
+	}
+	if !changed {
+		return n
 	}
 	return n.SetKey("metadata", md.SetKey("user_id", jsonv.NewString(string(j.AppendCompact(nil)))))
 }

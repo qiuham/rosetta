@@ -62,7 +62,7 @@ agy:
   # 客户端的系统提示挪进第一条用户消息时前面加的一句和包它的标签（用户 11-24 提议、批；文字暂定）
   client_note: "Only use the tools declared in this request; tools described elsewhere that are not declared are unavailable. The client application's instructions follow."
   client_tag: CLIENT_SYSTEM_PROMPT
-  # Claude Code 2.1.331 环境说明（mid-conversation 的 system 消息）里写工作目录的那一行的开头
+  # Claude Code 2.1.358 环境说明（mid-conversation 的 system 消息）里写工作目录的那一行的开头
   workspace_line: "Primary working directory: "
   # loadCodeAssist（查套餐、开通项目）的请求体 {"metadata":{"ideType":…}}（plan.go）
   ide_type: ANTIGRAVITY

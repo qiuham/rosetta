@@ -17,8 +17,7 @@ type slowUp struct {
 	panic bool
 }
 
-func (slowUp) Format() string                 { return "x" }
-func (slowUp) Mode(string, string, bool) Mode { return Mode{} }
+func (slowUp) Format() string { return "x" }
 func (u slowUp) Build(Input[int], *Attempt) (*OutRequest, UpstreamReader[int], error) {
 	if u.panic {
 		panic("转换器出错")
@@ -121,3 +120,39 @@ func TestPanicReturns500(t *testing.T) {
 		}
 	}
 }
+
+// 懒解析在 Build 内卡住：看门狗照样抓到（懒解码闭包不能再写 guard，外层 Build 的保护要留着）。
+func TestGuardCoversLazyDecode(t *testing.T) {
+	var n atomic.Int32
+	entry := slowDecodeEntry{d: 700 * time.Millisecond}
+	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": entry},
+		Upstreams: map[string]Upstream[int, int]{"conv": &contractUp{callRequest: true, emitEvents: true}}, Callers: anyCaller{},
+		Credentials: emptyCreds{}, Stuck: func(string, time.Duration) { n.Add(1) }, ConverterLimit: 200 * time.Millisecond})
+	if err := s.Apply(&Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}},
+		Nodes:   []Node{{ID: "a", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: "http://127.0.0.1:1"}}},
+		Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}); err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(s.Handler())
+	defer ts.Close()
+	defer s.CloseIdle()
+	res, err := http.Post(ts.URL+"/x", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if n.Load() != 1 {
+		t.Fatalf("看门狗应报 1 次，报了 %d 次", n.Load())
+	}
+}
+
+type slowDecodeEntry struct{ d time.Duration }
+
+func (slowDecodeEntry) Format() string                { return "e" }
+func (slowDecodeEntry) Inspect(*Req) (Inspect, error) { return Inspect{}, nil }
+func (e slowDecodeEntry) Decode(*Req) (*int, error) {
+	time.Sleep(e.d)
+	v := 1
+	return &v, nil
+}
+func (slowDecodeEntry) Writer(Inspect) ClientWriter[int] { return failWriter{} }

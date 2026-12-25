@@ -175,7 +175,7 @@ func newOAuthEnv(t *testing.T) (*env, *fakeAuth) {
 	f := newFakeAuth(t)
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "resources/agy/1.5.18/prompt.json"), fakeag.Prompt) // 合成的资源
-	write(t, filepath.Join(dir, "resources/claude-code/2.1.331/subscriber-extras.json"),
+	write(t, filepath.Join(dir, "resources/claude-code/2.1.358/subscriber-extras.json"),
 		`{"tools":{"cli":[{"name":"Artifact","description":"synthetic","input_schema":{"type":"object"}}]},"user_email":"synthetic {email}"}`)
 	write(t, filepath.Join(dir, "rosetta.yaml"), "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n"+
 		"  anthropic: {models: [\"claude-*\"]}\n"+

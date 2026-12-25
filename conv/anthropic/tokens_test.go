@@ -11,7 +11,7 @@ import (
 	"rosetta/sdk/testkit"
 )
 
-// token 计量（合成样本，字段照真实样本 claude-code/2.1.331 tui-unset/tool/022）：
+// token 计量（合成样本，字段照真实样本 claude-code/2.1.358 tui-unset/tool/022）：
 // message_start 带输入、缓存读、缓存写和开头的输出，message_delta 带累计的 4 个数；整包回复的 usage 在顶层。
 
 var noSig claude.Signaler = func(int, plugin.Header, []byte) plugin.Signal { return plugin.Signal{} }
@@ -47,12 +47,12 @@ func TestTokenMeters(t *testing.T) {
 		want string // 空串：一个 token 计量都没有
 	}{
 		{"转换，流式", func() plugin.UpstreamReader[ir.Event] {
-			return &reader{Reader: claude.Reader{Dec: claude.NewDecoder(&ir.Request{}), Sig: noSig, HeadHook: replyHead(nil)}}
+			return &reader{Reader: claude.Reader{Dec: claude.Codec{}.DecodeStream(&ir.Request{}), Sig: noSig, HeadHook: replyHead(nil)}}
 		},
 			sseHead, tokenSSE(full, false), want(ir.Usage{Input: 3, CacheRead: 90000, CacheWrite: 2000, Output: 82})},
 		// 老的 message_delta 只带输出：输入、缓存从 message_start 来
 		{"转换，流式，message_delta 只有输出", func() plugin.UpstreamReader[ir.Event] {
-			return &reader{Reader: claude.Reader{Dec: claude.NewDecoder(&ir.Request{}), Sig: noSig, HeadHook: replyHead(nil)}}
+			return &reader{Reader: claude.Reader{Dec: claude.Codec{}.DecodeStream(&ir.Request{}), Sig: noSig, HeadHook: replyHead(nil)}}
 		},
 			sseHead, tokenSSE(`{"output_tokens":40}`, false), want(ir.Usage{Input: 3, CacheRead: 90000, CacheWrite: 2000, Output: 40})},
 		{"直通，流式", func() plugin.UpstreamReader[ir.Event] {
@@ -75,7 +75,7 @@ func TestTokenMeters(t *testing.T) {
 				`"prompt_cache_hit_tokens":64,"prompt_cache_miss_tokens":36}}`),
 			want(ir.Usage{Input: 36, CacheRead: 64, Output: 7})},
 		{"转换，中途断开", func() plugin.UpstreamReader[ir.Event] {
-			return &reader{Reader: claude.Reader{Dec: claude.NewDecoder(&ir.Request{}), Sig: noSig, HeadHook: replyHead(nil)}}
+			return &reader{Reader: claude.Reader{Dec: claude.Codec{}.DecodeStream(&ir.Request{}), Sig: noSig, HeadHook: replyHead(nil)}}
 		},
 			sseHead, tokenSSE(full, true), ""},
 		{"直通，中途断开", func() plugin.UpstreamReader[ir.Event] {

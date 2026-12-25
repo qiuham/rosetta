@@ -45,7 +45,7 @@ var errStatuses = []int{400, 401, 403, 404, 408, 413, 422, 429, 500, 502, 503, 5
 // newReader 是转换时的一个读者（用一个最小的中间值生成）。
 func newReader(t testing.TB) core.UpstreamReader[ir.Event] {
 	o := options()
-	_, rd, err := codex.Converter{}.Build(core.Input[ir.Request]{Mid: &ir.Request{Model: "m"}}, attempt(&o))
+	_, rd, err := codex.Converter{}.Build(core.MidInput[ir.Request](nil, &ir.Request{Model: "m"}), attempt(&o))
 	if err != nil {
 		t.Fatal(err)
 	}

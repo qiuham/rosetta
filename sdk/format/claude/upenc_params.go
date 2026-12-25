@@ -12,20 +12,24 @@ import (
 // params 写请求参数：tool_choice、thinking、output_config、max_tokens、采样、stream。
 // stream 一律写 true：转换路只读上游的流，客户端要非流式时由入口格式包拼成一条回复（同 responses 格式包）。
 // tool_choice、thinking、output_config 是对象：顶层附加信息里同名开头的条目（例如 thinking.display）补在对象里面。
-func (e *reqWriter) params(r *ir.Request, top *obj, ents []extEntry) {
-	if r.ToolChoice.Mode != "" || r.ParallelTools != nil {
+func (e *reqWriter) params(r *ir.Request, top *obj, ents []extEntry, hasTools bool) {
+	mode := r.ToolChoice.Mode
+	if mode == "" {
+		mode = "auto"
+	}
+	writeChoice := hasTools && (r.ToolChoice.Mode != "" || r.ParallelTools != nil)
+	if writeChoice && mode == "tool" && !visibleToolNamed(r.Tools, r.ToolChoice.Name) {
+		writeChoice = false
+	}
+	if writeChoice {
 		e.key(top, "tool_choice")
 		o := newObj()
 		e.b = append(e.b, '{')
-		mode := r.ToolChoice.Mode
-		if mode == "" {
-			mode = "auto"
-		}
 		e.str(&o, "type", mode)
-		if r.ToolChoice.Name != "" {
+		if mode == "tool" && r.ToolChoice.Name != "" {
 			e.str(&o, "name", r.ToolChoice.Name)
 		}
-		if r.ParallelTools != nil {
+		if mode != "none" && r.ParallelTools != nil {
 			e.key(&o, "disable_parallel_tool_use")
 			e.b = strconv.AppendBool(e.b, !*r.ParallelTools)
 		}
@@ -129,19 +133,43 @@ var atThinkingEffort = &at{up: atThinking, name: "effort"}
 // emptySchema 是没有参数的工具的 input_schema。
 var emptySchema = json.RawMessage(`{"type":"object","properties":{}}`)
 
-// tools 写工具表。web_search、opaque 工具只能从 Ext[claude] 写回；别家来的进丢弃清单。
-// input_schema 照搬原文：claude 格式不用整理 schema。
-func (e *reqWriter) tools(ts []ir.Tool) {
-	e.b = append(e.b, '[')
-	first := true
+// claudeToolAllowed 说这个工具能不能发给 Anthropic：函数工具、网页搜索、或者带着 Claude 自有格式信息的工具（如 custom）。
+func claudeToolAllowed(t *ir.Tool) bool {
+	_, own := t.Ext[llm.FormatClaude]
+	return t.Kind == ir.ToolFunction || own || t.Kind == ir.ToolWebSearch
+}
+
+// visibleToolNamed 说这个工具名在能发给 Claude 的工具表里。
+func visibleToolNamed(ts []ir.Tool, name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := range ts {
+		if claudeToolAllowed(&ts[i]) && ts[i].Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// tools 写工具表。web_search、opaque 工具只能从 Ext[claude] 写回；别家来的进丢弃清单（即使一个都不能发也记）。
+// 一个工具都没写时不写 tools 键。input_schema 把别家带来的根层联合摊平；已经是合法 object schema 的原样照搬。
+func (e *reqWriter) tools(top *obj, ts []ir.Tool) int {
+	n := 0
 	for i := range ts {
 		t := &ts[i]
 		_, own := t.Ext[llm.FormatClaude]
-		if t.Kind != ir.ToolFunction && !own && t.Kind != ir.ToolWebSearch {
+		if !claudeToolAllowed(t) {
 			e.drop(wpath{top: atTools, i: i}, "delete", "tool."+string(t.Kind), "claude 格式表示不了别家的这种工具")
 			continue
 		}
-		sep(&e.b, &first)
+		if n == 0 {
+			e.key(top, "tools")
+			e.b = append(e.b, '[')
+		} else {
+			e.b = append(e.b, ',')
+		}
+		n++
 		x := e.objExt(t.Ext)
 		o := newObj()
 		e.b = append(e.b, '{')
@@ -155,7 +183,7 @@ func (e *reqWriter) tools(ts []ir.Tool) {
 				e.text(&o, "description", t.Description)
 			}
 			if t.Schema != nil {
-				e.raw(&o, "input_schema", t.Schema)
+				e.raw(&o, "input_schema", claudeInputSchema(t.Schema))
 			} else {
 				e.raw(&o, "input_schema", emptySchema) // Anthropic 要求必填；别家来的无参数工具可能不写（照 sub2api normalizeAnthropicInputSchema）
 			}
@@ -167,5 +195,8 @@ func (e *reqWriter) tools(ts []ir.Tool) {
 		}
 		e.end(&o, x, wpath{top: atTools, i: i})
 	}
-	e.b = append(e.b, ']')
+	if n > 0 {
+		e.b = append(e.b, ']')
+	}
+	return n
 }

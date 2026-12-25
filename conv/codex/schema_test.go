@@ -1,4 +1,4 @@
-package responses
+package codex
 
 import (
 	"encoding/json"
@@ -26,7 +26,7 @@ func TestNormalizeSchemaClean(t *testing.T) {
 			`{"type":"object","properties":{"x":{"anyOf":[{"type":"array"},{"type":"string"}]}}}`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			got := string(NormalizeSchema(json.RawMessage(c.in)))
+			got := string(normalizeSchema(json.RawMessage(c.in)))
 			want := c.want
 			if want == "" {
 				want = c.in

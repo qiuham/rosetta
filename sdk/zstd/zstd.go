@@ -1,7 +1,7 @@
 // Package zstd 是回复体的 zstd 解码（HTTP 的 Content-Encoding: zstd）。
 //
 // 核心只用标准库，压缩库不进 core：业务包把 Reader 接进 core.Config.Decoders["zstd"]。
-// 官方 Codex 0.172.0 的自定义 provider 发 accept-encoding: zstd,gzip，上游可能回 zstd 压的回复（gzip 核心自带）。
+// 官方 Codex 0.180.0 的自定义 provider 发 accept-encoding: zstd,gzip，上游可能回 zstd 压的回复（gzip 核心自带）。
 // 用 github.com/klauspost/compress/zstd（Go 里常用的纯 Go 实现）。
 package zstd
 

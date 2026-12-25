@@ -333,7 +333,7 @@ func TestCommentaryAndFinalAnswer(t *testing.T) {
 	want := []any{
 		map[string]any{"type": "message", "status": "completed", "role": "assistant", "phase": "commentary",
 			"content": []any{map[string]any{"type": "output_text", "text": "我先看看", "annotations": []any{}, "logprobs": []any{}}}},
-		// 最终回答：客户端带回时没有 phase，照官方写 final_answer（0.172.0 样本 two-turn/run-2）。
+		// 最终回答：客户端带回时没有 phase，照官方写 final_answer（0.180.0 样本 two-turn/run-2）。
 		map[string]any{"type": "message", "status": "completed", "role": "assistant", "phase": "final_answer",
 			"content": []any{map[string]any{"type": "output_text", "text": "看完了", "annotations": []any{}, "logprobs": []any{}}}},
 	}

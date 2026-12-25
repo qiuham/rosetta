@@ -38,8 +38,9 @@ type env struct {
 
 // conf 是 newEnv 的可选配置。零值用默认值。
 type conf struct {
-	limits  string // rosetta.yaml 的 limits 一行；空串用默认值
-	options string // 插件 openai 的插件设置里另加的选项行（每行前面空 6 格，写进去时去掉 2 格），接在 model_map 后面
+	limits  string           // rosetta.yaml 的 limits 一行；空串用默认值
+	options string           // 插件 openai 的插件设置里另加的选项行（每行前面空 6 格，写进去时去掉 2 格），接在 model_map 后面
+	now     func() time.Time // 可选注入时钟
 }
 
 // newEnv 建环境。accounts 是账号名。
@@ -62,7 +63,7 @@ func newEnv(t *testing.T, accounts []string, c conf) *env {
 	b.WriteString(limits)
 	e.write("rosetta.yaml", b.String())
 	e.seed(accounts, nil)
-	e.start(app.Options{Poll: -1})
+	e.start(app.Options{Poll: -1, Now: c.now})
 	return e
 }
 

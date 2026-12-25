@@ -171,7 +171,7 @@ func TestEncodeRequest(t *testing.T) {
 		MaxTokens:    100,
 		Sampling:     ir.Sampling{Temperature: &temp, Stop: []string{"END"}},
 	}
-	body, drops, err := Codec{}.encodeRequest(r, 64)
+	body, drops, err := Codec{}.encodeRequest(r, EncodeOptions{MaxToolName: 64, ReasoningPassback: ReasoningAlways})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,9 +185,9 @@ func TestEncodeRequest(t *testing.T) {
 	}
 	want := `{"model":"kimi-k2","messages":[{"role":"system","content":"甲\n\n乙"},{"role":"user","content":"你好"},` +
 		`{"role":"assistant","content":"查一下","reasoning_content":"想","tool_calls":[{"id":"t1","type":"function","function":{"name":"` + sn + `","arguments":"{\"a\":1}"}}]},` +
-		`{"role":"tool","tool_call_id":"t1","content":"结果"},` +
-		`{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}},{"type":"text","text":"看图"}]}],` +
-		`"tools":[{"type":"function","function":{"name":"` + sn + `","parameters":{"type":"object"}}}],"tool_choice":"required",` +
+		`{"role":"tool","tool_call_id":"t1","content":"结果\n[Tool output media moved to the following user message]"},` +
+		`{"role":"user","content":[{"type":"text","text":"[Tool output media for call t1]"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA"}},{"type":"text","text":"看图"}]}],` +
+		`"tools":[{"type":"function","function":{"name":"` + sn + `","parameters":{"type":"object","properties":{}}}}],"tool_choice":"required",` +
 		`"max_tokens":100,"temperature":0.5,"stop":["END"],"reasoning_effort":"medium",` +
 		`"response_format":{"type":"json_schema","json_schema":{"name":"ans","schema":{"type":"object"},"strict":true}},` +
 		`"stream":true,"stream_options":{"include_usage":true}}`
@@ -197,7 +197,7 @@ func TestEncodeRequest(t *testing.T) {
 	if !json.Valid(body) || len(drops) != 1 || drops[0].What != "tool.opaque" {
 		t.Errorf("丢弃清单：%+v", drops)
 	}
-	if _, _, err := (Codec{}).encodeRequest(&ir.Request{Tools: []ir.Tool{{Kind: ir.ToolWebSearch}}}, 64); err == nil {
+	if _, _, err := (Codec{}).encodeRequest(&ir.Request{Tools: []ir.Tool{{Kind: ir.ToolWebSearch}}}, EncodeOptions{MaxToolName: 64, ReasoningPassback: ReasoningAlways}); err == nil {
 		t.Error("网页搜索要报错")
 	}
 }
@@ -303,5 +303,12 @@ func TestMapBodyModel(t *testing.T) {
 	same := []byte(`{"model":"other"}`)
 	if got := c.MapBodyModel(same); &got[0] != &same[0] {
 		t.Error("不换名时原样返回")
+	}
+}
+
+func TestErrorBodyUsesCode(t *testing.T) {
+	b := string(ErrorBody(ir.ErrorInfo{Status: 400, Type: ir.ErrInvalidRequest, Code: "context_length_exceeded", Message: "too long"}))
+	if !strings.Contains(b, `"code":"context_length_exceeded"`) || !strings.Contains(b, `"type":"invalid_request_error"`) {
+		t.Fatalf("ErrorBody：%s", b)
 	}
 }

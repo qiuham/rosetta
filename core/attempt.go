@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+
+	"rosetta/sdk/plugin"
 )
 
 // maxErrorBody 是读上游错误回复体的上限：1 MB。
@@ -20,17 +22,22 @@ const maxErrorBody = 1 << 20
 // attempt 向一个节点发一次请求。成功（回复写完）返回 nil。
 func (c *call[M, E]) attempt(n *Node) *failure {
 	c.transport, c.reused, c.events = "", false, c.events[:0]
-	up := c.s.cfg.Upstreams[n.Converter]
-	c.enter()
-	mode := up.Mode(c.ins.Op, c.client.Format(), c.ins.ClientStream)
-	c.leave()
-	in, f := c.input(mode)
-	if f != nil {
-		return f
+	if !c.out.committed() {
+		// 上一次尝试没提交：丢掉它的写者缓存和还没写出去的头状态。
+		c.w = nil
+		c.out.status, c.out.hdr, c.out.headSet = 0, nil, false
 	}
+	up := c.s.cfg.Upstreams[n.Converter]
+	once := false
+	if o, ok := any(up).(Once); ok && !c.side {
+		c.enter()
+		once = o.Once(c.ins.Op, c.client.Format())
+		c.leave()
+	}
+	in := c.input()
 	cred, f := c.credential(n)
 	if f != nil {
-		if mode.Once {
+		if once {
 			f.sig = Signal{Then: Return, Reason: f.sig.Reason}
 		}
 		return f
@@ -42,6 +49,7 @@ func (c *call[M, E]) attempt(n *Node) *failure {
 		c.s.cfg.BeforeAttempt(c.ctx, a)
 	}
 	skey, held := c.sessionFor(n, a)
+	c.skey = skey
 	defer func() { // 借出的连接没用上（转换器不要、出错提前返回）：放回去
 		if held != nil {
 			c.s.sessions.putHeld(skey, held)
@@ -69,21 +77,31 @@ func (c *call[M, E]) attempt(n *Node) *failure {
 				Message: "转换器 " + n.Converter + " 的 TLS 档案写得不对：" + err.Error()}}
 		}
 	}
-	res := c.send(actx, n, or, pkey, rd, mode, cred, wd, &held)
-	c.settle(skey, res, &held)
-	if res != nil && mode.Once && res.sig.Then == RetryOther {
-		res.sig.Then = Return // 只试一次的请求：没拿到内容也不换节点
+	res := c.send(actx, n, or, pkey, rd, cred, wd, &held)
+	if res != nil && !res.canceled && !res.fatal && res.sig.Session == nil {
+		if fs, ok := rd.(plugin.FailureState); ok {
+			c.enter()
+			if b := fs.FailureSession(); b != nil {
+				res.sig.Session = b
+			}
+			c.leave()
+		}
+	}
+	c.settle(skey, res, &held, or.KeepSession)
+	if res != nil && once {
+		// Once 操作不换号、不重试、不刷新、不摘除，失败原样回。
+		res.sig = Signal{Then: Return, Reason: res.sig.Reason}
 	}
 	return res
 }
 
 // send 按 OutRequest.Transport 发。held 是借出的留着的连接：转换器要复用（OutRequest.Reuse）时拿走（成败都不放回去，
 // 成功时按 Keep 留下，见 settle）。
-func (c *call[M, E]) send(ctx context.Context, n *Node, or *OutRequest, pkey string, rd UpstreamReader[E], mode Mode, cred Credential,
+func (c *call[M, E]) send(ctx context.Context, n *Node, or *OutRequest, pkey string, rd UpstreamReader[E], cred Credential,
 	wd *watchdog, held **heldWS) *failure {
 	switch or.Transport {
 	case TransportHTTP:
-		return c.sendHTTP(ctx, n, or, pkey, rd, mode, cred, wd)
+		return c.sendHTTP(ctx, n, or, pkey, rd, cred, wd)
 	case TransportWebSocket:
 		var use *heldWS
 		if or.Reuse {
@@ -93,20 +111,29 @@ func (c *call[M, E]) send(ctx context.Context, n *Node, or *OutRequest, pkey str
 			}
 			use, *held = *held, nil
 		}
-		return c.sendWS(ctx, n, or, rd, mode, cred, wd, use)
+		return c.sendWS(ctx, n, or, rd, cred, wd, use)
 	}
 	return &failure{fatal: true, f: Failure{Status: http.StatusInternalServerError, Code: CodeAPI,
 		Message: "转换器 " + n.Converter + " 没指定传输（OutRequest.Transport）"}}
 }
 
-// settle 记这次尝试的结果：失败了忘掉这条会话在这个节点上的状态、关掉留着的连接；成功了记读者给的状态、留下要留的连接
+// settle 记这次尝试的结果：失败了关掉留着的连接；默认忘掉这条会话在这个节点上的状态，但失败时明确给了新状态
+// （Signal.Session）就写它，KeepSession 为真且没给新状态时保留旧状态。成功了记读者给的 Step.Session、留下要留的连接
 // （借出的那条没用上、这次又留下一条新的时，旧的关掉）。held 没用上、也没关的，由 attempt 放回去。
-func (c *call[M, E]) settle(skey string, res *failure, held **heldWS) {
+func (c *call[M, E]) settle(skey string, res *failure, held **heldWS, keepSession bool) {
 	if res != nil {
-		c.s.sessions.forget(skey)
 		if *held != nil {
 			(*held).close(1000)
 			*held = nil
+		}
+		switch {
+		case !res.canceled && res.sig.Session != nil:
+			c.s.sessions.forgetHeld(skey)
+			c.s.sessions.put(skey, res.sig.Session, c.s.cfg.Now())
+		case keepSession:
+			c.s.sessions.forgetHeld(skey)
+		default:
+			c.s.sessions.forget(skey)
 		}
 		return
 	}
@@ -150,7 +177,7 @@ func (c *call[M, E]) slotFailure(n *Node, err error) *failure {
 }
 
 // sendHTTP 发一个 HTTP 请求，读回复。pkey 是 TLS 档案的键（checkProfile；没档案时为空）。
-func (c *call[M, E]) sendHTTP(ctx context.Context, n *Node, or *OutRequest, pkey string, rd UpstreamReader[E], mode Mode, cred Credential, wd *watchdog) *failure {
+func (c *call[M, E]) sendHTTP(ctx context.Context, n *Node, or *OutRequest, pkey string, rd UpstreamReader[E], cred Credential, wd *watchdog) *failure {
 	var res *http.Response
 	if or.TLS != nil {
 		h, err := fillHeader(or.Header, cred.Header, IsTransportHeader)
@@ -194,7 +221,7 @@ func (c *call[M, E]) sendHTTP(ctx context.Context, n *Node, or *OutRequest, pkey
 		}
 		return c.httpFailure(rd, &ErrReply{Status: res.StatusCode, Header: h, Body: body}, head.Keep)
 	}
-	r := &reading[M, E]{c: c, rd: rd, raw: mode.RawReply, status: res.StatusCode, hdr: h.Only(head.Keep), wd: wd}
+	r := &reading[M, E]{c: c, rd: rd, raw: head.Raw, status: res.StatusCode, hdr: h.Only(head.Keep), wd: wd}
 	framer := head.Framer
 	if framer == nil {
 		framer = WholeBody
@@ -204,7 +231,7 @@ func (c *call[M, E]) sendHTTP(ctx context.Context, n *Node, or *OutRequest, pkey
 
 // sendWS 走 WebSocket：握手、发 Body，收到的每条消息是一个事件（TransportWebSocket）。held 不为 nil 时不握手，
 // 在这条留着的连接上发（OutRequest.Reuse）。OutRequest.Keep 且读者说读完时，连接交给 c.keep（attempt 记下会话状态后留下）。
-func (c *call[M, E]) sendWS(ctx context.Context, n *Node, or *OutRequest, rd UpstreamReader[E], mode Mode, cred Credential, wd *watchdog, held *heldWS) *failure {
+func (c *call[M, E]) sendWS(ctx context.Context, n *Node, or *OutRequest, rd UpstreamReader[E], cred Credential, wd *watchdog, held *heldWS) *failure {
 	c.transport, c.reused = "ws", held != nil
 	h := held
 	var conn *WSConn
@@ -242,17 +269,40 @@ func (c *call[M, E]) sendWS(ctx context.Context, n *Node, or *OutRequest, rd Ups
 			closeConn()
 		}
 	}()
+	if head.MaxMessage > 0 && len(or.Body) > head.MaxMessage {
+		return c.wsTooLarge(rd)
+	}
 	if err := conn.WriteMessage(WSText, or.Body); err != nil {
 		return c.sendFailed(n, err, wd.fired.Load())
 	}
-	r := &reading[M, E]{c: c, rd: rd, raw: mode.RawReply, status: http.StatusOK, hdr: wsReplyHeader(res.Header).Only(head.Keep), wd: wd,
-		ws: conn, hold: or.Keep && h != nil}
+	r := &reading[M, E]{c: c, rd: rd, raw: head.Raw, status: http.StatusOK, hdr: wsReplyHeader(res.Header).Only(head.Keep), wd: wd,
+		ws: conn, hold: or.Keep && h != nil, maxMessage: head.MaxMessage}
 	fr := &wsFrames{c: conn, h: h}
 	f := r.run(fr)
 	c.logWSEnd(n, fr, f, wd.fired.Load())
 	if f == nil && r.hold && fr.end == nil && stop() {
 		kept = true
 		c.keep = h
+	}
+	return f
+}
+
+// wsTooLarge 在要发的 WebSocket 消息超过握手声明的上限时调读者的可选 WSTooLarge 钩子；没实现时回 502 失败。
+func (c *call[M, E]) wsTooLarge(rd UpstreamReader[E]) *failure {
+	type hook interface {
+		WSTooLarge(*Step[E])
+	}
+	h, ok := rd.(hook)
+	if !ok {
+		return &failure{real: true, f: Failure{Status: http.StatusBadGateway, Code: CodeAPI, Message: "上游的 WebSocket 消息超过上限"}}
+	}
+	var st Step[E]
+	c.enter()
+	h.WSTooLarge(&st)
+	c.leave()
+	f := &failure{real: true, f: Failure{Status: http.StatusBadGateway, Code: CodeAPI, Message: "上游的 WebSocket 消息超过上限"}}
+	if st.Failure != nil {
+		f.f, f.sig = *st.Failure, st.Signal
 	}
 	return f
 }
@@ -378,23 +428,26 @@ func clip(s string, n int) string {
 	return s[:n]
 }
 
-// input 是这次尝试 Build 的输入：要转换时解码一次中间值，之后复用。解码失败是客户端的错。
-func (c *call[M, E]) input(mode Mode) (Input[M], *failure) {
-	in := Input[M]{Raw: c.req}
-	if mode.RawRequest {
-		return in, nil
+// input 是这次尝试 Build 的输入。中间值按需懒解析：插件调 Request 时才解码，一个客户端请求最多一次，失败也是客户端的错。
+func (c *call[M, E]) input() Input[M] {
+	if c.side {
+		return plugin.MidInput(c.req, c.mid)
 	}
-	if c.mid == nil {
-		c.enter()
-		m, err := c.client.Decode(c.req)
-		c.leave()
-		if err != nil {
-			return in, &failure{fatal: true, f: Failure{Status: http.StatusBadRequest, Code: CodeInvalidRequest, Message: err.Error()}}
-		}
-		c.mid = m
+	if !c.inputReady {
+		c.lazyIn = plugin.NewInput(c.req, func() (*M, error) {
+			if c.mid != nil {
+				return c.mid, nil
+			}
+			m, err := c.client.Decode(c.req)
+			if err != nil {
+				return nil, err
+			}
+			c.mid = m
+			return m, nil
+		})
+		c.inputReady = true
 	}
-	in.Mid = c.mid
-	return in, nil
+	return c.lazyIn
 }
 
 // mergeAttrs 合节点属性和随凭据来的属性，同名时凭据的盖节点的。都不改，要合时建新的。
@@ -493,14 +546,15 @@ func (c *call[M, E]) httpFailure(rd UpstreamReader[E], e *ErrReply, keep []strin
 
 // reading 是一次 2xx 回复的读取：分帧 → 读者 → 先攒后写。
 type reading[M, E any] struct {
-	c      *call[M, E]
-	rd     UpstreamReader[E]
-	raw    bool
-	status int
-	hdr    Header
-	wd     *watchdog
-	ws     *WSConn // WebSocket 时：Step.Send 往这里发，Step.Done 时关
-	hold   bool    // WebSocket 且 OutRequest.Keep：Step.Done 时不关（留给下一个请求）
+	c          *call[M, E]
+	rd         UpstreamReader[E]
+	raw        bool
+	status     int
+	hdr        Header
+	wd         *watchdog
+	ws         *WSConn // WebSocket 时：Step.Send 往这里发，Step.Done 时关
+	hold       bool    // WebSocket 且 OutRequest.Keep：Step.Done 时不关（留给下一个请求）
+	maxMessage int     // WebSocket 发送单条上限（握手回复头，0 不限）
 
 	step     Step[E]
 	meterBuf [4]Meter // step.Meter 一开始指向它：读者交的计量（例：4 个 token 数）不多分配
@@ -572,8 +626,14 @@ func (r *reading[M, E]) take() *failure {
 		r.hdr = append(r.hdr, s.Header...)
 	}
 	if r.raw {
+		if len(s.Events) != 0 {
+			return &failure{fatal: true, f: Failure{Status: http.StatusInternalServerError, Code: CodeAPI, Message: "转换器违规：回复按 Raw 写却给出了中间事件"}}
+		}
 		r.rawPend = append(r.rawPend, s.Raw...)
 	} else {
+		if len(s.Raw) != 0 {
+			return &failure{fatal: true, f: Failure{Status: http.StatusInternalServerError, Code: CodeAPI, Message: "转换器违规：回复按转换写却给出了原始帧"}}
+		}
 		r.pending = append(r.pending, s.Events...)
 	}
 	if s.Flush {
@@ -601,6 +661,9 @@ func (r *reading[M, E]) send() *failure {
 		return &failure{fatal: true, f: Failure{Status: http.StatusInternalServerError, Code: CodeAPI, Message: "转换器在 HTTP 回复里要发消息（Step.Send 只在 WebSocket 时用）"}}
 	}
 	for _, m := range r.step.Send {
+		if r.maxMessage > 0 && len(m) > r.maxMessage {
+			return r.c.wsTooLarge(r.rd)
+		}
 		if err := r.ws.WriteMessage(WSText, m); err != nil {
 			return r.broken()
 		}

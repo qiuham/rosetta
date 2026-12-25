@@ -13,9 +13,9 @@ import (
 // 上游回 400）；thread: continue 不发工具时也要带（服务端的会话里有 advisor 工具）。
 func TestAdvisorBeta(t *testing.T) {
 	o := SubDefaults()
-	client := plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.331 (external, sdk-cli)"},
+	client := plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, sdk-cli)"},
 		{Name: "Anthropic-Beta", Value: "claude-code-20250219,interleaved-thinking-2025-05-14"}}
-	body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.331.abc; cc_entrypoint=sdk-cli;"}],` +
+	body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.358.abc; cc_entrypoint=sdk-cli;"}],` +
 		`"tools":[{"name":"Bash","description":"d","input_schema":{"type":"object"}}],"thinking":{"type":"adaptive"},"stream":true}`
 	for _, cont := range []bool{false, true} {
 		a := &plugin.Attempt{RequestID: "r", Now: time.Unix(10, 0)}
@@ -36,8 +36,11 @@ func TestAdvisorBeta(t *testing.T) {
 			t.Fatal(err)
 		}
 		n := jsonv.MustParse(string(out))
-		if tp.cont != cont || cont && n.Get("tools") != nil {
+		if tp.cont != cont {
 			t.Fatalf("continue=%v：%s", cont, out)
+		}
+		if n.Get("tools") == nil {
+			t.Fatalf("continue=%v：2.1.358 实测 continue 也发完整 tools：%s", cont, out)
 		}
 		if beta := b.headers(false).Get("anthropic-beta"); !strings.Contains(beta, "advisor-tool-2026-03-01") {
 			t.Errorf("continue=%v：anthropic-beta 要有 advisor-tool-2026-03-01：%s", cont, beta)

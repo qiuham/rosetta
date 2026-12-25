@@ -24,15 +24,36 @@ import (
 // Decoder 把 chat 的流或整个回复解成中间格式事件（见 decoder）。
 type Decoder = decoder
 
-// NewDecoder 建一个解码器。r 是发给上游的中间值：工具名按它的 ToolNames 换回客户端原名。
-func NewDecoder(r *ir.Request) *Decoder { return newDecoder(r) }
-
 // Failure 是流里来的失败（{"error":{…}}）；没有时为 nil。
 func (d *decoder) Failure() *ir.Failure { return d.failure }
 
-// EncodeRequest 把中间值编成 chat 的请求体。maxName 是工具名的最大长度（选项 max_tool_name），超长的缩短。
-func (c Codec) EncodeRequest(r *ir.Request, maxName int) ([]byte, ir.Dropped, error) {
-	return c.encodeRequest(r, maxName)
+// PassOptions 是同格式报文直通/轻改选项；不配置时 PassRequest 恒等返回原字节。
+type PassOptions struct {
+	ModelMap map[string]string
+}
+
+// EncodeRequest 把中间值编成 chat 的请求体。
+func (c Codec) EncodeRequest(r *ir.Request, opts EncodeOptions) ([]byte, ir.Dropped, error) {
+	return c.encodeRequest(r, opts)
+}
+
+// PassRequest 把一条 chat 请求原文按同格式直通处理；目前只支持 model_map，无配置时零解析返回原字节。
+func (Codec) PassRequest(raw []byte, opts PassOptions) ([]byte, ir.Dropped, error) {
+	if len(opts.ModelMap) == 0 {
+		return raw, nil, nil
+	}
+	c := llm.Common{ModelMap: opts.ModelMap}
+	return c.MapBodyModel(raw), nil, nil
+}
+
+// DecodeStream 建一个协议解码器。
+func (Codec) DecodeStream(r *ir.Request) *Decoder { return newDecoder(r) }
+
+// EncodeStream 按客户端回复参数建客户端写者。
+func (Codec) EncodeStream(ins plugin.Inspect) plugin.ClientWriter[ir.Event] {
+	w := &writer{stream: ins.ClientStream}
+	w.enc = Codec{}.encodeReply(&w.s, ins.ClientStream, ins.Reply == replyUsage)
+	return w
 }
 
 // ErrorCodes 读错误体里的 error.code 和 error.type（没有时是空串），错误表按它们查。
@@ -53,13 +74,17 @@ type Options struct {
 	ChatPath string `yaml:"chat_path" jsonschema:"title=Chat 路径,description=接在地址后面,section=connection,order=20"`
 	// MaxToolName 是工具名的最大长度，超长的缩短（OpenAI 的函数名限 64 个字符）。
 	MaxToolName int `yaml:"max_tool_name" jsonschema:"title=工具名上限,description=超长的工具名会缩短,minimum=8,section=body,order=50"`
+	// ReasoningPassback 控制 assistant 思考是否回传：tool_calls（只在带工具调用的轮次回传，默认）、always、never。
+	ReasoningPassback string `yaml:"reasoning_passback" jsonschema:"title=思考回传,description=思考回传方式,enum=tool_calls:只在带工具调用的轮次,enum=always:总是回传,enum=never:不回传,section=body,order=60"`
 }
 
 // ChatOptions 返回 o 自己：嵌了 Options 的插件选项结构经它交给 Upstream。
 func (o *Options) ChatOptions() *Options { return o }
 
 // DefaultOptions 是 OpenAI Chat Completions 的标准值：插件的默认值没给（Attempt.Opts 为空）时用。
-func DefaultOptions() Options { return Options{ChatPath: "/chat/completions", MaxToolName: 64} }
+func DefaultOptions() Options {
+	return Options{ChatPath: "/chat/completions", MaxToolName: 64, ReasoningPassback: ReasoningToolCalls}
+}
 
 // presets 是错误表许用的信号预设。credential_invalid 也许用：api key 不刷新，凭据回“不刷新”，核心摘除这个号、换号。
 var presets = llm.Presets(llm.PresetUsageLimit, llm.PresetUsageWindow, llm.PresetRetryAfter, llm.PresetRetryOther,
@@ -82,6 +107,11 @@ func (o *Options) Validate() error {
 	}
 	if !strings.HasPrefix(o.ChatPath, "/") {
 		errs = append(errs, fmt.Errorf("chat_path 要以 / 开头：%q", o.ChatPath))
+	}
+	switch o.ReasoningPassback {
+	case "", ReasoningToolCalls, ReasoningAlways, ReasoningNever:
+	default:
+		errs = append(errs, fmt.Errorf("reasoning_passback 只能是 tool_calls、always 或 never：%q", o.ReasoningPassback))
 	}
 	return errors.Join(errs...)
 }
@@ -109,14 +139,6 @@ var _ Steps = Upstream{}
 // Format 返回 chat。
 func (Upstream) Format() string { return string(llm.FormatChat) }
 
-// Mode 见 plugin.Upstream：chat 入口两头直通（流式、非流式都直通）；别的入口转换。
-func (Upstream) Mode(_, entryFormat string, _ bool) plugin.Mode {
-	if entryFormat == string(llm.FormatChat) {
-		return plugin.Mode{RawRequest: true, RawReply: true}
-	}
-	return plugin.Mode{}
-}
-
 // Options 见 Steps。
 func (Upstream) Options(a *plugin.Attempt) *Options {
 	if x, ok := a.Opts.(interface{ ChatOptions() *Options }); ok {
@@ -127,15 +149,19 @@ func (Upstream) Options(a *plugin.Attempt) *Options {
 }
 
 // Headers 见 Steps。
-func (Upstream) Headers(o *Options, in plugin.Input[ir.Request], _ *plugin.Attempt) plugin.Header {
+func (Upstream) Headers(o *Options, in plugin.Input[ir.Request], a *plugin.Attempt) plugin.Header {
 	var client plugin.Header
 	if in.Raw != nil {
 		client = in.Raw.Header
 	}
-	return append(o.Apply(o.Pass(o.Profile(nil), client)),
+	h := append(o.Apply(o.Pass(o.Profile(nil), client)),
 		plugin.Field{Name: "Authorization", Slot: plugin.SlotRequired},
-		plugin.Field{Name: "Content-Type", Value: "application/json"},
-		plugin.Field{Name: "Accept", Value: "text/event-stream"})
+		plugin.Field{Name: "Content-Type", Value: "application/json"})
+	// 同格式非流式直通按客户端原样发，不请求流式，不加 SSE Accept；转换和流式请求一律流式。
+	if !(in.Raw != nil && len(in.Raw.Body) > 0 && a != nil && a.ClientFormat == string(llm.FormatChat) && !a.ClientStream) {
+		h = append(h, plugin.Field{Name: "Accept", Value: "text/event-stream"})
+	}
+	return h
 }
 
 // Signal 见 Steps：包级的 Signal。
@@ -160,17 +186,25 @@ func BuildWith(s Steps, in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin
 	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.ChatPath, Header: s.Headers(o, in, a), TLS: o.TLS}
 	head := func(h plugin.Header, x plugin.Head) plugin.Head { return s.Head(o, a, h, x) }
 	sig := s.Signal(o, a)
-	if in.Mid == nil {
-		out.Body, out.UpstreamStream = o.MapBodyModel(in.Raw.Body), a.ClientStream
-		return out, &RawReader{Dec: newDecoder(&ir.Request{}), Sig: sig, HeadHook: head}, nil
+	if in.Raw != nil && len(in.Raw.Body) > 0 && a.ClientFormat == string(llm.FormatChat) {
+		body, _, err := Codec{}.PassRequest(in.Raw.Body, PassOptions{ModelMap: o.ModelMap})
+		if err != nil {
+			return nil, nil, err
+		}
+		out.Body, out.UpstreamStream = body, a.ClientStream
+		return out, &RawReader{Dec: Codec{}.DecodeStream(&ir.Request{}), Sig: sig, HeadHook: head}, nil
 	}
-	r := ir.Prepare(in.Mid, &o.Common, a)
-	body, _, err := Codec{}.encodeRequest(r, o.MaxToolName)
+	mid, err := in.Request()
+	if err != nil {
+		return nil, nil, err
+	}
+	r := ir.Prepare(mid, &o.Common, a)
+	body, _, err := Codec{}.EncodeRequest(r, EncodeOptions{MaxToolName: o.MaxToolName, ReasoningPassback: o.ReasoningPassback})
 	if err != nil {
 		return nil, nil, err
 	}
 	out.Body, out.UpstreamStream = body, true
-	return out, &Reader{Dec: newDecoder(r), ID: a.RequestID, Created: a.Start.Unix(), Sig: sig, HeadHook: head}, nil
+	return out, &Reader{Dec: Codec{}.DecodeStream(r), ID: a.RequestID, Created: a.Start.Unix(), Sig: sig, HeadHook: head}, nil
 }
 
 // Signaler 按上游的错误算信号：状态码、回复头、错误体。
@@ -215,7 +249,14 @@ type RawReader struct {
 // ReadHead 见 plugin.UpstreamReader。
 func (r *RawReader) ReadHead(_ int, h plugin.Header) plugin.Head {
 	r.Hdr = h
-	return framerOf(h, r.HeadHook)
+	head := plugin.Head{Framer: plugin.WholeBody, Raw: true}
+	if strings.HasPrefix(strings.ToLower(h.Get("Content-Type")), "text/event-stream") {
+		head.Framer = sse.Framer
+	}
+	if r.HeadHook != nil {
+		return r.HeadHook(h, head)
+	}
+	return head
 }
 
 // Feed 见 plugin.UpstreamReader。
@@ -226,7 +267,6 @@ func (r *RawReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 
 // Emit 把看到的事件交给核心；流里来了错误时把错误原样当错误体，写信号。
 func (r *RawReader) Emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
-	out.Events = append(out.Events, evs...)
 	out.Flush = ir.HasContent(evs)
 	out.Meter = ir.UsageMeters(out.Meter, evs)
 	if fl := r.Dec.Failure(); fl != nil {

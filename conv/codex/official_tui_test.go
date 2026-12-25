@@ -120,7 +120,7 @@ func replyItems(t *testing.T, msgs [][]byte) []offItem {
 }
 
 // billing 是交互式 Claude Code 的 billing 块（cc_entrypoint=cli；指向本机时客户端发的写法，样本 tui-local）。
-const billing = "x-anthropic-billing-header: cc_version=2.1.331.e3f; cc_entrypoint=cli;"
+const billing = "x-anthropic-billing-header: cc_version=2.1.358.e3f; cc_entrypoint=cli;"
 
 // withBilling 在 Claude 请求的 system 前面加 billing 块。
 func withBilling(t *testing.T, body []byte, text string) []byte {
@@ -297,7 +297,7 @@ func TestOfficialTUISameAsOpenAI(t *testing.T) {
 	report(t, "tui-openai", keep)
 }
 
-// ---- 真实的交互式 Claude Code 指向本机的请求（样本 claude-code/2.1.331/tui-local）----
+// ---- 真实的交互式 Claude Code 指向本机的请求（样本 claude-code/2.1.358/tui-local）----
 //
 // L003 是第 1 轮主请求，L004 是第 2 轮（完整历史 + 新的用户消息），L005 是第 2 轮的工具结果续写。官方 Codex 没有同样内容
 // 的对话，所以只比结构：握手的头名和顺序、各帧顶层的键和顺序、有没有 previous_response_id、client_metadata 的键、
@@ -307,7 +307,7 @@ func TestOfficialTUISameAsOpenAI(t *testing.T) {
 
 func ccLocal(t *testing.T, name string) []byte {
 	t.Helper()
-	files, _ := filepath.Glob(filepath.Join(perfcap.PrivateDir("official"), "claude-code", "2.1.331", "tui-local", "*", name+"-local_v1_messages.req.body"))
+	files, _ := filepath.Glob(filepath.Join(perfcap.PrivateDir("official"), "claude-code", "2.1.358", "tui-local", "*", name+"-local_v1_messages.req.body"))
 	if len(files) != 1 {
 		t.Skipf("没有样本 tui-local/%s：没验证", name)
 	}

@@ -69,7 +69,7 @@ func TestOptions(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := &ir.Request{Model: "m", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}}
-		out, _, err := Converter{}.Build(plugin.Input[ir.Request]{Mid: r, Raw: &plugin.Req{}}, &plugin.Attempt{Opts: o})
+		out, _, err := Converter{}.Build(plugin.MidInput[ir.Request](&plugin.Req{}, r), &plugin.Attempt{Opts: o})
 		if err != nil {
 			t.Fatal(err)
 		}

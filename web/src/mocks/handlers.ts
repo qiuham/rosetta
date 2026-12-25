@@ -858,7 +858,7 @@ const oauthPending = new Map<string, { plugin: string; account: string; relogin:
 
 /** 模拟的官方客户端（假数据）：插件名 → [客户端名, client_version, official check 查到的最新版]。 */
 const mockClients: Record<string, [string, string, string]> = {
-  anthropic: ["Claude Code", "2.1.331", ""], openai: ["Codex", "0.172.0", "0.173.0"], google: ["agy", "1.5.16", ""],
+  anthropic: ["Claude Code", "2.1.358", ""], openai: ["Codex", "0.180.0", "0.181.0"], google: ["agy", "1.5.16", ""],
 }
 
 /** 模拟的客户端插件（照内置的三个：conv/claudecode、conv/codexcli、conv/openaicompat）。 */

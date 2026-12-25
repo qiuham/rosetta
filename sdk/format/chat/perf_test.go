@@ -24,7 +24,7 @@ func TestEntryAllocs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		chatBody, _, err := Codec{}.encodeRequest(mid.Clone(), 64)
+		chatBody, _, err := Codec{}.encodeRequest(mid.Clone(), EncodeOptions{MaxToolName: 64, ReasoningPassback: ReasoningAlways})
 		if err != nil {
 			t.Fatal(err)
 		}

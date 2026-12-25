@@ -133,7 +133,7 @@ func newBGGateway(t *testing.T, base string) *Gateway {
 	dir := t.TempDir()
 	files := map[string]string{
 		// 合成的资源（第 1 层默认的资源名；真的原文是官方提示，不进仓库）
-		"resources/claude-code/2.1.331/subscriber-extras.json": `{"tools":{"cli":[{"name":"Artifact","description":"synthetic","input_schema":{"type":"object"}}]},` +
+		"resources/claude-code/2.1.358/subscriber-extras.json": `{"tools":{"cli":[{"name":"Artifact","description":"synthetic","input_schema":{"type":"object"}}]},` +
 			`"user_email":"<system-reminder>email {email}</system-reminder>"}`,
 		"resources/agy/1.5.18/prompt.json": fakeag.Prompt,
 		"rosetta.yaml": "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n" +

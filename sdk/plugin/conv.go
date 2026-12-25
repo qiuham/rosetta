@@ -1,7 +1,9 @@
 package plugin
 
 import (
+	"errors"
 	"io"
+	"sync"
 	"time"
 )
 
@@ -90,24 +92,57 @@ type ClientWriter[E any] interface {
 // Upstream 是上游转换器。
 type Upstream[M, E any] interface {
 	Format() string // 格式名，例："responses"
-	// Mode 说这次尝试的请求、回复各自直通还是转换。clientFormat 是客户端转换器的 Format()。
-	Mode(op, entryFormat string, clientStream bool) Mode
 	// Build 生成上游请求和这次尝试专用的读者。返回 error 表示请求在这种上游表示不了（回客户端 400，不重试）。
+	// 要通过中间格式转换就调 in.Request()（核心按需解码一次）；按原文直通/组装就用 in.Raw。
 	Build(in Input[M], a *Attempt) (*OutRequest, UpstreamReader[E], error)
 }
 
-// Mode 说一次尝试的请求、回复各自直通还是转换。
-type Mode struct {
-	RawRequest bool // 请求从客户端原文改（Input.Raw），不建中间值
-	RawReply   bool // 回复的原始帧照写给客户端（WriteRaw）
-	// Once：这个请求只试一次，失败了（含取不到凭据）就回错，不换节点、不摘除。例：转发数 token。
-	Once bool
+// Once 是上游转换器可选实现的：某些操作只试一次。查询时还没有凭据；实现要按 op、入口格式判断。
+// 只试一次：不 RetrySame、不 RetryOther、不刷新凭据重试、不因这次失败摘除节点；失败原样回，正常计量照记。
+type Once interface {
+	Once(op, entryFormat string) bool
 }
 
-// Input 是 Build 的输入。两个都只读。
+// inputState 是一个客户端请求共享的懒解析状态。Build 按值拿 Input，状态放在指针里。
+type inputState[M any] struct {
+	once   sync.Once
+	decode func() (*M, error)
+	mid    *M
+	err    error
+}
+
+// Input 是 Build 的输入：Raw 是客户端原文（只读）；中间值通过 Request() 懒解析（全局请求一次，结果和错误都缓存）。
+// Side 请求用 MidInput 预置中间值，Raw 只有头、没有请求体，也不会调用入口转换器的 Decode。
 type Input[M any] struct {
-	Mid *M   // 转换：中间值；转换器不改它
-	Raw *Req // 请求直通：客户端原文；转换时也给，转换器只读
+	Raw   *Req
+	state *inputState[M]
+}
+
+// NewInput 建正常客户端请求的输入：要中间值时调 decode，一个请求最多调一次。
+func NewInput[M any](raw *Req, decode func() (*M, error)) Input[M] {
+	return Input[M]{Raw: raw, state: &inputState[M]{decode: decode}}
+}
+
+// MidInput 建已经预置中间值的输入（业务旁路、测试、devhost）。
+func MidInput[M any](raw *Req, mid *M) Input[M] {
+	return Input[M]{Raw: raw, state: &inputState[M]{mid: mid}}
+}
+
+// Request 返回中间值；第一次调用才执行懒解析。返回值只读，每次尝试自己复制后修改。
+func (in Input[M]) Request() (*M, error) {
+	if in.state == nil {
+		return nil, errors.New("Input 没有中间值状态：请用 NewInput 或 MidInput 构造")
+	}
+	in.state.once.Do(func() {
+		if in.state.decode == nil {
+			return
+		}
+		in.state.mid, in.state.err = in.state.decode()
+	})
+	if in.state.err == nil && in.state.mid == nil {
+		return nil, errors.New("Input 没有可用的中间值")
+	}
+	return in.state.mid, in.state.err
 }
 
 // Attempt 是一次尝试里转换器能看到的东西。没有凭据原文。
@@ -170,6 +205,9 @@ type OutRequest struct {
 	//     这时 Path、Header、TLS 不用，读者的 ReadHead 收到的是这条连接当初握手的回复）。
 	//   - Keep：这次尝试成功（读者说读完）后不关连接，留给这条会话（调用方、粘性键、节点）的下一个请求；没有粘性键时照旧关。
 	Reuse, Keep bool
+	// KeepSession 是失败时保留这条会话在节点上的旧状态（仍关掉留着的连接）：用于本该走 WebSocket、这次改走 HTTP 的回退尝试，
+	// 让建连失败、超时、非 2xx、流失败等不把会话里的回退状态丢掉。失败时有 Signal.Session 就写新状态，不看这个。
+	KeepSession bool
 }
 
 // RawEvent 是分帧器切出的一个事件（WebSocket 时是一条消息）。
@@ -206,6 +244,19 @@ type Head struct {
 	// 例：anthropic-sub 只留 Content-Type、Retry-After 等，不留 Request-Id、Anthropic-Organization-Id。
 	// nil 时全转（逐跳的头照旧去掉）；别的转换器暂时这样。读者自己写的头（Step.Header、流里失败的 Failure.Header）不受它管。
 	Keep []string
+	// Raw 表示这次回复原样写原始帧（Step.Raw、WriteRaw），而不是写中间事件（Step.Events、Write）。
+	// 由本次回复的读者在 ReadHead 里按目标 profile/读者类型决定；读 Head.Raw==true 时 Step.Raw 与 Step.Events 必须互斥。
+	Raw bool
+	// MaxMessage 是 WebSocket 时上游握手回复头声明的单条发出消息上限（字节，0 表示不限）；核心在发之前预判，
+	// 超过时调用读者可选的 WSTooLarge 钩子（不把超限消息写出去）。
+	MaxMessage int
+}
+
+// FailureState 是读者可选的接口：核心在尝试失败（非取消）且读者没有在 Signal.Session 给状态时调用
+// FailureSession；返回非 nil 表示失败也要把这份完整会话状态写回（例：响应头已给新 turn-state，随后流截断/
+// 读错没走到读者信号）。核心仍按失败关闭借出/留着的连接（forgetHeld 等规则不变）。
+type FailureState interface {
+	FailureSession() []byte
 }
 
 // ErrReply 是上游的非 2xx 回复。Body 最多读 1 MB。
@@ -223,9 +274,10 @@ type Verdict struct {
 
 // Step 是 Feed、Finish 的输出。
 type Step[E any] struct {
-	Events []E // 中间事件；回复直通时只用来判断，不写
-	// Raw 是回复直通时要照写给客户端的帧（WriteRaw）。读者自己放：一般就是收到的那个事件；
-	// 也可以改写（例：WebSocket 收到的 JSON 消息写成 SSE 的一段）或不写（例：预热的回复）。回复走转换时不用。
+	// Events 是转成中间格式的事件（Head.Raw==false 时写）。Head.Raw==true 时不得写。
+	Events []E
+	// Raw 是原样写给客户端的帧（Head.Raw==true 时写）。reader 内部观察的事件不得放进 Step.Events；
+	// 也可以改写（例：WebSocket 收到的 JSON 消息写成 SSE 的一段）或不写（例：预热的回复）。
 	Raw     []RawEvent
 	Flush   bool     // 可写出：从这个事件起可以写给客户端
 	Failure *Failure // 流里来了失败事件
@@ -237,6 +289,7 @@ type Step[E any] struct {
 	Send   [][]byte // 只在 WebSocket 时用：处理完这个事件后发给上游的文本消息，按顺序
 	Done   bool     // 回复读完了：不再读，接着调 Finish（WebSocket 时核心发关闭帧、关连接；OutRequest.Keep 时留着）
 	// Session 不为 nil 时：这次尝试成功完成后记下的会话状态（session.go），覆盖上一次给的。核心存的是这份字节，读者交出后不再改它。
+	// 失败时的状态更新走 Signal.Session；这里故意只在成功时记，避免半成品续传状态被截断的尝试落盘。
 	Session []byte
 }
 

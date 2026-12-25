@@ -120,7 +120,11 @@ func bodyMutations(f func(func(*jsonv.Node) *jsonv.Node) *testkit.Wire) map[stri
 		}),
 		"元数据少一样": f(func(n *jsonv.Node) *jsonv.Node {
 			cm := n.Get("client_metadata")
-			return n.SetKey("client_metadata", cm.DelKey("mcp_attribution"))
+			return n.SetKey("client_metadata", cm.DelKey("originator"))
+		}),
+		"元数据多了旧 mcp_attribution": f(func(n *jsonv.Node) *jsonv.Node {
+			cm := n.Get("client_metadata")
+			return n.SetKey("client_metadata", cm.SetKey("mcp_attribution", jsonv.NewString(`{"status":"none"}`)))
 		}),
 	}
 }
@@ -165,7 +169,7 @@ func httpMutations(t *testing.T, ours *testkit.Wire) map[string]*testkit.Wire {
 	})
 	cases["头值写错 accept-encoding"] = mutateHeader(ours, setHeader("accept-encoding", "gzip"))
 	cases["多一个头 version"] = mutateHeader(ours, func(h plugin.Header) plugin.Header {
-		return append(h, plugin.Field{Name: "version", Value: "0.172.0"})
+		return append(h, plugin.Field{Name: "version", Value: "0.180.0"})
 	})
 	cases["少一个头 originator"] = mutateHeader(ours, func(h plugin.Header) plugin.Header {
 		var out plugin.Header
@@ -217,7 +221,7 @@ func TestOptionsOnlyChangeValues(t *testing.T) {
 }
 
 // TestUserAgent：User-Agent 照官方的拼法：originator/版本 (系统; 架构) 终端 (originator; 版本)
-// （login/src/auth/default_client.rs 的 get_codex_user_agent，加上 codex exec 设的后缀；0.172.0 样本 exec-unset、exec-custom）。
+// （login/src/auth/default_client.rs 的 get_codex_user_agent，加上 codex exec 设的后缀；0.180.0 源码 + 0.172.0 历史样本 exec-unset、exec-custom）。
 func TestUserAgent(t *testing.T) {
 	o := codex.Defaults()
 	want := o.Originator + "/" + o.ClientVersion + " (" + o.Platform + ") " + o.Terminal + " (" + o.Originator + "; " + o.ClientVersion + ")"
@@ -226,10 +230,11 @@ func TestUserAgent(t *testing.T) {
 		if got := ours.Header.Get("user-agent"); got != want {
 			t.Fatalf("%s：user-agent = %q，要 %q", s.name, got, want)
 		}
-		// 样本里的拼法：把采集机器的系统换成默认值后，和我们的相同。
-		sample := strings.Replace(s.off.Header.Get("user-agent"), "(Debian 13.0.0; x86_64)", "("+o.Platform+")", 1)
-		if sample != want {
-			t.Fatalf("%s：样本的拼法和我们的不同", s.name)
+		// 样本里的拼法：采集机器的系统不同，前后段要和我们的相同。
+		sample := s.off.Header.Get("user-agent")
+		pre, post := o.Originator+"/"+o.ClientVersion+" (", ") "+o.Terminal+" ("+o.Originator+"; "+o.ClientVersion+")"
+		if !strings.HasPrefix(sample, pre) || !strings.HasSuffix(sample, post) || len(sample) <= len(pre)+len(post)-2 {
+			t.Fatalf("%s：样本的拼法和我们的不同：%q", s.name, sample)
 		}
 	}
 }

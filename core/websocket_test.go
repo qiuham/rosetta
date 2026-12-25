@@ -330,8 +330,7 @@ func TestWSTLSNoALPN(t *testing.T) {
 // "done" 读完；"fail" 流里失败。握手回 429 时换节点。
 type wsTestUp struct{}
 
-func (wsTestUp) Format() string                 { return "ws" }
-func (wsTestUp) Mode(string, string, bool) Mode { return Mode{} }
+func (wsTestUp) Format() string { return "ws" }
 func (wsTestUp) Build(_ Input[int], a *Attempt) (*OutRequest, UpstreamReader[int], error) {
 	h := append(wsTransportFields(), Field{Name: "authorization", Slot: SlotRequired}, Field{Name: "x-node", Value: a.Node},
 		Field{Name: "sec-websocket-extensions", Value: "permessage-deflate; client_max_window_bits"})
@@ -646,8 +645,7 @@ func TestTransportRequired(t *testing.T) {
 
 type noTransportUp struct{}
 
-func (noTransportUp) Format() string                 { return "x" }
-func (noTransportUp) Mode(string, string, bool) Mode { return Mode{} }
+func (noTransportUp) Format() string { return "x" }
 func (noTransportUp) Build(Input[int], *Attempt) (*OutRequest, UpstreamReader[int], error) {
 	return &OutRequest{Method: "POST", Path: "/"}, &wsTestReader{}, nil
 }

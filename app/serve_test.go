@@ -83,7 +83,7 @@ func TestExampleConfigCompiles(t *testing.T) {
 	}
 	dir = t.TempDir()
 	for name, body := range map[string]string{"rosetta.yaml": string(b), "resources/agy/1.5.18/prompt.json": fakeag.Prompt,
-		"resources/claude-code/2.1.331/subscriber-extras.json": syntheticExtras} {
+		"resources/claude-code/2.1.358/subscriber-extras.json": syntheticExtras} {
 		p := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			t.Fatal(err)

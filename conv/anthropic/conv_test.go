@@ -16,7 +16,7 @@ import (
 // build 用 Claude 入口（直通）跑一次 Build，返回请求头。
 func build(t *testing.T, up plugin.Upstream[ir.Request, ir.Event], o any, client plugin.Header) plugin.Header {
 	t.Helper()
-	out, _, err := up.Build(plugin.Input[ir.Request]{Raw: &plugin.Req{Header: client, Body: []byte(`{}`)}},
+	out, _, err := up.Build(plugin.NewInput[ir.Request](&plugin.Req{Header: client, Body: []byte(`{}`)}, nil),
 		&plugin.Attempt{Opts: o, ClientFormat: "claude", Class: llm.ClassSummary})
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func values(h plugin.Header, name string) []string {
 func TestOAuthBeta(t *testing.T) {
 	sub := anthropic.SubDefaults()
 	cc := func(beta string) plugin.Header {
-		return plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.331 (external, cli)"}, {Name: "Anthropic-Beta", Value: beta}}
+		return plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, cli)"}, {Name: "Anthropic-Beta", Value: beta}}
 	}
 	// 空的请求体，类别是辅助请求（应用层认的）：按 Claude Code 的辅助请求补（prompt-caching-scope、inline-tools、advisor-tool，排在官方顺序里它前面
 	// 最近的、已有的值后面；没有缓存标记，不补 extended-cache-ttl）
@@ -104,17 +104,12 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-// Mode：Claude 入口和数 token 直通，Responses 入口转换。
-func TestMode(t *testing.T) {
+// Once：数 token 只试一次；普通对话不是。
+func TestOnce(t *testing.T) {
 	for _, up := range []plugin.Upstream[ir.Request, ir.Event]{anthropic.Key{}, anthropic.Sub{}, claude.Upstream{}} {
-		if m := up.Mode("", "claude", false); !m.RawRequest || !m.RawReply {
-			t.Error("Claude 入口要直通")
-		}
-		if m := up.Mode(llm.OpCountTokens, "claude", false); !m.RawRequest || !m.RawReply {
-			t.Error("数 token 要直通")
-		}
-		if m := up.Mode("", "responses", true); m.RawRequest || m.RawReply {
-			t.Error("Responses 入口要转换")
+		o, ok := up.(plugin.Once)
+		if !ok || !o.Once(llm.OpCountTokens, "claude") || o.Once("", "claude") {
+			t.Error("只有数 token 要 Once")
 		}
 	}
 }

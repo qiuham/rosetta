@@ -99,7 +99,7 @@ func fakeLocal(m map[string]string) func(context.Context, string) (string, error
 	}
 }
 
-var ours = map[string]string{"Claude Code": "2.1.331", "Codex": "0.172.0", "agy": "1.5.16"}
+var ours = map[string]string{"Claude Code": "2.1.358", "Codex": "0.180.0", "agy": "1.5.16"}
 
 func check(t *testing.T, f *fakeSources, local map[string]string) ([]Row, string) {
 	t.Helper()
@@ -113,13 +113,13 @@ func check(t *testing.T, f *fakeSources, local map[string]string) ([]Row, string
 // 一样、落后（本机也旧 / 本机已经是新的）、查不到、没装，表头和每一行。
 func TestCheckTable(t *testing.T) {
 	f := newFake(t)
-	f.npm["@anthropic-ai/claude-code"] = "2.1.332"
-	f.releases["openai/codex"] = []rel{{TagName: "rust-v0.173.0-alpha.1", Prerelease: true}, {TagName: "rust-v0.172.0"}}
+	f.npm["@anthropic-ai/claude-code"] = "2.1.359"
+	f.releases["openai/codex"] = []rel{{TagName: "rust-v0.181.0-alpha.1", Prerelease: true}, {TagName: "rust-v0.180.0"}}
 	f.agy = "1.5.17"
-	rows, out := check(t, f, map[string]string{"claude": "2.1.331", "agy": "1.5.16"})
+	rows, out := check(t, f, map[string]string{"claude": "2.1.358", "agy": "1.5.16"})
 	want := []Row{
-		{Name: "Claude Code", Ours: "2.1.331", Latest: "2.1.332", Local: "2.1.331", Status: StatusBehind + "（本机要先升到 2.1.332）"},
-		{Name: "Codex", Ours: "0.172.0", Latest: "0.172.0", LocalErr: "没装", Status: StatusSame},
+		{Name: "Claude Code", Ours: "2.1.358", Latest: "2.1.359", Local: "2.1.358", Status: StatusBehind + "（本机要先升到 2.1.359）"},
+		{Name: "Codex", Ours: "0.180.0", Latest: "0.180.0", LocalErr: "没装", Status: StatusSame},
 		{Name: "agy", Ours: "1.5.16", Latest: "1.5.17", Local: "1.5.16", Status: StatusBehind + "（本机要先升到 1.5.17）"},
 	}
 	for i, w := range want {
@@ -129,7 +129,7 @@ func TestCheckTable(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if len(lines) != 4 || !strings.HasPrefix(lines[0], "上游") || !strings.Contains(lines[0], "rosetta 照的") ||
-		!strings.Contains(lines[1], "2.1.332") || !strings.Contains(lines[2], "没装") || !strings.Contains(lines[3], "1.5.17") {
+		!strings.Contains(lines[1], "2.1.359") || !strings.Contains(lines[2], "没装") || !strings.Contains(lines[3], "1.5.17") {
 		t.Fatalf("表：\n%s", out)
 	}
 	for _, p := range f.paths {
@@ -144,13 +144,13 @@ func TestCheckTable(t *testing.T) {
 func checkTableMore(t *testing.T, f *fakeSources) {
 	// 本机已经升到最新：只写“落后：要重录样本”，不提升级本机。agy 查不到、本机比照的新：提一句。
 	f.agy = ""
-	rows, _ := check(t, f, map[string]string{"claude": "2.1.332", "agy": "1.5.17"})
+	rows, _ := check(t, f, map[string]string{"claude": "2.1.359", "agy": "1.5.17"})
 	if rows[0].Status != StatusBehind || rows[2].Status != StatusUnknown+"（本机 1.5.17 比照的新）" {
 		t.Fatalf("状态：%q %q", rows[0].Status, rows[2].Status)
 	}
 	// 管理网页不读本机版本（Local 为 nil）。
 	rows = Check(context.Background(), f.sources()[:1], Deps{HTTP: f.srv.Client(), Ours: func(c string) string { return ours[c] }})
-	if rows[0].Local != "" || rows[0].LocalErr != "" || rows[0].Latest != "2.1.332" {
+	if rows[0].Local != "" || rows[0].LocalErr != "" || rows[0].Latest != "2.1.359" {
 		t.Fatalf("不读本机版本：%+v", rows[0])
 	}
 }
@@ -176,11 +176,11 @@ func TestSaveLoad(t *testing.T) {
 		t.Fatalf("没查过：%+v", s)
 	}
 	at := time.Date(2026, 11, 27, 10, 0, 0, 0, time.FixedZone("CST", 8*3600))
-	if err := Save(dir, []Row{{Name: "Claude Code", Latest: "2.1.332"}, {Name: "agy", LatestErr: "回 404"}}, at); err != nil {
+	if err := Save(dir, []Row{{Name: "Claude Code", Latest: "2.1.359"}, {Name: "agy", LatestErr: "回 404"}}, at); err != nil {
 		t.Fatal(err)
 	}
 	s := Load(dir)
-	if s.CheckedAt != "2026-11-27T10:00:00+08:00" || s.Clients["Claude Code"].Latest != "2.1.332" || s.Clients["agy"].Error != "回 404" {
+	if s.CheckedAt != "2026-11-27T10:00:00+08:00" || s.Clients["Claude Code"].Latest != "2.1.359" || s.Clients["agy"].Error != "回 404" {
 		t.Fatalf("读回来：%+v", s)
 	}
 }
@@ -224,14 +224,14 @@ func TestLatestRelease(t *testing.T) {
 // LocalVersion：跑 <命令> --version 取第一个 x.y.z；PATH 里没有时是“没装”；输出里没有版本号时报错。
 func TestLocalVersion(t *testing.T) {
 	dir := t.TempDir()
-	for name, out := range map[string]string{"fake-claude": "2.1.332 (Claude Code)", "fake-codex": "codex-cli 0.172.0", "fake-bad": "dev build"} {
+	for name, out := range map[string]string{"fake-claude": "2.1.359 (Claude Code)", "fake-codex": "codex-cli 0.180.0", "fake-bad": "dev build"} {
 		script := "#!/bin/sh\n[ \"$1\" = --version ] || exit 3\necho '" + out + "'\n"
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("PATH", dir)
-	for cmd, want := range map[string]string{"fake-claude": "2.1.332", "fake-codex": "0.172.0"} {
+	for cmd, want := range map[string]string{"fake-claude": "2.1.359", "fake-codex": "0.180.0"} {
 		if v, err := LocalVersion(context.Background(), cmd); err != nil || v != want {
 			t.Errorf("%s：%q %v", cmd, v, err)
 		}

@@ -66,7 +66,7 @@ curl -sN http://127.0.0.1:8080/v1/messages \
 
 ## 客户端版本号和模型清单
 
-Codex 按请求头里的客户端版本号决定能用哪些模型：版本号太旧，新模型回 400 `model_not_found`。rosetta 用的版本号是 Codex 转换器照的官方版本（`conv/codex/official.yaml` 的 `client_version`，现在是 0.172.0），发对话和拉模型清单都用它。rosetta 不在后台查、不同步版本号。
+Codex 按请求头里的客户端版本号决定能用哪些模型：版本号太旧，新模型回 400 `model_not_found`。rosetta 用的版本号是 Codex 转换器照的官方版本（`conv/codex/official.yaml` 的 `client_version`，现在是 0.180.0），发对话和拉模型清单都用它。rosetta 不在后台查、不同步版本号。
 
 - 官方 Codex 出新版时，手动查一下（只报告，不改东西；不要配置目录，不要 rosetta 在跑）：
 

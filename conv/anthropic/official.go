@@ -18,10 +18,10 @@ import (
 	"rosetta/sdk/plugin"
 )
 
-// anthropic-sub 照官方 Claude Code 2.1.331 组装（设计稿 7.1、第十一节第 2 步；11-24 用户定）。
+// anthropic-sub 照官方 Claude Code 2.1.358 组装（设计稿 7.1、第十一节第 2 步；11-24 用户定）。
 //
 // Claude Code 指向 rosetta（本机地址）时把自己当第三方端点（capture-real-report 第二节“指向本机地址”）：
-// 去掉 6 个头、5 个 beta、thread、diagnostics、billing 块里的 5 项、system 缓存的 scope: global、advisor 工具，
+// 去掉 6 个头、6 个 beta、thread、diagnostics、billing 块里的 5 项、system 缓存的 scope: global、advisor 工具，
 // 工具也不带 eager_input_streaming。rosetta 收到的是这种“本机形状”，这里组装回 Claude Code 直连官方时的样子：
 //
 //   - 请求头：顺序、大小写照官方（officialHeaders）；客户端送来的值照用，网关补回第一方才有的 6 个头。
@@ -38,7 +38,7 @@ import (
 
 // CCValues 是照 Claude Code 组装用的、随官方版本变的值（official.yaml 的 claude_code；设计稿 6.6：值在 YAML）。
 type CCValues struct {
-	// DispatchID 是 anthropic-dispatch-id 的值（官方按服务端开关给，2.1.331 是 v2d；只在流式请求上有）。空表示不写这个头。
+	// DispatchID 是 anthropic-dispatch-id 的值（官方按服务端开关给，2.1.358 仍是 v2d；只在流式请求上有）。空表示不写这个头。
 	DispatchID string `yaml:"dispatch_id" jsonschema:"title=调度编号,description=留空则不发送,section=header,order=74"`
 	// BetaOrder 是官方 anthropic-beta 里各值的先后（补回的 beta 按它找位置）。
 	BetaOrder []string `yaml:"beta_order" jsonschema:"title=beta 顺序,description=anthropic-beta 的顺序,section=body,order=22,ordered"`
@@ -47,9 +47,9 @@ type CCValues struct {
 	// ThreadTTL 是网关当服务端会话（thread）还在的时长，秒：上一个请求结束后超过它就新开。官方默认 300 秒（服务端开关
 	// tengu_jaunty_charm）；默认值留 10 秒余量（290），见 official.yaml。
 	ThreadTTL int `yaml:"thread_ttl" jsonschema:"title=会话保留,description=超时则新开会话,unit=秒,section=identity,order=50"`
-	// SystemSplit 是 Claude Code 系统提示里第一段“会话”段开头 32 字节的 sha256（十六进制）：本机形状把共享段和会话段用空行
-	// 接成一块，网关在这里拆开。不写原文（官方提示原文不进仓库）。空表示不拆。
-	SystemSplit string `yaml:"system_split" jsonschema:"title=提示拆分点,description=会话段开头的 sha256,section=prompt,order=30"`
+	// SystemSplit 是各 cc_entrypoint 的 Claude Code 系统提示里第一段“会话”段开头 32 字节的 sha256（十六进制）：本机形状把
+	// 共享段和会话段用空行接成一块，网关在这里拆开。不写原文（官方提示原文不进仓库）。没有这个入口的哈希时不拆。
+	SystemSplit map[string]string `yaml:"system_split" jsonschema:"title=提示拆分点,description=各入口会话段开头的 sha256,keytitle=入口,valuetitle=sha256,section=prompt,order=30"`
 	// AcceptEncoding 是 Accept-Encoding 的值（官方是 "gzip, deflate, br, zstd"）。报的编码核心都要能解（br、deflate、gzip 核心自带，
 	// zstd 由业务包接上）。
 	AcceptEncoding string `yaml:"accept_encoding" jsonschema:"title=压缩方式,description=Accept-Encoding 头,section=header,order=62"`
@@ -102,6 +102,8 @@ type CCValues struct {
 	CCHSeed string `yaml:"cch_seed" jsonschema:"title=cch 种子,description=16 位十六进制,section=body,order=32"`
 	// AdvisorType 是 advisor 服务端工具的 type。
 	AdvisorType string `yaml:"advisor_type" jsonschema:"title=advisor 类型,description=advisor 工具的 type,section=body,order=42"`
+	// AdvisorModel 是 advisor 服务端工具的 model 字段（空时用请求的模型）。
+	AdvisorModel string `yaml:"advisor_model" jsonschema:"title=advisor 模型,description=advisor 工具的 model,section=body,order=43"`
 	// OAuthBeta 是订阅号的 anthropic-beta 一定带的值；ClaudeCodeBeta 是它通常跟在后面的值（补 OAuthBeta 时插在它后面；换了模型的
 	// 辅助请求去掉它）。
 	OAuthBeta      string `yaml:"oauth_beta" jsonschema:"title=授权 beta,description=订阅账号必带的 beta,section=body,order=28"`
@@ -389,14 +391,16 @@ func sessionOf(client plugin.Header, a *Attempt) string {
 //   - prompt-caching-scope-2026-01-05：对话请求都有（tui-unset/two-turn/009 的 Haiku 4.5 摘要也有）；
 //   - mid-conversation-system-clear-at-2026-08-21、cache-diagnosis-2026-04-07：有系统提示的（022 有，009 没有）；
 //   - thinking-binding-controls-2026-08-01：有思考参数的（主请求、下一句建议有，Haiku 摘要没有）；
-//   - message-threads-2026-08-12：主请求、下一句建议（子代理推断同主请求）；
+//   - message-threads-2026-08-12：主请求、下一句建议（2.1.358 实测直连官方的主请求发这个版本；子代理推断同主请求）；
 //   - claude-code-side-query-2026-09-29：起标题（tui-unset/two-turn/022 有，本机 L002 没有）；
 //   - server-side-fallback-2026-07-01：下一句建议（tui-unset/tool/025 有，本机 L006 没有；fallback-credit 本机也有）；
-//   - inline-tools-2026-09-15、advisor-tool-2026-03-01：额度探测以外都有（官方样本全部对话请求；用 key 登录的客户端一个都不发，
-//     样本 p-local-key、tui-local-key）；
+//   - inline-tools-2026-09-15、advisor-tool-2026-03-01：额度探测以外都有（指向本机不发；用 key 登录的客户端也不发，样本
+//     p-local-key、tui-local-key）；
+//   - tool-provenance-2026-10-26：claude -p（sdk-cli）有（p-unset 样本），交互式（cli）不发（tui-unset 样本）；指向本机、
+//     用 key 登录也不发；
 //   - extended-cache-ttl-2025-04-11：请求体有缓存标记的（官方样本有标记的都有、标记都写 ttl 1h；起标题、额度探测没有标记也没有它）。
 //
-// 数 token 一个都不补（样本 029–064 没有）。不认识的第一方 beta 补给主请求、子代理、下一句建议。
+// 数 token 一个都不补（样本 029–043 没有）。不认识的第一方 beta 补给主请求、子代理、下一句建议。
 func (b *ccBuild) firstPartyBetas(count bool) []string {
 	if count {
 		return nil
@@ -404,20 +408,22 @@ func (b *ccBuild) firstPartyBetas(count bool) []string {
 	var out []string
 	for _, x := range b.o.ClaudeCode.FirstPartyBetas {
 		var ok bool
-		switch x {
-		case "prompt-caching-scope-2026-01-05":
+		switch {
+		case strings.HasPrefix(x, "prompt-caching-scope-"):
 			ok = true
-		case "mid-conversation-system-clear-at-2026-08-21", "cache-diagnosis-2026-04-07":
+		case strings.HasPrefix(x, "mid-conversation-system-clear-at-"), strings.HasPrefix(x, "cache-diagnosis-"):
 			ok = b.body != nil && b.body.Get("system") != nil
-		case "thinking-binding-controls-2026-08-01":
+		case strings.HasPrefix(x, "thinking-binding-controls-"):
 			ok = b.body != nil && b.body.Get("thinking") != nil
-		case "claude-code-side-query-2026-09-29":
+		case strings.HasPrefix(x, "claude-code-side-query-"):
 			ok = b.class == classTitle
-		case "server-side-fallback-2026-07-01":
+		case strings.HasPrefix(x, "server-side-fallback-"):
 			ok = b.class == classFollowup
-		case "inline-tools-2026-09-15", "advisor-tool-2026-03-01":
+		case strings.HasPrefix(x, "tool-provenance-"):
+			ok = b.class != classQuota && b.billing.entrypoint == epSDK
+		case strings.HasPrefix(x, "inline-tools-"), strings.HasPrefix(x, "advisor-tool-"):
 			ok = b.class != classQuota
-		case "extended-cache-ttl-2025-04-11":
+		case strings.HasPrefix(x, "extended-cache-ttl-"):
 			ok = b.cached
 		default:
 			ok = b.class == classMain || b.class == classSubagent || b.class == classFollowup
@@ -667,15 +673,20 @@ func (b *ccBuild) synthBetas(count bool) string {
 // splitSystem 把本机形状的 system 拆回官方的样子（源码 VWi()）：
 // 本机形状是 [billing, 身份句（带 cache_control）, 共享段 + "\n\n" + 会话段（带 cache_control）]；
 // 官方是 [billing, 身份句（不带 cache_control）, 共享段（cache_control 加 scope: global）, 会话段（cache_control 照原样）]。
-// 找不到拆分的位置（SystemSplit 对不上）时原样返回：官方没有边界标记时也是这个样子（源码 tengu_sysprompt_missing_boundary_marker）。
-func splitSystem(sys *jsonv.Node, cc *CCValues) *jsonv.Node {
-	if sys == nil || sys.Kind() != jsonv.KindArray || sys.Len() < 3 || cc.SystemSplit == "" {
+// 拆分点按 billing 的 cc_entrypoint 取；找不到拆分的位置（哈希对不上）时原样返回：官方没有边界标记时也是这个样子
+// （源码 tengu_sysprompt_missing_boundary_marker）。
+func splitSystem(sys *jsonv.Node, cc *CCValues, entrypoint string) *jsonv.Node {
+	if sys == nil || sys.Kind() != jsonv.KindArray || sys.Len() < 3 {
 		return sys
 	}
 	last := sys.Len() - 1
 	blk := sys.Index(last)
 	text := str(blk.Get("text"))
-	at := splitAt(text, cc.SystemSplit)
+	at := splitAt(text, cc.SystemSplit[entrypoint])
+	if at < 0 && entrypoint == "sdk-cli" {
+		// 2.1.358 新模型的 claude -p 会话段开头和交互式共用（同一哈希）；按 sdk-cli 没找到时试 cli 的。
+		at = splitAt(text, cc.SystemSplit["cli"])
+	}
 	if at < 0 || blk.Get("cache_control") == nil {
 		return sys
 	}
@@ -702,7 +713,7 @@ func splitAt(text, want string) int {
 		at := i + k
 		if rest := text[at+2:]; len(rest) >= 32 {
 			sum := sha256.Sum256([]byte(rest[:32]))
-			if hex.EncodeToString(sum[:]) == want {
+			if strings.EqualFold(hex.EncodeToString(sum[:]), want) {
 				return at
 			}
 		}
@@ -712,8 +723,8 @@ func splitAt(text, want string) int {
 
 // eager 给自定义工具（有 input_schema、没有 type、没有 defer_loading）加 eager_input_streaming: true（样本里官方的主请求
 // 都这样；源码按模型和提供方定，第一方的新模型都开，推断）；advisor 为真时最后加 advisor 服务端工具
-// {"type":<advisor：选项 claude_code.advisor_type，官方 advisor_20260301>,"name":"advisor","model":<请求的模型>,
-// "defer_loading":true}（模型照样本取请求的模型，推断）。advisor 为空时不加。
+// {"type":<advisor：选项 claude_code.advisor_type，官方 advisor_20260301>,"name":"advisor","model":<advisor_model，没写用请求的模型>,
+// "defer_loading":true}（2.1.358 实测主模型 sonnet-5-6、opus-5-6 都写 claude-opus-5-6）。advisor 为空时不加。
 func eager(tools *jsonv.Node, model string, advisor string) *jsonv.Node {
 	if tools == nil || tools.Kind() != jsonv.KindArray {
 		return tools

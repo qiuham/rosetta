@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -47,6 +48,8 @@ type apiAccount struct {
 	format string
 	// platform 是号的平台；空时不写
 	platform string
+	// key 是这个号的 API key；空时用 test-api-key（多个号要看鉴权头时写不同的）
+	key string
 }
 
 // newAPIEnv 建环境。settings 是 plugin_settings 里的一项（插件名: {...} 的流式写法，{base} 换成假服务的地址），
@@ -58,14 +61,20 @@ const syntheticExtras = `{"tools":{"cli":[{"name":"Artifact","description":"synt
 // opts 不空时是另加的选项（流式写法 {...}），并进这个插件的插件设置。
 func newAPIEnv(t *testing.T, settings, opts string, accts ...apiAccount) *apiEnv {
 	t.Helper()
-	e := &apiEnv{t: t, fa: fakeapi.New(t, "test-api-key")}
+	keys := []string{"test-api-key"}
+	for _, a := range accts {
+		if a.key != "" && a.key != "test-api-key" {
+			keys = append(keys, a.key)
+		}
+	}
+	e := &apiEnv{t: t, fa: fakeapi.New(t, keys...)}
 	w := &env{t: t, dir: t.TempDir()}
 	settings = strings.ReplaceAll(settings, "{base}", e.fa.URL)
 	if opts != "" {
 		settings = strings.TrimSuffix(settings, "}") + ", " + strings.TrimSuffix(strings.TrimPrefix(opts, "{"), "}") + "}"
 	}
 	plugin, _, _ := strings.Cut(settings, ":")
-	w.write("resources/claude-code/2.1.331/subscriber-extras.json", syntheticExtras)
+	w.write("resources/claude-code/2.1.358/subscriber-extras.json", syntheticExtras)
 	w.write("rosetta.yaml", "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n  "+settings+
 		"\nlimits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s}\n")
 	ctx := context.Background()
@@ -76,7 +85,11 @@ func newAPIEnv(t *testing.T, settings, opts string, accts ...apiAccount) *apiEnv
 	must(t, st.AddUser(ctx, store.User{Name: "tester", Enabled: true}))
 	must(t, st.AddKey(ctx, store.Key{Name: "tester", SHA256: sha256.Sum256([]byte(testKey)), User: "tester"}))
 	for _, a := range accts {
-		c := store.Credential{AccessToken: "test-api-key", State: store.StateOK}
+		key := a.key
+		if key == "" {
+			key = "test-api-key"
+		}
+		c := store.Credential{AccessToken: key, State: store.StateOK}
 		if a.auth == account.AuthOAuth {
 			c = store.Credential{AccessToken: "test-oauth-access-0", RefreshToken: "test-oauth-refresh-0", ExpiresAt: time.Now().Add(time.Hour), State: store.StateOK}
 			e.fa.AddOAuth(c.AccessToken, c.RefreshToken)
@@ -209,7 +222,7 @@ func probeOK(res admin.ProbeResult) bool {
 }
 
 // 手动查额度（Gateway.Probe，管理接口 POST /api/accounts/{id}/probe 调它；v3-credits 起）：客户端请求不会自动触发；
-// 手动查发 Claude Code 2.1.332 的 GET /api/oauth/usage?cedar_ember=1&skip_spend=1（不再发额度探测），回复里的 5 小时、7 天用量
+// 手动查发 Claude Code 2.1.358 的 GET /api/oauth/usage?cedar_ember=1&skip_spend=1（不再发额度探测），回复里的 5 小时、7 天用量
 // 回给管理员，重置卡记进数据库；api key 号不能查。
 func TestAnthropicProbe(t *testing.T) {
 	e := newAPIEnv(t, `anthropic: {base_url: "{base}", token_url: "{base}/v1/oauth/token", models: ["claude-*"]}`,
@@ -255,11 +268,11 @@ func usageQueries(e *apiEnv) []fakeapi.Recorded {
 	return q
 }
 
-// usageQueryOK 查订阅号查额度的请求照 Claude Code 2.1.332 程序：GET 带 cedar_ember，头没有 cca 多发的 x-app。
+// usageQueryOK 查订阅号查额度的请求照 Claude Code 2.1.358 程序：GET 带 cedar_ember，头没有 cca 多发的 x-app。
 func usageQueryOK(r fakeapi.Recorded) bool {
 	h := r.Header
 	return r.Method == http.MethodGet && r.Path == "/api/oauth/usage?cedar_ember=1&skip_spend=1" &&
-		h.Get("User-Agent") == "claude-cli/2.1.331 (external, cli)" && h.Get("Anthropic-Beta") == "oauth-2025-04-20" &&
+		h.Get("User-Agent") == "claude-cli/2.1.358 (external, cli)" && h.Get("Anthropic-Beta") == "oauth-2025-04-20" &&
 		h.Get("Authorization") == "Bearer test-oauth-access-0" && h.Get("X-App") == ""
 }
 
@@ -387,7 +400,96 @@ func TestDeepSeekResponsesAddress(t *testing.T) {
 	}
 }
 
-// 模型清单：插件 anthropic 拉清单时 oauth 号默认身份的 User-Agent 用转换器照的版本号（official.yaml 的 2.1.331）。
+// CC → Responses（兼容地址）端到端：检查发给上游的完整 JSON 和头，锁住通用 Responses 协议字段。
+func TestClaudeToResponsesGenericFields(t *testing.T) {
+	e := newAPIEnv(t, `deepseek: {base_url: "{base}", models: ["deepseek-*"]}`, "",
+		apiAccount{id: "ds01", auth: account.AuthAPIKey, format: "responses"})
+	body := `{"model":"deepseek-chat","max_tokens":32000,"stream":false,"temperature":0,` +
+		`"system":[{"type":"text","text":"sys"}],"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}],` +
+		`"tools":[{"name":"f","description":"d","input_schema":{"$schema":"http://x","type":"object","properties":{"x":{"type":"string","uniqueItems":true}}}}],` +
+		`"stop_sequences":["x"]}`
+	status, _, got := e.post(body)
+	if status != 200 || !strings.Contains(got, "你好") {
+		t.Fatalf("%d %s", status, got)
+	}
+	reqs := e.models("/responses")
+	if len(reqs) != 1 {
+		t.Fatalf("上游收到 %d 个请求", len(reqs))
+	}
+	r := reqs[0]
+	if r.Path != "/responses" || r.Header.Get("Authorization") != "Bearer test-api-key" || r.Header.Get("Accept") != "text/event-stream" {
+		t.Errorf("地址或头不对：%s %v", r.Path, r.Header)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(r.Body, &obj); err != nil {
+		t.Fatalf("上游请求体不是 JSON：%v %s", err, r.Body)
+	}
+	if obj["stream"] != true || obj["store"] != false || obj["max_output_tokens"] != float64(32000) ||
+		obj["temperature"] != float64(0) || obj["instructions"] != "sys" {
+		t.Errorf("顶层字段：%#v", obj)
+	}
+	for _, k := range []string{"reasoning", "include", "parallel_tool_calls", "tool_choice", "stop"} {
+		if _, ok := obj[k]; ok {
+			t.Errorf("没给 %s 不该写：%#v", k, obj)
+		}
+	}
+	tools, _ := obj["tools"].([]any)
+	if len(tools) != 1 {
+		t.Fatalf("工具：%#v", obj["tools"])
+	}
+	tool, _ := tools[0].(map[string]any)
+	if tool["name"] != "f" || tool["strict"] != false {
+		t.Errorf("工具 strict：%#v", tool)
+	}
+	schema, _ := json.Marshal(tool["parameters"])
+	if !strings.Contains(string(schema), `"$schema"`) || !strings.Contains(string(schema), `"uniqueItems"`) {
+		t.Errorf("通用 Responses 不删合法约束：%s", schema)
+	}
+	if strings.Contains(string(r.Body), `"stop"`) {
+		t.Errorf("不该发 stop：%s", r.Body)
+	}
+}
+
+// CC 带 thinking 转通用 Responses：adaptive 写出 reasoning.effort 和 include；disabled 两者都不写。
+func TestClaudeToResponsesThinkingFields(t *testing.T) {
+	e := newAPIEnv(t, `deepseek: {base_url: "{base}", models: ["deepseek-*"]}`, "",
+		apiAccount{id: "ds01", auth: account.AuthAPIKey, format: "responses"})
+	mk := func(thinking string) string {
+		return `{"model":"deepseek-chat","max_tokens":4000,"stream":true,"system":[{"type":"text","text":"sys"}],` +
+			`"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}],"thinking":` + thinking + `}`
+	}
+	if status, _, got := e.post(mk(`{"type":"adaptive"}`)); status != 200 {
+		t.Fatalf("adaptive：%d %s", status, got)
+	}
+	if status, _, got := e.post(mk(`{"type":"disabled"}`)); status != 200 {
+		t.Fatalf("disabled：%d %s", status, got)
+	}
+	reqs := e.models("/responses")
+	if len(reqs) != 2 {
+		t.Fatalf("上游收到 %d 个请求", len(reqs))
+	}
+	var adaptive, disabled map[string]any
+	if err := json.Unmarshal(reqs[0].Body, &adaptive); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(reqs[1].Body, &disabled); err != nil {
+		t.Fatal(err)
+	}
+	if rs, ok := adaptive["reasoning"].(map[string]any); !ok || rs["effort"] != "high" {
+		t.Errorf("adaptive 应写 effort=high：%#v", adaptive["reasoning"])
+	}
+	if inc, ok := adaptive["include"].([]any); !ok || len(inc) != 1 || inc[0] != "reasoning.encrypted_content" {
+		t.Errorf("adaptive 应写 include：%#v", adaptive["include"])
+	}
+	if _, ok := disabled["reasoning"]; ok {
+		t.Errorf("disabled 不写 reasoning：%#v", disabled["reasoning"])
+	}
+	if _, ok := disabled["include"]; ok {
+		t.Errorf("disabled 不写 include：%#v", disabled["include"])
+	}
+}
+
+// 模型清单：插件 anthropic 拉清单时 oauth 号默认身份的 User-Agent 用转换器照的版本号（official.yaml 的 2.1.358）。
 func TestAnthropicSync(t *testing.T) {
 	e := newAPIEnv(t, `anthropic: {base_url: "{base}", token_url: "{base}/v1/oauth/token"}`,
 		errOpts, apiAccount{id: "cc01", auth: account.AuthOAuth})
@@ -402,7 +504,7 @@ func TestAnthropicSync(t *testing.T) {
 	}
 	// 拉模型清单没有客户端，用默认身份：版本号是转换器照的；发对话时 Claude Code 自己的 User-Agent 照转。
 	for _, r := range e.fa.Requests() {
-		if r.Method == http.MethodGet && strings.HasPrefix(r.Path, "/v1/models") && r.Header.Get("User-Agent") != "claude-cli/2.1.331 (external, cli)" {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.Path, "/v1/models") && r.Header.Get("User-Agent") != "claude-cli/2.1.358 (external, cli)" {
 			t.Errorf("拉清单的 User-Agent %q", r.Header.Get("User-Agent"))
 		}
 	}

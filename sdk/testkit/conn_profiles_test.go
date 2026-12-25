@@ -15,7 +15,7 @@ import (
 // （conv/codex、conv/anthropic、conv/antigravity 的 TestOfficialConn*）。这里只留一个只记日志的对照：Go 默认的 ClientHello
 // 和 Claude Code、agy 的样本差多少（报告用）。
 //
-// 样本：testdata/private/official/{claude-code/2.1.331,agy/1.5.16}/*/*/conn.json（私有，不提交；没有时跳过）。
+// 样本：testdata/private/official/{claude-code/2.1.358,agy/1.5.16}/*/*/conn.json（私有，不提交；没有时跳过）。
 
 // goCase 是一种连接：哪个客户端、服务的主机名、样本的 ALPN。
 type goCase struct {

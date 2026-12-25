@@ -16,14 +16,14 @@ import (
 
 // 不同节点不共用上游连接（Server.client 按节点 + 世代分客户端）。下面的假上游、假 Reporter 也给 nocontent_test.go 用。
 
-// nodeUp 是假上游转换器：请求头 x-node 写节点编号；tls 不为 nil 时走带档案的连接池（conns）；once 时 Mode.Once。
+// nodeUp 是假上游转换器：请求头 x-node 写节点编号；tls 不为 nil 时走带档案的连接池（conns）；once 时实现 plugin.Once。
 type nodeUp struct {
 	tls  *TLSProfile
 	once bool
 }
 
-func (nodeUp) Format() string                   { return "n" }
-func (u nodeUp) Mode(string, string, bool) Mode { return Mode{Once: u.once} }
+func (nodeUp) Format() string             { return "n" }
+func (u nodeUp) Once(string, string) bool { return u.once }
 func (u nodeUp) Build(_ Input[int], a *Attempt) (*OutRequest, UpstreamReader[int], error) {
 	h := Header{{Name: "x-node", Value: a.Node}, {Name: "authorization", Slot: SlotRequired}}
 	if u.tls != nil {

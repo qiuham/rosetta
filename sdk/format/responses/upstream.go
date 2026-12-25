@@ -18,17 +18,14 @@ import (
 // up_input.go、up_tools.go）、流的解码（Decoder，up_stream.go、up_items.go、up_terminal.go）、直通时看流（Watcher）、
 // 错误体的读法（ParseError、ErrorFields）。插件 openai（conv/codex）照官方 Codex 组装时也用这几样（编码器的导出方法）；
 // Upstream 由只有 API key 的插件登记（例 conv/deepseek），插件自己只写选项默认值。以前是 conv/codex 的 compatible-responses
-// 和 Codex 的编解码（v5-deepseek 搬来）。请求生成照 Codex 后端收的写（推断它们和标准 Responses 一致，见各处注释）。
+// 和 Codex 的编解码（v5-deepseek 搬来）。请求生成按 Responses 协议写；Codex 订阅后端的专属策略在 conv/codex。
 //
 // Upstream：POST {地址}{responses_path}，鉴权头 Authorization: Bearer，没有默认身份。Responses 入口来的请求两头直通
 // （流式、非流式都直通，请求原文只按 model_map 换模型名）；别的入口走中间格式。不读用量窗口头，错误只查错误表
 // （默认是空的：上游的错误一律回给客户端）。
 
-// NewDecoder 建一个解码器（每次尝试一个）。r 是发给上游的中间值：工具名按它的 ToolNames 换回客户端原名。
-func NewDecoder(r *ir.Request) *Decoder { return Codec{}.decodeStream(r) }
-
 // NewWatcher 建一个回复直通时看流用的 Watcher。
-func NewWatcher() Watcher { return Watcher{Decoder: NewDecoder(&ir.Request{})} }
+func NewWatcher() Watcher { return Watcher{Decoder: Codec{}.DecodeStream(&ir.Request{})} }
 
 // Options 是 Upstream 的选项。插件的选项结构嵌它（yaml:",inline"），可以再加自己的项（例 conv/deepseek 加余额查询）；
 // Upstream 经 ResponsesOptions 取它。
@@ -90,16 +87,40 @@ type Steps interface {
 
 var _ Steps = Upstream{}
 
+// EncodeOptions 是 Responses 请求编码选项（Batch A 暂无字段；Batch B 再补 profile/协议策略）。
+type EncodeOptions struct{}
+
+// PassOptions 是同格式报文直通/轻改选项；不配置时 PassRequest 恒等返回原字节。
+type PassOptions struct {
+	ModelMap map[string]string
+}
+
+// EncodeRequest 从中间格式生成 Responses 请求体。
+func (Codec) EncodeRequest(r *ir.Request, _ EncodeOptions) ([]byte, ir.Dropped, error) {
+	return Codec{}.encodeRequest(r)
+}
+
+// PassRequest 把一条 Responses 请求原文按同格式直通处理；目前只支持 model_map，无配置时零解析返回原字节。
+func (Codec) PassRequest(raw []byte, opts PassOptions) ([]byte, ir.Dropped, error) {
+	if len(opts.ModelMap) == 0 {
+		return raw, nil, nil
+	}
+	c := llm.Common{ModelMap: opts.ModelMap}
+	return c.MapBodyModel(raw), nil, nil
+}
+
+// DecodeStream 建一个协议解码器（每次尝试一个）。r 是发给上游的中间值：工具名按它的 ToolNames 换回客户端原名。
+func (Codec) DecodeStream(r *ir.Request) *Decoder { return Codec{}.decodeStream(r) }
+
+// EncodeStream 按客户端回复参数建客户端写者。
+func (Codec) EncodeStream(ins plugin.Inspect) plugin.ClientWriter[ir.Event] {
+	w := &writer{stream: ins.ClientStream}
+	w.enc = Codec{}.encodeStream(&w.s, ins.ClientStream)
+	return w
+}
+
 // Format 返回 responses。
 func (Upstream) Format() string { return string(llm.FormatResponses) }
-
-// Mode 见 plugin.Upstream：Responses 入口两头直通（它也收非流式请求）；别的入口转换。
-func (Upstream) Mode(_, entryFormat string, _ bool) plugin.Mode {
-	if entryFormat == string(llm.FormatResponses) {
-		return plugin.Mode{RawRequest: true, RawReply: true}
-	}
-	return plugin.Mode{}
-}
 
 // Options 见 Steps。
 func (Upstream) Options(a *plugin.Attempt) *Options {
@@ -111,15 +132,19 @@ func (Upstream) Options(a *plugin.Attempt) *Options {
 }
 
 // Headers 见 Steps。
-func (Upstream) Headers(o *Options, in plugin.Input[ir.Request], _ *plugin.Attempt) plugin.Header {
+func (Upstream) Headers(o *Options, in plugin.Input[ir.Request], a *plugin.Attempt) plugin.Header {
 	var client plugin.Header
 	if in.Raw != nil {
 		client = in.Raw.Header
 	}
-	return append(o.Apply(o.Pass(o.Profile(nil), client)),
+	h := append(o.Apply(o.Pass(o.Profile(nil), client)),
 		plugin.Field{Name: "Authorization", Slot: plugin.SlotRequired},
-		plugin.Field{Name: "Content-Type", Value: "application/json"},
-		plugin.Field{Name: "Accept", Value: "text/event-stream"}) // 转换时生成的请求都是流式
+		plugin.Field{Name: "Content-Type", Value: "application/json"})
+	// 同格式非流式直通按客户端原样发，不请求流式，不加 SSE Accept；转换和流式请求一律流式。
+	if !(in.Raw != nil && len(in.Raw.Body) > 0 && a != nil && a.ClientFormat == string(llm.FormatResponses) && !a.ClientStream) {
+		h = append(h, plugin.Field{Name: "Accept", Value: "text/event-stream"})
+	}
+	return h // 转换时生成的请求都是流式
 }
 
 // Signal 见 Steps：包级的 Signal。
@@ -144,17 +169,25 @@ func BuildWith(s Steps, in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin
 	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.ResponsesPath, Header: s.Headers(o, in, a), TLS: o.TLS}
 	head := func(h plugin.Header, x plugin.Head) plugin.Head { return s.Head(o, a, h, x) }
 	sig := s.Signal(o, a)
-	if in.Mid == nil {
-		out.Body, out.UpstreamStream = o.MapBodyModel(in.Raw.Body), a.ClientStream
+	if in.Raw != nil && len(in.Raw.Body) > 0 && a.ClientFormat == string(llm.FormatResponses) {
+		body, _, err := Codec{}.PassRequest(in.Raw.Body, PassOptions{ModelMap: o.ModelMap})
+		if err != nil {
+			return nil, nil, err
+		}
+		out.Body, out.UpstreamStream = body, a.ClientStream
 		return out, &RawReader{Watch: NewWatcher(), Sig: sig, HeadHook: head}, nil
 	}
-	r := ir.Prepare(in.Mid, &o.Common, a)
-	body, _, err := Codec{}.encodeRequest(r)
+	mid, err := in.Request()
+	if err != nil {
+		return nil, nil, err
+	}
+	r := ir.Prepare(mid, &o.Common, a)
+	body, _, err := Codec{}.EncodeRequest(r, EncodeOptions{})
 	if err != nil {
 		return nil, nil, err
 	}
 	out.Body, out.UpstreamStream = body, true
-	return out, &Reader{Dec: NewDecoder(r), ID: a.RequestID, Created: a.Start.Unix(), Sig: sig, HeadHook: head}, nil
+	return out, &Reader{Dec: Codec{}.DecodeStream(r), ID: a.RequestID, Created: a.Start.Unix(), Sig: sig, HeadHook: head}, nil
 }
 
 // Signaler 按上游的错误算信号：状态码、回复头、错误体。
@@ -164,6 +197,9 @@ type Signaler func(status int, h plugin.Header, body []byte) plugin.Signal
 // 冷却到哪个时刻读错误体的 resets_at、resets_in_seconds，叫等多久读 Retry-After。
 func Signal(c *llm.Common, now time.Time) Signaler {
 	return func(status int, h plugin.Header, body []byte) plugin.Signal {
+		if _, ok := ContextLengthError(status, body); ok {
+			return plugin.Signal{Then: plugin.Return, Reason: "context-too-large"}
+		}
 		e := ErrorFields(body)
 		f := errtab.Facts{Now: now, Wait: -1}
 		if d, ok := llm.RetryAfter(h.Get("Retry-After"), now); ok {
@@ -205,28 +241,46 @@ func (r *RawReader) ReadHead(_ int, h plugin.Header) plugin.Head {
 	if strings.HasPrefix(h.Get("Content-Type"), "text/event-stream") {
 		head.Framer = sse.Framer
 	}
+	head.Raw = true
 	return headHook(r.HeadHook, h, head)
 }
 
-// Feed 见 plugin.UpstreamReader。
+// Feed 见 plugin.UpstreamReader。先看失败再决定是否写原始帧：上下文超限不能把原失败帧写出去。
 func (r *RawReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
-	out.Raw = append(out.Raw, ev)
 	evs, err := r.Watch.Feed(sse.Of(ev))
 	if err != nil {
+		out.Raw = append(out.Raw, ev)
 		return
 	}
+	if fl := r.Watch.Failure(); fl != nil {
+		if info, ok := ContextLengthError(fl.Status, fl.Body); ok {
+			out.Raw, out.Events, out.Flush = nil, nil, false
+			f := info.Failure()
+			out.Failure, out.Signal = &f, r.Sig(fl.Status, r.Hdr, fl.Body)
+			return
+		}
+	}
+	out.Raw = append(out.Raw, ev)
 	r.Emit(evs, out)
 }
 
 // Emit 把看到的事件交给核心；流里来了错误时把错误事件原样当错误体（按推断的状态码），写信号。
+// 上下文超限时给规范化错误（不带原 Body），由客户端格式写标准错误体/精简 response.failed。
 func (r *RawReader) Emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
-	out.Events = append(out.Events, evs...)
-	out.Flush = ir.HasContent(evs)
 	out.Meter = ir.UsageMeters(out.Meter, evs)
 	if fl := r.Watch.Failure(); fl != nil {
+		if info, ok := ContextLengthError(fl.Status, fl.Body); ok {
+			out.Flush, out.Events = false, nil
+			f := info.Failure()
+			out.Failure, out.Signal = &f, r.Sig(fl.Status, r.Hdr, fl.Body)
+			return
+		}
+		out.Flush = ir.HasContent(evs)
 		out.Failure = &plugin.Failure{Status: fl.Status, Header: plugin.Header{{Name: "Content-Type", Value: "application/json"}}, Body: fl.Body}
 		out.Signal = r.Sig(fl.Status, r.Hdr, fl.Body)
+		return
 	}
+	out.Flush = ir.HasContent(evs)
 }
 
 // Finish 见 plugin.UpstreamReader。
@@ -236,9 +290,13 @@ func (r *RawReader) Finish(out *plugin.Step[ir.Event]) bool {
 	return complete
 }
 
-// Classify 见 plugin.UpstreamReader：上游的错误回复照原状态、原文回。
+// Classify 见 plugin.UpstreamReader：上游的错误回复照原状态、原文回；上下文超限规范化成 400 错误。
 func (r *RawReader) Classify(e *plugin.ErrReply) plugin.Verdict {
-	return plugin.Verdict{Signal: r.Sig(e.Status, e.Header, e.Body), Failure: plugin.RawFailure(e)}
+	sig := r.Sig(e.Status, e.Header, e.Body)
+	if info, ok := ContextLengthError(e.Status, e.Body); ok {
+		return plugin.Verdict{Signal: sig, Failure: info.Failure()}
+	}
+	return plugin.Verdict{Signal: sig, Failure: plugin.RawFailure(e)}
 }
 
 // Reader 是转换时的读者：回复一律按 SSE 切，坏的事件跳过。插件要多看几样时嵌它、改写方法。

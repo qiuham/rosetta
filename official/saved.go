@@ -11,7 +11,7 @@ import (
 const File = ".official-check.json"
 
 // Saved 是上一次检查的结果：什么时候查的，每个客户端查到的最新版（或失败的原因）。
-// 例：{"checked_at":"2026-11-27T10:00:00+08:00","clients":{"Claude Code":{"latest":"2.1.332"},"agy":{"error":"回 404"}}}。
+// 例：{"checked_at":"2026-11-27T10:00:00+08:00","clients":{"Claude Code":{"latest":"2.1.358"},"agy":{"error":"回 404"}}}。
 type Saved struct {
 	CheckedAt string                 `json:"checked_at"`
 	Clients   map[string]SavedClient `json:"clients"`

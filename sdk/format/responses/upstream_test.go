@@ -16,7 +16,7 @@ func TestUpstreamOptions(t *testing.T) {
 	r := &ir.Request{Model: "m", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}}
 	build := func(o *Options) *plugin.OutRequest {
 		t.Helper()
-		out, _, err := Upstream{}.Build(plugin.Input[ir.Request]{Mid: r, Raw: &plugin.Req{}}, &plugin.Attempt{Opts: o})
+		out, _, err := Upstream{}.Build(plugin.MidInput[ir.Request](&plugin.Req{}, r), &plugin.Attempt{Opts: o})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,6 +84,48 @@ func TestRawTokenMeters(t *testing.T) {
 			}
 			if got != c.want {
 				t.Fatalf("token 计量：\n得到 %s\n要   %s", got, c.want)
+			}
+		})
+	}
+}
+
+func TestResponsesPassRequest(t *testing.T) {
+	raw := []byte(`{"model":"a","input":"hi"}`)
+	out, drops, err := (Codec{}).PassRequest(raw, PassOptions{})
+	if err != nil || len(drops) != 0 || len(out) != len(raw) || &out[0] != &raw[0] {
+		t.Fatalf("恒等要返回原字节、不复制：%v %v", out, err)
+	}
+	out, _, err = (Codec{}).PassRequest(raw, PassOptions{ModelMap: map[string]string{"a": "b"}})
+	if err != nil || string(out) != `{"model":"b","input":"hi"}` {
+		t.Fatalf("model_map：%s %v", out, err)
+	}
+}
+
+func TestResponsesAcceptByActualStreaming(t *testing.T) {
+	raw := []byte(`{"model":"m","input":"hi"}`)
+	mid := &ir.Request{Model: "m", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}}
+	for _, c := range []struct {
+		name   string
+		client string
+		body   []byte
+		stream bool
+		want   string
+	}{
+		{"同格式非流式直通", "responses", raw, false, ""},
+		{"同格式流式直通", "responses", raw, true, "text/event-stream"},
+		{"跨格式转换", "claude", raw, false, "text/event-stream"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			in := plugin.NewInput[ir.Request](&plugin.Req{Body: c.body}, func() (*ir.Request, error) { return mid, nil })
+			out, _, err := Upstream{}.Build(in, &plugin.Attempt{ClientFormat: c.client, ClientStream: c.stream})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := out.Header.Get("Accept"); got != c.want {
+				t.Fatalf("Accept=%q，要 %q", got, c.want)
+			}
+			if c.client == "responses" && string(out.Body) != string(raw) {
+				t.Errorf("直通请求体要原样：%s", out.Body)
 			}
 		})
 	}

@@ -13,7 +13,7 @@ import (
 	"rosetta/sdk/testkit"
 )
 
-// 第四关（v4-plans）：查套餐（类别 plan_query）发 GET /api/oauth/profile，和 Claude Code 2.1.331 的样本
+// 第四关（v4-plans）：查套餐（类别 plan_query）发 GET /api/oauth/profile，和 Claude Code 2.1.331 历史样本
 // tui-official/two-turn/side/004-oauth_profile 比：请求行、头的名字、值、顺序、大小写，0 差异。样本最后的 Connection: close 不比
 // （同 credits_test.go）。没有私有样本时和下面照样本写的期望值比。
 
@@ -21,7 +21,7 @@ import (
 const profileWant = "GET /api/oauth/profile HTTP/1.1\n" +
 	"Accept: application/json, text/plain, */*\n" +
 	"Content-Type: application/json\n" +
-	"User-Agent: claude-code/2.1.331\n" +
+	"User-Agent: claude-code/2.1.358\n" +
 	"Authorization: Bearer test\n" +
 	"Cache-Control: no-cache\n" +
 	"Accept-Encoding: gzip, compress, deflate, br\n" +
@@ -75,7 +75,7 @@ func TestOfficialProfile(t *testing.T) {
 	cli.Header = append(core.Header{}, w.Header...)
 	for i, f := range cli.Header {
 		if f.Name == "User-Agent" {
-			cli.Header[i].Value = "claude-cli/2.1.331 (external, cli)"
+			cli.Header[i].Value = "claude-cli/2.1.358 (external, cli)"
 		}
 	}
 	for name, x := range map[string]*testkit.Wire{"多 anthropic-beta": &beta, "claude-cli 的 User-Agent": &cli} {

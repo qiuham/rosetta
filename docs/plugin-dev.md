@@ -40,7 +40,7 @@
 | 文件 | 内容 | 打进包 |
 |---|---|---|
 | `plugin.go` | 插件元数据 `reg.Plugin`、转换器登记 `reg.Upstream`、选项结构 `Options`、`Defaults`、`Validate` | 是 |
-| `conv.go` | 转换器：`Mode`、`Build`（组装上游请求）、读者（`ReadHead`、`Feed`、`Finish`、`Classify`） | 是 |
+| `conv.go` | 转换器：`Build`（组装上游请求）、读者（`ReadHead`、`Feed`、`Finish`、`Classify`） | 是 |
 | `official.yaml` | 选项的默认值：照官方客户端的值都写在这里 | 是 |
 | `plugin_test.go`、`testdata/` | 对照官方样本的测试、样本 | 是 |
 | `README.md` | 说明 | 是 |
@@ -57,10 +57,10 @@
 | 要做的事 | 用什么 |
 |---|---|
 | 登记转换器、插件 | `sdk/llm/reg`：`reg.Upstream[O]`、`reg.Plugin` |
-| 转换器的接口 | `sdk/plugin`：`Upstream`、`UpstreamReader`、`OutRequest`、`Header`、`Field`（凭据槽 `SlotRequired`）、`Signal` |
+| 转换器的接口 | `sdk/plugin`：`Upstream`、`UpstreamReader`、`OutRequest`、`Header`、`Field`（凭据槽 `SlotRequired`）、`Signal`；`Input.Request()` 懒解析中间值，`Head.Raw` 定原始帧直通 |
 | 中间格式 | `sdk/llm/ir`：`ir.Request`、`ir.Event`、`ApplySystem`、`HasContent`、`UsageMeters` |
 | 选项 | `sdk/opt`（`opt.Base`、`opt.Load`、`opt.Of`）、`sdk/llm`（`llm.Common`、错误表的信号 `llm.Presets`） |
-| 现成的格式编解码 | `sdk/format/claude`、`sdk/format/responses`、`sdk/format/chat`（骨架用 chat 的 `EncodeRequest`、`NewDecoder`、`ParseError`） |
+| 现成的格式编解码 | `sdk/format/claude`、`sdk/format/responses`、`sdk/format/chat`（骨架用 chat 的 `Codec.EncodeRequest`、`Codec.DecodeStream`、`ParseError`） |
 | SSE 分帧 | `sdk/sse`：`sse.Framer`、`sse.Of` |
 | 调试、测试 | `sdk/devhost`（第四节）、`sdk/testkit`（对照样本） |
 
@@ -71,7 +71,7 @@
 | `Version` | 插件自己的版本，必填（`rosetta plugin pack` 查）。改了插件就加。插件目录的 `state.json` 记下装的是哪个版本 | `1.0.0` |
 | `Client` | 插件模拟的官方客户端名。不模拟官方客户端的不写 | `Claude Code`、`Codex`、`agy` |
 
-插件页分两栏显示：“版本”是 `Version`；“模拟客户端”是 `Client` 加选项 `client_version` 现在的值（默认值加插件设置），例 `Claude Code 2.1.331`。
+插件页分两栏显示：“版本”是 `Version`；“模拟客户端”是 `Client` 加选项 `client_version` 现在的值（默认值加插件设置），例 `Claude Code 2.1.358`。
 `rosetta official check --save` 查到官方有新版时，“模拟客户端”旁边写“官方已到 x”。没有 `Client` 的插件不显示“模拟客户端”。
 
 插件的执行器（号的凭据、模型清单）现在用 rosetta 已有的 4 种：`anthropic`、`openai`、`google`、`deepseek`，写在 `reg.Upstream.Executor`。

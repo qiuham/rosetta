@@ -3,9 +3,9 @@
 # （conv/anthropic/extras.go）：订阅登录才发的三个工具和 userEmail 块。内容是官方提示原文，只放进自己的配置目录，不进仓库。
 #
 # 用法：cc-subscriber-extras.py 交互式主请求体.json  claude-p主请求体.json  > <配置目录>/resources/<资源名>
-#   资源名是选项 claude_code.subscriber_extras 的值，第 1 层默认 claude-code/2.1.331/subscriber-extras.json：
+#   资源名是选项 claude_code.subscriber_extras 的值，第 1 层默认 claude-code/2.1.358/subscriber-extras.json：
 #   cc-subscriber-extras.py tui-unset/two-turn/023-v1_messages.req.body p-unset/plain/027-v1_messages.req.body \
-#     > <配置目录>/resources/claude-code/2.1.331/subscriber-extras.json
+#     > <配置目录>/resources/claude-code/2.1.358/subscriber-extras.json
 # 缺这个文件时加载配置报错（报出资源名）。
 import json
 import re

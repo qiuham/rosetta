@@ -3,7 +3,6 @@ package codex
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"strings"
 
 	"rosetta/sdk/format/responses"
@@ -26,7 +25,7 @@ import (
 //   - 同一会话一条 WebSocket 一直开着：第一个请求握手、预热、发完整历史（和 exec 一样）；之后的请求在同一条连接上
 //     只发新的项，previous_response_id 写上一个回复的编号。
 //
-// 什么时候只发增量，照官方源码（codex-rs 0.172.0 core/src/client.rs：get_incremental_items、
+// 什么时候只发增量，照官方源码（codex-rs 0.180.0 core/src/client.rs：get_incremental_items、
 // responses_request_properties_mismatch、websocket_connection、prepare_websocket_request）：
 //   - 上一个请求的 input 加上它的回复（输出项）是这个请求 input 的前缀、input 以外的参数（模型、工具选择、思考、
 //     prompt_cache_key、text 等）都没变，而且连接还在：只发后面的项，带 previous_response_id（只比内容，各项的
@@ -63,15 +62,6 @@ func interactive(r *ir.Request, raw *plugin.Req, entry string, o *Options) bool 
 // mainClass 报告这个请求是对话的主请求（只有它接着发，见文件开头）。
 func mainClass(class string) bool { return class == "" || class == llm.ClassMain }
 
-// wsState 是记在会话状态里的东西。
-type wsState struct {
-	Resp  string `json:"r"` // 上一个回复的编号（response.completed 的 response.id）
-	N     int    `json:"n"` // 上一个请求的完整 input 有几项
-	Hist  string `json:"h"` // 这几项的摘要（histOf）
-	Reply string `json:"a"` // 回答的摘要（replyTracker）
-	Props string `json:"p"` // input 以外的参数的摘要（propsOf）
-}
-
 // wsPlan 是交互式这一个请求怎么发。
 type wsPlan struct {
 	reuse   bool   // 用核心留着的连接
@@ -85,8 +75,8 @@ type wsPlan struct {
 // planWS 定交互式主请求怎么发（规则见文件开头）。
 func planWS(s *plugin.Session, body *officialBody) wsPlan {
 	p := wsPlan{digests: body.itemDigests(), props: body.propsOf()}
-	var st wsState
-	known := s != nil && s.Data != nil && json.Unmarshal(s.Data, &st) == nil && st.Resp != ""
+	st := decodeState(s)
+	known := s != nil && st.Resp != "" && st.Props != ""
 	switch {
 	case s != nil && s.Held:
 		p.reuse = true
@@ -235,6 +225,5 @@ func noSpace(s string) string {
 
 // stateOf 是回复读完后要记的会话状态。
 func stateOf(p *wsPlan, resp string, reply string) []byte {
-	b, _ := json.Marshal(wsState{Resp: resp, N: len(p.digests), Hist: histOf(p.digests, len(p.digests)), Reply: reply, Props: p.props})
-	return b
+	return wsState{Resp: resp, N: len(p.digests), Hist: histOf(p.digests, len(p.digests)), Reply: reply, Props: p.props}.bytes()
 }
