@@ -349,6 +349,7 @@ function LoginStep({ plugin, relogin, draft, onBack, onDone, guard }: {
   const start = React.useCallback(async () => {
     setStatus({ kind: "starting" })
     setCallback("")
+    setStarted(null)
     try {
       const body = relogin ? { account: relogin.id } : { plugin: plugin!.id, account: draft.id.trim(), ...settingsOf(draft) }
       setStarted(await guard(() => api.oauthStart(body)))

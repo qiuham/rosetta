@@ -87,12 +87,13 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &b, `{"plugin", "account", "proxy", …}`) {
 		return
 	}
+	a.d.Log.Info("网页登录请求", "op", "start", "account", b.Account, "plugin", b.Plugin)
 	if b.Account == "" {
-		writeError(w, http.StatusBadRequest, "请输入名称")
+		a.oauthFail(w, http.StatusBadRequest, "请输入名称")
 		return
 	}
 	if err := store.CheckName("名称", b.Account); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		a.oauthFail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	accts, err := a.d.Store.Accounts(r.Context())
@@ -108,7 +109,7 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 	}
 	p := &store.OAuthLogin{Plugin: b.Plugin, Account: b.Account, Relogin: b.Plugin == "", User: currentUser(r)}
 	if status, msg := checkLogin(p, have); status != 0 {
-		writeError(w, status, msg)
+		a.oauthFail(w, status, msg)
 		return
 	}
 	if b.Plugin != "" && a.d.CheckNew != nil { // 新号：设置和加号同一套检查，别等换完令牌才在 AddAccount 报错
@@ -119,12 +120,12 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 			if isStoreError(err) {
 				a.storeError(w, "检查账号 "+b.Account, err)
 			} else {
-				writeError(w, http.StatusBadRequest, "检查账号 "+b.Account+" 失败："+err.Error())
+				a.oauthFail(w, http.StatusBadRequest, "检查账号 "+b.Account+" 失败："+err.Error())
 			}
 			return
 		}
 		if len(ps) > 0 {
-			writeError(w, http.StatusBadRequest, ps[0].Message)
+			a.oauthFail(w, http.StatusBadRequest, ps[0].Message)
 			return
 		}
 	}
@@ -137,7 +138,7 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 	}
 	login, _, err := a.d.Login(p.Plugin, proxy)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		a.oauthFail(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	settings, err := json.Marshal(b.accountSettingsBody)
@@ -193,6 +194,7 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 	if !readBody(w, r, &b, `{"callback"}`) {
 		return
 	}
+	a.d.Log.Info("网页登录请求", "op", "finish", "callback_len", len(b.Callback))
 	q, err := parseCallback(b.Callback)
 	if err != nil {
 		a.oauthFail(w, http.StatusBadRequest, err.Error())
