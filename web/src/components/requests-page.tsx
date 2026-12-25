@@ -69,7 +69,7 @@ function toApi(f: Filters, admin: boolean): RequestFilter {
   }
 }
 
-/** 一个文字筛选框：停手 400 毫秒后写进地址。地址从外面变了（例如点了“清空”）就跟着变。 */
+/** 一个文字筛选框：按回车或离开输入框才写进地址、查接口（不在每改一个字时请求）。地址从外面变了（例如点了“清空”）就跟着变。 */
 function FilterInput({ label, value, onCommit, className }: { label: string; value: string; onCommit: (v: string) => void; className?: string }) {
   const [text, setText] = React.useState(value)
   const [seen, setSeen] = React.useState(value)
@@ -77,15 +77,15 @@ function FilterInput({ label, value, onCommit, className }: { label: string; val
     setSeen(value)
     setText(value)
   }
-  React.useEffect(() => {
-    if (text.trim() === value) return
-    const t = window.setTimeout(() => onCommit(text.trim()), 400)
-    return () => window.clearTimeout(t)
-  }, [text, value, onCommit])
+  const commitText = () => {
+    const next = text.trim()
+    if (next !== value) onCommit(next)
+  }
   return (
     <InputGroup className={className ?? "w-[calc(50%-0.25rem)] sm:w-36"}>
       <InputGroupAddon><SearchIcon /></InputGroupAddon>
-      <InputGroupInput aria-label={label} placeholder={label} value={text} onChange={(e) => setText(e.target.value)} />
+      <InputGroupInput aria-label={label} placeholder={label} value={text} onChange={(e) => setText(e.target.value)}
+        onBlur={commitText} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur() }} />
     </InputGroup>
   )
 }

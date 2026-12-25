@@ -59,6 +59,7 @@ export function ImportStep({ plugin, onBack, onChanged, onDone, guard }: {
 }) {
   const [sources, setSources] = React.useState<Source[]>([])
   const [names, setNames] = React.useState<Record<string, string>>({})
+  const [previewNames, setPreviewNames] = React.useState<Record<string, string>>({})
   const [skip, setSkip] = React.useState<string[]>([])
   const [preview, setRows] = React.useState<ImportRow[] | null>(null)
   const [committed, setCommitted] = React.useState(false)
@@ -68,19 +69,20 @@ export function ImportStep({ plugin, onBack, onChanged, onDone, guard }: {
   const [paste, setPaste] = React.useState("")
   const fileRef = React.useRef<HTMLInputElement>(null)
 
-  // 内容、名字、去掉的行变了就重新预览（停手 300 毫秒后）。
+  // 选的来源、去掉的行变了就重新预览（停手 300 毫秒后）；名称在输入框失焦或按回车时才提交预览，
+  // 不在每改一个字时调接口（点“导入”时用当前的 names，不依赖预览结果）。
   React.useEffect(() => {
     if (committed || !sources.length) return
     let live = true
     const t = setTimeout(() => {
       setBusy(true)
-      api.previewImport({ plugin: plugin.id, sources, names, skip })
+      api.previewImport({ plugin: plugin.id, sources, names: previewNames, skip })
         .then((r) => { if (live) { setRows(r.rows); setError("") } })
         .catch((err: unknown) => { if (live) setError(errText(err)) })
         .finally(() => { if (live) setBusy(false) })
     }, 300)
     return () => { live = false; clearTimeout(t) }
-  }, [sources, names, skip, plugin.id, committed])
+  }, [sources, previewNames, skip, plugin.id, committed])
 
   const add = (more: Source[]) => setSources((s) => [...s.filter((x) => !more.some((m) => m.name === x.name)), ...more])
   const pick = async (files: FileList | null) => {
@@ -177,7 +179,10 @@ export function ImportStep({ plugin, onBack, onChanged, onDone, guard }: {
                       <TableCell>
                         {!committed && (r.action === "add" || names[r.key] !== undefined) ? (
                           <Input aria-label={`${r.key} 的名称`} className="h-7 w-40 font-mono text-xs"
-                            value={names[r.key] ?? r.name} onChange={(e) => setNames((n) => ({ ...n, [r.key]: e.target.value }))} />
+                            value={names[r.key] ?? r.name}
+                            onChange={(e) => setNames((n) => ({ ...n, [r.key]: e.target.value }))}
+                            onBlur={() => setPreviewNames(names)}
+                            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) e.currentTarget.blur() }} />
                         ) : <span className="font-mono text-xs">{r.name || "-"}</span>}
                       </TableCell>
                       <TableCell className="text-xs whitespace-normal">

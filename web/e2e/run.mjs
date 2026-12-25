@@ -452,15 +452,16 @@ async function main() {
   await shot("s4-add-2-auth")
   await add.getByRole("button", { name: /^API Key/ }).click()
   await add.getByLabel("名称").fill("ak01")
-  await add.getByText("名称 ak01 已存在").waitFor({ timeout: 10000 }) // 当场查重
+  await add.getByRole("button", { name: "下一步" }).click() // 点下一步才查重、查设置（输入时不调接口）
+  await add.getByText("名称 ak01 已存在").waitFor({ timeout: 10000 })
   await add.getByLabel("名称").fill("ak02")
   await add.getByLabel("备注").fill("e2e 第二个号")
   await add.getByLabel("代理").fill("127.0.0.1:1080")
-  await add.getByText("格式错误").first().waitFor({ timeout: 10000 }) // 当场查代理写法
+  await add.getByRole("button", { name: "下一步" }).click()
+  await add.getByText("格式错误").first().waitFor({ timeout: 10000 }) // 代理写法点了下一步才查
   await add.getByLabel("代理").fill("")
   await add.getByLabel("优先级").fill("-1")
   await add.getByRole("button", { name: /更多设置/ }).click()
-  await waitFor("第 3 步查过", async () => add.getByRole("button", { name: "下一步" }).isEnabled(), 10000)
   await shot("s4-add-3-basic")
   await add.getByRole("button", { name: "下一步" }).click()
   await add.getByLabel("API key").fill(upstreamKey)
@@ -507,7 +508,6 @@ async function main() {
   await add.getByRole("listitem").filter({ hasText: /^Anthropic/ }).first().click()
   await add.getByRole("button", { name: /^浏览器授权/ }).click()
   await add.getByLabel("名称").fill("cc01")
-  await waitFor("第 3 步查过", async () => add.getByRole("button", { name: "下一步" }).isEnabled(), 10000)
   await add.getByRole("button", { name: "下一步" }).click()
   await add.getByText(/等待授权/).waitFor({ timeout: 10000 })
   await shot("s4-add-4-login")
@@ -590,6 +590,7 @@ async function main() {
   const previewTable = add.getByRole("table", { name: "导入预览" })
   await waitFor("预览表 8 行", async () => (await previewTable.locator("tbody tr").count()) === 8)
   await add.getByLabel("mine.json 的名称").fill("cx-e2e")
+  await add.getByLabel("mine.json 的名称").press("Enter") // 名称失焦/回车才重新预览
   await add.getByText("新增 4 · 更新 0 · 跳过 2 · 失败 2").waitFor({ timeout: 10000 })
   await waitFor("改的名字预览过", async () => !(await add.getByRole("status").locator('[data-slot="spinner"], svg.animate-spin').count()))
   const ids = () => page.evaluate(async () => (await (await fetch("/api/accounts")).json()).accounts.map((a) => a.id))

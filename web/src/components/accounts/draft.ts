@@ -1,7 +1,5 @@
-import * as React from "react"
-
 import { optionsText, same, type Layer } from "@/components/options-form"
-import { api, type Account, type AccountCheck, type AccountSettings, type AuthKind, type Converters, type Plugin, type Problem } from "@/api/client"
+import type { Account, AccountSettings, AuthKind, Converters, Plugin } from "@/api/client"
 
 export type Converter = Converters["converters"][number]
 
@@ -101,30 +99,6 @@ export function changesOf(a: Account, d: AccountDraft): { patch: AccountSettings
     changes.push({ field: k, label: labels[k], before: show(b), after: show(x) })
   }
   return { patch, changes }
-}
-
-/** 当场查（POST /accounts/check，停手 400 毫秒后查一次）。body 为 null 时不查。返回最近一次的问题。 */
-export function useLiveCheck(body: AccountCheck | null) {
-  const [result, setResult] = React.useState<{ key: string; problems: Problem[] }>({ key: "", problems: [] })
-  const [checking, setChecking] = React.useState(false)
-  const key = body ? JSON.stringify(body) : ""
-  React.useEffect(() => {
-    if (!key) return
-    let live = true
-    const t = setTimeout(() => {
-      setChecking(true)
-      api.checkAccount(JSON.parse(key) as AccountCheck)
-        .then((r) => { if (live) setResult({ key, problems: r.problems }) })
-        .catch((err: unknown) => {
-          if (live) setResult({ key, problems: [{ field: "", message: err instanceof Error ? err.message : String(err) }] })
-        })
-        .finally(() => { if (live) setChecking(false) })
-    }, 400)
-    return () => { live = false; clearTimeout(t) }
-  }, [key])
-  // 内容一变，旧的检查结果就不算数了；防抖 400 毫秒里和请求进行中都不能点“下一步”。
-  const current = result.key === key
-  return { problems: key && current ? result.problems : [], checking: !!key && (checking || !current) }
 }
 
 /** 号用的转换器：插件、认证方式对得上，插件有几种格式时格式也对得上（同后端 converterOf）。 */

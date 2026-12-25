@@ -4,7 +4,7 @@ import { toast } from "sonner"
 
 import { AccountForm } from "@/components/accounts/account-form"
 import { ImportStep } from "@/components/accounts/import-step"
-import { converterOf, emptyDraft, settingsOf, useLiveCheck, type AccountDraft } from "@/components/accounts/draft"
+import { converterOf, emptyDraft, settingsOf, type AccountDraft } from "@/components/accounts/draft"
 import { canProbe } from "@/components/accounts/model"
 import { checkModelKey, MapTable } from "@/components/options-form"
 import { AuthTag, PlatformIcon } from "@/components/plugin-tag"
@@ -16,7 +16,7 @@ import { Item } from "@/components/ui/item"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
-import { api, type AuthKind, type OAuthStarted, type PlatformDoc, type Plugin } from "@/api/client"
+import { api, type AuthKind, type OAuthStarted, type PlatformDoc, type Plugin, type Problem } from "@/api/client"
 import { useGuard, useLoad } from "@/hooks/use-load"
 import { windowName } from "@/lib/format"
 import { cn } from "@/lib/utils"
@@ -219,7 +219,8 @@ export function AddDialog({ open, onOpenChange, plugins, relogin, onChanged, onV
   )
 }
 
-/** 第 3 步：基本信息和“高级”。名字、代理、设置当场查；有问题时不能下一步。映射表先填插件给的推荐起点表（有的话）。 */
+/** 第 3 步：基本信息和“高级”。名字先本地查写法；名字重名、代理、设置等点“下一步”时再问后端（不在每次输入时调接口）。
+ * 有问题时不能下一步。映射表先填插件给的推荐起点表（有的话）。 */
 function BasicStep({ plugin, several, method, converter, draft, onDraft, onBack, onNext }: {
   plugin: Plugin
   /** 这个平台有几个插件适用（选过插件）：这一行带上插件名称。 */
@@ -232,12 +233,23 @@ function BasicStep({ plugin, several, method, converter, draft, onDraft, onBack,
   onNext: () => void
 }) {
   const auth = methods[method].auth
-  const { problems, checking } = useLiveCheck({ id: draft.id.trim(), plugin: plugin.id, auth, ...settingsOf(draft) })
-  // 刚进来名称是空的：还没改过名称时不把“名称不能为空”显成红字；用户改过名称后照常显示。
-  const [idTouched, setIdTouched] = React.useState(false)
-  const shown = idTouched || draft.id.trim() !== "" ? problems : problems.filter((p) => p.field !== "id")
+  const guard = useGuard()
+  const [problems, setProblems] = React.useState<Problem[]>([])
+  const [checking, setChecking] = React.useState(false)
+  const gen = React.useRef(0) // 表单改一次加一；旧的“下一步”检查回来时发现代次变了就丢掉
+  React.useEffect(() => () => { gen.current++ }, []) // 离开这一步（点“上一步”、关窗）也不让旧响应再前进
+  const id = draft.id.trim()
+  // 名称写法当场本地查；重名、代理、设置等点“下一步”时再问后端，输入时不发请求。
+  const idProblem = id !== "" && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id)
+    ? "名称须以字母或数字开头，只能包含字母、数字、_ . -" : ""
+  const shown: Problem[] = [
+    ...(idProblem ? [{ field: "id", message: idProblem }] : []),
+    ...problems.filter((p) => p.field !== "id" || !idProblem),
+  ]
   const onFormDraft = (d: AccountDraft) => {
-    if (d.id !== draft.id) setIdTouched(true)
+    gen.current++
+    setProblems([]) // 改了任何一项，上次点“下一步”查出来的问题先清掉；再点时重查
+    setChecking(false)
     onDraft(d)
   }
   const seeded = React.useRef(false)
@@ -249,14 +261,29 @@ function BasicStep({ plugin, several, method, converter, draft, onDraft, onBack,
       onDraft({ ...draft, options: { ...draft.options, model_map: s.map } })
     }).catch(() => undefined)
   }, [plugin.id, draft, onDraft])
-  const ready = draft.id.trim() && !checking && shown.length === 0
+  const next = async () => {
+    if (checking || !id || idProblem) return
+    const g = gen.current
+    setChecking(true)
+    try {
+      const r = await guard(() => api.checkAccount({ id, plugin: plugin.id, auth, ...settingsOf(draft) }))
+      if (g !== gen.current) return
+      setProblems(r.problems)
+      if (r.problems.length === 0) onNext()
+    } catch (err) {
+      if (g === gen.current) setProblems([{ field: "", message: err instanceof Error ? err.message : String(err) }])
+    } finally {
+      if (g === gen.current) setChecking(false)
+    }
+  }
+  const ready = id !== "" && !idProblem && !checking
   return (
     <div className="grid gap-4">
       <p className="text-sm text-muted-foreground">{headLine(plugin, draft.platform, several)} · {methods[method].title}</p>
       <AccountForm mode="new" plugin={plugin} converter={converter} draft={draft} onDraft={onFormDraft} problems={shown} />
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>上一步</Button>
-        <Button disabled={!ready} onClick={onNext}>{checking ? <Spinner data-icon="inline-start" /> : null}下一步</Button>
+        <Button disabled={!ready} onClick={() => void next()}>{checking ? <Spinner data-icon="inline-start" /> : null}下一步</Button>
       </DialogFooter>
     </div>
   )
