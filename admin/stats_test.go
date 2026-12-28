@@ -376,6 +376,7 @@ func TestPerformanceMetrics(t *testing.T) {
 			RequestID    string   `json:"request_id"`
 			FirstTokenMS *int64   `json:"first_token_ms"`
 			TPS          *float64 `json:"tps"`
+			DecodeTPS    *float64 `json:"decode_tps"`
 		}
 		Summary struct {
 			AvgDuration float64 `json:"avg_duration_ms"`
@@ -390,7 +391,9 @@ func TestPerformanceMetrics(t *testing.T) {
 					P50, P95 *int64
 					Samples  int
 				} `json:"duration_ms"`
-				AvgTPS *float64 `json:"avg_tps"`
+				AvgTPS           *float64 `json:"avg_tps"`
+				AvgDecodeTPS     *float64 `json:"avg_decode_tps"`
+				DecodeTPSSamples int      `json:"decode_tps_samples"`
 			} `json:"performance"`
 		} `json:"summary"`
 	}
@@ -398,29 +401,32 @@ func TestPerformanceMetrics(t *testing.T) {
 	rows := map[string]struct {
 		FT  *int64
 		TPS *float64
+		Dec *float64
 	}{}
 	for _, x := range page.Requests {
 		rows[x.RequestID] = struct {
 			FT  *int64
 			TPS *float64
-		}{x.FirstTokenMS, x.TPS}
+			Dec *float64
+		}{x.FirstTokenMS, x.TPS, x.DecodeTPS}
 	}
-	if x := rows["p1"]; x.FT == nil || *x.FT != 500 || x.TPS == nil || *x.TPS != 100 {
+	if x := rows["p1"]; x.FT == nil || *x.FT != 500 || x.TPS == nil || *x.TPS != 100 || x.Dec == nil || fmt.Sprintf("%.3f", *x.Dec) != "133.333" {
 		t.Fatalf("p1 行：%+v", x)
 	}
-	if x := rows["p2"]; x.FT == nil || *x.FT != 900 || x.TPS == nil || *x.TPS != 75 {
+	if x := rows["p2"]; x.FT == nil || *x.FT != 900 || x.TPS == nil || *x.TPS != 75 || x.Dec == nil || fmt.Sprintf("%.3f", *x.Dec) != "96.774" {
 		t.Fatalf("p2 行：%+v", x)
 	}
-	if x := rows["p3"]; x.FT != nil || x.TPS == nil || *x.TPS != 100 {
+	if x := rows["p3"]; x.FT != nil || x.TPS == nil || *x.TPS != 100 || x.Dec != nil {
 		t.Fatalf("p3 行：%+v", x)
 	}
-	if x := rows["fail"]; x.FT != nil || x.TPS != nil {
+	if x := rows["fail"]; x.FT != nil || x.TPS != nil || x.Dec != nil {
 		t.Fatalf("失败行：%+v", x)
 	}
 	sum := page.Summary.Performance
 	if sum.TTFT.Samples != 2 || sum.TTFT.Avg == nil || *sum.TTFT.Avg != 700 || *sum.TTFT.P50 != 700 || *sum.TTFT.P95 != 880 ||
 		sum.Duration.Samples != 3 || *sum.Duration.P50 != 2000 || *sum.Duration.P95 != 3800 ||
-		sum.AvgTPS == nil || fmt.Sprintf("%.3f", *sum.AvgTPS) != "85.714" {
+		sum.AvgTPS == nil || fmt.Sprintf("%.3f", *sum.AvgTPS) != "85.714" ||
+		sum.AvgDecodeTPS == nil || fmt.Sprintf("%.3f", *sum.AvgDecodeTPS) != "108.696" || sum.DecodeTPSSamples != 2 {
 		t.Fatalf("summary performance：%+v", sum)
 	}
 	// 测试连接（test=1）和本地数 token（transport 空）不进性能统计。
@@ -462,12 +468,14 @@ func TestPerformanceMetrics(t *testing.T) {
 			} `json:"performance"`
 		}
 		Performance *struct {
-			Duration struct{ Samples int } `json:"duration_ms"`
-			AvgTPS   *float64              `json:"avg_tps"`
+			Duration     struct{ Samples int } `json:"duration_ms"`
+			AvgTPS       *float64              `json:"avg_tps"`
+			AvgDecodeTPS *float64              `json:"avg_decode_tps"`
 		} `json:"performance"`
 	}
 	must(t, json.Unmarshal([]byte(raw), &st))
-	if st.Performance == nil || st.Performance.Duration.Samples != 3 || st.Performance.AvgTPS == nil || fmt.Sprintf("%.3f", *st.Performance.AvgTPS) != "85.714" {
+	if st.Performance == nil || st.Performance.Duration.Samples != 3 || st.Performance.AvgTPS == nil || fmt.Sprintf("%.3f", *st.Performance.AvgTPS) != "85.714" ||
+		st.Performance.AvgDecodeTPS == nil || fmt.Sprintf("%.3f", *st.Performance.AvgDecodeTPS) != "108.696" {
 		t.Fatalf("stats total performance：%s", raw)
 	}
 	for _, row := range st.Rows {

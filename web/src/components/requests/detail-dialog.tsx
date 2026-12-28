@@ -61,7 +61,8 @@ function Detail({ row, admin }: { row: RequestRow; admin: boolean }) {
           {admin ? <Item label="账号">{r.account || "—"}</Item> : null}
           <Item label="耗时"><Ms ms={r.duration_ms} /></Item>
           <Item label="首字耗时">{r.first_token_ms != null ? <Ms ms={r.first_token_ms} /> : "—"}</Item>
-          <Item label="输出速度"><span className="tabular-nums">{formatTPS(r.tps)}</span></Item>
+          <Item label="生成速度（估算）"><span className="tabular-nums" title="首字后估算，含推理 token">{formatTPS(r.decode_tps)}</span></Item>
+          <Item label="整体速度"><span className="tabular-nums" title="输出 token ÷ 总耗时（含首字等待）">{formatTPS(r.tps)}</span></Item>
           <Item label="尝试次数">{r.attempts}</Item>
           <Item label="方式">{r.transport ? transportText[r.transport] ?? r.transport : "—"}</Item>
           {admin ? <Item label="上游方式">{r.upstream_transport ? transportText[r.upstream_transport] ?? r.upstream_transport : "—"}</Item> : null}

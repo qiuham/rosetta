@@ -61,7 +61,8 @@ export function PerformanceCard({ range }: { range: Range }) {
                 <TableHead className="text-right">首字 P50</TableHead>
                 <TableHead className="text-right">首字 P95</TableHead>
                 <TableHead className="text-right">耗时 P95</TableHead>
-                <TableHead className="text-right">平均速度</TableHead>
+                <TableHead className="text-right" title="输出 token ÷ 总耗时（含首字等待）">整体速度</TableHead>
+                <TableHead className="text-right" title="首字后的生成速度估算（含推理 token）">生成速度</TableHead>
                 <TableHead className="pr-1 text-right">缓存命中率</TableHead>
               </TableRow>
             </TableHeader>
@@ -88,6 +89,9 @@ function PerformanceRow({ row, by }: { row: Stats["rows"][number]; by: Dim }) {
       <TableCell className="text-right font-mono" title={ttft?.samples ? `样本 ${ttft.samples}` : "没有首字样本"}>{ms(ttft?.p95)}</TableCell>
       <TableCell className="text-right font-mono" title={duration?.samples ? `样本 ${duration.samples}` : "没有成功样本"}>{ms(duration?.p95)}</TableCell>
       <TableCell className="text-right font-mono">{formatTPS(p?.avg_tps)}</TableCell>
+      <TableCell className="text-right font-mono" title={p?.decode_tps_samples ? `首字后估算，样本 ${p.decode_tps_samples}，含推理 token` : "没有首字后样本"}>
+        {formatTPS(p?.avg_decode_tps)}
+      </TableCell>
       <TableCell className="pr-1 text-right font-mono text-muted-foreground">{formatRate(row.counts.tokens.hit_rate, 1)}</TableCell>
     </TableRow>
   )

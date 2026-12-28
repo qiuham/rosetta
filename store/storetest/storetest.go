@@ -868,16 +868,19 @@ func requestMetrics(t *testing.T, s store.Store) {
 	res, err := s.RequestMetrics(ctx, store.RequestMetricsQuery{RequestFilter: f, Origin: at, Step: time.Hour, By: store.DimPlatform})
 	must(t, err)
 	ms := res.Groups
-	if len(ms) != 2 || res.Total == nil || res.Total.Duration.Samples != 4 || res.Total.TTFT.Samples != 3 {
+	if len(ms) != 2 || res.Total == nil || res.Total.Duration.Samples != 4 || res.Total.TTFT.Samples != 3 ||
+		res.Total.DecodeTPSAvg == nil || *res.Total.DecodeTPSAvg != 93.75 || res.Total.DecodeTPSSamples != 3 {
 		t.Fatalf("应有两段（第 0 段 3 个成功请求，第 1 段 1 个）和总计：%+v total=%+v", ms, res.Total)
 	}
 	m := ms[0]
 	if m.Slot != 0 || m.Group != "openai" || m.Duration.Samples != 3 || fmt.Sprint(*m.Duration.P50MS, " ", *m.Duration.P95MS) != "2000 2900" ||
 		m.TTFT.Samples != 2 || fmt.Sprint(*m.TTFT.AvgMS, " ", *m.TTFT.P50MS, " ", *m.TTFT.P95MS) != "400 400 580" ||
-		m.TPSAvg == nil || fmt.Sprintf("%.6f", *m.TPSAvg) != "100.000000" {
-		t.Fatalf("第 0 段性能：%+v duration=%+v ttft=%+v tps=%v", m, m.Duration, m.TTFT, m.TPSAvg)
+		m.TPSAvg == nil || fmt.Sprintf("%.6f", *m.TPSAvg) != "100.000000" ||
+		m.DecodeTPSAvg == nil || fmt.Sprintf("%.6f", *m.DecodeTPSAvg) != "125.000000" || m.DecodeTPSSamples != 2 {
+		t.Fatalf("第 0 段性能：%+v duration=%+v ttft=%+v tps=%v decode=%v/%d", m, m.Duration, m.TTFT, m.TPSAvg, m.DecodeTPSAvg, m.DecodeTPSSamples)
 	}
-	if g := ms[1]; g.Slot != 1 || g.Duration.Samples != 1 || g.TTFT.Samples != 1 || *g.TTFT.AvgMS != 800 || g.TPSAvg == nil || *g.TPSAvg != 50 {
+	if g := ms[1]; g.Slot != 1 || g.Duration.Samples != 1 || g.TTFT.Samples != 1 || *g.TTFT.AvgMS != 800 || g.TPSAvg == nil || *g.TPSAvg != 50 ||
+		g.DecodeTPSAvg == nil || *g.DecodeTPSAvg != 62.5 || g.DecodeTPSSamples != 1 {
 		t.Fatalf("第 1 段性能：%+v", g)
 	}
 	got, err := s.Requests(ctx, store.RequestQuery{RequestFilter: f, Limit: 20})
@@ -896,6 +899,18 @@ func requestMetrics(t *testing.T, s store.Store) {
 	if len(all) != 1 || all[0].Duration.Samples != 4 || all[0].TTFT.Samples != 3 || all[0].Group != "m1" ||
 		res.Total == nil || res.Total.Duration.Samples != 4 {
 		t.Fatalf("不分段：%+v total=%+v", all, res.Total)
+	}
+	// 生成速度的最低样本边界：输出 1 个 token、首字后不足 50ms 都不算样本，其他指标照算。
+	must(t, s.AddRequests(ctx, []store.RequestRecord{
+		r(130, "h", 200, 100, p(50), 1, true, false, "sse"),
+		r(131, "i", 200, 149, p(100), 2, true, false, "sse"),
+	}))
+	f2 := store.RequestFilter{From: at.Add(120 * time.Minute), To: at.Add(180 * time.Minute)}
+	res, err = s.RequestMetrics(ctx, store.RequestMetricsQuery{RequestFilter: f2})
+	must(t, err)
+	if res.Total == nil || res.Total.Duration.Samples != 2 || res.Total.TTFT.Samples != 2 ||
+		res.Total.DecodeTPSSamples != 0 || res.Total.DecodeTPSAvg != nil {
+		t.Fatalf("边界样本：%+v", res.Total)
 	}
 }
 

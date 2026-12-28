@@ -28,7 +28,8 @@ type requestItem struct {
 	Status       int           `json:"status"` // 0 是客户端断开
 	DurationMS   int64         `json:"duration_ms"`
 	FirstTokenMS *int64        `json:"first_token_ms"` // 流式成功请求的首字耗时（毫秒）；非流式、失败、旧记录 null
-	TPS          *float64      `json:"tps"`            // 输出速度：output_tokens × 1000 ÷ duration_ms；没有输出或耗时 0 时 null
+	TPS          *float64      `json:"tps"`            // 端到端速度：output_tokens × 1000 ÷ duration_ms；没有输出或耗时 0 时 null
+	DecodeTPS    *float64      `json:"decode_tps"`     // 首字后速度估算：output_tokens × 1000 ÷（duration_ms - first_token_ms）；输出不足 2 个、没有首字或首字后不足 50ms 时 null
 	Outcome      store.Outcome `json:"outcome"`
 	Tokens       *tokensBody   `json:"tokens"` // 拿不到用量时 null
 	Test         bool          `json:"test"`   // 管理员测试连接发的（不是客户端的）
@@ -51,6 +52,10 @@ func newRequestItem(x store.RequestRecord, admin bool) requestItem {
 		if x.Outcome == store.OutcomeOK && x.Tokens.Output > 0 && x.Millis > 0 {
 			tps := float64(x.Tokens.Output) * 1000 / float64(x.Millis)
 			it.TPS = &tps
+			if x.Tokens.Output >= 2 && x.FirstTokenMS != nil && x.Millis-*x.FirstTokenMS >= store.DecodeMinWindowMS {
+				decode := float64(x.Tokens.Output) * 1000 / float64(x.Millis-*x.FirstTokenMS)
+				it.DecodeTPS = &decode
+			}
 		}
 	}
 	if !admin {

@@ -99,13 +99,21 @@ export type LatencyStats = {
 /**
  * 一组成功请求的性能（12-27 加）。只算成功、非测试连接、非本地数 token 的请求；失败请求不进这里的耗时/首字/速度。
  * ttft_ms 只算流式请求里记了 first_token_ms 的（非流式、旧记录不进）；duration_ms 算所有成功请求。
- * avg_tps = 1000 × 输出 token 合计 ÷ 耗时合计，只算成功、有输出、耗时大于 0 的请求；没有样本时 null。
- * 注意：第 25 版迁移以前的旧请求 transport 为空，不算进这里的耗时/首字/速度（只算进 Counts）。
+ * avg_tps = 1000 × 输出 token 合计 ÷ 耗时合计（端到端，含首字等待），只算成功、有输出、耗时大于 0 的请求；没有样本时 null。
+ * avg_decode_tps 是首字后速度估算 = 1000 × 输出 token 合计 ÷（耗时 - 首字）合计，只算成功、输出至少 2 个 token、
+ * first_token_ms 非空且首字后 >= 50ms 的请求；decode_tps_samples 是样本数，没有样本时 null / 0。
+ * 注意：输出 token 含推理 token；上游隐藏推理（如 Codex 不流式吐思考）时分子含隐藏推理、分母却扣掉那段时间，估算会偏高，
+ * 不能当成纯解码速度。第 25 版迁移以前的旧请求 transport 为空、且没有 first_token_ms，只算进 Counts，不算这里的性能。
  */
 export type Performance = {
   ttft_ms: LatencyStats
   duration_ms: LatencyStats
+  /** 端到端速度（含首字）；没有样本时 null。 */
   avg_tps: number | null
+  /** 首字后速度估算；没有样本时 null。 */
+  avg_decode_tps: number | null
+  /** avg_decode_tps 的样本数。 */
+  decode_tps_samples: number
 }
 
 // ───────────────────────────── 登录和身份 ─────────────────────────────
@@ -565,8 +573,10 @@ export type RequestRow = {
   duration_ms: number
   /** 12-27 加：流式成功请求的首字耗时（收到请求到上游第一个语义内容块，含思考/工具调用），毫秒；非流式、失败、旧记录是 null。 */
   first_token_ms: number | null
-  /** 12-27 加：输出速度（output_tokens × 1000 ÷ duration_ms）；没有输出或耗时 0 时 null。 */
+  /** 12-27 加：端到端速度（output_tokens × 1000 ÷ duration_ms）；没有输出、非成功或耗时 0 时 null。 */
   tps: number | null
+  /** 首字后速度估算（output_tokens × 1000 ÷（duration_ms - first_token_ms））；没有首字、输出不足 2 个或首字后不到 50ms 时 null。 */
+  decode_tps: number | null
   /** 请求当时 key 的主人（快照）。 */
   user: string
   /** 最后一次尝试的号的平台（例 deepseek）；没尝试时为空（11-27 起，以前的记录启动时按号补上）。 */
