@@ -6,8 +6,8 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { ChartContainer, ChartLegend, ChartLegendContent, ChartTooltip, ChartTooltipContent, type ChartConfig } from "@/components/ui/chart"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useIsMobile } from "@/hooks/use-mobile"
-import type { Counts, Range, Stamp } from "@/api/client"
-import { formatCount, formatDay, formatHour, formatHourSpan, formatRate } from "@/lib/format"
+import type { Counts, Performance, Range, Stamp } from "@/api/client"
+import { formatCount, formatDay, formatDuration, formatHour, formatHourSpan, formatRate, formatTPS } from "@/lib/format"
 
 /** 按结果分颜色（口径同 contract 的 Outcome）。 */
 const outcomeConfig = {
@@ -28,13 +28,19 @@ const tokenConfig = {
 } satisfies ChartConfig
 
 const hitConfig = { hit_rate: { label: "缓存命中率", color: "var(--chart-1)" } } satisfies ChartConfig
+const ttftConfig = { ttft_ms: { label: "首字耗时", color: "var(--chart-2)" } } satisfies ChartConfig
+const tpsConfig = { tps: { label: "输出速度", color: "var(--chart-3)" } } satisfies ChartConfig
+const tpmConfig = { tpm: { label: "每分钟 Token", color: "var(--chart-4)" } } satisfies ChartConfig
 
-type Metric = "requests" | "tokens" | "hit_rate"
+type Metric = "requests" | "tokens" | "hit_rate" | "ttft" | "tps" | "tpm"
 
 const metrics = [
   { value: "requests", label: "请求数" },
   { value: "tokens", label: "Token" },
   { value: "hit_rate", label: "缓存命中率" },
+  { value: "ttft", label: "首字" },
+  { value: "tps", label: "速度" },
+  { value: "tpm", label: "TPM" },
 ] as const satisfies readonly { value: Metric; label: string }[]
 
 /**
@@ -48,21 +54,32 @@ function tickInterval(range: Range, narrow: boolean) {
 }
 
 /**
- * 趋势，三种看法（右上角切换，每种一根纵轴）：
+ * 趋势，六种看法（右上角切换，每种一根纵轴）：
  *   - 请求：堆叠柱，请求数按结果分颜色；
  *   - Token：堆叠柱，缓存读取、未缓存输入、缓存写入、输出；
- *   - 命中率：折线，缓存命中率（没有 token 的段断开）。
+ *   - 命中率：折线，缓存命中率（没有 token 的段断开）；
+ *   - 首字：折线，平均首字耗时（没有流式成功样本的段断开）；
+ *   - 速度：折线，平均输出速度（没有有用量的成功请求的段断开）；
+ *   - TPM：折线，这一段时间槽里每分钟 token（四类 token 合计 ÷ 槽的分钟数；没 token 的槽断开，未结束的槽按完整槽长算）。
  * 今天按小时 24 根，7 天、30 天按天（北京时间）。
  */
-export function TrendChart({ title, series, range, loading }: { title: string; series: { from: Stamp; counts: Counts }[]; range: Range; loading?: boolean }) {
+export function TrendChart({ title, series, range, loading }: {
+  title: string
+  series: { from: Stamp; counts: Counts; performance?: Performance }[]
+  range: Range
+  loading?: boolean
+}) {
   const [metric, setMetric] = React.useState<Metric>("requests")
+  const slotMinutes = range === "today" ? 60 : 1440
   const data = React.useMemo(() => series.map((s) => {
     const t = s.counts.tokens
+    const p = s.performance
     return {
       from: s.from ?? "", ...s.counts.outcomes,
       input: t.input, cache_read: t.cache_read, cache_write: t.cache_write, output: t.output, hit_rate: t.hit_rate,
+      ttft_ms: p?.ttft_ms.avg ?? null, tps: p?.avg_tps ?? null, tpm: t.total > 0 ? t.total / slotMinutes : null,
     }
-  }), [series])
+  }), [series, slotMinutes])
   const tick = range === "today" ? formatHour : formatDay
   const narrow = useIsMobile()
   const label = (v: unknown) => range === "today" ? formatHourSpan(String(v)) : formatDay(String(v))
@@ -84,6 +101,19 @@ export function TrendChart({ title, series, range, loading }: { title: string; s
       </ChartContainer>
     )
   }
+  const line = (config: ChartConfig, key: string, tick: (v: number) => string, tip: (v: number) => string, yDomain?: [number, number]) => (
+    <ChartContainer config={config} className="aspect-auto h-[260px] w-full">
+      <LineChart data={data} margin={{ left: 0, right: 4, top: 8 }}>
+        <CartesianGrid vertical={false} />
+        {xAxis}
+        <YAxis axisLine={false} tickLine={false} width={60} domain={yDomain} tickFormatter={tick} />
+        <ChartTooltip content={<ChartTooltipContent labelFormatter={label} indicator="line"
+          formatter={(v) => <span className="text-foreground tabular-nums">{tip(Number(v))}</span>} />} />
+        <Line dataKey={key} type="monotone" stroke={`var(--color-${key})`} strokeWidth={2} dot={false} activeDot={{ r: 4 }}
+          connectNulls={false} isAnimationActive={false} />
+      </LineChart>
+    </ChartContainer>
+  )
   return (
     <Card>
       <CardHeader>
@@ -92,19 +122,11 @@ export function TrendChart({ title, series, range, loading }: { title: string; s
       </CardHeader>
       <CardContent>
       {loading && series.length === 0 ? <Skeleton className="h-[260px] w-full" /> : metric === "requests" ? stacked(outcomeConfig)
-        : metric === "tokens" ? stacked(tokenConfig) : (
-        <ChartContainer config={hitConfig} className="aspect-auto h-[260px] w-full">
-          <LineChart data={data} margin={{ left: 0, right: 4, top: 8 }}>
-            <CartesianGrid vertical={false} />
-            {xAxis}
-            <YAxis axisLine={false} tickLine={false} width={52} domain={[0, 1]} tickFormatter={(v: number) => formatRate(v, 0)} />
-            <ChartTooltip content={<ChartTooltipContent labelFormatter={label} indicator="line"
-              formatter={(v) => <span className="text-foreground tabular-nums">缓存命中率 {formatRate(Number(v), 1)}</span>} />} />
-            <Line dataKey="hit_rate" type="monotone" stroke="var(--color-hit_rate)" strokeWidth={2} dot={false} activeDot={{ r: 4 }}
-              connectNulls={false} isAnimationActive={false} />
-          </LineChart>
-        </ChartContainer>
-      )}
+        : metric === "tokens" ? stacked(tokenConfig)
+        : metric === "hit_rate" ? line(hitConfig, "hit_rate", (v) => formatRate(v, 0), (v) => `缓存命中率 ${formatRate(v, 1)}`, [0, 1])
+        : metric === "ttft" ? line(ttftConfig, "ttft_ms", (v) => formatDuration(v), (v) => `首字 ${formatDuration(v)}`)
+        : metric === "tps" ? line(tpsConfig, "tps", (v) => v >= 100 ? String(Math.round(v)) : v.toFixed(1), (v) => `速度 ${formatTPS(v)}`)
+        : line(tpmConfig, "tpm", (v) => formatCount(v), (v) => `每分钟 ${formatCount(v)} Token`)}
       </CardContent>
     </Card>
   )

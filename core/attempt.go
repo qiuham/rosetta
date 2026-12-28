@@ -23,6 +23,7 @@ const maxErrorBody = 1 << 20
 func (c *call[M, E]) attempt(n *Node) *failure {
 	c.transport, c.reused, c.events = "", false, c.events[:0]
 	c.model = ""
+	c.firstToken, c.firstTokenSet = 0, false
 	if !c.out.committed() {
 		// 上一次尝试没提交：丢掉它的写者缓存和还没写出去的头状态。
 		c.w = nil
@@ -620,6 +621,19 @@ func (r *reading[M, E]) run(fr FrameReader) *failure {
 // take 处理读者这一步的输出：计量、攒事件、可写出就写、流里失败。
 func (r *reading[M, E]) take() *failure {
 	s := &r.step
+	// 首个语义输出到达（Step.Content 由读者显式给；没给的按 Flush 带载荷算，跳过 message_start 等元数据）。
+	// 只在客户端流式、对话操作、上游实际按 sse/ws 回时记；非流式和失败记录里不写。
+	content := s.Content || (s.Flush && (len(s.Events) != 0 || len(s.Raw) != 0))
+	if s.ContentSet {
+		content = s.Content
+	}
+	if content && !r.c.firstTokenSet && r.c.ins.ClientStream && r.c.ins.Op == "" && (r.c.transport == "sse" || r.c.transport == "ws") {
+		d := r.c.s.cfg.Now().Sub(r.c.start)
+		if d < 0 {
+			d = 0
+		}
+		r.c.firstToken, r.c.firstTokenSet = d, true
+	}
 	if s.Session != nil {
 		r.c.session = s.Session
 	}

@@ -261,6 +261,8 @@ export type MockRequest = {
   /** 上游错误类型（只有号卡片的最近请求格用）。 */
   errorCode: string
   durationMs: number
+  /** 流式成功请求的首字耗时；非流式、失败为 null。 */
+  firstTokenMs: number | null
   /** 4 个 token 数；拿不到用量（出错、中途断开）时 null。 */
   tokens: { input: number; cacheRead: number; cacheWrite: number; output: number } | null
 }
@@ -375,7 +377,7 @@ function genOne(seq: number, at: number): MockRequest {
     seq, at, requestId: `req_${Math.floor(rand() * 2 ** 48).toString(16).padStart(12, "0")}${seq.toString(16)}`,
     key: k, user: owner, model, plugin, platform: platformOfMock(chosen), account: acct,
     attempts: outcome === "upstream_error" && rand() < 0.5 ? 2 : 1,
-    status, outcome, errorCode, durationMs, tokens,
+    status, outcome, errorCode, durationMs, firstTokenMs: outcome === "ok" && seq % 7 !== 0 ? ttft : null, tokens,
   }
 }
 

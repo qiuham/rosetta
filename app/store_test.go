@@ -45,6 +45,10 @@ func TestUsageAndRequestsStored(t *testing.T) {
 	if r.Tokens == nil || *r.Tokens != (store.Tokens{Input: 100, CacheRead: 20, Output: 30}) {
 		t.Fatalf("token 数：%+v", r.Tokens)
 	}
+	// 流式成功请求要记首字耗时（收到请求到首个语义内容块）。
+	if r.FirstTokenMS == nil || *r.FirstTokenMS < 0 || *r.FirstTokenMS > r.Millis {
+		t.Fatalf("首字耗时：%v（总耗时 %d）", r.FirstTokenMS, r.Millis)
+	}
 	_, s := e.call(http.MethodGet, "/status")
 	for _, want := range []string{`"account":"cx01","scope":"","window_minutes":10080,"used_percent":12`} {
 		if !strings.Contains(s, want) {

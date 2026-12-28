@@ -311,6 +311,10 @@ CREATE TABLE oauth_logins (
 	expires_at BIGINT NOT NULL
 );
 `,
+	// 第 28 版：请求记录加首字耗时（store.RequestRecord.FirstTokenMS，毫秒）。成功流式请求才有；旧记录留空。
+	`
+ALTER TABLE requests ADD COLUMN first_token_ms BIGINT;
+`,
 }
 
 // migrate 把表结构升到最新。每个版本一个事务；事务一开始就拿写锁（_txlock=immediate），

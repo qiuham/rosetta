@@ -237,15 +237,16 @@ func (a *Admin) overview(w http.ResponseWriter, r *http.Request) {
 
 // dashboardBody 是 GET /api/dashboard 的正文。
 type dashboardBody struct {
-	Range    string        `json:"range"`
-	From     *string       `json:"from"`
-	To       *string       `json:"to"`
-	Accounts dashAccounts  `json:"accounts"`
-	Counts   countsBody    `json:"counts"`
-	Previous countsBody    `json:"previous"` // 上一段同样长的时间
-	Models   dashModels    `json:"models"`
-	Traffic  dashTraffic   `json:"traffic"`
-	Series   []seriesPoint `json:"series"` // today 每小时，7d、30d 每天
+	Range       string          `json:"range"`
+	From        *string         `json:"from"`
+	To          *string         `json:"to"`
+	Accounts    dashAccounts    `json:"accounts"`
+	Counts      countsBody      `json:"counts"`
+	Previous    countsBody      `json:"previous"` // 上一段同样长的时间
+	Models      dashModels      `json:"models"`
+	Traffic     dashTraffic     `json:"traffic"`
+	Performance performanceBody `json:"performance"` // 选中的时间范围里成功请求的性能
+	Series      []seriesPoint   `json:"series"`      // today 每小时，7d、30d 每天
 }
 
 type dashAccounts struct {
@@ -262,11 +263,13 @@ type dashModels struct {
 
 type dashTraffic struct {
 	RequestsPerMin float64 `json:"requests_per_min"` // 最近 1 小时平均每分钟几个请求
+	TokensPerMin   float64 `json:"tokens_per_min"`   // 最近 1 小时平均每分钟多少 token（输入、输出、缓存读写合计）
 }
 
 type seriesPoint struct {
-	From   *string    `json:"from"`
-	Counts countsBody `json:"counts"`
+	From        *string         `json:"from"`
+	Counts      countsBody      `json:"counts"`
+	Performance performanceBody `json:"performance"` // 这一段成功请求的性能
 }
 
 // apiError 是要原样回给客户端的错误：状态码和说明。别的错误按读写数据库出错回（storeError）。
@@ -326,9 +329,21 @@ func (a *Admin) dashboardOf(r *http.Request, rng string) (dashboardBody, error) 
 	for _, c := range cur {
 		series[c.Slot].add(c)
 	}
-	for i, s := range series {
-		b.Series = append(b.Series, seriesPoint{From: stamp(win.from.Add(time.Duration(i) * win.step)), Counts: s.body()})
+	metrics, err := a.d.Store.RequestMetrics(ctx, store.RequestMetricsQuery{RequestFilter: store.RequestFilter{From: win.from, To: win.to},
+		Origin: win.from, Step: win.step})
+	if err != nil {
+		return b, err
 	}
+	seriesPerf := make([]performanceBody, win.slots())
+	for i := range metrics.Groups {
+		if m := &metrics.Groups[i]; m.Slot >= 0 && m.Slot < len(seriesPerf) {
+			seriesPerf[m.Slot] = newPerformanceBody(m)
+		}
+	}
+	for i, s := range series {
+		b.Series = append(b.Series, seriesPoint{From: stamp(win.from.Add(time.Duration(i) * win.step)), Counts: s.body(), Performance: seriesPerf[i]})
+	}
+	b.Performance = newPerformanceBody(metrics.Total)
 	span := win.to.Sub(win.from)
 	prev, err := a.d.Store.CountRequests(ctx, store.RequestCountQuery{RequestFilter: store.RequestFilter{From: win.from.Add(-span), To: win.from}})
 	if err != nil {
@@ -353,7 +368,10 @@ func (a *Admin) lastHour(r *http.Request, now time.Time) (dashAccounts, dashTraf
 		return ac, tr, err
 	}
 	failed, done := map[string]int{}, map[string]int{}
-	tr.RequestsPerMin = float64(sum(hour).n) / 60
+	lt := sum(hour)
+	tr.RequestsPerMin = float64(lt.n) / 60
+	// 每分钟 token：沿用统计里 token 的四类合计（输入、输出、缓存读写），和 Counts.tokens.total 同口径。
+	tr.TokensPerMin = float64(lt.tokens.Input+lt.tokens.CacheRead+lt.tokens.CacheWrite+lt.tokens.Output) / 60
 	for _, c := range hour {
 		switch c.Outcome {
 		case store.OutcomeUpstreamError, store.OutcomeQuota:
@@ -394,18 +412,20 @@ func (a *Admin) listedModels() int {
 
 // statsBody 是 GET /api/stats 的正文。
 type statsBody struct {
-	By     string      `json:"by"`
-	From   *string     `json:"from"`
-	To     *string     `json:"to"`
-	Rows   []statsRow  `json:"rows"`
-	Others *countsBody `json:"others"` // limit 以外的合计；没有时 null
-	Total  countsBody  `json:"total"`
+	By          string           `json:"by"`
+	From        *string          `json:"from"`
+	To          *string          `json:"to"`
+	Rows        []statsRow       `json:"rows"`
+	Others      *countsBody      `json:"others"` // limit 以外的合计；没有时 null
+	Total       countsBody       `json:"total"`
+	Performance *performanceBody `json:"performance,omitempty"` // 只在 metrics=1 时给（整段成功请求的性能）
 }
 
 type statsRow struct {
-	Key      string     `json:"key"` // 按时间分时是那一段开始的时刻（RFC 3339）
-	Counts   countsBody `json:"counts"`
-	LastUsed *string    `json:"last_used_at"`
+	Key         string           `json:"key"` // 按时间分时是那一段开始的时刻（RFC 3339）
+	Counts      countsBody       `json:"counts"`
+	LastUsed    *string          `json:"last_used_at"`
+	Performance *performanceBody `json:"performance,omitempty"` // 只在 metrics=1 时给
 }
 
 // statsDims 是 by 参数能写的分组列；hour、day 按时间分。
@@ -434,15 +454,32 @@ func (a *Admin) stats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cs, err := a.d.Store.CountRequests(r.Context(), sq.q)
-	a.reply(w, "统计请求", sq.body(cs), err)
+	if err != nil {
+		a.reply(w, "统计请求", nil, err)
+		return
+	}
+	b := sq.body(cs)
+	if sq.metrics {
+		res, err := a.d.Store.RequestMetrics(r.Context(), store.RequestMetricsQuery{RequestFilter: sq.q.RequestFilter,
+			Origin: sq.q.Origin, Step: sq.q.Step, By: sq.q.By})
+		if err != nil {
+			a.reply(w, "统计请求性能", nil, err)
+			return
+		}
+		sq.attachPerformance(&b, res.Groups)
+		p := newPerformanceBody(res.Total)
+		b.Performance = &p
+	}
+	a.reply(w, "统计请求", b, nil)
 }
 
 // statsQuery 是读好的 /stats 参数。
 type statsQuery struct {
-	by    string
-	q     store.RequestCountQuery
-	win   window // 按 hour、day 分时 step 大于 0，from 是第 0 段的开始
-	limit int
+	by      string
+	q       store.RequestCountQuery
+	win     window // 按 hour、day 分时 step 大于 0，from 是第 0 段的开始
+	limit   int
+	metrics bool // 带上 performance（成功请求的首字、耗时、速度）
 }
 
 func parseStatsQuery(r *http.Request, me string, admin bool, now time.Time) (statsQuery, error) {
@@ -468,6 +505,13 @@ func parseStatsQuery(r *http.Request, me string, admin bool, now time.Time) (sta
 			return sq, badRequest(fmt.Sprintf("limit 要写 1 到 %d", statsMaxLimit))
 		}
 	}
+	switch v.Get("metrics") {
+	case "":
+	case "1":
+		sq.metrics = true
+	default:
+		return sq, badRequest("metrics 要写 1")
+	}
 	sq.q = store.RequestCountQuery{RequestFilter: f, By: dim}
 	sq.q.From, sq.q.To = win.from, win.to
 	maxSlots := map[string]int{"hour": maxHourSlots, "day": maxDaySlots}[sq.by]
@@ -483,6 +527,9 @@ func parseStatsQuery(r *http.Request, me string, admin bool, now time.Time) (sta
 			return sq, badRequest(fmt.Sprintf("时间太长：按小时最多 %d 天，按天最多 %d 天", maxHourSlots/24, maxDaySlots))
 		}
 		sq.q.Origin, sq.q.Step = win.from, win.step
+	}
+	if sq.metrics && win.to.Sub(win.from) > maxDaySlots*24*time.Hour {
+		return sq, badRequest(fmt.Sprintf("metrics=1 时间最长 %d 天", maxDaySlots))
 	}
 	sq.win = win
 	return sq, nil
@@ -532,6 +579,32 @@ func (sq statsQuery) body(cs []store.RequestCount) statsBody {
 		b.Rows = append(b.Rows, statsRow{Key: k, Counts: groups[k].body(), LastUsed: stamp(groups[k].last)})
 	}
 	return b
+}
+
+// attachPerformance 把 RequestMetrics 按分组/时间槽挂到 /stats 的行上。平台、账号维度和 Counts 一样跳过空分组；
+// 没有成功请求的行不挂（前端显示 —）。limit 以外的 others 不挂性能（分位不能从各组再合并）。
+func (sq statsQuery) attachPerformance(b *statsBody, ms []store.RequestMetrics) {
+	byKey := map[string]performanceBody{}
+	for i := range ms {
+		m := ms[i]
+		if (sq.q.By == store.DimPlatform || sq.q.By == store.DimAccount) && m.Group == "" {
+			continue
+		}
+		key := m.Group
+		if sq.win.step > 0 {
+			if m.Slot < 0 || m.Slot >= sq.win.slots() {
+				continue
+			}
+			key = *stamp(sq.win.from.Add(time.Duration(m.Slot) * sq.win.step))
+		}
+		byKey[key] = newPerformanceBody(&m)
+	}
+	for i := range b.Rows {
+		if p, ok := byKey[b.Rows[i].Key]; ok {
+			pp := p
+			b.Rows[i].Performance = &pp
+		}
+	}
 }
 
 // statsWindow 读统计的时间：写 range 用 range；否则 from、to 都要写，是整点，from 早于 to。

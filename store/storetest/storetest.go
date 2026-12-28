@@ -45,6 +45,7 @@ func Run(t *testing.T, open Open) {
 		{"请求记录", requests},
 		{"请求记录翻页和筛选", requestPages},
 		{"请求的结局和分组计数", requestCounts},
+		{"请求的性能统计", requestMetrics},
 		{"插件换成编号、补平台", migratePlugins},
 		{"用户", users},
 		{"改用户踢掉会话", userKicks},
@@ -839,6 +840,62 @@ func requestCounts(t *testing.T, s store.Store) {
 	}
 	if _, err := s.CountRequests(ctx, store.RequestCountQuery{RequestFilter: f, Origin: at.Add(time.Minute), Step: time.Hour}); err == nil {
 		t.Fatal("Origin 晚于 From 应报错")
+	}
+}
+
+// requestMetrics：成功请求的耗时、首字、输出速度按时间槽和列分组；失败、测试连接、没有 transport 的本地数 token 不算。
+func requestMetrics(t *testing.T, s store.Store) {
+	r := func(minute int, id string, status int, millis int64, first *int64, out int64, tokens bool, test bool, transport string) store.RequestRecord {
+		x := store.RequestRecord{At: at.Add(time.Duration(minute) * time.Minute), RequestID: id, Key: "laptop", User: "bob",
+			Model: "m1", Platform: "openai", Account: "cx01", Attempts: 1, Status: status, Millis: millis, FirstTokenMS: first,
+			Test: test, Transport: transport}
+		if tokens {
+			x.Tokens = &store.Tokens{Input: 10, Output: out}
+		}
+		return x
+	}
+	p := func(v int64) *int64 { return &v }
+	must(t, s.AddRequests(ctx, []store.RequestRecord{
+		r(0, "a", 200, 1000, p(200), 100, true, false, "sse"),
+		r(1, "b", 200, 3000, p(600), 300, true, false, "sse"),
+		r(2, "c", 200, 2000, nil, 0, false, false, "http"),     // 没有用量，不进 TPS；进耗时
+		r(3, "d", 502, 10, p(5), 10, true, false, "sse"),       // 失败不算
+		r(4, "e", 200, 5, nil, 0, false, true, "sse"),          // 测试连接不算
+		r(5, "f", 200, 1, nil, 0, false, false, ""),            // 本地数 token 没有 transport，不算
+		r(65, "g", 200, 4000, p(800), 200, true, false, "sse"), // 第 1 段
+	}))
+	f := store.RequestFilter{From: at, To: at.Add(2 * time.Hour)}
+	res, err := s.RequestMetrics(ctx, store.RequestMetricsQuery{RequestFilter: f, Origin: at, Step: time.Hour, By: store.DimPlatform})
+	must(t, err)
+	ms := res.Groups
+	if len(ms) != 2 || res.Total == nil || res.Total.Duration.Samples != 4 || res.Total.TTFT.Samples != 3 {
+		t.Fatalf("应有两段（第 0 段 3 个成功请求，第 1 段 1 个）和总计：%+v total=%+v", ms, res.Total)
+	}
+	m := ms[0]
+	if m.Slot != 0 || m.Group != "openai" || m.Duration.Samples != 3 || fmt.Sprint(*m.Duration.P50MS, " ", *m.Duration.P95MS) != "2000 2900" ||
+		m.TTFT.Samples != 2 || fmt.Sprint(*m.TTFT.AvgMS, " ", *m.TTFT.P50MS, " ", *m.TTFT.P95MS) != "400 400 580" ||
+		m.TPSAvg == nil || fmt.Sprintf("%.6f", *m.TPSAvg) != "100.000000" {
+		t.Fatalf("第 0 段性能：%+v duration=%+v ttft=%+v tps=%v", m, m.Duration, m.TTFT, m.TPSAvg)
+	}
+	if g := ms[1]; g.Slot != 1 || g.Duration.Samples != 1 || g.TTFT.Samples != 1 || *g.TTFT.AvgMS != 800 || g.TPSAvg == nil || *g.TPSAvg != 50 {
+		t.Fatalf("第 1 段性能：%+v", g)
+	}
+	got, err := s.Requests(ctx, store.RequestQuery{RequestFilter: f, Limit: 20})
+	must(t, err)
+	for _, x := range got {
+		if x.RequestID == "a" && (x.FirstTokenMS == nil || *x.FirstTokenMS != 200) {
+			t.Fatalf("首字耗时读回：%+v", x)
+		}
+		if x.RequestID == "c" && x.FirstTokenMS != nil {
+			t.Fatalf("没记首字的读回应是 nil：%+v", x)
+		}
+	}
+	res, err = s.RequestMetrics(ctx, store.RequestMetricsQuery{RequestFilter: f, By: store.DimModel})
+	must(t, err)
+	all := res.Groups
+	if len(all) != 1 || all[0].Duration.Samples != 4 || all[0].TTFT.Samples != 3 || all[0].Group != "m1" ||
+		res.Total == nil || res.Total.Duration.Samples != 4 {
+		t.Fatalf("不分段：%+v total=%+v", all, res.Total)
 	}
 }
 

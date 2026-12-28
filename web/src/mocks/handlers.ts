@@ -66,6 +66,40 @@ function sumTokens(rs: readonly MockRequest[]): C.Tokens {
   return tokensBody(t)
 }
 
+/** 一组毫秒值的分位（线性插值，四舍五入），分位和 samples 对齐后端。 */
+function latencyOf(vals: readonly number[]): C.LatencyStats {
+  const xs = vals.filter((v) => Number.isFinite(v)).sort((a, b) => a - b)
+  if (!xs.length) return { avg: null, p50: null, p95: null, samples: 0 }
+  const q = (p: number) => {
+    const pos = p * (xs.length - 1)
+    const lo = Math.floor(pos), hi = Math.ceil(pos)
+    return Math.round(lo === hi ? xs[lo] : xs[lo] + (pos - lo) * (xs[hi] - xs[lo]))
+  }
+  return { avg: xs.reduce((n, v) => n + v, 0) / xs.length, p50: q(0.5), p95: q(0.95), samples: xs.length }
+}
+
+/** 一批成功请求的性能（不含失败、测试连接和本地数 token；mock 里没有后两样）。 */
+export function performanceOf(rs: readonly MockRequest[]): C.Performance {
+  const ok = rs.filter((r) => r.outcome === "ok")
+  let output = 0, ms = 0
+  for (const r of ok) {
+    if (r.tokens && r.tokens.output > 0 && r.durationMs > 0) {
+      output += r.tokens.output
+      ms += r.durationMs
+    }
+  }
+  return {
+    ttft_ms: latencyOf(ok.map((r) => r.firstTokenMs).filter((v): v is number => v != null)),
+    duration_ms: latencyOf(ok.map((r) => r.durationMs)),
+    avg_tps: ms > 0 && output > 0 ? output * 1000 / ms : null,
+  }
+}
+
+/** 单行输出速度：output_tokens × 1000 ÷ duration_ms。 */
+function tpsOf(r: MockRequest) {
+  return r.outcome === "ok" && r.tokens && r.tokens.output > 0 && r.durationMs > 0 ? r.tokens.output * 1000 / r.durationMs : null
+}
+
 /** 一批请求的计数，口径照 contract 的 Outcome。 */
 export function counts(rs: readonly MockRequest[]): C.Counts {
   const c: C.Counts = { requests: 0, outcomes: emptyOutcomes(), success_rate: null, tokens: sumTokens(rs) }
@@ -192,7 +226,8 @@ function toRequest(r: MockRequest, admin: boolean): C.RequestRow {
     harness: harnessOf(r),
     seq: r.seq, at: stamp(r.at), request_id: r.requestId, key: r.key, model: r.model,
     account: admin ? r.account : "", platform: admin ? r.platform : "",
-    attempts: r.attempts, status: r.status, duration_ms: r.durationMs, user: r.user, outcome: r.outcome,
+    attempts: r.attempts, status: r.status, duration_ms: r.durationMs, first_token_ms: r.firstTokenMs, tps: tpsOf(r),
+    user: r.user, outcome: r.outcome,
     tokens: r.tokens ? tokensBody(r.tokens) : null, test: false,
     transport: transportOf(r), upstream_transport: admin ? upstreamOf(r) : "", ...(admin ? failOf(r) : { fail: "", events: "" }),
   }
@@ -329,10 +364,12 @@ const impl: Record<EndpointKey, Impl> = {
       accounts: { total: accounts.length, enabled: accounts.filter((a) => a.enabled).length, problem: accounts.filter((a) => accountProblem(a, now)).length },
       counts: counts(rs), previous: counts(between(from - (to - from), from)),
       models: { listed: new Set(pluginDefs.flatMap((u) => u.models.map((x) => x.slug))).size, used: new Set(rs.map((r) => r.model)).size },
-      traffic: { requests_per_min: lh.requests / 60 },
+      performance: performanceOf(rs),
+      traffic: { requests_per_min: lh.requests / 60, tokens_per_min: lh.tokens.total / 60 },
       series: Array.from({ length: n }, (_, i) => {
         const f = from + i * step
-        return { from: stamp(f), counts: counts(between(f, f + step)) }
+        const list = between(f, f + step)
+        return { from: stamp(f), counts: counts(list), performance: performanceOf(list) }
       }),
     })
   },
@@ -349,8 +386,10 @@ const impl: Record<EndpointKey, Impl> = {
     }
     if (!me!.admin) rs = rs.filter((r) => r.user === me!.name)
     const limit = Number(p.get("limit") ?? 100)
-    let rows = [...groupBy(rs, by).entries()].map(([k, list]) => ({
+    const withMetrics = p.get("metrics") === "1"
+    let rows: C.Stats["rows"] = [...groupBy(rs, by).entries()].map(([k, list]) => ({
       key: by === "hour" || by === "day" ? stamp(Number(k))! : k, counts: counts(list), last_used_at: stamp(list[list.length - 1].at),
+      ...(withMetrics ? { performance: performanceOf(list) } : {}),
     }))
     let others: C.Counts | null = null
     if (by === "hour" || by === "day") rows.sort((a, b) => a.key.localeCompare(b.key))
@@ -362,7 +401,8 @@ const impl: Record<EndpointKey, Impl> = {
         rows = rows.slice(0, limit)
       }
     }
-    return json<C.Stats>({ by, from: stamp(from), to: stamp(now), rows, others, total: counts(rs) })
+    return json<C.Stats>({ by, from: stamp(from), to: stamp(now), rows, others, total: counts(rs),
+      ...(withMetrics ? { performance: performanceOf(rs) } : {}) })
   },
   "GET /availability": ({ url }) => {
     const span = url.searchParams.get("span") === "24h" ? "24h" : "90d"
@@ -606,14 +646,24 @@ const impl: Record<EndpointKey, Impl> = {
     const limit = Math.min(Number(p.get("limit") ?? 50), 200)
     const page = sorted.slice(offset, offset + limit)
     const c = counts(rs)
+    const summary: C.RequestSummary = p.get("summary") === "0" ? {
+      requests: 0, success_rate: null, avg_duration_ms: null,
+      performance: {
+        ttft_ms: { avg: null, p50: null, p95: null, samples: 0 },
+        duration_ms: { avg: null, p50: null, p95: null, samples: 0 },
+        avg_tps: null,
+      },
+      tokens: { input: 0, cache_read: 0, cache_write: 0, output: 0, total: 0, hit_rate: null },
+    } : {
+      requests: rs.length, success_rate: c.success_rate,
+      avg_duration_ms: rs.length ? Math.round(rs.reduce((n, r) => n + r.durationMs, 0) / rs.length) : null,
+      performance: performanceOf(rs),
+      tokens: c.tokens,
+    }
     return json<C.RequestPage>({
       requests: page.map((r) => toRequest(r, admin)),
       next_cursor: offset + limit < sorted.length ? String(offset + limit) : null,
-      summary: {
-        requests: rs.length, success_rate: c.success_rate,
-        avg_duration_ms: rs.length ? Math.round(rs.reduce((n, r) => n + r.durationMs, 0) / rs.length) : null,
-        tokens: c.tokens,
-      },
+      summary,
     })
   },
   "GET /requests/{seq}": ({ params, me }) => {

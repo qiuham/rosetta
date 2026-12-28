@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { api, type RequestRow } from "@/api/client"
 import { useLoad } from "@/hooks/use-load"
-import { formatRate, formatTime, transportText } from "@/lib/format"
+import { formatRate, formatTPS, formatTime, transportText } from "@/lib/format"
 
 function Copy({ text }: { text: string }) {
   const [done, setDone] = React.useState(false)
@@ -60,6 +60,8 @@ function Detail({ row, admin }: { row: RequestRow; admin: boolean }) {
           {admin ? <Item label="平台">{r.platform ? <PlatformTag platform={r.platform} /> : "—"}</Item> : null}
           {admin ? <Item label="账号">{r.account || "—"}</Item> : null}
           <Item label="耗时"><Ms ms={r.duration_ms} /></Item>
+          <Item label="首字耗时">{r.first_token_ms != null ? <Ms ms={r.first_token_ms} /> : "—"}</Item>
+          <Item label="输出速度"><span className="tabular-nums">{formatTPS(r.tps)}</span></Item>
           <Item label="尝试次数">{r.attempts}</Item>
           <Item label="方式">{r.transport ? transportText[r.transport] ?? r.transport : "—"}</Item>
           {admin ? <Item label="上游方式">{r.upstream_transport ? transportText[r.upstream_transport] ?? r.upstream_transport : "—"}</Item> : null}

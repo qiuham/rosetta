@@ -1,9 +1,12 @@
 package sqlite
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -119,8 +122,9 @@ func (d *DB) AddRequests(ctx context.Context, rs []store.RequestRecord) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `INSERT INTO requests
 	(at, request_id, key_name, user_name, model, plugin, platform, account, attempts, status, stream_failed, duration_ms,
-	input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, test, transport, upstream_transport, fail, events, harness)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, test, transport, upstream_transport, fail, events, harness,
+	first_token_ms)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return err
 		}
@@ -131,8 +135,13 @@ func (d *DB) AddRequests(ctx context.Context, rs []store.RequestRecord) error {
 				in, cr, cw, out = sql.NullInt64{Int64: t.Input, Valid: true}, sql.NullInt64{Int64: t.CacheRead, Valid: true},
 					sql.NullInt64{Int64: t.CacheWrite, Valid: true}, sql.NullInt64{Int64: t.Output, Valid: true}
 			}
+			var first sql.NullInt64
+			if r.FirstTokenMS != nil {
+				first = sql.NullInt64{Int64: *r.FirstTokenMS, Valid: true}
+			}
 			if _, err := st.ExecContext(ctx, millis(r.At), r.RequestID, r.Key, r.User, r.Model, r.Plugin, r.Platform, r.Account, r.Attempts, r.Status,
-				boolInt(r.StreamFailed), r.Millis, in, cr, cw, out, boolInt(r.Test), r.Transport, r.UpstreamTransport, r.Fail, r.Events, r.Harness); err != nil {
+				boolInt(r.StreamFailed), r.Millis, in, cr, cw, out, boolInt(r.Test), r.Transport, r.UpstreamTransport, r.Fail, r.Events, r.Harness,
+				first); err != nil {
 				return err
 			}
 		}
@@ -163,7 +172,8 @@ func (d *DB) Requests(ctx context.Context, q store.RequestQuery) ([]store.Reques
 		q.Limit = 50
 	}
 	rows, err := d.db.QueryContext(ctx, `SELECT rowid, at, request_id, key_name, user_name, model, plugin, platform, account, attempts, status,
-	stream_failed, duration_ms, `+outcomeSQL+`, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, test, transport, upstream_transport, fail, events, harness
+	stream_failed, duration_ms, `+outcomeSQL+`, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, test, transport, upstream_transport, fail, events, harness,
+	first_token_ms
 	FROM requests`+where(conds)+` ORDER BY at DESC, rowid DESC LIMIT ?`, append(args, q.Limit)...)
 	if err != nil {
 		return nil, err
@@ -174,14 +184,19 @@ func (d *DB) Requests(ctx context.Context, q store.RequestQuery) ([]store.Reques
 		var r store.RequestRecord
 		var at int64
 		var failed, test int
-		var in, cr, cw, ot sql.NullInt64
+		var in, cr, cw, ot, first sql.NullInt64
 		if err := rows.Scan(&r.Seq, &at, &r.RequestID, &r.Key, &r.User, &r.Model, &r.Plugin, &r.Platform, &r.Account, &r.Attempts, &r.Status,
-			&failed, &r.Millis, &r.Outcome, &in, &cr, &cw, &ot, &test, &r.Transport, &r.UpstreamTransport, &r.Fail, &r.Events, &r.Harness); err != nil {
+			&failed, &r.Millis, &r.Outcome, &in, &cr, &cw, &ot, &test, &r.Transport, &r.UpstreamTransport, &r.Fail, &r.Events, &r.Harness,
+			&first); err != nil {
 			return nil, err
 		}
 		r.At, r.StreamFailed, r.Test = fromMillis(at), failed != 0, test != 0
 		if in.Valid {
 			r.Tokens = &store.Tokens{Input: in.Int64, CacheRead: cr.Int64, CacheWrite: cw.Int64, Output: ot.Int64}
+		}
+		if first.Valid {
+			v := first.Int64
+			r.FirstTokenMS = &v
 		}
 		out = append(out, r)
 	}
@@ -228,6 +243,131 @@ func (d *DB) CountRequests(ctx context.Context, q store.RequestCountQuery) ([]st
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// RequestMetrics 见 store.Store。只读成功请求（outcomeSQL 的口径）；分位在 Go 里算（线性插值，和 PostgreSQL 的
+// percentile_cont 一致）。一次扫描同时累计各分组和整个筛选范围的合计，不在 SQLite 里逐组重复解析百分位。
+func (d *DB) RequestMetrics(ctx context.Context, q store.RequestMetricsQuery) (store.RequestMetricsResult, error) {
+	col, ok := dimColumn[q.By]
+	if !ok {
+		return store.RequestMetricsResult{}, fmt.Errorf("性能统计：不能按 %q 分", q.By)
+	}
+	if q.Step < 0 || (q.Step > 0 && (q.From.IsZero() || q.Origin.After(q.From))) {
+		return store.RequestMetricsResult{}, fmt.Errorf("性能统计：按时间分段要写 From，Origin 不能晚于 From（%v %v %v）", q.Origin, q.From, q.Step)
+	}
+	slot, sargs := "0", []any(nil)
+	if q.Step > 0 {
+		slot, sargs = "(at - ?) / ?", []any{q.Origin.UnixMilli(), q.Step.Milliseconds()}
+	}
+	conds, args := filterConds(q.RequestFilter)
+	conds = append(conds, outcomeSQL+" = 'ok'", "test = 0", "transport <> ''") // 不算测试连接请求、本地数 token（没有 transport）
+	rows, err := d.db.QueryContext(ctx, `SELECT `+slot+` AS s, `+col+` AS g, duration_ms, first_token_ms, output_tokens
+	FROM requests`+where(conds), append(sargs, args...)...)
+	if err != nil {
+		return store.RequestMetricsResult{}, err
+	}
+	defer func() { _ = rows.Close() }()
+	type groupKey struct {
+		slot  int
+		group string
+	}
+	type acc struct {
+		key      groupKey
+		duration []int64
+		ttft     []int64
+		outSum   int64
+		durSum   int64
+	}
+	add := func(a *acc, dur int64, first, out sql.NullInt64) {
+		a.duration = append(a.duration, dur)
+		if first.Valid {
+			a.ttft = append(a.ttft, first.Int64)
+		}
+		if out.Valid && out.Int64 > 0 && dur > 0 {
+			a.outSum += out.Int64
+			a.durSum += dur
+		}
+	}
+	build := func(a *acc) store.RequestMetrics {
+		m := store.RequestMetrics{Slot: a.key.slot, Group: a.key.group, Duration: latencyStats(a.duration), TTFT: latencyStats(a.ttft)}
+		if a.durSum > 0 && a.outSum > 0 {
+			v := float64(a.outSum) * 1000 / float64(a.durSum)
+			m.TPSAvg = &v
+		}
+		return m
+	}
+	groups := map[groupKey]*acc{}
+	needTotal := !(q.By == store.DimNone && q.Step == 0)
+	total := &acc{}
+	skipEmpty := q.By == store.DimPlatform || q.By == store.DimAccount
+	for rows.Next() {
+		var k groupKey
+		var dur int64
+		var first, out sql.NullInt64
+		if err := rows.Scan(&k.slot, &k.group, &dur, &first, &out); err != nil {
+			return store.RequestMetricsResult{}, err
+		}
+		if skipEmpty && k.group == "" { // 和 /stats 的平台/账号分布一样不算空分组
+			continue
+		}
+		a := groups[k]
+		if a == nil {
+			a = &acc{key: k}
+			groups[k] = a
+		}
+		add(a, dur, first, out)
+		if needTotal {
+			add(total, dur, first, out)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return store.RequestMetricsResult{}, err
+	}
+	out := make([]store.RequestMetrics, 0, len(groups))
+	for _, a := range groups {
+		out = append(out, build(a))
+	}
+	slices.SortFunc(out, func(a, b store.RequestMetrics) int {
+		return cmp.Or(cmp.Compare(a.Slot, b.Slot), cmp.Compare(a.Group, b.Group))
+	})
+	res := store.RequestMetricsResult{Groups: out}
+	switch {
+	case !needTotal && len(out) > 0:
+		m := out[0]
+		res.Total = &m
+	case needTotal && len(total.duration) > 0:
+		m := build(total)
+		res.Total = &m
+	}
+	return res, nil
+}
+
+// latencyStats 算一组毫秒值的平均、p50、p95；没有样本时各字段为 nil。会排序 xs。
+func latencyStats(xs []int64) store.LatencyStats {
+	if len(xs) == 0 {
+		return store.LatencyStats{}
+	}
+	slices.Sort(xs)
+	var sum int64
+	for _, x := range xs {
+		sum += x
+	}
+	avg := float64(sum) / float64(len(xs))
+	p50, p95 := quantile(xs, 0.50), quantile(xs, 0.95)
+	return store.LatencyStats{AvgMS: &avg, P50MS: &p50, P95MS: &p95, Samples: len(xs)}
+}
+
+// quantile 用线性插值算分位（postgres percentile_cont 同口径），四舍五入到整数毫秒。xs 要排好序且非空。
+func quantile(xs []int64, p float64) int64 {
+	if len(xs) == 1 {
+		return xs[0]
+	}
+	pos := p * float64(len(xs)-1)
+	lo, hi := int(math.Floor(pos)), int(math.Ceil(pos))
+	if lo == hi {
+		return xs[lo]
+	}
+	return int64(math.Round(float64(xs[lo]) + (pos-float64(lo))*float64(xs[hi]-xs[lo])))
 }
 
 // filterConds 把筛选条件写成 WHERE 的几个条件和参数。

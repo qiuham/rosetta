@@ -358,6 +358,7 @@ func (r *reader) emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
 	ir.FillMessage(evs, r.id, r.created)
 	out.Events = append(out.Events, evs...)
 	out.Flush = ir.HasContent(evs)
+	out.Content, out.ContentSet = r.dec.Content(), true
 	out.Meter = ir.UsageMeters(out.Meter, evs)
 	if fl := r.dec.Failure(); fl != nil {
 		f := parseError(fl.Status, fl.Body).Failure()

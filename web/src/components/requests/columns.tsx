@@ -2,7 +2,7 @@ import { Ms, OutcomeBadge, TokenCell } from "@/components/requests/cells"
 import { HarnessTag, PlatformTag } from "@/components/plugin-tag"
 import { ToneBadge } from "@/components/tone-badge"
 import type { RequestRow } from "@/api/client"
-import { formatTime, transportText } from "@/lib/format"
+import { formatTPS, formatTime, transportText } from "@/lib/format"
 import { columnHelper, type Columns } from "@/lib/table"
 
 const col = columnHelper<RequestRow>()
@@ -18,6 +18,8 @@ export const requestColumns = [
   { id: "account", label: "账号", admin: true },
   { id: "model", label: "模型" },
   { id: "duration", label: "耗时" },
+  { id: "first_token", label: "首字" },
+  { id: "tps", label: "速度" },
   { id: "tokens", label: "Token" },
   { id: "transport", label: "方式" },
   { id: "result", label: "结果" },
@@ -46,6 +48,10 @@ export function columns(): Columns<RequestRow> {
     col.accessor("model", { id: "model", header: "模型", meta: { className: "max-w-56" },
       cell: ({ getValue }) => <span className="block truncate font-mono text-xs" title={getValue()}>{getValue() || "—"}</span> }),
     col.accessor("duration_ms", { id: "duration", header: () => <span className="block text-right">耗时</span>, meta: { className: "text-right whitespace-nowrap" }, cell: ({ getValue }) => <Ms ms={getValue()} /> }),
+    col.accessor("first_token_ms", { id: "first_token", header: () => <span className="block text-right">首字</span>, meta: { className: "text-right whitespace-nowrap" },
+      cell: ({ getValue }) => getValue() != null ? <Ms ms={getValue()} /> : dim("—") }),
+    col.accessor("tps", { id: "tps", header: () => <span className="block text-right">速度</span>, meta: { className: "text-right whitespace-nowrap" },
+      cell: ({ getValue }) => getValue() != null ? <span className="tabular-nums">{formatTPS(getValue())}</span> : dim("—") }),
     col.accessor("tokens", { id: "tokens", header: () => <span className="block text-right">Token · 缓存命中</span>, meta: { className: "text-right whitespace-nowrap" },
       cell: ({ getValue }) => <TokenCell tokens={getValue()} /> }),
     col.accessor("transport", { id: "transport", header: "方式", meta: { className: "whitespace-nowrap" },

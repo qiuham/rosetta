@@ -239,3 +239,21 @@ func TestParseError(t *testing.T) {
 		}
 	}
 }
+
+// 只有签名的空思考 part 不算语义输出（不记首字），随后来的真实文字才算。
+func TestContentIgnoresSignatureOnly(t *testing.T) {
+	d := decodeStream(streamReq)
+	ev, err := d.Feed(&sse.Event{Data: jsonv.ParseBody([]byte(sseChunk(`{"text":"","thought":true,"thoughtSignature":"SIG"}`, "", "")))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Content() || !ir.HasContent(ev) {
+		t.Fatalf("只有签名时：content=%v evs=%v", d.Content(), brief(ev))
+	}
+	if _, err := d.Feed(&sse.Event{Data: jsonv.ParseBody([]byte(sseChunk(`{"text":"答案"}`, "STOP", "")))}); err != nil {
+		t.Fatal(err)
+	}
+	if !d.Content() {
+		t.Fatal("有文字后应算内容")
+	}
+}

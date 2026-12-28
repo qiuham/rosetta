@@ -280,11 +280,16 @@ type Step[E any] struct {
 	Events []E
 	// Raw 是原样写给客户端的帧（Head.Raw==true 时写）。reader 内部观察的事件不得放进 Step.Events；
 	// 也可以改写（例：WebSocket 收到的 JSON 消息写成 SSE 的一段）或不写（例：预热的回复）。
-	Raw     []RawEvent
-	Flush   bool     // 可写出：从这个事件起可以写给客户端
-	Failure *Failure // 流里来了失败事件
-	Signal  Signal   // 流里失败时的信号
-	Meter   []Meter
+	Raw   []RawEvent
+	Flush bool // 可写出：从这个事件起可以写给客户端
+	// Content 表示上游已经出现了语义输出（正文、思考或工具调用增量）。不一定同时可写出（例：Chat 的工具调用先攒着）；
+	// 核心只在第一次见到时记首字时间。不写的读者（绝大多数）由核心按 Flush 带载荷折算；自己判断的读者同时写 ContentSet=true，
+	// 这样明确“这一步不是内容”（例如只带签名的空思考块）不会被 Flush 兜底误算。
+	Content    bool
+	ContentSet bool
+	Failure    *Failure // 流里来了失败事件
+	Signal     Signal   // 流里失败时的信号
+	Meter      []Meter
 	// Header 只在回复直通时用：追加到写给客户端的回复头（回复头写出以前给的才算；例：WebSocket 的用量窗口在消息里，
 	// 照 HTTP 时的回复头写给客户端）。
 	Header Header
@@ -304,7 +309,7 @@ func (s *Step[E]) Reset() {
 	clear(s.Send)
 	s.Send = s.Send[:0]
 	s.Header, s.Session = nil, nil
-	s.Flush, s.Failure, s.Signal, s.Meter, s.Done = false, nil, Signal{}, s.Meter[:0], false
+	s.Flush, s.Content, s.ContentSet, s.Failure, s.Signal, s.Meter, s.Done = false, false, false, nil, Signal{}, s.Meter[:0], false
 }
 
 // Scope 是计量算到哪。

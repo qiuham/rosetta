@@ -12,8 +12,8 @@ import { Button } from "@/components/ui/button"
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
-import { api, AuthError, type RequestFilter, type RequestPage, type RequestRow, type Tokens } from "@/api/client"
-import { beijingMidnight, beijingStamp, formatCount, formatDuration, formatRate, formatShort, outcomeText, transportText } from "@/lib/format"
+import { api, AuthError, type Performance, type RequestFilter, type RequestPage, type RequestRow, type Tokens } from "@/api/client"
+import { beijingMidnight, beijingStamp, formatCount, formatDuration, formatRate, formatShort, formatTPS, outcomeText, transportText } from "@/lib/format"
 import { useStored } from "@/hooks/use-stored"
 import { href, navigate, useLocation } from "@/lib/router"
 import { useSession } from "@/lib/session"
@@ -125,13 +125,17 @@ type Result = { key: string; filter: RequestFilter; page: RequestPage; rows: Req
 
 /**
  * 请求记录（照 sub2api 的使用记录：views/admin/UsageView.vue、components/admin/usage/UsageTable.vue）：
- * 顶上 3 个合计；一排筛选（时间、用户、Key、账号、模型、平台、结果、状态码）；表格能藏列，按时间倒序；
+ * 顶上合计和性能数字格；一排筛选（时间、用户、Key、账号、模型、平台、结果、状态码）；表格能藏列，按时间倒序；
  * 点一行弹窗看详情。筛选条件都在地址里。普通用户只看自己的，没有用户、账号、平台这几样。
- * 后端现在不采集 token、首字耗时、流式、错误类型，这几样不显示。
  */
 
 /** 查失败时的空合计。 */
 const noTokens: Tokens = { input: 0, cache_read: 0, cache_write: 0, output: 0, total: 0, hit_rate: null }
+const noPerformance: Performance = {
+  ttft_ms: { avg: null, p50: null, p95: null, samples: 0 },
+  duration_ms: { avg: null, p50: null, p95: null, samples: 0 },
+  avg_tps: null,
+}
 
 export function RequestsPage() {
   const { admin, expire, refresh } = useSession()
@@ -167,7 +171,7 @@ export function RequestsPage() {
     api.requests(filter).then((page) => {
       if (live) setResult({ key: queryKey, filter, page, rows: page.requests, error: "" })
     }).catch((err: unknown) => {
-      if (live) setResult({ key: queryKey, filter, page: { requests: [], next_cursor: null, summary: { requests: 0, success_rate: null, avg_duration_ms: null, tokens: noTokens } }, rows: [], error: fail(err) })
+      if (live) setResult({ key: queryKey, filter, page: { requests: [], next_cursor: null, summary: { requests: 0, success_rate: null, avg_duration_ms: null, performance: noPerformance, tokens: noTokens } }, rows: [], error: fail(err) })
     })
     return () => { live = false }
     // filterJson 跟着 queryKey 变（“近 1 小时”的 from 每次重算，不能单独当依赖）。
@@ -179,7 +183,7 @@ export function RequestsPage() {
     const start = current
     setMore(true)
     try {
-      const page = await api.requests(start.filter, start.page.next_cursor ?? undefined)
+      const page = await api.requests(start.filter, start.page.next_cursor ?? undefined, 50, false)
       setResult((cur) => cur?.key === start.key ? { ...cur, page: { ...page, summary: cur.page.summary }, rows: [...cur.rows, ...page.requests] } : cur)
     } catch (err) {
       const message = fail(err)
@@ -200,10 +204,13 @@ export function RequestsPage() {
     <>
       <PageHeader title="请求记录" actions={<Button variant="outline" size="sm" onClick={() => setTick((n) => n + 1)}><RefreshCwIcon data-icon="inline-start" />刷新</Button>} />
 
-      <div className="grid grid-cols-2 gap-4 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 2xl:grid-cols-8">
         <StatCard label="请求数" loading={!sum && loading} value={sum ? formatCount(sum.requests) : "—"} />
         <StatCard label="成功率" loading={!sum && loading} value={sum ? formatRate(sum.success_rate) : "—"} />
         <StatCard label="平均耗时" loading={!sum && loading} value={sum?.avg_duration_ms != null ? formatDuration(sum.avg_duration_ms) : "—"} />
+        <StatCard label="首字 P50" loading={!sum && loading} value={sum?.performance.ttft_ms.p50 != null ? formatDuration(sum.performance.ttft_ms.p50) : "—"} />
+        <StatCard label="首字 P95" loading={!sum && loading} value={sum?.performance.ttft_ms.p95 != null ? formatDuration(sum.performance.ttft_ms.p95) : "—"} />
+        <StatCard label="平均速度" loading={!sum && loading} value={formatTPS(sum?.performance.avg_tps)} />
         <StatCard label="Token" loading={!sum && loading} value={sum ? formatCount(sum.tokens.total) : "—"} />
         <StatCard label="缓存命中率" loading={!sum && loading} value={sum ? formatRate(sum.tokens.hit_rate, 1) : "—"} />
       </div>

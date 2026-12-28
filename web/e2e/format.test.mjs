@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { formatDuration, formatLeft, formatSpan } from "../src/lib/format.ts"
+import { formatDuration, formatLeft, formatSpan, formatTPS } from "../src/lib/format.ts"
 
 const S = 1000, M = 60 * S, H = 60 * M, D = 24 * H
 const now = Date.parse("2026-11-27T10:00:00+08:00")
@@ -34,6 +34,14 @@ test("formatDuration：耗时", () => {
   assert.equal(formatDuration(350), "350ms")
   assert.equal(formatDuration(1234), "1.2s")
   assert.equal(formatDuration(65 * S), "1m5s")
+})
+
+test("formatTPS：输出速度", () => {
+  assert.equal(formatTPS(null), "—")
+  assert.equal(formatTPS(undefined), "—")
+  assert.equal(formatTPS(0), "0.0 tok/s")
+  assert.equal(formatTPS(42.36), "42.4 tok/s")
+  assert.equal(formatTPS(420.6), "421 tok/s")
 })
 
 test("windowName：额度窗口写短写法（5h、7d），单位同 formatSpan", async () => {

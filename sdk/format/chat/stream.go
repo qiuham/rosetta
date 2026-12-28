@@ -42,6 +42,7 @@ type decoder struct {
 	done     bool        // 写过 message_stop
 	usage    *ir.Usage
 	failure  *ir.Failure
+	content  bool // 见过语义输出（正文、思考或工具调用片段）
 
 	out []ir.Event
 }
@@ -63,6 +64,9 @@ type toolArg struct {
 func newDecoder(r *ir.Request) *decoder {
 	return &decoder{names: r.ToolNames, byIndex: map[int]*toolCall{}, byID: map[string]*toolCall{}}
 }
+
+// Content 报告流里已经见过语义输出（正文、思考或工具调用片段）；工具调用可能还攒着没开块。
+func (d *decoder) Content() bool { return d.content }
 
 // Feed 收一块。返回这一块产出的中间格式事件；什么都没产出时返回一个只带原事件的事件（EvRaw）。
 func (d *decoder) Feed(ev *sse.Event) []ir.Event {
@@ -138,10 +142,12 @@ func (d *decoder) chunk(n *jsonv.Node) {
 // delta 读一块的 delta：思考、文字、工具调用，按这个顺序。
 func (d *decoder) delta(n *jsonv.Node) {
 	if t := reasoningOf(n); t != "" {
+		d.content = true
 		d.openBlock(ir.KindThinking, nil)
 		d.emit(ir.Event{Kind: ir.EvBlockDelta, Index: d.next - 1, Delta: ir.Delta{Thinking: t}})
 	}
 	if t := jsonv.StrField(n, "content"); t != "" {
+		d.content = true
 		d.openBlock(ir.KindText, nil)
 		d.emit(ir.Event{Kind: ir.EvBlockDelta, Index: d.next - 1, Delta: ir.Delta{Text: t}})
 	}
@@ -171,6 +177,9 @@ func (d *decoder) toolDelta(c *jsonv.Node) {
 	args := jsonv.StrField(f, "arguments")
 	if !hasIdx && id == "" && name == "" && args == "" {
 		return
+	}
+	if id != "" || name != "" || args != "" { // 只有 index/type 的空片段不改 d.last，但也不算语义内容
+		d.content = true
 	}
 
 	var tc *toolCall

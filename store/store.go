@@ -148,6 +148,10 @@ type Store interface {
 	// CountRequests 把符合 q.RequestFilter 的请求按（时间段、q.By 那一列、结局、状态码）分组计数。只回有请求的组。
 	// 例子：{From: 今天 0 点, To: 明天 0 点, Origin: 今天 0 点, Step: 1 小时, By: DimPlatform} 是今天每小时每个平台的计数。
 	CountRequests(ctx context.Context, q RequestCountQuery) ([]RequestCount, error)
+	// RequestMetrics 把符合 q.RequestFilter 的成功请求按（时间段、q.By 那一列）分组算性能：耗时、首字、输出速度。
+	// Groups 只含有成功请求的组；分组和分段的规则同 CountRequests。Total 是整个筛选范围的合计（没有成功请求时 nil）；
+	// 按平台/账号分时，Total 和 Groups 一样不算空分组（和 /stats 的 Total 口径一致）。
+	RequestMetrics(ctx context.Context, q RequestMetricsQuery) (RequestMetricsResult, error)
 
 	Close() error
 }
@@ -375,6 +379,8 @@ type RequestRecord struct {
 	// Fail、Events 只在没正常完成时有：最后一次失败的原因（例 empty_body）、最后一次尝试收到的消息种类（空格隔开，不含内容）。
 	Fail   string
 	Events string
+	// FirstTokenMS 是流式成功请求的首字耗时（收到请求到上游第一个语义内容事件）；nil 表示没记（非流式、失败、旧记录）。
+	FirstTokenMS *int64
 }
 
 // Tokens 是 token 数，各插件从上游回复的用量换算成这一套口径（暂定名）。
@@ -495,4 +501,36 @@ type RequestCount struct {
 	Millis  int64     // 这一组的耗时合计
 	Last    time.Time // 这一组最晚的 At
 	Tokens  Tokens    // 这一组 token 的合计（拿不到用量的请求不算）
+}
+
+// RequestMetricsQuery 是性能统计的条件。Step、Origin、By 的含义同 RequestCountQuery；只统计成功请求。
+type RequestMetricsQuery struct {
+	RequestFilter
+	Origin time.Time
+	Step   time.Duration
+	By     Dim
+}
+
+// LatencyStats 是一组成功请求的耗时统计（毫秒）；没有样本时各字段为 nil，Samples 为 0。
+type LatencyStats struct {
+	AvgMS   *float64
+	P50MS   *int64
+	P95MS   *int64
+	Samples int
+}
+
+// RequestMetricsResult 是 RequestMetrics 的结果：按时段、分组的性能，和整个筛选范围的合计。
+type RequestMetricsResult struct {
+	Groups []RequestMetrics
+	Total  *RequestMetrics
+}
+
+// RequestMetrics 是一组（时段 + 分组）的性能。成功率、请求数在 RequestCount 里，这里只放成功请求的耗时和速度。
+type RequestMetrics struct {
+	Slot     int
+	Group    string
+	Duration LatencyStats // 成功请求的总耗时
+	TTFT     LatencyStats // 成功流式请求的首字耗时（first_token_ms 非空）
+	// TPSAvg 是输出速度：1000 × 输出 token 合计 ÷ 耗时合计，只算成功、有输出、耗时 > 0 的请求；没有样本时 nil。
+	TPSAvg *float64
 }

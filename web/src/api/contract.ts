@@ -85,6 +85,29 @@ export type Counts = {
   tokens: Tokens
 }
 
+/**
+ * 一组成功请求的耗时分布（毫秒）。samples 是样本数；没有样本时 avg、p50、p95 都是 null。
+ * 分位用线性插值（同 PostgreSQL percentile_cont），四舍五入到整数毫秒。
+ */
+export type LatencyStats = {
+  avg: number | null
+  p50: number | null
+  p95: number | null
+  samples: number
+}
+
+/**
+ * 一组成功请求的性能（12-27 加）。只算成功、非测试连接、非本地数 token 的请求；失败请求不进这里的耗时/首字/速度。
+ * ttft_ms 只算流式请求里记了 first_token_ms 的（非流式、旧记录不进）；duration_ms 算所有成功请求。
+ * avg_tps = 1000 × 输出 token 合计 ÷ 耗时合计，只算成功、有输出、耗时大于 0 的请求；没有样本时 null。
+ * 注意：第 25 版迁移以前的旧请求 transport 为空，不算进这里的耗时/首字/速度（只算进 Counts）。
+ */
+export type Performance = {
+  ttft_ms: LatencyStats
+  duration_ms: LatencyStats
+  avg_tps: number | null
+}
+
 // ───────────────────────────── 登录和身份 ─────────────────────────────
 
 /**
@@ -166,12 +189,15 @@ export type Dashboard = {
     /** 这段时间实际用到几个。 */
     used: number
   }
-  /** 流量：最近 1 小时平均每分钟。 */
+  /** 选中的时间范围里成功请求的性能（12-27 加）。 */
+  performance: Performance
+  /** 流量：最近 1 小时平均每分钟。tokens_per_min 是输入、输出、缓存读写合计 ÷ 60（同 Counts.tokens.total）。 */
   traffic: {
     requests_per_min: number
+    tokens_per_min: number
   }
-  /** 趋势：today 按小时 24 段，7d、30d 按天（北京时间）。每段带结果和 token 的分开计数。 */
-  series: Array<{ from: Stamp; counts: Counts }>
+  /** 趋势：today 按小时 24 段，7d、30d 按天（北京时间）。每段带结果、token 分开计数和性能。 */
+  series: Array<{ from: Stamp; counts: Counts; performance: Performance }>
 }
 
 /** /stats 的 by 参数：按什么分开。 */
@@ -181,7 +207,7 @@ export type StatsBy = "platform" | "model" | "account" | "user" | "key" | "hour"
  * GET /api/stats —— 登录。已实现（11-25 mvp-stats）。
  * 参数：from、to（RFC 3339，对齐到整点；或者写 range=today|7d|30d 代替）；by（StatsBy）；
  *       过滤：platform、model、account、user、key（精确值，可以同时写几个）；
- *       limit（默认 100，最多 1000；按 hour、day 分时不截）。按小时分最多 31 天，按天分最多 400 天。
+ *       limit（默认 100，最多 1000；按 hour、day 分时不截）；metrics=1（每行和 total 带 performance，12-27 加）。按小时分最多 31 天，按天分最多 400 天。
  * 普通用户：服务端强制 user=自己，account、platform 过滤不管；by=user、account、platform 回 403（只能按 key、model、hour、day 看自己的）。
  * 返回：每一组一行，按请求数倒序（hour、day 按时间先后，每段一行，key 是那一段开始的时刻，没请求的段也在）；
  *       others 是 limit 以外的合计（没有就是 null）。
@@ -191,9 +217,12 @@ export type Stats = {
   by: StatsBy
   from: Stamp
   to: Stamp
-  rows: Array<{ key: string; counts: Counts; last_used_at: Stamp }>
+  /** metrics=1 时每一行带 performance（没有成功请求的行不写）；others 不带性能。 */
+  rows: Array<{ key: string; counts: Counts; last_used_at: Stamp; performance?: Performance }>
   others: Counts | null
   total: Counts
+  /** metrics=1 时整段的性能（成功请求；不含测试连接和本地数 token）。 */
+  performance?: Performance
 }
 
 /** 状态条一根竖条的颜色（web-v2 10.5）：≥99% 绿，95% 到 99% 黄，< 95% 红，没数据灰。 */
@@ -517,7 +546,7 @@ export type OAuthFinished = { account: string; email: string; plan: string }
  * GET /api/requests 的一行。已实现（11-25 mvp-stats 加 seq、user、upstream、outcome）。不含对话内容和令牌。
  * 普通用户看自己的请求时，服务端把 account、platform 置空（不暴露号池）。
  * 11-25 去掉了 upstream_model、stream、first_token_ms、error_code、error_message、req_bytes、resp_bytes：
- * 后端现在不采集这些，要时再加（转换器交出计量、请求记录加列）。11-26 加回 tokens。
+ * 后端现在不采集这些，要时再加（转换器交出计量、请求记录加列）。11-26 加回 tokens；12-27 加回 first_token_ms 和 tps。
  */
 export type RequestRow = {
   /** 序号，详情接口用它。 */
@@ -534,6 +563,10 @@ export type RequestRow = {
   status: number
   /** 总耗时：收到请求到回完最后一个字节。 */
   duration_ms: number
+  /** 12-27 加：流式成功请求的首字耗时（收到请求到上游第一个语义内容块，含思考/工具调用），毫秒；非流式、失败、旧记录是 null。 */
+  first_token_ms: number | null
+  /** 12-27 加：输出速度（output_tokens × 1000 ÷ duration_ms）；没有输出或耗时 0 时 null。 */
+  tps: number | null
   /** 请求当时 key 的主人（快照）。 */
   user: string
   /** 最后一次尝试的号的平台（例 deepseek）；没尝试时为空（11-27 起，以前的记录启动时按号补上）。 */
@@ -560,8 +593,10 @@ export type Transport = "http" | "sse" | "ws"
 export type RequestSummary = {
   requests: number
   success_rate: number | null
-  /** 平均总耗时；没有请求时为 null。 */
+  /** 平均总耗时（含失败请求）；没有请求时为 null。 */
   avg_duration_ms: number | null
+  /** 12-27 加：成功请求的首字、耗时、速度（口径同 Performance，不含测试连接和本地数 token）。 */
+  performance: Performance
   /** 11-26 step4-tokens 加：token 合计和命中率。 */
   tokens: Tokens
 }
@@ -569,7 +604,8 @@ export type RequestSummary = {
 /**
  * GET /api/requests —— 登录。已实现（11-25 mvp-stats 加 user、upstream、outcome 参数和 summary；普通用户只回自己的）。
  * 参数：from、to（RFC 3339，左闭右开）、key、user、platform、account、model、status、outcome、transport（http、sse、ws）、
- *       limit（默认 50，最多 200）、cursor（上一页的 next_cursor）。按时间倒序。
+ *       limit（默认 50，最多 200）、cursor（上一页的 next_cursor）、summary（默认 1；写 0 时服务端不统计合计和性能，返回零值，
+ *       翻页加载更多时用，避免每页都全量重扫）。按时间倒序。
  * next_cursor 为 null 表示没有下一页。summary 是整个筛选结果的合计。
  * 普通用户：服务端强制 user=自己，写 account、platform 参数时忽略。错误：400 参数不对。
  * 11-25 去掉了 stream、q、sort、order：后端没有对应的列，或翻页只按时间。

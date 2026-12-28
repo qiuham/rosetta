@@ -57,6 +57,7 @@ type decoder struct {
 	pending  []byte       // 等下一个块的签名（JSON 字符串字面量）
 	toolUsed bool
 	visible  bool   // 有过可见输出：文字或工具调用
+	content  bool   // 见过语义输出（真实文字或工具调用；只有签名的空 part 不算）
 	finish   string // 见过的 finishReason
 	usage    *ir.Usage
 	failure  *ir.Failure
@@ -102,6 +103,9 @@ func (d *decoder) Finish() ([]ir.Event, bool) {
 
 // Failure 是流里的失败；没有时为 nil。
 func (d *decoder) Failure() *ir.Failure { return d.failure }
+
+// Content 报告流里已经见过语义输出（真实文字或工具调用）；只带签名的空 part 不算。
+func (d *decoder) Content() bool { return d.content }
 
 func (d *decoder) emit(evs ...ir.Event) { d.out = append(d.out, evs...) }
 
@@ -169,6 +173,7 @@ func (d *decoder) part(p *jsonv.Node) {
 		d.sigOnlyPart(sig, thought)
 		return
 	}
+	d.content = true
 	if thought {
 		d.ensure(ir.KindThinking)
 		d.emit(ir.Event{Kind: ir.EvBlockDelta, Index: d.next, Delta: ir.Delta{Thinking: text.Str()}})
@@ -204,10 +209,12 @@ func (d *decoder) functionCall(fc *jsonv.Node, sig *jsonv.Node) {
 	name := jsonv.StrField(fc, "name")
 	if name == "" {
 		if d.open == ir.KindToolUse {
+			d.content = true
 			d.args(fc)
 		}
 		return
 	}
+	d.content = true
 	if orig, ok := d.names[name]; ok {
 		name = orig
 	}

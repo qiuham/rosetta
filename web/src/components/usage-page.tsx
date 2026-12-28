@@ -22,7 +22,7 @@ export function UsagePage() {
   const [range, setRange] = React.useState<Range>("7d")
   const load = React.useCallback(async () => {
     const [series, byKey, byModel] = await Promise.all([
-      api.stats({ range, by: range === "today" ? "hour" : "day" }),
+      api.stats({ range, by: range === "today" ? "hour" : "day", metrics: 1 }),
       api.stats({ range, by: "key" }),
       api.stats({ range, by: "model" }),
     ])
@@ -42,7 +42,7 @@ export function UsagePage() {
         <StatCard label="缓存命中率" loading={loading && !data} value={formatRate(t?.tokens.hit_rate, 1)} />
         <StatCard label="最近使用" loading={loading && !data} value={<span className="text-lg">{formatTime(last)}</span>} />
       </div>
-      <TrendChart title="趋势" series={data?.series.rows.map((r) => ({ from: r.key, counts: r.counts })) ?? []} range={range} loading={loading} />
+      <TrendChart title="趋势" series={data?.series.rows.map((r) => ({ from: r.key, counts: r.counts, performance: r.performance })) ?? []} range={range} loading={loading} />
       <DistributionCard breakdown={data ? { key: data.byKey, model: data.byModel } : null} only={keyAndModel} />
       <RankingTable title="密钥排行" stats={data?.byKey ?? null} previous={null} />
     </>

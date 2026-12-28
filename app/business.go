@@ -131,7 +131,7 @@ func (r reporter) Record(rec core.Record) {
 		r.g.recorder.Record(store.RequestRecord{At: rec.Start, RequestID: rec.RequestID, Key: rec.Caller.Name, User: rec.Caller.User, Harness: rec.Caller.Harness,
 			Model: model, Plugin: plugin, Platform: platform, Account: rec.Node, Attempts: rec.Attempts, Status: rec.Status,
 			StreamFailed: rec.Outcome == core.Truncated || rec.Outcome == core.StreamFailed, Millis: ms, Tokens: tokensOf(rec.Meters),
-			Transport: rec.Transport, UpstreamTransport: rec.UpstreamTransport, Fail: rec.Fail, Events: rec.Events})
+			Transport: rec.Transport, UpstreamTransport: rec.UpstreamTransport, Fail: rec.Fail, Events: rec.Events, FirstTokenMS: rec.FirstTokenMS})
 	}
 }
 

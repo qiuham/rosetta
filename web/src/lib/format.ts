@@ -78,6 +78,12 @@ export function windowName(minutes: number) {
   return formatSpan(minutes * 60_000)
 }
 
+/** 输出速度：125.4 tok/s；没有样本写 —。 */
+export function formatTPS(v: number | null | undefined) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—"
+  return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} tok/s`
+}
+
 /** 耗时：不到 1 秒写 350ms，不到 1 分钟写 1.2s，再长用 formatSpan（1m5s、1h2m）。照 sub2api UsageTable.vue formatDuration。 */
 export function formatDuration(ms: number) {
   if (ms < 1000) return `${Math.round(ms)}ms`

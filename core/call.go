@@ -54,6 +54,8 @@ type call[M, E any] struct {
 	reused        bool     // 这次尝试用的是留着的 WebSocket 连接（没新握手）
 	events        []string // 这次尝试收到的消息种类（eventType），最多 maxEvents 条
 	recorded      bool
+	firstToken    time.Duration // 这次尝试里上游第一个语义内容块到达的时间（从请求开始算）
+	firstTokenSet bool
 	side          bool    // 业务包自己发的请求（side.go）：不读不改会话状态
 	sideMeters    []Meter // Send 时回复头交出的计量（放进 SideResult）
 }
@@ -348,8 +350,23 @@ func (c *call[M, E]) record() {
 	if r == nil {
 		return
 	}
+	dur := c.s.cfg.Now().Sub(c.start)
+	if dur < 0 {
+		dur = 0
+	}
 	rec := Record{RequestID: c.id, Caller: c.caller, Route: c.route, RouteKey: c.ins.RouteKey, Model: c.model, Class: c.ins.Class, Attempts: c.attempts,
-		Status: c.out.status, Outcome: c.outcome, Start: c.start, Duration: c.s.cfg.Now().Sub(c.start), Meters: c.meters}
+		Status: c.out.status, Outcome: c.outcome, Start: c.start, Duration: dur, Meters: c.meters}
+	if c.outcome == Completed && c.firstTokenSet {
+		ft := c.firstToken
+		if ft < 0 {
+			ft = 0
+		}
+		if ft > dur {
+			ft = dur
+		}
+		ms := ft.Milliseconds()
+		rec.FirstTokenMS = &ms
+	}
 	if c.outcome == Disconnected {
 		rec.Status = 0
 	}

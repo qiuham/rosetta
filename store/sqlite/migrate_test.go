@@ -132,9 +132,9 @@ func TestMigrateRequestUpstreamUser(t *testing.T) {
 	if want := "up-cx/bob/ok //upstream_error"; got != want {
 		t.Fatalf("补上的上游、主人（号、key 已删的留空）：得 %s，要 %s", got, want)
 	}
-	// 第 12 版加的 token 数：旧行不知道用量，读回 nil（不是 0）
-	if rs[0].Tokens != nil || rs[1].Tokens != nil {
-		t.Fatalf("旧行的 token 数应为空：%+v %+v", rs[0].Tokens, rs[1].Tokens)
+	// 第 12 版加的 token 数、第 28 版加的首字耗时：旧行不知道，读回 nil（不是 0）
+	if rs[0].Tokens != nil || rs[1].Tokens != nil || rs[0].FirstTokenMS != nil || rs[1].FirstTokenMS != nil {
+		t.Fatalf("旧行的 token 数和首字耗时应为空：%+v %+v", rs[0], rs[1])
 	}
 }
 

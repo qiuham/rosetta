@@ -316,3 +316,48 @@ func TestErrorBodyUsesCode(t *testing.T) {
 		t.Fatalf("ErrorBody：%s", b)
 	}
 }
+
+// Content 在不产出块开始时也标出语义输出（工具调用片段先攒着，等流尾才补块），首字耗时不至于等到 Finish。
+func TestContentForBufferedToolCalls(t *testing.T) {
+	d := newDecoder(&ir.Request{})
+	one := func(s string) []ir.Event {
+		rd := sse.NewReader(strings.NewReader(data(s)))
+		ev, err := rd.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.Feed(ev)
+	}
+	evs := one(`{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}`)
+	if d.Content() || ir.HasContent(evs) {
+		t.Fatal("只有元数据/空文字时不该算内容")
+	}
+	evs = one(`{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"type":"function"}]},"finish_reason":null}]}`)
+	if d.Content() || ir.HasContent(evs) {
+		t.Fatalf("只有 index/type 的空工具片段不算内容：content=%v evs=%v", d.Content(), kinds(evs))
+	}
+	evs = one(`{"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":""}}]},"finish_reason":null}]}`)
+	if !d.Content() || ir.HasContent(evs) {
+		t.Fatalf("工具调用片段应标 Content 但还攒着不开块：content=%v evs=%v", d.Content(), kinds(evs))
+	}
+}
+
+// 只有 index/type 的空工具片段不改内容判断，但要保留原来的索引切换（后面的无 index 参数接到它）。
+func TestEmptyToolFragmentKeepsIndexOrder(t *testing.T) {
+	d := newDecoder(&ir.Request{})
+	one := func(s string) {
+		rd := sse.NewReader(strings.NewReader(data(s)))
+		ev, err := rd.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Feed(ev)
+	}
+	one(`{"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"a","function":{"name":"one","arguments":""}}]},"finish_reason":null}]}`)
+	one(`{"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"b","function":{"name":"two","arguments":""}}]},"finish_reason":null}]}`)
+	one(`{"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"type":"function"}]},"finish_reason":null}]}`)
+	one(`{"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"function":{"arguments":"{\"x\":1}"}}]},"finish_reason":null}]}`)
+	if len(d.byIndex[0].args) != 1 || d.byIndex[0].args[0].text != `{"x":1}` || len(d.byIndex[1].args) != 0 {
+		t.Fatalf("无 index 参数应接到 index 0：%+v %+v", d.byIndex[0].args, d.byIndex[1].args)
+	}
+}

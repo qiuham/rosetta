@@ -2,6 +2,7 @@ import * as React from "react"
 
 import { AvailabilityBoard } from "@/components/dashboard/availability"
 import { DistributionCard, type Dimension } from "@/components/dashboard/distribution"
+import { PerformanceCard } from "@/components/dashboard/performance"
 import { StatCard } from "@/components/dashboard/stat-card"
 import { TrendChart } from "@/components/dashboard/trend-chart"
 import { PageHeader } from "@/components/page-header"
@@ -10,7 +11,7 @@ import { LoadError } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
 import { api, type Range, type Stats } from "@/api/client"
 import { useLoad } from "@/hooks/use-load"
-import { formatCount, formatRate } from "@/lib/format"
+import { formatCount, formatDuration, formatRate, formatTPS } from "@/lib/format"
 import { ranges } from "@/lib/stats"
 
 /** 分布要用的统计：五个维度一次要来（平台的颜色按平台定）。 */
@@ -40,13 +41,16 @@ export function DashboardPage() {
         actions={<Segmented label="时间范围" value={range} onChange={setRange} options={ranges} />}
       />
       {error ? <LoadError message={error} onRetry={reload} /> : null}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-7">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
         <StatCard label="账号" loading={loading && !d} value={d?.accounts.total}
           badge={d ? <Badge variant={d.accounts.problem ? "destructive" : "outline"}>{d.accounts.problem ? `异常 ${d.accounts.problem}` : "正常"}</Badge> : null} />
         <StatCard label="请求数" loading={loading && !d} value={c ? formatCount(c.requests) : ""} />
         <StatCard label="模型" loading={loading && !d} value={d?.models.listed} />
         <StatCard label="成功率" loading={loading && !d} value={formatRate(c?.success_rate)} />
         <StatCard label="每分钟请求数" loading={loading && !d} value={d ? d.traffic.requests_per_min.toFixed(1) : ""} />
+        <StatCard label="每分钟 Token" loading={loading && !d} value={d ? formatCount(d.traffic.tokens_per_min) : ""} />
+        <StatCard label="平均首字" loading={loading && !d} value={d?.performance.ttft_ms.avg != null ? formatDuration(d.performance.ttft_ms.avg) : "—"} />
+        <StatCard label="平均速度" loading={loading && !d} value={formatTPS(d?.performance.avg_tps)} />
         <StatCard label="Token" loading={loading && !d} value={c ? formatCount(c.tokens.total) : ""} />
         <StatCard label="缓存命中率" loading={loading && !d} value={formatRate(c?.tokens.hit_rate, 1)} />
       </div>
@@ -57,6 +61,7 @@ export function DashboardPage() {
 
       {bd.error ? <LoadError message={bd.error} onRetry={bd.reload} /> : null}
       <DistributionCard breakdown={bd.data?.stats ?? null} />
+      <PerformanceCard range={range} />
     </>
   )
 }

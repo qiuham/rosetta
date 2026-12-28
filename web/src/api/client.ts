@@ -90,6 +90,7 @@ export type StatsQuery = {
   user?: string
   key?: string
   limit?: number
+  metrics?: 1
 }
 
 /** 管理接口。没登录或会话失效时抛 AuthError，别的错误抛 ApiError。 */
@@ -124,8 +125,8 @@ export const api = {
   oauthStart: (b: C.OAuthStart) => call<C.OAuthStarted>("POST", "/oauth/start", b),
   oauthFinish: (b: C.OAuthFinish) => call<C.OAuthFinished>("POST", "/oauth/finish", b),
 
-  requests: (filter: C.RequestFilter, cursor?: string, limit = 50) =>
-    call<C.RequestPage>("GET", `/requests${query({ ...filter, cursor, limit })}`),
+  requests: (filter: C.RequestFilter, cursor?: string, limit = 50, summary = true) =>
+    call<C.RequestPage>("GET", `/requests${query({ ...filter, cursor, limit, summary: summary ? undefined : 0 })}`),
   request: (seq: number) => call<C.RequestDetail>("GET", `/requests/${seq}`),
 
   plugins: () => call<C.Plugins>("GET", "/plugins"),

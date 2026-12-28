@@ -90,6 +90,9 @@ type Record struct {
 	// 例：Fail empty_body、Events "response.created response.in_progress response.completed"。
 	Fail   string
 	Events string
+	// FirstTokenMS 是从收到请求到上游第一个语义内容块的时间（毫秒）。只在成功的流式对话请求里有：客户端要流式、
+	// 上游确实按流式回、Outcome 是 Completed；非流式、失败时为 nil。
+	FirstTokenMS *int64
 }
 
 // Reporter 接收核心产生的事实：摘除、计量、请求记录、日志。都不能阻塞。

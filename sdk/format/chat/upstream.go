@@ -268,6 +268,7 @@ func (r *RawReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 // Emit 把看到的事件交给核心；流里来了错误时把错误原样当错误体，写信号。
 func (r *RawReader) Emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
 	out.Flush = ir.HasContent(evs)
+	out.Content, out.ContentSet = r.Dec.Content(), true
 	out.Meter = ir.UsageMeters(out.Meter, evs)
 	if fl := r.Dec.Failure(); fl != nil {
 		out.Failure = &plugin.Failure{Status: fl.Status, Header: plugin.Header{{Name: "Content-Type", Value: "application/json"}}, Body: fl.Body}
@@ -313,6 +314,7 @@ func (r *Reader) Emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
 	ir.FillMessage(evs, r.ID, r.Created)
 	out.Events = append(out.Events, evs...)
 	out.Flush = ir.HasContent(evs)
+	out.Content, out.ContentSet = r.Dec.Content(), true
 	out.Meter = ir.UsageMeters(out.Meter, evs)
 	if fl := r.Dec.Failure(); fl != nil {
 		f := parseError(fl.Status, fl.Body).Failure()

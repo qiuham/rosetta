@@ -341,3 +341,175 @@ func TestStatsSkipsNoPlatform(t *testing.T) {
 		t.Fatalf("按模型照常算：%s total=%d", s.rows(), s.Total.Requests)
 	}
 }
+
+// 首字、TPS、性能统计：行上的 first_token_ms/tps；筛选合计的 performance；/stats?metrics=1 的行和总计；仪表盘的性能和每分钟 token。
+func TestPerformanceMetrics(t *testing.T) {
+	e := newEnv(t, nil)
+	at := func(hm string) time.Time {
+		x, err := time.Parse(time.RFC3339, "2026-11-20T"+hm+":00+08:00")
+		must(t, err)
+		return x
+	}
+	ft := func(ms int64) *int64 { return &ms }
+	tok := func(in, read, write, out int64) *store.Tokens {
+		return &store.Tokens{Input: in, CacheRead: read, CacheWrite: write, Output: out}
+	}
+	r := func(hm, id, model string, millis int64, first *int64, tokens *store.Tokens) store.RequestRecord {
+		return store.RequestRecord{At: at(hm), RequestID: id, Key: "perftest", User: "tester", Model: model, Plugin: pluginids.OpenAI,
+			Platform: "openai", Account: "cx01", Attempts: 1, Status: 200, Millis: millis, FirstTokenMS: first, Tokens: tokens, Transport: "sse"}
+	}
+	testReq := r("10:06", "test", "m1", 5000, ft(100), tok(1, 0, 0, 100))
+	testReq.Test = true
+	local := store.RequestRecord{At: at("10:05"), RequestID: "local", Key: "perftest", User: "tester", Model: "m1", Status: 200,
+		Millis: 1}
+	failed := store.RequestRecord{At: at("10:04"), RequestID: "fail", Key: "perftest", User: "tester", Model: "m1", Plugin: pluginids.OpenAI,
+		Platform: "openai", Account: "cx01", Attempts: 1, Status: 502, Millis: 200}
+	must(t, e.st.AddRequests(context.Background(), []store.RequestRecord{
+		r("10:00", "p1", "m1", 2000, ft(500), tok(100, 900, 50, 200)),
+		r("10:01", "p2", "m1", 4000, ft(900), tok(50, 950, 0, 300)),
+		r("10:02", "p3", "m2", 1000, nil, tok(0, 0, 0, 100)),
+		failed, local, testReq,
+	}))
+
+	var page struct {
+		Requests []struct {
+			RequestID    string   `json:"request_id"`
+			FirstTokenMS *int64   `json:"first_token_ms"`
+			TPS          *float64 `json:"tps"`
+		}
+		Summary struct {
+			AvgDuration float64 `json:"avg_duration_ms"`
+			Performance struct {
+				TTFT struct {
+					Avg      *float64
+					P50, P95 *int64
+					Samples  int
+				} `json:"ttft_ms"`
+				Duration struct {
+					Avg      *float64
+					P50, P95 *int64
+					Samples  int
+				} `json:"duration_ms"`
+				AvgTPS *float64 `json:"avg_tps"`
+			} `json:"performance"`
+		} `json:"summary"`
+	}
+	e.get("/api/requests?key=perftest", &page)
+	rows := map[string]struct {
+		FT  *int64
+		TPS *float64
+	}{}
+	for _, x := range page.Requests {
+		rows[x.RequestID] = struct {
+			FT  *int64
+			TPS *float64
+		}{x.FirstTokenMS, x.TPS}
+	}
+	if x := rows["p1"]; x.FT == nil || *x.FT != 500 || x.TPS == nil || *x.TPS != 100 {
+		t.Fatalf("p1 行：%+v", x)
+	}
+	if x := rows["p2"]; x.FT == nil || *x.FT != 900 || x.TPS == nil || *x.TPS != 75 {
+		t.Fatalf("p2 行：%+v", x)
+	}
+	if x := rows["p3"]; x.FT != nil || x.TPS == nil || *x.TPS != 100 {
+		t.Fatalf("p3 行：%+v", x)
+	}
+	if x := rows["fail"]; x.FT != nil || x.TPS != nil {
+		t.Fatalf("失败行：%+v", x)
+	}
+	sum := page.Summary.Performance
+	if sum.TTFT.Samples != 2 || sum.TTFT.Avg == nil || *sum.TTFT.Avg != 700 || *sum.TTFT.P50 != 700 || *sum.TTFT.P95 != 880 ||
+		sum.Duration.Samples != 3 || *sum.Duration.P50 != 2000 || *sum.Duration.P95 != 3800 ||
+		sum.AvgTPS == nil || fmt.Sprintf("%.3f", *sum.AvgTPS) != "85.714" {
+		t.Fatalf("summary performance：%+v", sum)
+	}
+	// 测试连接（test=1）和本地数 token（transport 空）不进性能统计。
+	if sum.Duration.Samples != 3 || sum.TTFT.Samples != 2 {
+		t.Fatalf("性能样本混进了测试/本地数 token：%+v", sum)
+	}
+	// 翻页可传 summary=0 跳过合计和性能计算，行照样回，summary 是零值。
+	var skipped struct {
+		Requests []struct {
+			RequestID string `json:"request_id"`
+		}
+		Summary struct {
+			Requests    int
+			Performance struct {
+				Duration struct{ Samples int } `json:"duration_ms"`
+			} `json:"performance"`
+		}
+	}
+	e.get("/api/requests?key=perftest&summary=0", &skipped)
+	if len(skipped.Requests) == 0 || skipped.Summary.Requests != 0 || skipped.Summary.Performance.Duration.Samples != 0 {
+		t.Fatalf("summary=0：%+v", skipped)
+	}
+	if code, _ := e.do(http.MethodGet, "/api/requests?key=perftest&summary=2", e.admin, ""); code != http.StatusBadRequest {
+		t.Fatalf("summary 写错应回 400：%d", code)
+	}
+
+	var rawObj any
+	raw := e.get("/api/stats?range=today&by=model&key=perftest&metrics=1", &rawObj)
+	if !strings.Contains(raw, `"performance"`) {
+		t.Fatalf("metrics=1 没有 performance：%s", raw)
+	}
+	var st struct {
+		Rows []struct {
+			Key         string
+			Performance *struct {
+				TTFT     struct{ Samples int } `json:"ttft_ms"`
+				Duration struct{ Samples int } `json:"duration_ms"`
+				AvgTPS   *float64              `json:"avg_tps"`
+			} `json:"performance"`
+		}
+		Performance *struct {
+			Duration struct{ Samples int } `json:"duration_ms"`
+			AvgTPS   *float64              `json:"avg_tps"`
+		} `json:"performance"`
+	}
+	must(t, json.Unmarshal([]byte(raw), &st))
+	if st.Performance == nil || st.Performance.Duration.Samples != 3 || st.Performance.AvgTPS == nil || fmt.Sprintf("%.3f", *st.Performance.AvgTPS) != "85.714" {
+		t.Fatalf("stats total performance：%s", raw)
+	}
+	for _, row := range st.Rows {
+		if row.Performance == nil {
+			t.Fatalf("行没有 performance：%+v", row)
+		}
+		if row.Key == "m2" && row.Performance.TTFT.Samples != 0 {
+			t.Fatalf("m2 非流式不该有 TTFT：%+v", row)
+		}
+	}
+	if raw := e.get("/api/stats?range=today&by=model&key=perftest", &rawObj); strings.Contains(raw, `"performance"`) {
+		t.Fatalf("没写 metrics=1 不该给 performance：%s", raw)
+	}
+	if code, _ := e.do(http.MethodGet, "/api/stats?range=today&by=model&metrics=0", e.admin, ""); code != http.StatusBadRequest {
+		t.Fatalf("metrics 写错应回 400：%d", code)
+	}
+	if code, _ := e.do(http.MethodGet, "/api/stats?from=2020-01-01T00:00:00%2B08:00&to=2026-01-01T00:00:00%2B08:00&by=model&metrics=1", e.admin, ""); code != http.StatusBadRequest {
+		t.Fatalf("metrics=1 时间太长应回 400：%d", code)
+	}
+
+	var d struct {
+		Performance struct {
+			TTFT     struct{ Samples int } `json:"ttft_ms"`
+			Duration struct{ Samples int } `json:"duration_ms"`
+		} `json:"performance"`
+		Traffic struct {
+			TokensPerMin float64 `json:"tokens_per_min"`
+		} `json:"traffic"`
+		Series []struct {
+			Performance struct {
+				Duration struct{ Samples int } `json:"duration_ms"`
+			} `json:"performance"`
+		} `json:"series"`
+	}
+	e.get("/api/dashboard?range=today", &d)
+	if d.Performance.Duration.Samples < 3 || d.Performance.TTFT.Samples < 2 {
+		t.Fatalf("dashboard performance 样本不对：%+v", d.Performance)
+	}
+	if got := fmt.Sprintf("%.4f", d.Traffic.TokensPerMin); got != "45.8500" {
+		t.Fatalf("每分钟 token：%s（要 2751/60，含测试请求的 token）", got)
+	}
+	if len(d.Series) != 24 || d.Series[10].Performance.Duration.Samples < 3 {
+		t.Fatalf("trend performance：%+v", d.Series)
+	}
+}
