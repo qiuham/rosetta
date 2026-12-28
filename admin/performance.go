@@ -10,8 +10,8 @@ type latencyBody struct {
 	Samples int      `json:"samples"`
 }
 
-// performanceBody 是一组请求的性能：首字耗时、总耗时（只算成功请求）和输出速度。
-// 速度是 1000 × 输出 token 合计 ÷ 耗时合计，只算成功、有输出且耗时大于 0 的请求；没有样本时 null。
+// performanceBody 是一组请求的性能：首字耗时、总耗时（只算成功请求）和首字后输出速度。
+// 速度是 1000 × 输出 token 合计 ÷（耗时 - 首字）合计，只算成功、输出至少 2 个、有首字且首字后至少 50ms 的请求；没有样本时 null。
 type performanceBody struct {
 	TTFTMS     latencyBody `json:"ttft_ms"`
 	DurationMS latencyBody `json:"duration_ms"`

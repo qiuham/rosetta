@@ -275,23 +275,23 @@ func (d *DB) RequestMetrics(ctx context.Context, q store.RequestMetricsQuery) (s
 		key      groupKey
 		duration []int64
 		ttft     []int64
-		outSum   int64
-		durSum   int64
+		speedOut int64
+		speedDur int64
 	}
 	add := func(a *acc, dur int64, first, out sql.NullInt64) {
 		a.duration = append(a.duration, dur)
 		if first.Valid {
 			a.ttft = append(a.ttft, first.Int64)
 		}
-		if out.Valid && out.Int64 > 0 && dur > 0 {
-			a.outSum += out.Int64
-			a.durSum += dur
+		if out.Valid && out.Int64 >= 2 && first.Valid && dur-first.Int64 >= store.SpeedMinWindowMS {
+			a.speedOut += out.Int64
+			a.speedDur += dur - first.Int64
 		}
 	}
 	build := func(a *acc) store.RequestMetrics {
 		m := store.RequestMetrics{Slot: a.key.slot, Group: a.key.group, Duration: latencyStats(a.duration), TTFT: latencyStats(a.ttft)}
-		if a.durSum > 0 && a.outSum > 0 {
-			v := float64(a.outSum) * 1000 / float64(a.durSum)
+		if a.speedDur > 0 && a.speedOut > 0 {
+			v := float64(a.speedOut) * 1000 / float64(a.speedDur)
 			m.TPSAvg = &v
 		}
 		return m

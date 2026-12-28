@@ -531,6 +531,10 @@ type RequestMetrics struct {
 	Group    string
 	Duration LatencyStats // 成功请求的总耗时
 	TTFT     LatencyStats // 成功流式请求的首字耗时（first_token_ms 非空）
-	// TPSAvg 是输出速度：1000 × 输出 token 合计 ÷ 耗时合计，只算成功、有输出、耗时 > 0 的请求；没有样本时 nil。
+	// TPSAvg 是首字后的输出速度：1000 × 输出 token 合计 ÷（耗时 - 首字）合计，只算成功、输出至少 2 个 token、
+	// first_token_ms 非空且首字后不少于 SpeedMinWindowMS 的请求；没有样本时 nil。
 	TPSAvg *float64
 }
+
+// SpeedMinWindowMS 是算输出速度所需的最短首字后时间窗（毫秒）：只有几毫秒的请求会算出几千 tok/s 的噪声值，不算。
+const SpeedMinWindowMS = 50

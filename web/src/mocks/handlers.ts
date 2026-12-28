@@ -83,9 +83,9 @@ export function performanceOf(rs: readonly MockRequest[]): C.Performance {
   const ok = rs.filter((r) => r.outcome === "ok")
   let output = 0, ms = 0
   for (const r of ok) {
-    if (r.tokens && r.tokens.output > 0 && r.durationMs > 0) {
+    if (r.tokens && r.tokens.output >= 2 && r.firstTokenMs != null && r.durationMs - r.firstTokenMs >= 50) {
       output += r.tokens.output
-      ms += r.durationMs
+      ms += r.durationMs - r.firstTokenMs
     }
   }
   return {
@@ -95,9 +95,10 @@ export function performanceOf(rs: readonly MockRequest[]): C.Performance {
   }
 }
 
-/** 单行输出速度：output_tokens × 1000 ÷ duration_ms。 */
+/** 单行首字后输出速度：output_tokens × 1000 ÷（duration_ms - first_token_ms）。 */
 function tpsOf(r: MockRequest) {
-  return r.outcome === "ok" && r.tokens && r.tokens.output > 0 && r.durationMs > 0 ? r.tokens.output * 1000 / r.durationMs : null
+  return r.outcome === "ok" && r.tokens && r.tokens.output >= 2 && r.firstTokenMs != null && r.durationMs - r.firstTokenMs >= 50
+    ? r.tokens.output * 1000 / (r.durationMs - r.firstTokenMs) : null
 }
 
 /** 一批请求的计数，口径照 contract 的 Outcome。 */

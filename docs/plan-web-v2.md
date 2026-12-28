@@ -732,10 +732,10 @@ sub2api 的做法：明细 `usage_logs` 保留 90 天，小时汇总 180 天，�
 | 指标 | 定义 |
 |---|---|
 | `first_token_ms` | 收到请求 → 上游第一个语义内容块（文字、思考或工具调用）的时间。只在成功的客户端流式对话请求上记（`ClientStream`、操作是对话、上游实际按 SSE/WS 回）；非流式、失败、旧记录是 NULL。重试只在出内容前发生，所以包含重试等待。取第一个内容块（`ir.HasContent`，跳过 `message_start` 等元数据）；Chat 纯工具调用由解码器的 `Content` 提前标出来，不等到流尾补块。 |
-| 行上的 `tps` | `output_tokens × 1000 ÷ duration_ms`，只给成功、有输出、耗时大于 0 的请求；不存列，查询时算。 |
+| 行上的 `tps` | 首字后输出速度：`output_tokens × 1000 ÷（duration_ms - first_token_ms）`，只给成功、输出至少 2 个 token、有首字且首字后至少 50ms 的请求；不存列，查询时算。旧记录没有首字，是 null。 |
 | `duration_ms` 性能 | 成功请求的总耗时（不含测试连接、本地数 token；本地数 token 没有 `transport`；第 25 版迁移以前、`transport` 为空的旧请求也不进性能统计，只进计数）。 |
 | TTFT 分布 | 成功请求里 `first_token_ms` 非空的那部分，samples 是样本数；`avg`、p50、p95。分位用线性插值（同 PostgreSQL `percentile_cont`），四舍五入到整数毫秒。 |
-| `avg_tps` | 同批请求 `1000 × 输出 token 合计 ÷ 耗时合计`（耗时加权，对齐 sub2api 的 `avg_tokens_per_sec`）；没有样本时 null，不写 0。 |
+| `avg_tps` | 同批请求首字后输出速度：`1000 × 输出 token 合计 ÷（耗时 - 首字）合计`；只算有效速度样本（同上的条件）；没有样本时 null，不写 0。 |
 | TPM | 四类 token 合计（未缓存输入、缓存读、缓存写、输出）÷ 分钟数。Dashboard 流量卡是最近 1 小时 ÷ 60；趋势图是每个时间槽 token 合计 ÷ 槽的分钟数（今天 60、7d/30d 1440；没有 token 的槽断开，未结束的当前槽按完整槽长算，偏低）。 |
 
 - 表结构第 28 版加 `requests.first_token_ms BIGINT`（可空）；核心在 `reading.take` 记第一次 `Step.Content`（或 `Step.Flush` 带载荷），写回请求记录。

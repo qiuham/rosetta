@@ -99,7 +99,7 @@ export type LatencyStats = {
 /**
  * 一组成功请求的性能（12-27 加）。只算成功、非测试连接、非本地数 token 的请求；失败请求不进这里的耗时/首字/速度。
  * ttft_ms 只算流式请求里记了 first_token_ms 的（非流式、旧记录不进）；duration_ms 算所有成功请求。
- * avg_tps = 1000 × 输出 token 合计 ÷ 耗时合计，只算成功、有输出、耗时大于 0 的请求；没有样本时 null。
+ * avg_tps = 首字后输出速度：1000 × 输出 token 合计 ÷（耗时 - 首字）合计，只算成功、输出至少 2 个 token、有首字且首字后至少 50ms 的请求；没有样本时 null。
  * 注意：第 25 版迁移以前的旧请求 transport 为空，不算进这里的耗时/首字/速度（只算进 Counts）。
  */
 export type Performance = {
@@ -565,7 +565,7 @@ export type RequestRow = {
   duration_ms: number
   /** 12-27 加：流式成功请求的首字耗时（收到请求到上游第一个语义内容块，含思考/工具调用），毫秒；非流式、失败、旧记录是 null。 */
   first_token_ms: number | null
-  /** 12-27 加：输出速度（output_tokens × 1000 ÷ duration_ms）；没有输出或耗时 0 时 null。 */
+  /** 12-27 加：首字后输出速度（output_tokens × 1000 ÷（duration_ms - first_token_ms））；输出不足 2 个、没有首字或首字后不足 50ms 时 null。 */
   tps: number | null
   /** 请求当时 key 的主人（快照）。 */
   user: string

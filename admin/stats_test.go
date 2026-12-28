@@ -405,13 +405,13 @@ func TestPerformanceMetrics(t *testing.T) {
 			TPS *float64
 		}{x.FirstTokenMS, x.TPS}
 	}
-	if x := rows["p1"]; x.FT == nil || *x.FT != 500 || x.TPS == nil || *x.TPS != 100 {
+	if x := rows["p1"]; x.FT == nil || *x.FT != 500 || x.TPS == nil || fmt.Sprintf("%.3f", *x.TPS) != "133.333" {
 		t.Fatalf("p1 行：%+v", x)
 	}
-	if x := rows["p2"]; x.FT == nil || *x.FT != 900 || x.TPS == nil || *x.TPS != 75 {
+	if x := rows["p2"]; x.FT == nil || *x.FT != 900 || x.TPS == nil || fmt.Sprintf("%.3f", *x.TPS) != "96.774" {
 		t.Fatalf("p2 行：%+v", x)
 	}
-	if x := rows["p3"]; x.FT != nil || x.TPS == nil || *x.TPS != 100 {
+	if x := rows["p3"]; x.FT != nil || x.TPS != nil {
 		t.Fatalf("p3 行：%+v", x)
 	}
 	if x := rows["fail"]; x.FT != nil || x.TPS != nil {
@@ -420,7 +420,7 @@ func TestPerformanceMetrics(t *testing.T) {
 	sum := page.Summary.Performance
 	if sum.TTFT.Samples != 2 || sum.TTFT.Avg == nil || *sum.TTFT.Avg != 700 || *sum.TTFT.P50 != 700 || *sum.TTFT.P95 != 880 ||
 		sum.Duration.Samples != 3 || *sum.Duration.P50 != 2000 || *sum.Duration.P95 != 3800 ||
-		sum.AvgTPS == nil || fmt.Sprintf("%.3f", *sum.AvgTPS) != "85.714" {
+		sum.AvgTPS == nil || fmt.Sprintf("%.3f", *sum.AvgTPS) != "108.696" {
 		t.Fatalf("summary performance：%+v", sum)
 	}
 	// 测试连接（test=1）和本地数 token（transport 空）不进性能统计。
@@ -467,7 +467,7 @@ func TestPerformanceMetrics(t *testing.T) {
 		} `json:"performance"`
 	}
 	must(t, json.Unmarshal([]byte(raw), &st))
-	if st.Performance == nil || st.Performance.Duration.Samples != 3 || st.Performance.AvgTPS == nil || fmt.Sprintf("%.3f", *st.Performance.AvgTPS) != "85.714" {
+	if st.Performance == nil || st.Performance.Duration.Samples != 3 || st.Performance.AvgTPS == nil || fmt.Sprintf("%.3f", *st.Performance.AvgTPS) != "108.696" {
 		t.Fatalf("stats total performance：%s", raw)
 	}
 	for _, row := range st.Rows {
