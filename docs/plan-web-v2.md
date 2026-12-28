@@ -735,13 +735,12 @@ sub2api 的做法：明细 `usage_logs` 保留 90 天，小时汇总 180 天，�
 | 行上的 `tps` | `output_tokens × 1000 ÷ duration_ms`，只给成功、有输出、耗时大于 0 的请求；不存列，查询时算。 |
 | `duration_ms` 性能 | 成功请求的总耗时（不含测试连接、本地数 token；本地数 token 没有 `transport`；第 25 版迁移以前、`transport` 为空的旧请求也不进性能统计，只进计数）。 |
 | TTFT 分布 | 成功请求里 `first_token_ms` 非空的那部分，samples 是样本数；`avg`、p50、p95。分位用线性插值（同 PostgreSQL `percentile_cont`），四舍五入到整数毫秒。 |
-| `avg_tps` | 端到端速度：同批请求 `1000 × 输出 token 合计 ÷ 耗时合计`（耗时加权，对齐 sub2api 的 `avg_tokens_per_sec`）；没有样本时 null，不写 0。 |
-| `decode_tps` / `avg_decode_tps` | 首字后生成速度估算：行级 `output_tokens × 1000 ÷ (duration_ms - first_token_ms)`；汇总 `1000 × 输出 token 合计 ÷（duration_ms - first_token_ms）合计`。只算成功、输出至少 2 个 token、`first_token_ms` 非空且首字后 >= 50ms 的请求；`decode_tps_samples` 是汇总样本数，无样本 null。输出 token 含推理 token；上游隐藏推理（如 Codex 不流式吐思考）时分子含隐藏推理、分母却扣掉那段时间，估算会偏高，不能当纯解码速度。旧记录没有首字，显示 —。 |
+| `avg_tps` | 同批请求 `1000 × 输出 token 合计 ÷ 耗时合计`（耗时加权，对齐 sub2api 的 `avg_tokens_per_sec`）；没有样本时 null，不写 0。 |
 | TPM | 四类 token 合计（未缓存输入、缓存读、缓存写、输出）÷ 分钟数。Dashboard 流量卡是最近 1 小时 ÷ 60；趋势图是每个时间槽 token 合计 ÷ 槽的分钟数（今天 60、7d/30d 1440；没有 token 的槽断开，未结束的当前槽按完整槽长算，偏低）。 |
 
 - 表结构第 28 版加 `requests.first_token_ms BIGINT`（可空）；核心在 `reading.take` 记第一次 `Step.Content`（或 `Step.Flush` 带载荷），写回请求记录。
-- API：`RequestRow` 加 `first_token_ms`、`tps`（端到端）、`decode_tps`（首字后估算）；`RequestSummary` 加 `performance`（翻页传 `summary=0` 跳过统计，不再每页全量重扫）；`/api/stats?metrics=1` 的行和 total 加 `performance`（others 不挂分位；总 performance 总是一个对象，没有样本时 samples=0；时间最长 400 天）；`/api/dashboard` 加 `performance`、`series[i].performance`、`traffic.tokens_per_min`。
-- 网页：请求页顶部请求数/成功率/平均耗时/首字 P50、P95/整体速度/生成速度（估算）/Token/缓存命中率，表格加首字、整体速度、生成速度列，详情加首字耗时、生成速度（估算）和整体速度；仪表盘加每分钟 Token、平均首字、整体速度、生成速度（估算）卡，趋势可切首字、速度、TPM，加按模型/平台/账号/API 密钥的性能表（同时列整体速度和生成速度估算，悬停看样本数）。
+- API：`RequestRow` 加 `first_token_ms`、`tps`；`RequestSummary` 加 `performance`（翻页传 `summary=0` 跳过统计，不再每页全量重扫）；`/api/stats?metrics=1` 的行和 total 加 `performance`（others 不挂分位；总 performance 总是一个对象，没有样本时 samples=0；时间最长 400 天）；`/api/dashboard` 加 `performance`、`series[i].performance`、`traffic.tokens_per_min`。
+- 网页：请求页顶部请求数/成功率/平均耗时/首字 P50、P95/平均速度/Token/缓存命中率，表格加首字、速度列，详情加首字耗时、输出速度；仪表盘加每分钟 Token、平均首字、平均速度卡，趋势可切首字、速度、TPM，加按模型/平台/账号/API 密钥的性能表。
 - 性能口径只算成功请求，所以和 `summary.avg_duration_ms`（含失败请求，保留旧口径）可能不同；页面上的“首字”是端到端首个内容块延迟，含重试等待和思考时间，不是纯解码 TPOT。
 - 实现：`Store.RequestMetrics` 一次扫描按时间槽/维度只取成功行，在 Go 里同时累计各行和总计、排序算分位。30 天几十万行仍可接受；更大时间窗（`/stats` 最多 400 天）以后要加预聚合直方图。
 - 首字的语义判断：Chat 和 Antigravity 解码器显式给 `Step.Content`/`ContentSet`（只带签名的空思考块、只有 index/type 的空工具片段不算），其余读者按 `Step.Flush` 带载荷兜底；`first_token_ms` 夹在 `[0, duration_ms]`。

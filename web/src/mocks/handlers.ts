@@ -81,35 +81,23 @@ function latencyOf(vals: readonly number[]): C.LatencyStats {
 /** 一批成功请求的性能（不含失败、测试连接和本地数 token；mock 里没有后两样）。 */
 export function performanceOf(rs: readonly MockRequest[]): C.Performance {
   const ok = rs.filter((r) => r.outcome === "ok")
-  let output = 0, ms = 0, decodeOutput = 0, decodeMs = 0, decodeSamples = 0
+  let output = 0, ms = 0
   for (const r of ok) {
     if (r.tokens && r.tokens.output > 0 && r.durationMs > 0) {
       output += r.tokens.output
       ms += r.durationMs
-      if (r.tokens.output >= 2 && r.firstTokenMs != null && r.durationMs - r.firstTokenMs >= 50) {
-        decodeOutput += r.tokens.output
-        decodeMs += r.durationMs - r.firstTokenMs
-        decodeSamples++
-      }
     }
   }
   return {
     ttft_ms: latencyOf(ok.map((r) => r.firstTokenMs).filter((v): v is number => v != null)),
     duration_ms: latencyOf(ok.map((r) => r.durationMs)),
     avg_tps: ms > 0 && output > 0 ? output * 1000 / ms : null,
-    avg_decode_tps: decodeMs > 0 && decodeOutput > 0 ? decodeOutput * 1000 / decodeMs : null,
-    decode_tps_samples: decodeSamples,
   }
 }
 
 /** 单行输出速度：output_tokens × 1000 ÷ duration_ms。 */
 function tpsOf(r: MockRequest) {
   return r.outcome === "ok" && r.tokens && r.tokens.output > 0 && r.durationMs > 0 ? r.tokens.output * 1000 / r.durationMs : null
-}
-
-function decodeTpsOf(r: MockRequest) {
-  return r.outcome === "ok" && r.tokens && r.tokens.output >= 2 && r.firstTokenMs != null && r.durationMs - r.firstTokenMs >= 50
-    ? r.tokens.output * 1000 / (r.durationMs - r.firstTokenMs) : null
 }
 
 /** 一批请求的计数，口径照 contract 的 Outcome。 */
@@ -238,7 +226,7 @@ function toRequest(r: MockRequest, admin: boolean): C.RequestRow {
     harness: harnessOf(r),
     seq: r.seq, at: stamp(r.at), request_id: r.requestId, key: r.key, model: r.model,
     account: admin ? r.account : "", platform: admin ? r.platform : "",
-    attempts: r.attempts, status: r.status, duration_ms: r.durationMs, first_token_ms: r.firstTokenMs, tps: tpsOf(r), decode_tps: decodeTpsOf(r),
+    attempts: r.attempts, status: r.status, duration_ms: r.durationMs, first_token_ms: r.firstTokenMs, tps: tpsOf(r),
     user: r.user, outcome: r.outcome,
     tokens: r.tokens ? tokensBody(r.tokens) : null, test: false,
     transport: transportOf(r), upstream_transport: admin ? upstreamOf(r) : "", ...(admin ? failOf(r) : { fail: "", events: "" }),
@@ -664,8 +652,6 @@ const impl: Record<EndpointKey, Impl> = {
         ttft_ms: { avg: null, p50: null, p95: null, samples: 0 },
         duration_ms: { avg: null, p50: null, p95: null, samples: 0 },
         avg_tps: null,
-        avg_decode_tps: null,
-        decode_tps_samples: 0,
       },
       tokens: { input: 0, cache_read: 0, cache_write: 0, output: 0, total: 0, hit_rate: null },
     } : {

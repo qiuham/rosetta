@@ -135,8 +135,6 @@ const noPerformance: Performance = {
   ttft_ms: { avg: null, p50: null, p95: null, samples: 0 },
   duration_ms: { avg: null, p50: null, p95: null, samples: 0 },
   avg_tps: null,
-  avg_decode_tps: null,
-  decode_tps_samples: 0,
 }
 
 export function RequestsPage() {
@@ -206,14 +204,13 @@ export function RequestsPage() {
     <>
       <PageHeader title="请求记录" actions={<Button variant="outline" size="sm" onClick={() => setTick((n) => n + 1)}><RefreshCwIcon data-icon="inline-start" />刷新</Button>} />
 
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 2xl:grid-cols-8">
         <StatCard label="请求数" loading={!sum && loading} value={sum ? formatCount(sum.requests) : "—"} />
         <StatCard label="成功率" loading={!sum && loading} value={sum ? formatRate(sum.success_rate) : "—"} />
         <StatCard label="平均耗时" loading={!sum && loading} value={sum?.avg_duration_ms != null ? formatDuration(sum.avg_duration_ms) : "—"} />
         <StatCard label="首字 P50" loading={!sum && loading} value={sum?.performance.ttft_ms.p50 != null ? formatDuration(sum.performance.ttft_ms.p50) : "—"} />
         <StatCard label="首字 P95" loading={!sum && loading} value={sum?.performance.ttft_ms.p95 != null ? formatDuration(sum.performance.ttft_ms.p95) : "—"} />
-        <StatCard label="整体速度" loading={!sum && loading} value={formatTPS(sum?.performance.avg_tps)} />
-        <StatCard label="生成速度（估算）" loading={!sum && loading} value={formatTPS(sum?.performance.avg_decode_tps)} />
+        <StatCard label="平均速度" loading={!sum && loading} value={formatTPS(sum?.performance.avg_tps)} />
         <StatCard label="Token" loading={!sum && loading} value={sum ? formatCount(sum.tokens.total) : "—"} />
         <StatCard label="缓存命中率" loading={!sum && loading} value={sum ? formatRate(sum.tokens.hit_rate, 1) : "—"} />
       </div>

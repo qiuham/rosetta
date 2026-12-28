@@ -29,7 +29,7 @@ const tokenConfig = {
 
 const hitConfig = { hit_rate: { label: "缓存命中率", color: "var(--chart-1)" } } satisfies ChartConfig
 const ttftConfig = { ttft_ms: { label: "首字耗时", color: "var(--chart-2)" } } satisfies ChartConfig
-const tpsConfig = { tps: { label: "整体速度", color: "var(--chart-3)" } } satisfies ChartConfig
+const tpsConfig = { tps: { label: "输出速度", color: "var(--chart-3)" } } satisfies ChartConfig
 const tpmConfig = { tpm: { label: "每分钟 Token", color: "var(--chart-4)" } } satisfies ChartConfig
 
 type Metric = "requests" | "tokens" | "hit_rate" | "ttft" | "tps" | "tpm"
@@ -59,7 +59,7 @@ function tickInterval(range: Range, narrow: boolean) {
  *   - Token：堆叠柱，缓存读取、未缓存输入、缓存写入、输出；
  *   - 命中率：折线，缓存命中率（没有 token 的段断开）；
  *   - 首字：折线，平均首字耗时（没有流式成功样本的段断开）；
- *   - 速度：折线，整体输出速度（输出 token ÷ 总耗时，含首字等待；没有样本的段断开）；
+ *   - 速度：折线，平均输出速度（没有有用量的成功请求的段断开）；
  *   - TPM：折线，这一段时间槽里每分钟 token（四类 token 合计 ÷ 槽的分钟数；没 token 的槽断开，未结束的槽按完整槽长算）。
  * 今天按小时 24 根，7 天、30 天按天（北京时间）。
  */
@@ -125,7 +125,7 @@ export function TrendChart({ title, series, range, loading }: {
         : metric === "tokens" ? stacked(tokenConfig)
         : metric === "hit_rate" ? line(hitConfig, "hit_rate", (v) => formatRate(v, 0), (v) => `缓存命中率 ${formatRate(v, 1)}`, [0, 1])
         : metric === "ttft" ? line(ttftConfig, "ttft_ms", (v) => formatDuration(v), (v) => `首字 ${formatDuration(v)}`)
-        : metric === "tps" ? line(tpsConfig, "tps", (v) => v >= 100 ? String(Math.round(v)) : v.toFixed(1), (v) => `整体速度 ${formatTPS(v)}`)
+        : metric === "tps" ? line(tpsConfig, "tps", (v) => v >= 100 ? String(Math.round(v)) : v.toFixed(1), (v) => `速度 ${formatTPS(v)}`)
         : line(tpmConfig, "tpm", (v) => formatCount(v), (v) => `每分钟 ${formatCount(v)} Token`)}
       </CardContent>
     </Card>

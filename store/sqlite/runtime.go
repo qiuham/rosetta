@@ -272,14 +272,11 @@ func (d *DB) RequestMetrics(ctx context.Context, q store.RequestMetricsQuery) (s
 		group string
 	}
 	type acc struct {
-		key          groupKey
-		duration     []int64
-		ttft         []int64
-		outSum       int64
-		durSum       int64
-		decodeOutSum int64
-		decodeDurSum int64
-		decodeN      int
+		key      groupKey
+		duration []int64
+		ttft     []int64
+		outSum   int64
+		durSum   int64
 	}
 	add := func(a *acc, dur int64, first, out sql.NullInt64) {
 		a.duration = append(a.duration, dur)
@@ -289,11 +286,6 @@ func (d *DB) RequestMetrics(ctx context.Context, q store.RequestMetricsQuery) (s
 		if out.Valid && out.Int64 > 0 && dur > 0 {
 			a.outSum += out.Int64
 			a.durSum += dur
-			if first.Valid && out.Int64 >= 2 && dur-first.Int64 >= store.DecodeMinWindowMS {
-				a.decodeOutSum += out.Int64
-				a.decodeDurSum += dur - first.Int64
-				a.decodeN++
-			}
 		}
 	}
 	build := func(a *acc) store.RequestMetrics {
@@ -301,11 +293,6 @@ func (d *DB) RequestMetrics(ctx context.Context, q store.RequestMetricsQuery) (s
 		if a.durSum > 0 && a.outSum > 0 {
 			v := float64(a.outSum) * 1000 / float64(a.durSum)
 			m.TPSAvg = &v
-		}
-		m.DecodeTPSSamples = a.decodeN
-		if a.decodeDurSum > 0 && a.decodeOutSum > 0 {
-			v := float64(a.decodeOutSum) * 1000 / float64(a.decodeDurSum)
-			m.DecodeTPSAvg = &v
 		}
 		return m
 	}
