@@ -491,6 +491,10 @@ func parseStatsQuery(r *http.Request, me string, admin bool, now time.Time) (sta
 // body 把计数写成 /stats 的正文。按时间分：每段一行，没有请求的段也在，按时间先后，不截；
 // 按列分：按请求数倒序（一样多按名字），limit 以外的合进 others。
 func (sq statsQuery) body(cs []store.RequestCount) statsBody {
+	// 分成平台、账号时，选号前就失败的请求、本地数 token 的请求没有平台和账号，不算进这两个分布（可用性状态条也是这个口径）。
+	if sq.q.By == store.DimPlatform || sq.q.By == store.DimAccount {
+		cs = slices.DeleteFunc(cs, func(c store.RequestCount) bool { return c.Group == "" })
+	}
 	b := statsBody{By: sq.by, From: stamp(sq.q.From), To: stamp(sq.q.To), Rows: []statsRow{}}
 	total := sum(cs)
 	b.Total = total.body()

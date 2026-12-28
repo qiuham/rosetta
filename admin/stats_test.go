@@ -318,3 +318,26 @@ func TestRequestDetailTest(t *testing.T) {
 	e.get(fmt.Sprint("/api/requests/", seq), &d)
 	same(t, "测试请求的详情", d.RequestID, "t1")
 }
+
+// 选号前就失败的请求、本地数 token 的请求没有平台和账号：按平台/账号的分布不算它们，按模型等维度照常算。
+func TestStatsSkipsNoPlatform(t *testing.T) {
+	e := newEnv(t, nil)
+	must(t, e.st.AddRequests(context.Background(), []store.RequestRecord{
+		{At: start, RequestID: "p1", Key: "statstest", User: "tester", Model: "m1", Platform: "openai", Account: "cx01", Attempts: 1, Status: 200},
+		{At: start, RequestID: "p2", Key: "statstest", User: "tester", Model: "m1", Attempts: 0, Status: 400},
+	}))
+	get := func(q string) statsBody {
+		var s statsBody
+		e.get("/api/stats?"+q, &s)
+		return s
+	}
+	if s := get("range=today&by=platform&key=statstest"); s.rows() != "openai=1" || s.Total.Requests != 1 {
+		t.Fatalf("按平台：%s total=%d", s.rows(), s.Total.Requests)
+	}
+	if s := get("range=today&by=account&key=statstest"); s.rows() != "cx01=1" || s.Total.Requests != 1 {
+		t.Fatalf("按账号：%s total=%d", s.rows(), s.Total.Requests)
+	}
+	if s := get("range=today&by=model&key=statstest"); s.rows() != "m1=2" || s.Total.Requests != 2 {
+		t.Fatalf("按模型照常算：%s total=%d", s.rows(), s.Total.Requests)
+	}
+}

@@ -53,7 +53,7 @@ fi
 since=""
 if [[ -n $parent ]]; then
   ptree=$(git rev-parse "$parent^{tree}")
-  since=$(git log --format='%H %T' main | awk -v t="$ptree" '$2 == t {print $1; exit}')
+  since=$(git log --format='%H %T' main | awk -v t="$ptree" '$2 == t {print $1; exit}' || true)
 fi
 if [[ -z $parent ]]; then
   notes="首个公开版本。"
