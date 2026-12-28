@@ -35,12 +35,13 @@ const (
 	ReasonCapacity        Reason = "capacity"
 	ReasonManual          Reason = "manual"
 	ReasonDisabled        Reason = "disabled" // 上游说号被停用（封号）：号已停用，等人工启用
+	ReasonModelMissing    Reason = "model_missing"
 )
 
 // reasons 是认识的冷却原因。
 var reasons = map[Reason]bool{
 	ReasonWindowExhausted: true, ReasonRateLimited: true, ReasonAuth: true,
-	ReasonCapacity: true, ReasonManual: true, ReasonDisabled: true,
+	ReasonCapacity: true, ReasonManual: true, ReasonDisabled: true, ReasonModelMissing: true,
 }
 
 // ParseReason 检查规则里写的冷却原因。不认识的返回 false。
@@ -50,13 +51,21 @@ func ParseReason(s string) (Reason, bool) {
 	return r, reasons[r]
 }
 
-// Cooldown 是一条冷却记录。
+// Cooldown 是一条冷却记录。Model 为空是整个账号；非空只冷却这个路由键（模型）。
 type Cooldown struct {
 	Account string
+	Model   string
 	Until   time.Time
 	Reason  Reason
 	Rule    string // 哪条 error 规则定的
+	Level   int    // 连续退避级数（0 表示不是退避）
 }
+
+type coolKey struct {
+	account, model string
+}
+
+func keyOf(c Cooldown) coolKey { return coolKey{c.Account, c.Model} }
 
 // Pool 是账号池。并发安全。账号表不存在这里：每个请求从数据库读进内存的那份（store.Roster）传进来。
 type Pool struct {
@@ -65,15 +74,18 @@ type Pool struct {
 	saved CooldownStore              // 见 Persist；nil 表示只在内存里
 	log   *slog.Logger
 	mu    sync.Mutex
-	cool  map[string]Cooldown // 按账号名
-	next  map[string]int      // 每个上游轮到第几个账号
+	cool  map[coolKey]Cooldown // 按（账号，模型）记；model 空是整个账号
+	next  map[string]int       // 每个上游轮到第几个账号
 
-	// 和存储同步（见 syncEvery）。seq 是本进程改冷却的次数；mod 记每个号最后一次在本进程改时的 seq：
-	// 重读开始以后本进程又改过的号不拿读到的盖（读的时候本进程的新冷却可能还没写进存储）。
-	seq     uint64
-	mod     map[string]uint64
-	synced  time.Time
-	syncing bool
+	// 和存储同步（见 syncEvery）。seq 是本进程改冷却的次数；mod 记每条冷却最后一次在本进程改时的 seq：
+	// 重读开始以后本进程又改过的条目不拿读到的盖（读的时候本进程的新冷却可能还没写进存储）。
+	seq    uint64
+	mod    map[coolKey]uint64
+	levels map[coolKey]int // 连续退避级数；成功后清零，冷却暂时到期也保留
+
+	persistMu sync.Mutex // 同一时刻只写一条冷却到存储；写入时总是取内存里的最新状态，避免旧请求把新级数/时刻覆盖回去
+	synced    time.Time
+	syncing   bool
 }
 
 // New 建一个账号池。now 为 nil 时用 time.Now。
@@ -81,7 +93,7 @@ func New(now func() time.Time) *Pool {
 	if now == nil {
 		now = time.Now
 	}
-	return &Pool{now: now, cool: map[string]Cooldown{}, next: map[string]int{}, mod: map[string]uint64{}}
+	return &Pool{now: now, cool: map[coolKey]Cooldown{}, next: map[string]int{}, mod: map[coolKey]uint64{}, levels: map[coolKey]int{}}
 }
 
 // SetProbe 设一个检查函数：挑号时碰上因“令牌不可用”（ReasonAuth）在冷却的账号，先问它一次，
@@ -93,6 +105,7 @@ func (p *Pool) SetProbe(f func(account.Account) bool) { p.probe = f }
 // CooldownStore 存冷却。store.Store 满足它。
 type CooldownStore interface {
 	SaveCooldown(ctx context.Context, c store.Cooldown) error
+	ClearCooldowns(ctx context.Context, account string) error
 	Cooldowns(ctx context.Context, now time.Time) ([]store.Cooldown, error)
 }
 
@@ -110,20 +123,24 @@ func (p *Pool) Persist(ctx context.Context, st CooldownStore, log *slog.Logger) 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, c := range cs {
-		p.cool[c.Account] = fromStore(c)
+		k := coolKey{c.Account, c.Model}
+		p.cool[k] = fromStore(c)
+		if c.Level > 0 {
+			p.levels[k] = c.Level
+		}
 	}
 	p.synced = p.now()
 	return nil
 }
 
 func fromStore(c store.Cooldown) Cooldown {
-	return Cooldown{Account: c.Account, Until: c.Until, Reason: Reason(c.Reason), Rule: c.Rule}
+	return Cooldown{Account: c.Account, Model: c.Model, Until: c.Until, Reason: Reason(c.Reason), Rule: c.Rule, Level: c.Level}
 }
 
-// touch 记本进程改了 id 的冷却（拿着 mu 调用）。
-func (p *Pool) touch(id string) {
+// touch 记本进程改了 key 的冷却（拿着 mu 调用）。
+func (p *Pool) touch(k coolKey) {
 	p.seq++
-	p.mod[id] = p.seq
+	p.mod[k] = p.seq
 }
 
 // sync 离上次重读超过 syncEvery 时从存储重读冷却：存储里有的按存储的，存储里没有（已到期、被撤掉）的删掉；
@@ -150,16 +167,22 @@ func (p *Pool) sync(now time.Time) {
 		p.log.Warn("从数据库重读冷却失败", "err", err)
 		return
 	}
-	fresh := make(map[string]bool, len(cs))
+	fresh := make(map[coolKey]bool, len(cs))
 	for _, c := range cs {
-		fresh[c.Account] = true
-		if p.mod[c.Account] <= from {
-			p.cool[c.Account] = fromStore(c)
+		k := coolKey{c.Account, c.Model}
+		fresh[k] = true
+		if p.mod[k] <= from {
+			p.cool[k] = fromStore(c)
+			if c.Level > 0 {
+				p.levels[k] = c.Level
+			} else {
+				delete(p.levels, k)
+			}
 		}
 	}
-	for id := range p.cool {
-		if !fresh[id] && p.mod[id] <= from {
-			delete(p.cool, id)
+	for k := range p.cool {
+		if !fresh[k] && p.mod[k] <= from {
+			delete(p.cool, k)
 		}
 	}
 }
@@ -198,7 +221,7 @@ func (p *Pool) Pick(accts []account.Account, exclude map[string]bool) (account.A
 	var lifted *Cooldown // 查过凭据提前撤掉的冷却：放开锁以后在存储里也撤掉
 	defer func() {
 		if lifted != nil {
-			p.save(Cooldown{Account: lifted.Account, Until: now, Reason: lifted.Reason, Rule: lifted.Rule})
+			p.persist(coolKey{lifted.Account, ""}, &Cooldown{Account: lifted.Account, Until: now, Reason: lifted.Reason, Rule: lifted.Rule})
 		}
 	}()
 	p.mu.Lock()
@@ -210,7 +233,8 @@ func (p *Pool) Pick(accts []account.Account, exclude map[string]bool) (account.A
 		if exclude[a.ID] {
 			continue
 		}
-		if c, ok := p.cool[a.ID]; ok {
+		k := coolKey{a.ID, ""}
+		if c, ok := p.cool[k]; ok {
 			if now.Before(c.Until) && !(c.Reason == ReasonAuth && p.probe != nil && p.probe(a)) {
 				if earliest == nil || c.Until.Before(earliest.Until) {
 					earliest = &c
@@ -219,9 +243,9 @@ func (p *Pool) Pick(accts []account.Account, exclude map[string]bool) (account.A
 			}
 			if now.Before(c.Until) {
 				lifted = &c
-				p.touch(a.ID)
+				p.touch(k)
 			}
-			delete(p.cool, a.ID)
+			delete(p.cool, k)
 		}
 		p.next[up] = (start + i + 1) % n
 		return a, nil
@@ -232,7 +256,7 @@ func (p *Pool) Pick(accts []account.Account, exclude map[string]bool) (account.A
 	return account.Account{}, &AllCoolingError{Until: earliest.Until, Reason: earliest.Reason}
 }
 
-// Cool 冷却一个账号。同一个账号只延长不缩短；超过 MaxCooldown 截到 MaxCooldown。
+// Cool 冷却一个账号或这个账号的一个模型。同一条只延长不缩短；超过 MaxCooldown 截到 MaxCooldown。
 // Until 不晚于现在的记录不生效。生效的冷却写进存储（Persist 给了的话）。
 func (p *Pool) Cool(c Cooldown) {
 	now := p.now()
@@ -242,59 +266,173 @@ func (p *Pool) Cool(c Cooldown) {
 	if limit := now.Add(MaxCooldown); c.Until.After(limit) {
 		c.Until = limit
 	}
+	k := keyOf(c)
 	p.mu.Lock()
-	if old, ok := p.cool[c.Account]; ok && !c.Until.After(old.Until) {
+	if old, ok := p.cool[k]; ok && !c.Until.After(old.Until) {
 		p.mu.Unlock()
 		return
 	}
-	p.cool[c.Account] = c
-	p.touch(c.Account)
+	p.cool[k] = c
+	p.touch(k)
 	p.mu.Unlock()
-	p.save(c)
+	p.persist(k, nil)
 }
 
-// save 把冷却写进存储（Persist 给了的话）。Until 不晚于现在的记录在存储里等于撤掉。写失败只记 Warn。
-func (p *Pool) save(c Cooldown) {
+// CoolBackoff 按这个账号/模型连续失败的次数做指数退避：base × 2^(次数-1)，不超过 max 和 MaxCooldown。
+// 已经在这条冷却里（并发失败）不重复升级。级数存在内存里，也随生效的冷却写进 store；成功后 ResetLevel 清零并落库，
+// 重启时从没到期冷却的 level 恢复。
+func (p *Pool) CoolBackoff(c Cooldown, base, max time.Duration) {
+	if base <= 0 {
+		base = time.Second
+	}
+	if max <= 0 {
+		max = 30 * time.Minute
+	}
+	now := p.now()
+	k := keyOf(c)
+	p.mu.Lock()
+	if old, ok := p.cool[k]; ok && old.Until.After(now) {
+		p.mu.Unlock()
+		return
+	}
+	p.levels[k]++
+	level := p.levels[k]
+	d := base
+	for i := 1; i < level && d < max; i++ {
+		d *= 2
+	}
+	if d > max {
+		d = max
+	}
+	c.Until = now.Add(d)
+	if limit := now.Add(MaxCooldown); c.Until.After(limit) {
+		c.Until = limit
+	}
+	c.Level = level
+	// 和 Cool 一样：同一条只延长不缩短；这里已持有锁，直接写内存，解锁后落库。
+	if old, ok := p.cool[k]; ok && !c.Until.After(old.Until) {
+		p.mu.Unlock()
+		return
+	}
+	p.cool[k] = c
+	p.touch(k)
+	p.mu.Unlock()
+	p.persist(k, nil)
+}
+
+// ResetLevel 清掉这个账号和这个模型的连续退避级数（这次请求成功后调用）。
+func (p *Pool) ResetLevel(account, model string) {
+	if account == "" {
+		return
+	}
+	keys := []coolKey{{account, ""}}
+	if model != "" {
+		keys = append(keys, coolKey{account, model})
+	}
+	var changed []Cooldown
+	p.mu.Lock()
+	for _, k := range keys {
+		delete(p.levels, k)
+		p.touch(k)
+		if c, ok := p.cool[k]; ok && c.Level != 0 {
+			c.Level = 0
+			p.cool[k] = c
+			changed = append(changed, c)
+		}
+	}
+	p.mu.Unlock()
+	if len(changed) > 0 {
+		for _, c := range changed {
+			p.persist(coolKey{c.Account, c.Model}, nil)
+		}
+	}
+}
+
+// persist 把 key 当前的最新状态写进存储（Persist 给了的话）：先串行拿 persistMu，再读内存最新值，避免并发保存乱序
+// 把数据库覆盖回旧级数/旧时刻。内存里没有这条时用 fallback（例：提前撤掉冷却时写一条已到期的记录）。
+// 写失败只记 Warn。
+func (p *Pool) persist(k coolKey, fallback *Cooldown) {
 	if p.saved == nil {
 		return
 	}
-	err := p.saved.SaveCooldown(context.Background(), store.Cooldown{Account: c.Account, Until: c.Until, Reason: string(c.Reason), Rule: c.Rule})
+	p.persistMu.Lock()
+	defer p.persistMu.Unlock()
+	p.mu.Lock()
+	c, ok := p.cool[k]
+	if !ok && fallback != nil {
+		c, ok = *fallback, true
+	}
+	p.mu.Unlock()
+	if !ok {
+		return
+	}
+	p.saveRaw(c)
+}
+
+// saveRaw 把一条冷却写进存储；调用方拿着 persistMu。
+func (p *Pool) saveRaw(c Cooldown) {
+	if p.saved == nil {
+		return
+	}
+	err := p.saved.SaveCooldown(context.Background(), store.Cooldown{Account: c.Account, Model: c.Model, Until: c.Until,
+		Reason: string(c.Reason), Rule: c.Rule, Level: c.Level})
 	if err != nil {
-		p.log.Warn("冷却没写进数据库", "account", c.Account, "err", err)
+		p.log.Warn("冷却没写进数据库", "account", c.Account, "model", c.Model, "err", err)
 	}
 }
 
-// Active 返回还没结束的冷却，按账号名排序。给 /healthz 和测试看。
+// Active 返回还没结束的冷却，按账号名、模型排序。给 /healthz 和测试看。
 func (p *Pool) Active() []Cooldown {
 	now := p.now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	out := make([]Cooldown, 0, len(p.cool))
-	for id, c := range p.cool {
+	for k, c := range p.cool {
 		if !now.Before(c.Until) {
-			delete(p.cool, id)
+			delete(p.cool, k)
 			continue
 		}
 		out = append(out, c)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Account < out[j].Account })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Account != out[j].Account {
+			return out[i].Account < out[j].Account
+		}
+		return out[i].Model < out[j].Model
+	})
 	return out
 }
 
 // Sync 离上次从存储重读冷却超过 1 秒时重读一次（别的工作进程定的、撤的冷却 1 秒内看到）。新核心每秒拼快照前调。
 func (p *Pool) Sync() { p.sync(p.now()) }
 
-// Relieve 提前撤掉一个账号的冷却（例：令牌不可用的号重新登录过，查过凭据能用了），存储里也撤掉。没在冷却就什么都不做。
+// Relieve 提前撤掉一个账号的全部冷却（账号级和按模型的）并清零它的退避级数；例：重新登录或人工启用后。
+// 存储里也一起删掉（ClearCooldowns）。没在冷却就什么都不做。
 func (p *Pool) Relieve(id string) {
 	now := p.now()
+	p.persistMu.Lock()
+	defer p.persistMu.Unlock()
 	p.mu.Lock()
-	c, ok := p.cool[id]
-	if ok {
-		delete(p.cool, id)
-		p.touch(id)
+	had := false
+	for k, c := range p.cool {
+		if k.account != id {
+			continue
+		}
+		if now.Before(c.Until) {
+			had = true
+		}
+		delete(p.cool, k)
+		p.touch(k)
+	}
+	for k := range p.levels {
+		if k.account == id {
+			delete(p.levels, k)
+		}
 	}
 	p.mu.Unlock()
-	if ok && now.Before(c.Until) {
-		p.save(Cooldown{Account: id, Until: now, Reason: c.Reason, Rule: c.Rule})
+	if had && p.saved != nil {
+		if err := p.saved.ClearCooldowns(context.Background(), id); err != nil {
+			p.log.Warn("撤掉账号冷却没写进数据库", "account", id, "err", err)
+		}
 	}
 }

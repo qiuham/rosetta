@@ -26,12 +26,12 @@ type accountItem struct {
 	BaseURL  string            `json:"base_url"` // 号自己写的地址；空表示用插件设置的或插件的默认地址
 	Format   string            `json:"format"`   // 几种格式的插件（例 deepseek）的号的格式；别的插件为空
 	Platform string            `json:"platform"` // 号属于插件的哪个平台（例 deepseek）；插件只有一个平台时为空
-	Priority int               `json:"priority"` // 优先级，数小的先用
 	Options  string            `json:"options"`  // 号的设置（第 3 层，YAML 或 JSON 文本）
 	Headers  map[string]string `json:"headers"`  // 号的请求头；值为空串表示不发
 	Enabled  bool              `json:"enabled"`
 	// Paused 是人工暂停的号（store.Account.Paused）：enabled 为假，不接请求，令牌刷新、查额度、拉清单照做。
-	Paused bool `json:"paused"`
+	Paused         bool `json:"paused"`
+	DisableCooling bool `json:"disable_cooling"`
 	// 下面是状态。
 	CreatedAt       *string `json:"created_at"`
 	CredentialState string  `json:"credential_state"` // ok、relogin、needs_human；读不了凭据时为空
@@ -71,6 +71,7 @@ type accountItem struct {
 }
 
 type cooldownItem struct {
+	Model  string  `json:"model,omitempty"`
 	Until  *string `json:"until"`
 	Reason string  `json:"reason"` // 例如 window_exhausted
 	Rule   string  `json:"rule"`   // 哪条 error 规则定的
@@ -105,9 +106,9 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 	b := accountsBody{Accounts: []accountItem{}}
 	for _, s := range accts {
 		it := accountItem{ID: s.ID, Plugin: s.Plugin, Legacy: s.Legacy, Auth: s.Auth, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
-			Format: s.Format, Platform: s.Platform, Priority: s.Priority, Options: s.Options, Headers: s.Headers, Enabled: s.Enabled, CreatedAt: stamp(s.CreatedAt),
+			Format: s.Format, Platform: s.Platform, Options: s.Options, Headers: s.Headers, Enabled: s.Enabled, CreatedAt: stamp(s.CreatedAt),
 			CredentialState: s.CredState, Email: s.Email, KeyHint: s.KeyHint, ExpiresAt: stamp(s.ExpiresAt), Usage: []usageItem{}, Models: models[s.ID].Count,
-			MaxConcurrency: s.MaxConcurrency, Paused: s.Paused(), DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),
+			MaxConcurrency: s.MaxConcurrency, Paused: s.Paused(), DisableCooling: s.DisableCooling, DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),
 			ModelsError: models[s.ID].Error, Overrides: overrides(s), Credits: creditsOf(s.Credits, a.d.Now()), SubscriptionUntil: stamp(s.SubscriptionUntil),
 			Plan: s.Plan.Name, PlanAt: stamp(s.Plan.SeenAt)}
 		if it.Paused {
@@ -132,7 +133,7 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 			it.MaxConcurrency = cfg.Limits.MaxConcurrency
 		}
 		if c := s.Cooldown; c != nil {
-			it.Cooldown = &cooldownItem{Until: stamp(c.Until), Reason: c.Reason, Rule: c.Rule}
+			it.Cooldown = &cooldownItem{Model: c.Model, Until: stamp(c.Until), Reason: c.Reason, Rule: c.Rule}
 		}
 		for _, u := range s.Usage {
 			it.Usage = append(it.Usage, usageItem{Scope: u.Scope, WindowMinutes: u.Minutes, UsedPercent: u.UsedPercent, ResetAt: stamp(u.ResetAt),
@@ -153,17 +154,17 @@ type accountSettingsBody struct {
 	BaseURL  *string            `json:"base_url"`
 	Format   *string            `json:"format"`
 	Platform *string            `json:"platform"`
-	Priority *int               `json:"priority"`
 	Options  *string            `json:"options"` // 号的设置（第 3 层），YAML 或 JSON 文本
 	Headers  *map[string]string `json:"headers"`
 	// MaxConcurrency 是这个号同时最多几个请求；0 表示用配置的 limits.max_concurrency。不在 store.AccountChange 里（单独一列）。
-	MaxConcurrency *int `json:"max_concurrency"`
+	MaxConcurrency *int  `json:"max_concurrency"`
+	DisableCooling *bool `json:"disable_cooling"`
 }
 
 // change 是 store.AccountChange 的样子。
 func (b accountSettingsBody) change() store.AccountChange {
 	return store.AccountChange{Note: b.Note, Proxy: b.Proxy, BaseURL: b.BaseURL, Format: b.Format, Platform: b.Platform,
-		Priority: b.Priority, Options: b.Options, Headers: b.Headers}
+		Options: b.Options, Headers: b.Headers, DisableCooling: b.DisableCooling}
 }
 
 // apply 把写了的设置写进要新加的号 x。
@@ -177,8 +178,8 @@ func (b accountSettingsBody) apply(x *store.Account) {
 			*f.dst = *f.src
 		}
 	}
-	if b.Priority != nil {
-		x.Priority = *b.Priority
+	if b.DisableCooling != nil {
+		x.DisableCooling = *b.DisableCooling
 	}
 	if b.Headers != nil {
 		x.Headers = *b.Headers
@@ -191,7 +192,7 @@ func (b accountSettingsBody) apply(x *store.Account) {
 // addAccountBody 是 POST /api/accounts 的正文。credentials 是凭据 JSON 的原文（字符串），
 // 内容同 rosetta account add --credentials 的文件；这样写错时能和命令行一样说出第几行。
 // 例：{"id":"ds01","plugin":"p_3f9a2c","platform":"deepseek","format":"claude","base_url":"https://api.deepseek.com/anthropic",
-// "credentials":"{\"api_key\":\"…\"}","priority":1}。
+// "credentials":"{\"api_key\":\"…\"}","options":""}。
 type addAccountBody struct {
 	ID          string `json:"id"`
 	Plugin      string `json:"plugin"`
@@ -249,7 +250,7 @@ type updateAccountBody struct {
 // 号的设置先和加号同一套检查（Deps.UpdateAccount），不过就一项都不改。
 func (a *Admin) updateAccount(w http.ResponseWriter, r *http.Request) {
 	var b updateAccountBody
-	if !readBody(w, r, &b, `{"enabled", "max_concurrency", "note", "proxy", "base_url", "format", "priority", "options", "headers"}`) {
+	if !readBody(w, r, &b, `{"enabled", "max_concurrency", "disable_cooling", "note", "proxy", "base_url", "format", "options", "headers"}`) {
 		return
 	}
 	if b.Plugin != nil || b.Auth != nil {
@@ -342,6 +343,9 @@ func overrides(s store.AccountStatus) []string {
 	}
 	if s.MaxConcurrency != 0 {
 		out = append(out, "max_concurrency")
+	}
+	if s.DisableCooling {
+		out = append(out, "disable_cooling")
 	}
 	sort.Strings(out)
 	return out

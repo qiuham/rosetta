@@ -1,10 +1,9 @@
 package pool
 
 import (
-	"math"
-	"strconv"
-	"strings"
 	"time"
+
+	"rosetta/sdk/llm"
 )
 
 // Spec 是 error 规则里 cooldown 操作的时刻参数（docs/host.md 5.4）。
@@ -48,46 +47,16 @@ func untilAt(now time.Time, s Spec) (time.Time, bool) {
 
 // pickDuration 按 Until → Seconds → For 取第一个有效的时长。
 func pickDuration(now time.Time, s Spec) (time.Duration, bool) {
-	if t, ok := parseInstant(s.Until); ok && t.After(now) {
+	if t, ok := llm.ParseInstant(s.Until); ok && t.After(now) {
 		return t.Sub(now), true
 	}
-	if sec, ok := parseNumber(s.Seconds); ok && sec > 0 {
+	if sec, ok := llm.ParseNumber(s.Seconds); ok && sec > 0 {
 		return secondsToDuration(sec), true
 	}
 	if s.For > 0 {
 		return s.For, true
 	}
 	return 0, false
-}
-
-// parseInstant 解析 Unix 秒或 RFC 3339 时刻。
-func parseInstant(v string) (time.Time, bool) {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return time.Time{}, false
-	}
-	if sec, ok := parseNumber(v); ok {
-		if sec <= 0 || sec > float64(math.MaxInt32)*4 {
-			return time.Time{}, false
-		}
-		whole, frac := math.Modf(sec)
-		return time.Unix(int64(whole), int64(frac*1e9)), true
-	}
-	t, err := time.Parse(time.RFC3339, v)
-	return t, err == nil
-}
-
-// parseNumber 解析十进制数。空串、NaN、无穷大都算无效。
-func parseNumber(v string) (float64, bool) {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return 0, false
-	}
-	f, err := strconv.ParseFloat(v, 64)
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, false
-	}
-	return f, true
 }
 
 // secondsToDuration 把秒数转成时长。超过 MaxCooldown 的直接给 MaxCooldown，避免溢出。

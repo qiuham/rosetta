@@ -111,7 +111,7 @@ func checkList(t *testing.T, dir string, until time.Time) {
 	t.Helper()
 	out := capture(t, func() error { return accountList(os.Stdout, dir) })
 	bj := until.In(beijing).Format("01-02 15:04")
-	for _, want := range []string{"名字", "cx01  OpenAI  oauth  0    是", "12%", "40%（" + bj + " 重置）", bj + "（window_exhausted）", "北京时间"} {
+	for _, want := range []string{"名字", "cx01  OpenAI  oauth  是", "12%", "40%（" + bj + " 重置）", bj + "（window_exhausted）", "北京时间"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("缺 %q：\n%s", want, out)
 		}
@@ -139,7 +139,6 @@ func TestAccountAddErrors(t *testing.T) {
 		"插件不对":   {[]string{"add", dir, "cx09", "--plugin", "nope", "--credentials", good}, "没有插件 nope（有 Anthropic（p_"},
 		"平台不适用":  {[]string{"add", dir, "ds01", "--plugin", "deepseek", "--platform", "kimi", "--format", "claude", "--credentials", keyFile}, "不适用平台 \"kimi\""},
 		"格式不对":   {[]string{"add", dir, "ds01", "--plugin", "deepseek", "--format", "gemini", "--credentials", keyFile}, "接口格式须为"},
-		"优先级写错":  {[]string{"add", dir, "cx09", "--plugin", "openai", "--priority", "x", "--credentials", good}, "--priority 要写整数"},
 		"号的设置写错": {[]string{"add", dir, "cx09", "--plugin", "openai", "--options", optsFile, "--credentials", good}, "nope"},
 		"固定头":    {[]string{"add", dir, "cx09", "--plugin", "openai", "--credentials", good, "--header", "authorization=x"}, "请求头 authorization 由插件设置"},
 		"编号重复":   {[]string{"add", dir, "cx01", "--plugin", "openai", "--credentials", good}, "已存在"},

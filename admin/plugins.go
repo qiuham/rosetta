@@ -104,9 +104,10 @@ func (a *Admin) platforms(w http.ResponseWriter, _ *http.Request) {
 
 // pluginSettings 是一个插件的插件设置。没写的是空串、null。
 type pluginSettings struct {
-	BaseURL     string `json:"base_url"`
-	CountTokens string `json:"count_tokens"` // local、upstream；空表示 local
-	Options     any    `json:"options"`      // options 段原样转成 JSON；没写是 null
+	BaseURL        string `json:"base_url"`
+	CountTokens    string `json:"count_tokens"` // local、upstream；空表示 local
+	DisableCooling bool   `json:"disable_cooling"`
+	Options        any    `json:"options"` // options 段原样转成 JSON；没写是 null
 }
 
 // pluginAccount 是一个号的模型清单。
@@ -165,7 +166,7 @@ func (a *Admin) items(reps []catalog.Report, docs []PluginDoc) []pluginItem {
 	for _, d := range docs {
 		ps := cfg.SettingsOf(d.ID)
 		it := pluginItem{PluginDoc: d, Accounts: []pluginAccount{},
-			Settings: pluginSettings{BaseURL: ps.BaseURL, CountTokens: ps.CountTokens}}
+			Settings: pluginSettings{BaseURL: ps.BaseURL, CountTokens: ps.CountTokens, DisableCooling: ps.DisableCooling}}
 		if ps.Options.Kind != 0 {
 			var v any
 			if err := ps.Options.Decode(&v); err == nil {

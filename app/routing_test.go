@@ -31,11 +31,11 @@ type routeEnv struct {
 	srv *httptest.Server
 }
 
-// routeAccount 是一个号：名字、优先级、号的设置（第 3 层）。地址是 {假上游}/{名字}，格式 responses（转换，不直通：别名换名看得到）。
+// routeAccount 是一个号：名字、路由层、号的设置（第 3 层）。地址是 {假上游}/{名字}，格式 responses（转换，不直通：别名换名看得到）。
 type routeAccount struct {
-	id       string
-	priority int
-	options  string
+	id      string
+	tier    int
+	options string
 }
 
 func newRouteEnv(t *testing.T, settings string, accts ...routeAccount) *routeEnv {
@@ -62,9 +62,31 @@ func newRouteEnv(t *testing.T, settings string, accts ...routeAccount) *routeEnv
 	must(st.AddKey(ctx, store.Key{Name: "tester", SHA256: sha256.Sum256([]byte("test-client-key")), User: "tester"}))
 	for i, a := range accts {
 		must(st.AddAccount(ctx, store.Account{ID: a.id, Plugin: "deepseek", Auth: account.AuthAPIKey, Format: "responses",
-			BaseURL: e.fa.URL + "/" + a.id, Priority: a.priority, Options: a.options, Enabled: true,
+			BaseURL: e.fa.URL + "/" + a.id, Options: a.options, Enabled: true,
 			CreatedAt: time.Now().Add(time.Duration(i) * time.Millisecond)},
 			store.Credential{AccessToken: "test-api-key", State: store.StateOK}))
+	}
+	rule := &store.RoutingRule{Pattern: "*", Enabled: true, Strategy: "round_robin"}
+	byTier := map[int][]string{}
+	for _, a := range accts {
+		byTier[a.tier] = append(byTier[a.tier], a.id)
+	}
+	for tier := range 2 {
+		for seq, id := range byTier[tier] {
+			rule.Targets = append(rule.Targets, store.RoutingTarget{Tier: tier, Seq: seq, Type: store.RoutingAccount, TargetID: id, Weight: 1})
+		}
+	}
+	// 超过 1 的旧测试层（cat 的 5）归到最后一层之后：按最小层用，只有它能接时才用。
+	for tier, ids := range byTier {
+		if tier < 2 {
+			continue
+		}
+		for seq, id := range ids {
+			rule.Targets = append(rule.Targets, store.RoutingTarget{Tier: 2, Seq: seq, Type: store.RoutingAccount, TargetID: id, Weight: 1})
+		}
+	}
+	if len(accts) > 0 {
+		must(st.SaveRoutingRule(ctx, rule))
 	}
 	_ = st.Close()
 	pluginids.Seed(t, dir)
@@ -125,7 +147,7 @@ func TestRouting(t *testing.T) {
 		routeAccount{"p0a", 0, "models: [\"deep-*\"]\nexclude_models: [deep-banned]\n"},
 		routeAccount{"p0b", 0, "models: [\"deep-*\"]\n"},
 		routeAccount{"p1", 1, "models: [\"deep-*\", \"other-*\"]\n"},
-		routeAccount{"cat", 5, "exclude_models: [\"claude-sonnet-*\"]\n"}, // 没写白名单：按号的清单接
+		routeAccount{"cat", 2, "exclude_models: [\"claude-sonnet-*\"]\n"}, // 没写白名单：按号的清单接
 	)
 	for _, c := range []struct{ model, want string }{
 		{"deep-x", "p0a p0b p0a p0b"}, // 白名单；第 0 层两个号轮流，第 1 层的 p1 不用
@@ -166,6 +188,57 @@ func TestRouting(t *testing.T) {
 	}
 	if got := e.seq("deep-x", 2); got != "p1 p1" {
 		t.Errorf("第 0 层都在冷却：挑中 %s，要 p1 p1", got)
+	}
+}
+
+// TestRoutingRules：路由规则的表和目标层覆盖账号旧优先级；FallbackRest 把链外账号放到最后；显式规则目标都不接模型时不掉到链外。
+func TestRoutingRules(t *testing.T) {
+	e := newRouteEnv(t, `{}`,
+		routeAccount{"a", 0, `models: ["deep-*"]`},
+		routeAccount{"b", 0, `models: ["deep-*"]`},
+		routeAccount{"c", 1, `models: ["deep-*", "other-*"]`},
+	)
+	ctx := context.Background()
+	rule := &store.RoutingRule{Pattern: "deep-*", Enabled: true, Strategy: "round_robin", SortOrder: 0,
+		Targets: []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "c"},
+			{Tier: 1, Seq: 0, Type: store.RoutingAccount, TargetID: "a"}}}
+	if err := e.g.Store.SaveRoutingRule(ctx, rule); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.g.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	// 规则第 0 层是 c，第 1 层是 a。
+	if got := e.seq("deep-x", 2); got != "c c" {
+		t.Fatalf("规则优先：挑中 %s，要 c c", got)
+	}
+	rule.FallbackRest = true
+	if err := e.g.Store.SaveRoutingRule(ctx, rule); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"a", "c"} {
+		e.g.Pool.Cool(pool.Cooldown{Account: id, Until: time.Now().Add(time.Hour), Reason: pool.ReasonRateLimited, Rule: "test"})
+	}
+	if err := e.g.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.seq("deep-x", 2); got != "b b" {
+		t.Fatalf("FallbackRest 用链外 b：挑中 %s", got)
+	}
+	// other-* 规则只点 a；a 不接 other-*，带 Restrict 不能掉到 catchall 的 c。
+	if err := e.g.Store.SaveRoutingRule(ctx, &store.RoutingRule{Pattern: "other-*", Enabled: true, Strategy: "round_robin", SortOrder: 1,
+		Targets: []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "a"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.g.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	n := len(e.fa.Requests())
+	if status, body, _ := e.ask("other-1"); status != http.StatusBadRequest {
+		t.Fatalf("显式规则没号接应 400，不该掉到链外：%d %s", status, body)
+	}
+	if len(e.fa.Requests()) != n {
+		t.Fatalf("不该发到链外的 c：多了 %d 个上游请求", len(e.fa.Requests())-n)
 	}
 }
 
@@ -216,5 +289,21 @@ func TestThreeLayers(t *testing.T) {
 	if err := checkAccount(cfg, resolved(cfg, account.Account{ID: "cx09", Plugin: pluginids.OpenAI, Auth: account.AuthOAuth,
 		Options: "errors: [{status: 500, signal: nope}]"})); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("号的错误表写了不认识的信号：%v", err)
+	}
+}
+
+// 规则目标权重传到路由：同层账号的权重也按目标给出来（不是一律 1）。
+func TestRuleTiersWeights(t *testing.T) {
+	nodes := map[string]nodeInfo{
+		"a": {acct: account.Account{ID: "a", Platform: "p"}},
+		"b": {acct: account.Account{ID: "b", Platform: "p"}},
+	}
+	rule := store.RoutingRule{Targets: []store.RoutingTarget{
+		{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "a", Weight: 5},
+		{Tier: 0, Seq: 1, Type: store.RoutingAccount, TargetID: "b", Weight: 1},
+	}}
+	tiers, weights := ruleTiers(rule, nodes)
+	if tiers["a"] != 0 || tiers["b"] != 0 || weights["a"] != 5 || weights["b"] != 1 {
+		t.Fatalf("展开后的层和权重：%v %v", tiers, weights)
 	}
 }

@@ -43,8 +43,8 @@ const cardResultText: Record<CardUseResult, string> = {
   cooldown: "冷却中", ineligible: "不符合条件", unavailable: "暂不可用",
 }
 
-/** 批量改优先级、改代理时先问新值。 */
-type Asking = { ids: string[]; action: "priority" | "proxy"; value: string } | null
+/** 批量改代理时先问新值。 */
+type Asking = { ids: string[]; value: string } | null
 
 /**
  * 账号页（设计稿第二节）：卡片和列表两种布局，共用一排筛选（按平台的标签页（动态，只列有账号的平台）、搜索、状态、凭据类型、排序）、
@@ -172,7 +172,7 @@ export function AccountsPage() {
     try {
       const r = await guard(() => api.batchAccounts(b))
       const bad = r.results.filter((x) => !x.ok)
-      const verb = { enable: "启用", disable: "暂停", delete: "删除", priority: "修改优先级", proxy: "修改代理", refresh: "刷新令牌" }[action]
+      const verb = { enable: "启用", disable: "暂停", delete: "删除", proxy: "修改代理", refresh: "刷新令牌" }[action]
       if (bad.length) toast.warning(`已${verb} ${ids.length - bad.length} 个账号；${bad.map((x) => `${x.id}：${x.error}`).join("；")}`)
       else toast.success(`已${verb} ${ids.length} 个账号`)
       if (action === "delete") setSelected(new Set())
@@ -185,13 +185,10 @@ export function AccountsPage() {
     }
   }
 
-  /** 批量改优先级、代理：先问新值，再一个一个改（和改一个号同一套检查）。 */
+  /** 批量改代理：先问新值，再一个一个改（和改一个号同一套检查）。 */
   const askDone = async () => {
     if (!asking) return
-    const b: AccountBatch = asking.action === "priority"
-      ? { ids: asking.ids, action: "priority", priority: Number(asking.value) || 0 }
-      : { ids: asking.ids, action: "proxy", proxy: asking.value.trim() }
-    await batch(b).catch(() => undefined)
+    await batch({ ids: asking.ids, action: "proxy", proxy: asking.value.trim() }).catch(() => undefined)
     setAsking(null)
   }
 
@@ -278,7 +275,7 @@ export function AccountsPage() {
         onAction={(a) => {
           const ids = [...selected]
           if (a === "delete") setDeleting({ ids })
-          else if (a === "priority" || a === "proxy") setAsking({ ids, action: a, value: a === "priority" ? "0" : "" })
+          else if (a === "proxy") setAsking({ ids, value: "" })
           else void batch({ ids, action: a }).catch(() => undefined)
         }} />
 
@@ -291,11 +288,11 @@ export function AccountsPage() {
       <Dialog open={asking !== null} onOpenChange={(o) => { if (!o) setAsking(null) }}>
         <DialogContent className="sm:max-w-sm">
           <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void askDone() }}>
-            <DialogHeader><DialogTitle>{asking?.action === "priority" ? `修改 ${asking.ids.length} 个账号的优先级` : `修改 ${asking?.ids.length ?? 0} 个账号的代理`}</DialogTitle></DialogHeader>
+            <DialogHeader><DialogTitle>修改 {asking?.ids.length ?? 0} 个账号的代理</DialogTitle></DialogHeader>
             <Field>
-              <FieldLabel htmlFor="ask-v">{asking?.action === "priority" ? "优先级" : "代理"}</FieldLabel>
-              <Input id="ask-v" autoComplete="off" spellCheck={false} type={asking?.action === "priority" ? "number" : "text"}
-                placeholder={asking?.action === "proxy" ? "socks5://127.0.0.1:1080" : "数值越小优先级越高"}
+              <FieldLabel htmlFor="ask-v">代理</FieldLabel>
+              <Input id="ask-v" autoComplete="off" spellCheck={false}
+                placeholder="socks5://127.0.0.1:1080"
                 value={asking?.value ?? ""} onChange={(e) => setAsking((x) => x && { ...x, value: e.target.value })} />
             </Field>
             <DialogFooter>

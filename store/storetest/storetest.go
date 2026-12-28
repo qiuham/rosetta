@@ -38,6 +38,7 @@ func Run(t *testing.T, open Open) {
 		{"客户端 key", keys},
 		{"修订号", revision},
 		{"冷却", cooldowns},
+		{"清掉账号全部冷却", clearCooldowns},
 		{"版本号和模型清单", catalog},
 		{"用量", usage},
 		{"重置卡和点数", credits},
@@ -53,6 +54,7 @@ func Run(t *testing.T, open Open) {
 		{"输错密码上锁", logins},
 		{"会话", sessions},
 		{"网页登录状态", oauthLogins},
+		{"路由规则", routingRules},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := open(t)
@@ -87,7 +89,7 @@ func add(t *testing.T, s store.Store, id, plugin string) {
 // accountSettings：号的完整配置原样存、原样读；UpdateAccount 只改写了的项，修订号加一；插件和认证方式不在可改的项里。
 func accountSettings(t *testing.T, s store.Store) {
 	want := store.Account{ID: "ds01", Plugin: "deepseek", Auth: account.AuthAPIKey, Note: "张三的 key", Proxy: "socks5://127.0.0.1:1080",
-		BaseURL: "https://api.deepseek.com/anthropic", Format: "claude", Platform: "deepseek", Priority: 2, Options: "models: [\"deepseek-*\"]\n", Enabled: true,
+		BaseURL: "https://api.deepseek.com/anthropic", Format: "claude", Platform: "deepseek", Options: "models: [\"deepseek-*\"]\n", Enabled: true,
 		CreatedAt: at, MaxConcurrency: 3}
 	must(t, s.AddAccount(ctx, want, cred("1")))
 	as, err := s.Accounts(ctx)
@@ -98,11 +100,11 @@ func accountSettings(t *testing.T, s store.Store) {
 	}
 	rev, err := s.Revision(ctx)
 	must(t, err)
-	note, prio, opts, headers := "改了备注", -1, "", map[string]string{"X-A": "1"}
-	must(t, s.UpdateAccount(ctx, "ds01", store.AccountChange{Note: &note, Priority: &prio, Options: &opts, Headers: &headers}))
+	note, opts, headers := "改了备注", "", map[string]string{"X-A": "1"}
+	must(t, s.UpdateAccount(ctx, "ds01", store.AccountChange{Note: &note, Options: &opts, Headers: &headers}))
 	as, err = s.Accounts(ctx)
 	must(t, err)
-	want.Note, want.Priority, want.Options, want.Headers = note, prio, opts, headers
+	want.Note, want.Options, want.Headers = note, opts, headers
 	as[0].CreatedAt = as[0].CreatedAt.UTC()
 	if fmt.Sprintf("%+v", as[0]) != fmt.Sprintf("%+v", want) {
 		t.Fatalf("改后：\n得 %+v\n要 %+v", as[0], want)
@@ -530,6 +532,13 @@ func cooldowns(t *testing.T, s store.Store) {
 	must(t, err)
 	if len(cs) != 2 || cs[0].Account != "cx01" || cs[0].Reason != "auth" {
 		t.Fatalf("同一个号盖掉旧的，按编号排序：%+v", cs)
+	}
+	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "cx02", Model: "gpt-5", Until: at.Add(2 * time.Hour), Reason: "model_missing", Rule: "r3", Level: 3}))
+	cs, err = s.Cooldowns(ctx, at)
+	must(t, err)
+	if len(cs) != 3 || cs[0].Account != "cx01" || cs[1].Account != "cx02" || cs[1].Model != "" ||
+		cs[2].Account != "cx02" || cs[2].Model != "gpt-5" || cs[2].Level != 3 || cs[2].Reason != "model_missing" {
+		t.Fatalf("按账号、模型分开存，按编号和模型排序：%+v", cs)
 	}
 }
 
@@ -1145,4 +1154,77 @@ func oauthLogins(t *testing.T, s store.Store) {
 	if n != 1 {
 		t.Fatalf("并发取同一个 state 应只有一个拿得到：%d", n)
 	}
+}
+
+// 路由规则：增改带目标、列表按 sort_order 排、模式不能重复、改不存在的规则、删规则、重排；改动都加修订号。
+func routingRules(t *testing.T, s store.Store) {
+	rev, _ := s.Revision(ctx)
+	r1 := &store.RoutingRule{Pattern: "deepseek-*", Enabled: true, Strategy: "round_robin", SortOrder: 0, Note: "百炼优先",
+		Targets: []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingPlatform, TargetID: "bailian"},
+			{Tier: 1, Seq: 0, Type: store.RoutingAccount, TargetID: "ds01"}}}
+	must(t, s.SaveRoutingRule(ctx, r1))
+	if r1.ID == 0 {
+		t.Fatal("新增规则没写回编号")
+	}
+	r2 := &store.RoutingRule{Pattern: "*", Enabled: false, Strategy: "round_robin", SortOrder: 1,
+		Targets: []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "ds02", Weight: 2}}}
+	must(t, s.SaveRoutingRule(ctx, r2))
+	got, err := s.RoutingRules(ctx)
+	if err != nil || len(got) != 2 || got[0].Pattern != "deepseek-*" || got[1].Pattern != "*" ||
+		!got[0].Enabled || got[1].Enabled || len(got[0].Targets) != 2 || got[0].Targets[0].TargetID != "bailian" ||
+		got[1].Targets[0].Weight != 2 {
+		t.Fatalf("路由规则：%+v %v", got, err)
+	}
+	if rev2, _ := s.Revision(ctx); rev2 != rev+2 {
+		t.Fatalf("存两条规则后修订号 %d，要 %d", rev2, rev+2)
+	}
+	r1.Enabled = false
+	r1.Targets = []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "ds01"}}
+	must(t, s.SaveRoutingRule(ctx, r1))
+	got, _ = s.RoutingRules(ctx)
+	if got[0].Enabled || len(got[0].Targets) != 1 || got[0].Targets[0].TargetID != "ds01" {
+		t.Fatalf("改写规则和替换目标：%+v", got[0])
+	}
+	if err := s.SaveRoutingRule(ctx, &store.RoutingRule{Pattern: "*"}); err == nil {
+		t.Fatal("模式重复应报错")
+	}
+	if err := s.SaveRoutingRule(ctx, &store.RoutingRule{ID: 999, Pattern: "x"}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("改不存在的规则：%v", err)
+	}
+	if err := s.ReorderRoutingRules(ctx, []int64{r2.ID, r1.ID}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.RoutingRules(ctx)
+	if got[0].ID != r2.ID || got[1].ID != r1.ID {
+		t.Fatalf("重排后顺序：%+v", got)
+	}
+	if err := s.ReorderRoutingRules(ctx, []int64{r1.ID}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("少给编号应报错：%v", err)
+	}
+	if err := s.ReorderRoutingRules(ctx, []int64{r1.ID, r1.ID}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("重复编号应报错：%v", err)
+	}
+	must(t, s.DeleteRoutingRule(ctx, r2.ID))
+	if err := s.DeleteRoutingRule(ctx, r2.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("删不存在的规则：%v", err)
+	}
+	got, _ = s.RoutingRules(ctx)
+	if len(got) != 1 || got[0].ID != r1.ID {
+		t.Fatalf("删后剩：%+v", got)
+	}
+}
+
+// ClearCooldowns 删掉一个账号的账号级和全部模型级冷却，不动别的号。
+func clearCooldowns(t *testing.T, s store.Store) {
+	add(t, s, "cx01", "up-a")
+	add(t, s, "cx02", "up-a")
+	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "cx01", Until: at.Add(time.Hour), Reason: "manual"}))
+	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "cx01", Model: "m1", Until: at.Add(time.Hour), Reason: "model_missing"}))
+	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "cx02", Until: at.Add(time.Hour), Reason: "manual"}))
+	must(t, s.ClearCooldowns(ctx, "cx01"))
+	cs, err := s.Cooldowns(ctx, at)
+	if err != nil || len(cs) != 1 || cs[0].Account != "cx02" {
+		t.Fatalf("清掉 cx01 的全部冷却后：%+v %v", cs, err)
+	}
+	must(t, s.ClearCooldowns(ctx, "not-there"))
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"time"
+
+	"rosetta/sdk/plugin"
 )
 
 // 业务包实现的接口。核心不知道调用方、凭据、记录怎么存。
@@ -47,6 +49,10 @@ type CredError struct {
 	Until   time.Time
 	Failure Failure // 没有别的节点时给客户端的错误
 	Err     error   // 原因，只进日志
+	// SignalKind、Reason 是给核心信号用的语义和原因（空时按凭据不可用：KindAuth / "credential"）。
+	// 并发满这类暂时发不出去的原因用 KindCapacity / "concurrency"，不要冒充鉴权失败。
+	SignalKind plugin.Kind
+	Reason     string
 }
 
 func (e *CredError) Error() string { return e.Err.Error() }
@@ -102,6 +108,21 @@ type Reporter interface {
 	Record(r Record)
 	// Log 写一行日志。kv 是成对的键值。
 	Log(level int, msg string, kv ...any)
+}
+
+// EjectInfo 是一次摘除的完整信息：key 为空表示摘整个节点；非空表示只摘这个路由键（模型）。
+// Kind 是 sdk/plugin 里的语义大类；BackoffBase/Max 非零时由业务层按连续冷却次数算退避时长。
+type EjectInfo struct {
+	Key                     string
+	Until                   time.Time
+	Reason                  string
+	Kind                    string
+	BackoffBase, BackoffMax time.Duration
+}
+
+// ScopedEjector 是 Reporter 可选实现的扩展：按路由键摘除、带语义分类和退避。业务包实现了它，核心优先调它。
+type ScopedEjector interface {
+	EjectScoped(node string, gen uint64, info EjectInfo)
 }
 
 // 日志级别，和 log/slog 的数值一样。

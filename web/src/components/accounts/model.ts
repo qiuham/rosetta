@@ -13,7 +13,7 @@ export const statusText: Record<AccountStatus, string> = { active: "正常", lim
 export function statusOf(a: Account): AccountStatus {
   if (a.paused) return "paused"
   if (!a.enabled || a.credential_state !== "ok") return "error"
-  return a.cooldown ? "limited" : "active"
+  return a.cooldown && !a.cooldown.model ? "limited" : "active"
 }
 
 /** 能查额度的号：平台 anthropic、openai、antigravity 的 OAuth 号，和有余额接口的 API key 号（v4-billing）。服务端对别的号回 400。 */
@@ -59,7 +59,7 @@ export type View = { layout: Layout; tab: string; status: StatusFilter; auth: Au
 export const viewKey = "rosetta.accounts.view.v2"
 export const viewDefaults: View = {
   layout: "cards", tab: "all", status: "all", auth: "all", sort: "id", pageSize: 20,
-  hidden: ["hit", "priority", "concurrency", "proxy", "custom", "models", "expires", "last", "created"],
+  hidden: ["hit", "concurrency", "proxy", "custom", "models", "expires", "last", "created"],
 }
 
 /** 以前存的排序方式、状态筛选现在没有了（例如按优先级排、“启用”“异常”筛选）就用默认的。 */
@@ -89,7 +89,6 @@ export const listColumns = [
   { id: "hit", label: "缓存命中" },
   { id: "cards", label: "重置卡" },
   { id: "balance", label: "余额" },
-  { id: "priority", label: "优先级" },
   { id: "concurrency", label: "并发数" },
   { id: "proxy", label: "代理" },
   { id: "custom", label: "自定义设置" },
@@ -137,7 +136,7 @@ export function balanceView(a: Account) {
 }
 
 /** 号自己的设置项的中文名（Account.overrides 里不是插件选项的几项）；插件选项的中文名照选项的 Schema（CardActions.titles）。 */
-export const overrideNames: Record<string, string> = { base_url: "地址", headers: "请求头", max_concurrency: "并发数" }
+export const overrideNames: Record<string, string> = { base_url: "地址", headers: "请求头", max_concurrency: "并发数", disable_cooling: "关闭冷却" }
 
 /**
  * 重置卡（v3-credits）的短写法：张数（还能用几次）· 最早到期的剩余时间，例 {text: "4 · 3d14h", title: "重置卡 4 张，最早 12-01 04:01 到期"}。

@@ -31,6 +31,9 @@ type Row struct {
 	Code     string `yaml:"code" jsonschema:"title=错误码,description=留空则不限制"`
 	Signal   string `yaml:"signal" jsonschema:"title=处理方式"`
 	Cooldown int    `yaml:"cooldown" jsonschema:"title=冷却时长,description=留空则使用默认值,minimum=0,unit=秒"`
+	// BackoffBase、BackoffMax 是退避的起始/上限（秒），只在 backoff 类预设用；0 用预设默认值。
+	BackoffBase int `yaml:"backoff_base" jsonschema:"title=退避起始,description=留空则使用预设默认值,minimum=0,unit=秒"`
+	BackoffMax  int `yaml:"backoff_max" jsonschema:"title=退避上限,description=留空则使用预设默认值,minimum=0,unit=秒"`
 	// Delete 为真时这一行是删除标记：分层合并时删掉上一层同一组键的行，自己不进表（见包注释第 5 条）。
 	Delete bool `yaml:"delete,omitempty" jsonschema:"title=删除"`
 }
@@ -116,12 +119,14 @@ var rowFields = func() map[string]bool {
 
 // Facts 是转换器从错误回复里取出的、预设要用的事实。
 type Facts struct {
-	ResetAt  time.Time     // 额度重置时刻；读不到是零值
-	Wait     time.Duration // 上游叫等多久（例：Retry-After）；0 是马上，负数是读不到（预设用自己的默认值）
-	Now      time.Time
-	Cooldown time.Duration // 查到的那一行的 cooldown（上游没给时刻时的默认摘除时长）；0 是用预设自己的
-	Code     string        // 查到的错误码（例：TOS_VIOLATION），预设写进原因
-	Marks    []string      // 这次尝试带着的重试标记（plugin.Attempt.Marks），例：已经刷新过凭据
+	ResetAt     time.Time     // 额度重置时刻；读不到是零值
+	Wait        time.Duration // 上游叫等多久（例：Retry-After）；0 是马上，负数是读不到（预设用自己的默认值）
+	Now         time.Time
+	Cooldown    time.Duration // 查到的那一行的 cooldown（上游没给时刻时的默认摘除时长）；0 是用预设自己的
+	BackoffBase time.Duration // 查到的那一行的 backoff_base；0 用预设默认值
+	BackoffMax  time.Duration // 查到的那一行的 backoff_max；0 用预设默认值
+	Code        string        // 查到的错误码（例：TOS_VIOLATION），预设写进原因
+	Marks       []string      // 这次尝试带着的重试标记（plugin.Attempt.Marks），例：已经刷新过凭据
 }
 
 // Preset 是一个信号预设：按事实给出信号。
@@ -152,8 +157,8 @@ func Load(rows []Row, presets map[string]Preset) (*Table, error) {
 			continue
 		}
 		var dup bool
-		if r.Cooldown < 0 {
-			errs = append(errs, fmt.Errorf("errors[%d]：cooldown 不能是负数", i))
+		if r.Cooldown < 0 || r.BackoffBase < 0 || r.BackoffMax < 0 {
+			errs = append(errs, fmt.Errorf("errors[%d]：cooldown、backoff_base、backoff_max 不能是负数", i))
 			continue
 		}
 		switch {
@@ -212,6 +217,12 @@ func (t *Table) Signal(status int, code string, presets map[string]Preset, f Fac
 	}
 	if f.Cooldown == 0 {
 		f.Cooldown = time.Duration(r.Cooldown) * time.Second
+	}
+	if f.BackoffBase == 0 {
+		f.BackoffBase = time.Duration(r.BackoffBase) * time.Second
+	}
+	if f.BackoffMax == 0 {
+		f.BackoffMax = time.Duration(r.BackoffMax) * time.Second
 	}
 	if f.Code == "" {
 		f.Code = code

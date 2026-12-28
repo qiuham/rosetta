@@ -32,12 +32,21 @@ type sessionEntry struct {
 
 // sessions 是会话状态表：键 → 链表里的一项（最近用的在前）。并发安全。
 // 留着的连接另放一张表（held、heldLRU，见 held.go），同一把锁。
+type bindingEntry struct {
+	key, node string
+	at        time.Time
+}
+
 type sessions struct {
 	mu  sync.Mutex
 	m   map[string]*list.Element
 	lru *list.List
 	max int
 	ttl time.Duration
+
+	// 粘性键 → 账号节点编号：成功后绑定，失败按信号决定改绑；TTL、上限同会话状态。
+	bindings map[string]*list.Element
+	bindLRU  *list.List
 
 	held     map[string]*list.Element // 键 → *heldEntry（最近留下的在前）
 	heldLRU  *list.List
@@ -54,7 +63,8 @@ func newSessions(limit int, ttl time.Duration, heldMax int, heldIdle time.Durati
 	if ttl <= 0 {
 		ttl = defaultSessionTTL
 	}
-	t := &sessions{m: map[string]*list.Element{}, lru: list.New(), max: limit, ttl: ttl}
+	t := &sessions{m: map[string]*list.Element{}, lru: list.New(), max: limit, ttl: ttl,
+		bindings: map[string]*list.Element{}, bindLRU: list.New()}
 	newHeldTable(t, heldMax, heldIdle)
 	return t
 }
@@ -128,4 +138,59 @@ func (t *sessions) len() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.lru.Len()
+}
+
+// bound 取粘性键绑定的节点编号；没有或过期返回空串（过期的顺手删掉）。
+func (t *sessions) bound(sticky string, now time.Time) string {
+	if sticky == "" {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	e := t.bindings[sticky]
+	if e == nil {
+		return ""
+	}
+	b := e.Value.(*bindingEntry)
+	if now.Sub(b.at) > t.ttl {
+		t.bindLRU.Remove(e)
+		delete(t.bindings, sticky)
+		return ""
+	}
+	t.bindLRU.MoveToFront(e)
+	return b.node
+}
+
+// bindSticky 绑定粘性键到节点；满了丢最久没用的。
+func (t *sessions) bindSticky(sticky, node string, now time.Time) {
+	if sticky == "" || node == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e := t.bindings[sticky]; e != nil {
+		b := e.Value.(*bindingEntry)
+		b.node, b.at = node, now
+		t.bindLRU.MoveToFront(e)
+		return
+	}
+	t.bindings[sticky] = t.bindLRU.PushFront(&bindingEntry{key: sticky, node: node, at: now})
+	for t.bindLRU.Len() > t.max {
+		old := t.bindLRU.Back()
+		t.bindLRU.Remove(old)
+		delete(t.bindings, old.Value.(*bindingEntry).key)
+	}
+}
+
+// unbindSticky 删掉粘性键的绑定。
+func (t *sessions) unbindSticky(sticky string) {
+	if sticky == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e := t.bindings[sticky]; e != nil {
+		t.bindLRU.Remove(e)
+		delete(t.bindings, sticky)
+	}
 }

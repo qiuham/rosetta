@@ -30,7 +30,7 @@ func classify(c *llm.Common, status int, h plugin.Header, body []byte, now time.
 	e := responses.ErrorFields(body)
 	code, st := c.LookupCode(status, e.Code, e.Detail, e.Type), c.Lookup(status)
 	is := func(p string) bool { return code.Signal == p || st.Signal == p } // 按以前规则的先后一条一条看，不按表的优先级
-	f := errtab.Facts{Now: now, Marks: marks, Wait: retryAfter(h, now)}
+	f := errtab.Facts{Now: now, Marks: marks, Wait: llm.Wait(h.Get("Retry-After"), now)}
 	if code.Signal == llm.PresetDisable {
 		return preset(c, code, f, "")
 	}
@@ -141,14 +141,6 @@ func preset(c *llm.Common, r errtab.Row, f errtab.Facts, reason string) plugin.S
 	return s
 }
 
-// retryAfter 读 Retry-After；读不到时是 -1（预设等 1 秒）。
-func retryAfter(h plugin.Header, now time.Time) time.Duration {
-	if d, ok := llm.RetryAfter(h.Get("Retry-After"), now); ok {
-		return d
-	}
-	return -1
-}
-
 // MarkStripThinking 是重试标记：下一次尝试删掉全部思考块再发。
 const MarkStripThinking = llm.MarkStripThinking
 
@@ -165,9 +157,9 @@ func windowFull(h plugin.Header, name string) bool {
 // until 照以前 pool.Until：按 at（Unix 秒或 RFC 3339 时刻）→ seconds → def 取第一个有效的时长，不短于 lo，最多 8 天。
 func until(now time.Time, at, seconds string, def, lo time.Duration) time.Time {
 	d := def
-	if t, ok := responses.ParseInstant(at); ok && t.After(now) {
+	if t, ok := llm.ParseInstant(at); ok && t.After(now) {
 		d = t.Sub(now)
-	} else if sec, ok := responses.ParseNumber(seconds); ok && sec > 0 {
+	} else if sec, ok := llm.ParseNumber(seconds); ok && sec > 0 {
 		d = time.Duration(min(sec, plugin.MaxEject.Seconds()) * float64(time.Second))
 	}
 	if d <= 0 {

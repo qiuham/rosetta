@@ -182,11 +182,11 @@ func UpdateUser(ctx context.Context, st Store, name string, ch UserChange, passw
 
 // EnableAccount 启用账号（人工确认号没问题以后）：启用、清掉停用原因，再撤掉它的冷却（停用时记的 8 天冷却；
 // 冷却到期时刻写成 now，别的工作进程 1 秒内看到）。命令行和管理接口都用它。
-func EnableAccount(ctx context.Context, st Store, id string, now time.Time) error {
+func EnableAccount(ctx context.Context, st Store, id string, _ time.Time) error {
 	if err := st.SetAccountEnabled(ctx, id, true, ""); err != nil {
 		return err
 	}
-	return st.SaveCooldown(ctx, Cooldown{Account: id, Until: now, Reason: "manual", Rule: "enable"})
+	return st.ClearCooldowns(ctx, id)
 }
 
 // AccountStatus 是一个账号给人看的状态：不含令牌。rosetta account list 和管理网页的账号页都用它。
@@ -234,8 +234,14 @@ func AccountStatuses(ctx context.Context, st Store, now time.Time) ([]AccountSta
 			s.fromCredential(c)
 		}
 		for _, c := range cools {
-			if c.Account == a.ID {
+			if c.Account != a.ID {
+				continue
+			}
+			if c.Model == "" || s.Cooldown == nil {
 				s.Cooldown = &c
+			}
+			if c.Model == "" {
+				break
 			}
 		}
 		for _, u := range usage {

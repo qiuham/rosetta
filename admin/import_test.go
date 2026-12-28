@@ -167,7 +167,7 @@ func TestImportCPAZip(t *testing.T) {
 	const z = "cpa.zip/auths/"
 	want := map[string]string{
 		z + "claude-a@example.invalid.json": "cpa p_a00001 add claude-a-example.invalid claude-a-example.invalid | " +
-			"proxy_url>proxy,priority>priority,note>note,excluded_models>options,model_aliases>options | prefix,weight",
+			"proxy_url>proxy,note>note,excluded_models>options,model_aliases>options | prefix,priority,weight",
 		z + "codex-cx01.json":    "cpa p_a00002 update cx01 cx01 |  | proxy_url",
 		z + "cx02.json":          "cpa p_a00002 add cx02-2 cx02-2 |  | ",
 		z + "zz-dup.json":        "cpa p_a00002 skip   |  | ",
@@ -185,7 +185,7 @@ func TestImportCPAZip(t *testing.T) {
 	as := accountsOf(t, e)
 	wantEq(t, "导入后的号数", len(as), n+3)
 	c := as["claude-a-example.invalid"]
-	wantEq(t, "claude 的设置", []any{c.Plugin, c.Proxy, c.Priority, c.Note, c.Options}, []any{pluginids.Anthropic, "socks5://127.0.0.1:1080", -5, "甲的号",
+	wantEq(t, "claude 的设置", []any{c.Plugin, c.Proxy, c.Note, c.Options}, []any{pluginids.Anthropic, "socks5://127.0.0.1:1080", "甲的号",
 		`{"exclude_models":["claude-haiku-*"],"model_map":{"claude-opus-5-5":"claude-opus-5-5-high"}}`})
 	cc := credOf(t, e, "claude-a-example.invalid")
 	wantEq(t, "claude 的凭据", []any{cc.AccountID, cc.OrganizationUUID, cc.DeviceID == strings.Repeat("ab", 32), cc.AccessToken == "test-access-c"},
@@ -227,7 +227,7 @@ func sub2apiExport() map[string]any {
 }
 
 // sub2api 的导出贴进来（导入接口的正文 {"data": …}）：平台和类型认插件；代理按 proxies 找地址，写法不对的不带、号照样加；
-// model_mapping、notes、priority、concurrency 带过来；没有的项列进“没带过来”；地址补 /v1；再贴一次：登录号更新、key 号跳过。
+// model_mapping、notes、concurrency 带过来；priority 忽略；没有的项列进“没带过来”；地址补 /v1；再贴一次：登录号更新、key 号跳过。
 // 写了别的地址的 openai key 号暂无插件（v5-deepseek 去掉了兼容接口），不导入。
 func TestImportSub2apiPaste(t *testing.T) {
 	e, _ := newOAuthEnv(t)
@@ -235,8 +235,8 @@ func TestImportSub2apiPaste(t *testing.T) {
 	rows := postImport(t, e, true, body)
 	wantRows(t, rows, map[string]string{
 		// “Claude 主号”里不许的字换成 -，末尾的 - 去掉
-		"粘贴#1": "sub2api p_a00001 add Claude Claude | notes>note,priority>priority,concurrency>max_concurrency,proxy_key>proxy," +
-			"credentials.model_mapping>options | rate_multiplier,extra.openai_passthrough",
+		"粘贴#1": "sub2api p_a00001 add Claude Claude | notes>note,concurrency>max_concurrency,proxy_key>proxy," +
+			"credentials.model_mapping>options | priority,rate_multiplier,extra.openai_passthrough",
 		"粘贴#2": "sub2api  fail   |  | ",
 		"粘贴#3": "sub2api p_a00004 add ds ds |  | proxy_key",
 		"粘贴#4": "sub2api p_a00001 add ant-key ant-key |  | ",
@@ -247,8 +247,8 @@ func TestImportSub2apiPaste(t *testing.T) {
 	wantEq(t, "邮箱", rows["粘贴#1"].Email, "z@example.invalid")
 	as := accountsOf(t, e)
 	c := as["Claude"]
-	wantEq(t, "Claude 的设置", []any{c.Note, c.Priority, c.MaxConcurrency, c.Proxy, c.Options},
-		[]any{"张三的 Max", 2, 3, "socks5://u:p@10.0.0.1:1080", `{"model_map":{"claude-opus-5-5":"claude-opus-5-5-high"}}`})
+	wantEq(t, "Claude 的设置", []any{c.Note, c.MaxConcurrency, c.Proxy, c.Options},
+		[]any{"张三的 Max", 3, "socks5://u:p@10.0.0.1:1080", `{"model_map":{"claude-opus-5-5":"claude-opus-5-5-high"}}`})
 	cc := credOf(t, e, "Claude")
 	wantEq(t, "Claude 的凭据", []any{cc.AccountID, cc.OrganizationUUID, cc.ExpiresAt.Unix()}, []any{"acct-z", "org-z", 1764200000})
 	wantEq(t, "deepseek key", []any{as["ds"].Format, as["ds"].BaseURL, as["ds"].Proxy}, []any{"chat", "https://api.deepseek.com/v1", ""})

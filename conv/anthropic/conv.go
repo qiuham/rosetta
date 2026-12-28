@@ -20,9 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -104,7 +102,8 @@ func SubDefaults() SubOptions {
 // api key 号也许用 credential_invalid：业务包的凭据回“不刷新”（NoRefresh），核心摘除这个号、换号
 // （以前的例子规则 anthropic.401 在 oauth 号、api key 号混放的上游上也这样写）。
 var presets = llm.Presets(llm.PresetUsageLimit, llm.PresetUsageWindow, llm.PresetRetryAfter, llm.PresetRetryOther,
-	llm.PresetCredentialInvalid, llm.PresetStripThinking, llm.PresetReturn, llm.PresetCooldown, llm.PresetDisable)
+	llm.PresetCredentialInvalid, llm.PresetStripThinking, llm.PresetReturn, llm.PresetCooldown, llm.PresetCooldownBackoff,
+	llm.PresetModelMissing, llm.PresetDisable)
 
 // Validate 查选项：claude 格式上游的检查（claude.Options.Validate；许用的信号预设同 SDK）。
 func (o *KeyOptions) Validate() error { return o.Options.Validate() }
@@ -350,7 +349,7 @@ func unifiedReset(h plugin.Header, now time.Time) time.Time {
 	const p = "Anthropic-Ratelimit-Unified-"
 	var at time.Time
 	take := func(v string) {
-		if t, ok := parseInstant(v); ok && t.After(now) && !t.After(now.Add(plugin.MaxEject)) && t.After(at) {
+		if t, ok := llm.ParseInstant(v); ok && t.After(now) && !t.After(now.Add(plugin.MaxEject)) && t.After(at) {
 			at = t
 		}
 	}
@@ -366,21 +365,4 @@ func unifiedReset(h plugin.Header, now time.Time) time.Time {
 		}
 	}
 	return at
-}
-
-// parseInstant 读 Unix 秒（可带小数）或 RFC 3339 的时刻。
-func parseInstant(v string) (time.Time, bool) {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return time.Time{}, false
-	}
-	if f, err := strconv.ParseFloat(v, 64); err == nil {
-		if f <= 0 || f > 1e11 {
-			return time.Time{}, false
-		}
-		sec, frac := math.Modf(f)
-		return time.Unix(int64(sec), int64(frac*1e9)), true
-	}
-	t, err := time.Parse(time.RFC3339, v)
-	return t, err == nil
 }

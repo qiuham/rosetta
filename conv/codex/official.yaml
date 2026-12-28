@@ -67,7 +67,6 @@ system_prompt:
     - {prefix: "x-anthropic-billing-header:"}
 # 错误表（设计稿 6.3）：状态码 + 错误码（先 error.code，再 detail.code，再 error.type）→ 信号预设。cooldown 是秒：
 # 上游没给重置时刻、Retry-After 时的默认冷却。要看头、看文字、按先后的在 classify.go。
-# 上游不带说明的 429（没有错误码、头里窗口没满）不在表里：回错、不换号（照以前，step3 报告第 6 项）。
 errors:
   # 额度用完：冷却到 resets_at / resets_in_seconds，换号（CPA codex_executor_terminal.go 553-597）
   - {status: 429, code: usage_limit_reached, signal: usage_limit}
@@ -78,6 +77,11 @@ errors:
   - {status: 429, code: turn_rate_limit_exceeded, signal: retry_after}
   - {status: 429, code: model_at_capacity, signal: retry_after}
   - {status: 429, code: model_is_at_capacity, signal: retry_after}
+  # 没有说明的 429：换号并按连续失败次数指数退避（1 秒起，最多 30 分钟）
+  - {status: 429, signal: cooldown_backoff}
+  # 模型不支持：只冷却这个号的这个模型（默认 12 小时）
+  - {status: 400, code: model_not_found, signal: model_missing}
+  - {status: 404, signal: model_missing}
   # 过载、5xx：换号，不冷却（CPA 把 500/502/503/504 列进换号重试的状态码，conductor_selection.go 2012-2021；
   # 不冷却照 sub2api ratelimit_service.go 592-596：5xx 只记日志，免得上游整体出事时号全被摘除）
   - {status: 500, signal: retry_other}

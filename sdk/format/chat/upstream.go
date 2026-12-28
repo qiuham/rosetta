@@ -88,7 +88,8 @@ func DefaultOptions() Options {
 
 // presets 是错误表许用的信号预设。credential_invalid 也许用：api key 不刷新，凭据回“不刷新”，核心摘除这个号、换号。
 var presets = llm.Presets(llm.PresetUsageLimit, llm.PresetUsageWindow, llm.PresetRetryAfter, llm.PresetRetryOther,
-	llm.PresetCredentialInvalid, llm.PresetStripThinking, llm.PresetReturn, llm.PresetCooldown, llm.PresetDisable)
+	llm.PresetCredentialInvalid, llm.PresetStripThinking, llm.PresetReturn, llm.PresetCooldown, llm.PresetCooldownBackoff,
+	llm.PresetModelMissing, llm.PresetDisable)
 
 // Fixed 是 Upstream 自己写的固定头：headers、pass_headers 选项里写了就报错（登记时写进 reg.Upstream.Fixed）。
 var Fixed = []string{"X-Api-Key", "Authorization", "Content-Type", "Accept"}
@@ -214,10 +215,7 @@ type Signaler func(status int, h plugin.Header, body []byte) plugin.Signal
 func Signal(c *llm.Common, now time.Time) Signaler {
 	return func(status int, h plugin.Header, body []byte) plugin.Signal {
 		code, typ := ErrorCodes(body)
-		f := errtab.Facts{Now: now, Wait: -1}
-		if d, ok := llm.RetryAfter(h.Get("Retry-After"), now); ok {
-			f.Wait = d
-		}
+		f := errtab.Facts{Now: now, Wait: llm.Wait(h.Get("Retry-After"), now)}
 		if s, ok := c.Signal(c.Lookup(status, code, typ), f); ok {
 			return s
 		}

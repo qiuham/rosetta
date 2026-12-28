@@ -4,6 +4,7 @@ import {
   KeyRoundIcon,
   LayoutDashboardIcon,
   PuzzleIcon,
+  RouteIcon,
   ServerIcon,
   UsersIcon,
   type LucideIcon,
@@ -22,6 +23,7 @@ export const adminNav: NavGroup[] = [
     label: "网关",
     pages: [
       { id: "accounts", title: "账号", icon: ServerIcon },
+      { id: "routing", title: "路由", icon: RouteIcon },
       { id: "plugins", title: "插件", icon: PuzzleIcon },
     ],
   },

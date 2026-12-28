@@ -140,7 +140,7 @@ function setEnabled(a: MockAccount, on: boolean) {
   if (on) a.cooldown = null
 }
 
-/** 号的设置（模拟数据只在内存里记，按号）：备注、代理、优先级、号的设置这些。 */
+/** 号的设置（模拟数据只在内存里记，按号）：备注、代理、号的设置这些。 */
 const settings = new Map<string, C.AccountSettings>()
 
 /** 号的设置文本解成 JSON（模拟只认 JSON；服务端 YAML 也认）。 */
@@ -171,7 +171,7 @@ function toAccount(a: MockAccount, now: number): C.Account {
     ...(a.maxConcurrency ? ["max_concurrency"] : [])].sort()
   return {
     id: a.id, plugin: a.plugin, legacy: "", note: s.note ?? "", proxy: s.proxy ?? "", base_url: s.base_url ?? "",
-    format: a.plugin === "deepseek" || a.plugin === "compatible" ? "claude" : "", platform: s.platform ?? platformOfMock(a), priority: s.priority ?? 0, options: s.options ?? "", headers: s.headers ?? {},
+    format: a.plugin === "deepseek" || a.plugin === "compatible" ? "claude" : "", platform: s.platform ?? platformOfMock(a), options: s.options ?? "", headers: s.headers ?? {},
     models_fetched_at: a.credentialState === "relogin" ? null : stamp(a.fetchedAt), models_error: a.modelsError, settings: parsed, overrides,
     auth: a.auth, enabled: a.enabled, paused: !a.enabled && a.disabledReason === "人工停用",
     disabled_reason: a.enabled || a.disabledReason === "人工停用" ? "" : a.disabledReason,
@@ -188,6 +188,7 @@ function toAccount(a: MockAccount, now: number): C.Account {
     balance_query: balanceQueryOf(a),
     models: a.credentialState === "relogin" ? 0 : (pluginDefs.find((u) => u.name === a.plugin)?.models.length ?? 0),
     max_concurrency: a.maxConcurrency,
+    disable_cooling: s.disable_cooling === true,
   }
 }
 
@@ -308,6 +309,32 @@ const mockReleases: C.ReleaseInfo[] = ["v0.1.6", "v0.1.5", "v0.1.4", "v0.1.3", "
   version: v, name: `rosetta ${v}`, published_at: stamp(Date.now() - i * 3 * DAY)!, url: `https://github.com/qiuham/rosetta/releases/tag/${v}`,
   notes: i === 0 ? "- 账号状态照 sub2api 分四种：正常、限流、错误、暂停\n- Antigravity 号卡片只显示 Gemini 组的 5h、7d 两行\n- 侧栏显示版本号，有新版本时提示，能一键更新" : `- ${v} 的改动`,
 }))
+
+// ───────────── 模型路由（模拟：内存里的规则） ─────────────
+
+let routingRules: C.RoutingRule[] = []
+let routingNextID = 1
+
+function mockRoutingRules(): C.RoutingRules {
+  return { rules: routingRules.map((r) => ({ ...r, targets: r.targets.map((t) => ({ ...t })) })) }
+}
+
+function mockRuleFrom(id: number, b: C.RoutingRuleInput, sort: number): C.RoutingRule {
+  const seq: Record<number, number> = {}
+  const targets = [...(b.targets ?? [])].sort((a, c) => a.tier - c.tier).map((t) => {
+    const n = seq[t.tier] ?? 0
+    seq[t.tier] = n + 1
+    return { tier: t.tier, seq: n, type: t.type, target_id: t.target_id, weight: t.weight || 1 }
+  })
+  return { id, pattern: b.pattern.trim(), enabled: b.enabled, strategy: b.strategy || "round_robin", fallback_rest: b.fallback_rest,
+    sort_order: sort, note: b.note ?? "", updated_at: stamp(Date.now()), targets }
+}
+
+function mockMatch(pattern: string, model: string): boolean {
+  if (!/[*?[\\]/.test(pattern)) return pattern === model
+  const re = new RegExp("^" + pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$")
+  return re.test(model)
+}
 
 // ───────────── 每个接口 ─────────────
 
@@ -476,7 +503,7 @@ const impl: Record<EndpointKey, Impl> = {
   },
   "POST /accounts/batch": async (c) => {
     const b = await body<C.AccountBatch>(c)
-    if (!b || !["enable", "disable", "delete", "priority", "proxy", "refresh"].includes(b.action)) return fail(400, `action 要写 enable、disable、delete、priority、proxy 或 refresh，不能写 "${b?.action ?? ""}"`)
+    if (!b || !["enable", "disable", "delete", "proxy", "refresh"].includes(b.action)) return fail(400, `action 要写 enable、disable、delete、proxy 或 refresh，不能写 "${b?.action ?? ""}"`)
     const ids = [...new Set(b.ids ?? [])].filter(Boolean)
     if (!ids.length) return fail(400, "请至少选择一个账号")
     const results: C.AccountBatchResult["results"] = ids.map((id) => {
@@ -487,7 +514,6 @@ const impl: Record<EndpointKey, Impl> = {
         return r.ok ? { id, ok: true } : { id, ok: false, error: r.error }
       }
       if (b.action === "delete") accounts.splice(i, 1)
-      else if (b.action === "priority") settings.set(id, { ...settings.get(id), priority: b.priority })
       else if (b.action === "proxy") {
         if (b.proxy && !/^(https?|socks5h?):\/\/./.test(b.proxy)) return { id, ok: false, error: `代理 "${b.proxy}" 写法不对` }
         settings.set(id, { ...settings.get(id), proxy: b.proxy })
@@ -510,6 +536,17 @@ const impl: Record<EndpointKey, Impl> = {
     if (b.plugin) {
       if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(b.id)) problems.push({ field: "id", message: `名称 "${b.id}" 须以字母或数字开头，只能包含字母、数字、_ . -` })
       else if (accounts.some((a) => a.id === b.id)) problems.push({ field: "id", message: `名称 ${b.id} 已存在` })
+      const p = pluginDefs.find((u) => u.name === b.plugin)
+      if (!p) problems.push({ field: "plugin", message: `不认识的插件 ${b.plugin}` })
+      else {
+        const auth = b.auth ?? "oauth"
+        if (!p.auths.includes(auth)) problems.push({ field: "plugin", message: `插件 ${p.title} 不支持 ${auth} 账号` })
+        if (p.platforms.length > 1 && !b.platform) problems.push({ field: "platform", message: "请选择平台" })
+        if (p.formats.length > 0 && !b.format) problems.push({ field: "format", message: "请选择接口格式" })
+        const fmt = b.format || p.formats[0] || ""
+        const defaultBase = p.base_urls[fmt] || Object.values(p.base_urls)[0] || ""
+        if (!b.base_url?.trim() && !defaultBase) problems.push({ field: "base_url", message: "请填写地址" })
+      }
     } else if (!accounts.some((a) => a.id === b.id)) return fail(404, `检查账号 ${b.id} 失败：账号 ${b.id} 不存在`)
     if (b.proxy && !/^(https?|socks5h?):\/\/./.test(b.proxy)) problems.push({ field: "proxy", message: `代理 "${b.proxy}" 写法不对：要写 http://主机:端口、https://…、socks5://… 或 socks5h://…` })
     const options = parseSettings(b.options)
@@ -674,6 +711,72 @@ const impl: Record<EndpointKey, Impl> = {
     return json<C.RequestDetail>(toRequest(r, me!.admin))
   },
 
+  "GET /routing/rules": () => json<C.RoutingRules>(mockRoutingRules()),
+  "POST /routing/rules": async (c) => {
+    const b = await body<C.RoutingRuleInput>(c)
+    if (!b?.pattern?.trim()) return fail(400, "请填写模型匹配模式")
+    if (!b.targets?.length) return fail(400, "每一层至少要有一个目标（平台或账号）")
+    if (routingRules.some((r) => r.pattern === b.pattern.trim())) return fail(409, `模型匹配模式 ${b.pattern.trim()} 已经有规则了`)
+    routingRules.push(mockRuleFrom(routingNextID++, b, b.sort_order ?? routingRules.length))
+    return json<C.RoutingRules>(mockRoutingRules())
+  },
+  "PUT /routing/rules/{id}": async (c) => {
+    const id = Number(param(c, "id"))
+    const i = routingRules.findIndex((r) => r.id === id)
+    if (i < 0) return fail(404, "路由规则不存在")
+    const b = await body<C.RoutingRuleInput>(c)
+    if (!b?.pattern?.trim()) return fail(400, "请填写模型匹配模式")
+    if (!b.targets?.length) return fail(400, "每一层至少要有一个目标（平台或账号）")
+    if (routingRules.some((r) => r.id !== id && r.pattern === b.pattern.trim())) return fail(409, `模型匹配模式 ${b.pattern.trim()} 已经有规则了`)
+    routingRules[i] = mockRuleFrom(id, b, b.sort_order ?? routingRules[i].sort_order)
+    return json<C.RoutingRules>(mockRoutingRules())
+  },
+  "DELETE /routing/rules/{id}": (c) => {
+    const id = Number(param(c, "id"))
+    const i = routingRules.findIndex((r) => r.id === id)
+    if (i < 0) return fail(404, "路由规则不存在")
+    routingRules.splice(i, 1)
+    return json<C.RoutingRules>(mockRoutingRules())
+  },
+  "POST /routing/rules/reorder": async (c) => {
+    const b = await body<{ ids?: number[] }>(c)
+    if (!b?.ids?.length || b.ids.length !== routingRules.length) return fail(400, "要写全部规则编号的顺序")
+    const map = new Map(routingRules.map((r) => [r.id, r]))
+    if (b.ids.some((id) => !map.has(id))) return fail(404, "路由规则不存在")
+    routingRules = b.ids.map((id, i) => ({ ...map.get(id)!, sort_order: i }))
+    return json<C.RoutingRules>(mockRoutingRules())
+  },
+  "POST /routing/simulate": async (c) => {
+    const b = await body<{ model?: string }>(c)
+    const model = b?.model?.trim() ?? ""
+    if (!model) return fail(400, "请填写模型名")
+    const rules = [...routingRules].sort((a, z) => Number(/[*?[\\]/.test(a.pattern)) - Number(/[*?[\\]/.test(z.pattern)) || a.sort_order - z.sort_order)
+    const rule = rules.find((r) => r.enabled && mockMatch(r.pattern, model))
+    const tiers = new Map<string, number>()
+    const warnings: string[] = []
+    if (rule) {
+      const maxTier = rule.targets.reduce((m, t) => Math.max(m, t.tier), -1)
+      for (const t of rule.targets) {
+        for (const a of accounts) {
+          if (a.enabled && ((t.type === "account" && a.id === t.target_id) || (t.type === "platform" && platformOfMock(a) === t.target_id))) {
+            tiers.set(a.id, Math.min(tiers.get(a.id) ?? t.tier, t.tier))
+          }
+        }
+      }
+      if (rule.fallback_rest) for (const a of accounts) if (!tiers.has(a.id)) tiers.set(a.id, maxTier + 1)
+    } else {
+      for (const a of accounts) tiers.set(a.id, 0)
+    }
+    const now = Date.now()
+    const candidates = accounts.filter((a) => tiers.has(a.id)).map((a) => {
+      const tier = tiers.get(a.id)!
+      const cool = a.cooldown && a.cooldown.until > now ? a.cooldown : null
+      return { account: a.id, platform: platformOfMock(a), tier, available: a.enabled && !cool,
+        ...(a.enabled ? (cool ? { reason: `冷却中（${cool.reason}）` } : {}) : { reason: "账号已停用" }) }
+    }).sort((a, z) => a.tier - z.tier || a.account.localeCompare(z.account))
+    return json<C.RoutingSimulation>({ model, rule_id: rule?.id, rule_pattern: rule?.pattern, fallback_rest: rule?.fallback_rest,
+      candidates, warnings })
+  },
   "GET /plugins": () => json<C.Plugins>(pluginsBody()),
   "POST /plugins": () => fail(409, "安装插件失败：模拟数据不支持在线安装"),
   "GET /plugins/log": () => json({ entries: [] }),
@@ -997,7 +1100,7 @@ function plugins(): C.Plugin[] {
     const accts = accounts.filter((a) => a.plugin === u.name && a.enabled)
     return {
       id: u.name, name: u.title, note: u.note, auths: u.auths, supported_auths: u.auths, formats: u.formats, base_urls: u.base_urls, converters: [u.name], platforms: u.platforms,
-      settings: { base_url: "", count_tokens: "", options: null }, models: u.models.length,
+      settings: { base_url: "", count_tokens: "", disable_cooling: false, options: null }, models: u.models.length,
       accounts: accts.map((a) => ({ account: a.id, fetched_at: a.credentialState === "relogin" ? null : stamp(a.fetchedAt), error: a.modelsError, models: a.credentialState === "relogin" ? [] : u.models })),
       new_models: null,
     }
@@ -1055,8 +1158,8 @@ function mockImport(b: C.ImportBody, commit: boolean): C.ImportRow[] {
       const email = String(cred?.email ?? (x.extra as Record<string, unknown> | undefined)?.email_address ?? "")
       if (b.skip?.includes(key)) { rows.push(row(key, rawName, { format, plugin, email, action: "skip", reason: "未选择" })); continue }
       if (!plugin) { rows.push(row(key, rawName, { format, reason: `不支持 ${format === "cpa" ? "CPA" : "sub2api"} 的 ${typ || String(x.platform)} 账号` })); continue }
-      const carried = (["proxy_url", "priority", "note", "notes"] as const).filter((k) => x[k] !== undefined).map((k) => ({ from: k, to: k === "proxy_url" ? "proxy" : k === "notes" ? "note" : k }))
-      const dropped = (["prefix", "weight", "rate_multiplier"] as const).filter((k) => x[k] !== undefined).map((k) => ({ field: k, reason: k === "prefix" ? "不支持模型名前缀" : "不支持此项" }))
+      const carried = (["proxy_url", "note", "notes"] as const).filter((k) => x[k] !== undefined).map((k) => ({ from: k, to: k === "proxy_url" ? "proxy" : k === "notes" ? "note" : k }))
+      const dropped = (["prefix", "weight", "priority", "rate_multiplier"] as const).filter((k) => x[k] !== undefined).map((k) => ({ field: k, reason: k === "prefix" ? "不支持模型名前缀" : k === "priority" ? "优先级改在路由页配置" : "不支持此项" }))
       const same = accounts.find((a) => a.plugin === plugin && email && a.email.toLowerCase() === email.toLowerCase())
       if (same) { rows.push(row(key, same.id, { format, plugin, email, action: "update", account: same.id, dropped: carried.map((c) => ({ field: c.from, reason: "已有账号只更新凭证" })) })); continue }
       let name = b.names?.[key]

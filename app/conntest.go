@@ -15,6 +15,8 @@ import (
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/store"
+
+	"rosetta/sdk/plugin"
 )
 
 // 测试连接（暂定名；管理接口 POST /api/accounts/{id}/test，admin/conntest.go）：在指定的号上发一条最小的请求，
@@ -72,7 +74,7 @@ func (g *Gateway) TestAccount(ctx context.Context, id, model string) (admin.Test
 	w := &testWriter{now: g.now}
 	start := g.now()
 	res, sendErr := g.Core.Send(ctx, core.Side[ir.Request, ir.Event]{Node: id, Mid: testRequest(model), Class: llm.ClassMain,
-		Caller: core.Caller{Name: "test"}, Writer: w})
+		Caller: core.Caller{Name: "test"}, RouteKey: model, Writer: w})
 	if errors.Is(sendErr, core.ErrNoNode) {
 		return admin.TestResult{}, fmt.Errorf("%w：账号 %s 不可用", admin.ErrCannotTest, id)
 	}
@@ -127,7 +129,7 @@ func (g *Gateway) testModel(info nodeInfo) string {
 // 不刷新，写真实请求会怎么做：订阅号先刷新令牌再试；API key 不能刷新，冷却 8 天（auth.BrokenFor，auth/auth.go:170-171）。
 // 例：“冷却中 · 11-26 14:20 恢复，约 30 分钟”“账号被封禁：已停用，需人工处理”。
 func testAction(sig core.Signal, apikey bool, now time.Time) string {
-	if _, ok := llm.DisableReason(sig.Reason); ok {
+	if sig.Kind == plugin.KindDisabled {
 		return "账号被封禁：已停用，需人工处理"
 	}
 	if !sig.EjectUntil.IsZero() {

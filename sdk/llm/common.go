@@ -166,6 +166,12 @@ func (c *Common) Signal(r errtab.Row, f errtab.Facts) (plugin.Signal, bool) {
 	if f.Cooldown == 0 {
 		f.Cooldown = time.Duration(r.Cooldown) * time.Second
 	}
+	if f.BackoffBase == 0 {
+		f.BackoffBase = time.Duration(r.BackoffBase) * time.Second
+	}
+	if f.BackoffMax == 0 {
+		f.BackoffMax = time.Duration(r.BackoffMax) * time.Second
+	}
 	if f.Code == "" {
 		f.Code = r.Code
 	}
@@ -278,22 +284,16 @@ const (
 	PresetStripThinking     = "strip_thinking"     // 删掉思考块，同节点再试 1 次
 	PresetReturn            = "return"             // 回错，不重试
 	PresetCooldown          = "cooldown"           // 换节点 + 摘除到上游给的时刻（重置时刻、等多久）；没给时用行的 cooldown，再没有 1 分钟
+	PresetCooldownBackoff   = "cooldown_backoff"   // 换节点 + 按连续失败次数指数退避；默认 1 秒起、最多 30 分钟
+	PresetModelMissing      = "model_missing"      // 换节点 + 只冷却这个号的这个模型（默认 12 小时）
 	PresetDisable           = "disable"            // 号被上游停用（封号）：换节点 + 摘除 plugin.MaxEject；业务包看原因把号停用，等人工启用
 )
 
 // MarkRefreshed 是重试标记：这次尝试的凭据是 credential_invalid 刷新过的（再失效就不再刷新，换节点）。
 const MarkRefreshed = "credential_refreshed"
 
-// ReasonDisable 是 disable 信号的原因前缀：原因是“disable: 错误码或错误信息片段”。业务包用 DisableReason 认。
+// ReasonDisable 是 disable 信号的原因前缀：原因是“disable: 错误码或错误信息片段”；是否封号看 Signal.Kind。
 const ReasonDisable = "disable"
-
-// DisableReason 认 disable 信号的原因（plugin.Reporter.Eject 交给业务包的 reason），返回后面的错误码或片段。
-func DisableReason(reason string) (string, bool) {
-	if reason == ReasonDisable {
-		return "", true
-	}
-	return strings.CutPrefix(reason, ReasonDisable+": ")
-}
 
 // MarkStripThinking 是重试标记：下一次尝试删掉全部思考块再发。
 const MarkStripThinking = "strip_thinking"
@@ -302,6 +302,8 @@ const MarkStripThinking = "strip_thinking"
 var presetTitles = []struct{ name, title string }{
 	{PresetRetryOther, "切换账号"},
 	{PresetCooldown, "冷却"},
+	{PresetCooldownBackoff, "冷却（指数退避）"},
+	{PresetModelMissing, "只冷却该模型"},
 	{PresetUsageLimit, "额度用完"},
 	{PresetUsageWindow, "窗口用完"},
 	{PresetRetryAfter, "稍后重试"},
@@ -367,53 +369,84 @@ func Presets(names ...string) map[string]errtab.Preset {
 }
 
 var allPresets = map[string]errtab.Preset{
-	PresetUsageLimit:  func(f errtab.Facts) plugin.Signal { return ejectSignal(f, 0) },
-	PresetUsageWindow: func(f errtab.Facts) plugin.Signal { return ejectSignal(f, time.Minute) },
+	PresetUsageLimit:  func(f errtab.Facts) plugin.Signal { return ejectSignal(f, 0, plugin.KindQuota) },
+	PresetUsageWindow: func(f errtab.Facts) plugin.Signal { return ejectSignal(f, time.Minute, plugin.KindQuota) },
 	PresetRetryAfter: func(f errtab.Facts) plugin.Signal {
 		w := f.Wait
 		if w < 0 {
 			w = time.Second
 		}
-		return plugin.Signal{Then: plugin.RetrySame, Times: 1, Wait: w}
+		return plugin.Signal{Then: plugin.RetrySame, Times: 1, Wait: w, Kind: plugin.KindRateLimit}
 	},
-	PresetRetryOther: func(errtab.Facts) plugin.Signal { return plugin.Signal{Then: plugin.RetryOther} },
+	PresetRetryOther: func(errtab.Facts) plugin.Signal {
+		return plugin.Signal{Then: plugin.RetryOther, Kind: plugin.KindCapacity}
+	},
 	PresetCredentialInvalid: func(f errtab.Facts) plugin.Signal {
 		if slices.Contains(f.Marks, MarkRefreshed) { // 刷新过的凭据还是失效：换节点，冷却（照 CPA conductor_cooldown.go 1904-1910，30 分钟）
 			d := f.Cooldown
 			if d <= 0 {
 				d = 30 * time.Minute
 			}
-			return plugin.Signal{Then: plugin.RetryOther, EjectUntil: f.Now.Add(min(d, plugin.MaxEject))}
+			return plugin.Signal{Then: plugin.RetryOther, EjectUntil: f.Now.Add(min(d, plugin.MaxEject)), Kind: plugin.KindAuth}
 		}
-		return plugin.Signal{Then: plugin.RetrySame, Times: 1, CredentialInvalid: true, Marks: []string{MarkRefreshed}}
+		return plugin.Signal{Then: plugin.RetrySame, Times: 1, CredentialInvalid: true, Marks: []string{MarkRefreshed}, Kind: plugin.KindAuth}
 	},
 	PresetCooldown: func(f errtab.Facts) plugin.Signal {
 		d := f.Cooldown
 		if d <= 0 {
 			d = time.Minute // 照 CPA transient-error-cooldown 的默认 60 秒（conductor_cooldown.go 123-136）
 		}
-		return ejectFor(f, d, 0)
+		s := ejectFor(f, d, 0)
+		s.Kind = plugin.KindRateLimit
+		return s
+	},
+	PresetCooldownBackoff: func(f errtab.Facts) plugin.Signal {
+		base, max := f.BackoffBase, f.BackoffMax
+		if base <= 0 {
+			base = time.Second
+		}
+		if max <= 0 {
+			max = 30 * time.Minute
+		}
+		max = min(max, plugin.MaxEject)
+		if base > max {
+			base = max
+		}
+		return plugin.Signal{Then: plugin.RetryOther, EjectUntil: f.Now.Add(base), Kind: plugin.KindRateLimit,
+			BackoffBase: base, BackoffMax: max}
+	},
+	PresetModelMissing: func(f errtab.Facts) plugin.Signal {
+		d := f.Cooldown
+		if d <= 0 {
+			d = 12 * time.Hour
+		}
+		d = min(d, plugin.MaxEject)
+		return plugin.Signal{Then: plugin.RetryOther, EjectUntil: f.Now.Add(d), OnlyKey: true, Kind: plugin.KindModelMissing}
 	},
 	PresetDisable: func(f errtab.Facts) plugin.Signal {
 		r := ReasonDisable
 		if f.Code != "" {
 			r += ": " + f.Code
 		}
-		return plugin.Signal{Then: plugin.RetryOther, EjectUntil: f.Now.Add(plugin.MaxEject), Reason: r}
+		return plugin.Signal{Then: plugin.RetryOther, EjectUntil: f.Now.Add(plugin.MaxEject), Reason: r, Kind: plugin.KindDisabled}
 	},
 	PresetStripThinking: func(errtab.Facts) plugin.Signal {
 		return plugin.Signal{Then: plugin.RetrySame, Times: 1, Marks: []string{MarkStripThinking}}
 	},
-	PresetReturn: func(errtab.Facts) plugin.Signal { return plugin.Signal{Then: plugin.Return} },
+	PresetReturn: func(errtab.Facts) plugin.Signal {
+		return plugin.Signal{Then: plugin.Return, Kind: plugin.KindInvalidRequest}
+	},
 }
 
 // ejectSignal：换节点，摘除到上游给的时刻（ejectFor）；都没有时用行的 cooldown，再没有 1 小时。不短于 lo。
-func ejectSignal(f errtab.Facts, lo time.Duration) plugin.Signal {
+func ejectSignal(f errtab.Facts, lo time.Duration, kind plugin.Kind) plugin.Signal {
 	d := f.Cooldown
 	if d <= 0 {
 		d = time.Hour
 	}
-	return ejectFor(f, d, lo)
+	s := ejectFor(f, d, lo)
+	s.Kind = kind
+	return s
 }
 
 // ejectFor：换节点，摘除时长按上游给的定——先看重置时刻（ResetAt），再看叫等多久（Wait，例：Retry-After、RetryInfo）；

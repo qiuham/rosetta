@@ -203,10 +203,10 @@ func (d *DB) AddAccount(ctx context.Context, a store.Account, c store.Credential
 	}
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO accounts (id, plugin, legacy_upstream, auth, note, proxy, base_url, format, platform,
-	priority, options, headers, enabled, created_at, identity, max_concurrency, disabled_reason)
+	options, headers, enabled, created_at, identity, max_concurrency, disabled_reason, disable_cooling)
 	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			a.ID, a.Plugin, a.Legacy, string(auth), a.Note, a.Proxy, a.BaseURL, a.Format, a.Platform, a.Priority, a.Options, string(headers),
-			boolInt(a.Enabled), millis(orNow(a.CreatedAt)), identity, a.MaxConcurrency, a.DisabledReason)
+			a.ID, a.Plugin, a.Legacy, string(auth), a.Note, a.Proxy, a.BaseURL, a.Format, a.Platform, a.Options, string(headers),
+			boolInt(a.Enabled), millis(orNow(a.CreatedAt)), identity, a.MaxConcurrency, a.DisabledReason, boolInt(a.DisableCooling))
 		if isConstraint(err) {
 			return fmt.Errorf("账号 %s：%w", a.ID, store.ErrExists)
 		}
@@ -256,8 +256,8 @@ func (d *DB) DeleteAccount(ctx context.Context, id string) error {
 
 // Accounts 见 store.Store。
 func (d *DB) Accounts(ctx context.Context) ([]store.Account, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT id, plugin, legacy_upstream, auth, note, proxy, base_url, format, platform, priority, options,
-	headers, enabled, created_at, identity, max_concurrency, disabled_reason
+	rows, err := d.db.QueryContext(ctx, `SELECT id, plugin, legacy_upstream, auth, note, proxy, base_url, format, platform, options,
+	headers, enabled, created_at, identity, max_concurrency, disabled_reason, disable_cooling
 	FROM accounts ORDER BY created_at, id`)
 	if err != nil {
 		return nil, err
@@ -267,12 +267,13 @@ func (d *DB) Accounts(ctx context.Context) ([]store.Account, error) {
 	for rows.Next() {
 		var a store.Account
 		var headers, identity string
-		var enabled int
+		var enabled, disableCooling int
 		var created int64
-		if err := rows.Scan(&a.ID, &a.Plugin, &a.Legacy, &a.Auth, &a.Note, &a.Proxy, &a.BaseURL, &a.Format, &a.Platform, &a.Priority,
-			&a.Options, &headers, &enabled, &created, &identity, &a.MaxConcurrency, &a.DisabledReason); err != nil {
+		if err := rows.Scan(&a.ID, &a.Plugin, &a.Legacy, &a.Auth, &a.Note, &a.Proxy, &a.BaseURL, &a.Format, &a.Platform,
+			&a.Options, &headers, &enabled, &created, &identity, &a.MaxConcurrency, &a.DisabledReason, &disableCooling); err != nil {
 			return nil, err
 		}
+		a.DisableCooling = disableCooling != 0
 		if err := json.Unmarshal([]byte(identity), &a.Identity); err != nil {
 			return nil, fmt.Errorf("账号 %s 的身份覆盖不是 JSON：%w", a.ID, err)
 		}
@@ -527,8 +528,8 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 			add(c.col, *c.v)
 		}
 	}
-	if ch.Priority != nil {
-		add("priority", *ch.Priority)
+	if ch.DisableCooling != nil {
+		add("disable_cooling", boolInt(*ch.DisableCooling))
 	}
 	if ch.Headers != nil {
 		h := []byte("{}")

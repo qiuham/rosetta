@@ -183,9 +183,9 @@ func TestMigrateAccountPlugin(t *testing.T) {
 			t.Fatalf("%+v %v", as, err)
 		}
 		a := as[0]
-		return fmt.Sprintf("%q %q %d %q %q %q %d %v", a.Plugin, a.Legacy, a.Priority, a.BaseURL, a.Format, a.Options, a.MaxConcurrency, a.Headers)
+		return fmt.Sprintf("%q %q %q %q %q %d %v", a.Plugin, a.Legacy, a.BaseURL, a.Format, a.Options, a.MaxConcurrency, a.Headers)
 	}
-	if got, want := one(), `"" "deepseek" 0 "" "" "" 3 map[X-A:1]`; got != want {
+	if got, want := one(), `"" "deepseek" "" "" "" 3 map[X-A:1]`; got != want {
 		t.Fatalf("升级后的号：得 %s，要 %s", got, want)
 	}
 	rs, err := db.Requests(ctx, store.RequestQuery{Limit: 10})
@@ -196,7 +196,7 @@ func TestMigrateAccountPlugin(t *testing.T) {
 	if err := db.MigrateAccount(ctx, "ds01", "compatible", store.AccountChange{BaseURL: &base, Format: &format}); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := one(), `"compatible" "" 0 "https://api.deepseek.com/anthropic" "claude" "" 3 map[X-A:1]`; got != want {
+	if got, want := one(), `"compatible" "" "https://api.deepseek.com/anthropic" "claude" "" 3 map[X-A:1]`; got != want {
 		t.Fatalf("迁移后的号：得 %s，要 %s", got, want)
 	}
 	if err := db.MigrateAccount(ctx, "ds01", "anthropic", store.AccountChange{}); err == nil {

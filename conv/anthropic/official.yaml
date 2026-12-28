@@ -16,10 +16,13 @@ errors:
   - {status: 403, signal: cooldown, cooldown: 1800}
   # 429：额度窗口被拒（anthropic-ratelimit-unified-*-status: rejected，错误码 window_rejected）时冷却到它的重置时刻、换号
   # （CPA helps/claude_ratelimit.go 29-113、235-363）；只带 Retry-After（has_retry_after）同号等一次（太长时核心摘除换号）。
-  # 两样都不带的 429（例：x-should-retry: true 的临时限流）没写：回错、不换号。要改就加一行只写状态码的，例：
-  # {status: 429, signal: retry_after}（同号等 1 秒再试）或 {status: 429, signal: cooldown, cooldown: 60}（冷却 1 分钟换号）
+  # 两样都不带的 429 走下面只写状态码的行：换号并按连续失败次数指数退避。
   - {status: 429, code: window_rejected, signal: usage_limit}
   - {status: 429, code: has_retry_after, signal: retry_after}
+  # 没有说明的 429：换号并按连续失败次数指数退避（1 秒起，最多 30 分钟）
+  - {status: 429, signal: cooldown_backoff}
+  # 模型不支持：只冷却这个号的这个模型（默认 12 小时）
+  - {status: 404, signal: model_missing}
   # 529 过载、5xx：换号，不冷却（上游整体的问题，冷却会把号全摘掉；sub2api ratelimit_service.go 592-596 的 5xx 也不冷却；
   # CPA 冷却 60 秒，这里不跟）
   - {status: 529, signal: retry_other}

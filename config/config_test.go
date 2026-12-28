@@ -64,12 +64,12 @@ func TestParse(t *testing.T) {
 	}
 }
 
-// TestMaxConcurrency：没写用默认值 10；写 0 是不限；写别的照写的。limits 里写了别的键也不影响。
+// TestMaxConcurrency：没写用默认值 20；写 0 是不限；写别的照写的。limits 里写了别的键也不影响。
 func TestMaxConcurrency(t *testing.T) {
 	base := strings.Replace(good, "limits: {max_attempts: 3}\n", "", 1)
 	for conf, want := range map[string]int{
-		base:                                    10,
-		good:                                    10,
+		base:                                    20,
+		good:                                    20,
 		base + "limits: {max_concurrency: 0}\n": 0,
 		base + "limits: {max_concurrency: 3}\n": 3,
 	} {
@@ -80,6 +80,31 @@ func TestMaxConcurrency(t *testing.T) {
 		if got := s.Limits.MaxConcurrency; got != want {
 			t.Errorf("max_concurrency 得到 %d，要 %d（配置 %q）", got, want, conf)
 		}
+	}
+}
+
+// TestRetryLimits：重试总时长、重试预算、全冷却等待的默认值和显式值；0 对前两项表示不限，比例超范围或负数报错。
+func TestRetryLimits(t *testing.T) {
+	base := strings.Replace(good, "limits: {max_attempts: 3}\n", "", 1)
+	s, err := compile(t, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Limits.MaxRetryTotal != 60*time.Second || s.Limits.RetryBudgetRatio != 0.2 || s.Limits.MaxWaitTotal != 20*time.Second {
+		t.Fatalf("默认值不对：%+v", s.Limits)
+	}
+	s, err = compile(t, base+"limits: {max_retry_total: 0s, retry_budget_ratio: 0, max_wait_total: 5s}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Limits.MaxRetryTotal != 0 || s.Limits.RetryBudgetRatio != 0 || s.Limits.MaxWaitTotal != 5*time.Second {
+		t.Fatalf("显式值不对：%+v", s.Limits)
+	}
+	if _, err := compile(t, base+"limits: {retry_budget_ratio: 1.5}\n"); err == nil || !strings.Contains(err.Error(), "retry_budget_ratio 要在 0 到 1 之间") {
+		t.Fatalf("比例超范围应报错：%v", err)
+	}
+	if _, err := compile(t, base+"limits: {max_retry_total: -1s}\n"); err == nil || !strings.Contains(err.Error(), "max_retry_total 不能是负数") {
+		t.Fatalf("负总时长应报错：%v", err)
 	}
 }
 
@@ -180,6 +205,29 @@ func TestPluginSettings(t *testing.T) {
 	}
 	if _, err := compile(t, "plugin_settings:\n  openai:\n    base_url: [a]\n"); err == nil || !strings.Contains(err.Error(), "第 3 行：plugin_settings 里的 base_url 要写字符串") {
 		t.Fatalf("宿主的键写错类型：%v", err)
+	}
+}
+
+// TestDisableCooling：全局、插件层都能关冷却；插件的开关走宿主的键，不留在转换器选项里；写错类型报错带行号。
+func TestDisableCooling(t *testing.T) {
+	c, err := compile(t, "plugin_settings:\n  openai: {base_url: \"http://x\", models: [\"gpt-5*\"]}\n  anthropic: {disable_cooling: true}\nlimits: {max_attempts: 3, disable_cooling: true}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Limits.DisableCooling || !c.SettingsOf("anthropic").DisableCooling || c.SettingsOf("openai").DisableCooling {
+		t.Fatalf("开关解析不对：limits=%v anthropic=%+v openai=%+v", c.Limits.DisableCooling, c.SettingsOf("anthropic"), c.SettingsOf("openai"))
+	}
+	if c.SettingsOf("anthropic").Options.Kind != 0 {
+		t.Fatalf("disable_cooling 应走宿主的键，不该留在选项里：%+v", c.SettingsOf("anthropic").Options)
+	}
+	if !strings.Contains(strings.Join(HostKeys, ","), "disable_cooling") {
+		t.Fatalf("HostKeys 缺 disable_cooling：%v", HostKeys)
+	}
+	if _, err := compile(t, "plugin_settings:\n  openai: {disable_cooling: yesplease}\n"); err == nil || !strings.Contains(err.Error(), "disable_cooling 要写 true 或 false") {
+		t.Fatalf("插件层写错类型应报错：%v", err)
+	}
+	if _, err := compile(t, "limits: {disable_cooling: 1}\n"); err == nil {
+		t.Fatalf("全局写错类型应报错")
 	}
 }
 

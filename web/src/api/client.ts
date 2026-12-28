@@ -125,6 +125,13 @@ export const api = {
   oauthStart: (b: C.OAuthStart) => call<C.OAuthStarted>("POST", "/oauth/start", b),
   oauthFinish: (b: C.OAuthFinish) => call<C.OAuthFinished>("POST", "/oauth/finish", b),
 
+  routingRules: () => call<C.RoutingRules>("GET", "/routing/rules"),
+  addRoutingRule: (b: C.RoutingRuleInput) => call<C.RoutingRules>("POST", "/routing/rules", b),
+  updateRoutingRule: (id: number, b: C.RoutingRuleInput) => call<C.RoutingRules>("PUT", `/routing/rules/${id}`, b),
+  deleteRoutingRule: (id: number) => call<C.RoutingRules>("DELETE", `/routing/rules/${id}`),
+  reorderRoutingRules: (ids: number[]) => call<C.RoutingRules>("POST", "/routing/rules/reorder", { ids }),
+  simulateRouting: (model: string) => call<C.RoutingSimulation>("POST", "/routing/simulate", { model }),
+
   requests: (filter: C.RequestFilter, cursor?: string, limit = 50, summary = true) =>
     call<C.RequestPage>("GET", `/requests${query({ ...filter, cursor, limit, summary: summary ? undefined : 0 })}`),
   request: (seq: number) => call<C.RequestDetail>("GET", `/requests/${seq}`),

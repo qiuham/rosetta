@@ -47,7 +47,11 @@ type Node struct {
 	Opts         any       // 三层合好、校验过的选项；不可变
 	Weight       uint32    // 0 表示不参加挑选
 	Attrs        Attrs     // 非秘密，转换器能看
-	EjectedUntil time.Time // 业务记的摘除，和核心本地的取较晚的
+	EjectedUntil time.Time // 业务记的摘除（整个节点），和核心本地的取较晚的
+	// Ejections 是业务记的按路由键（模型）的摘除；key 匹配当前请求的路由键时只挡这个键，别的模型照常挑。
+	Ejections []Ejection
+	// NoCooldown 为真时这个节点的冷却开关关着：失败照样换号/重试，但不记冷却、不本地摘除。
+	NoCooldown bool
 	// Keys 是这个节点接哪些路由键（不透明的键，业务里是模型名）；nil 表示都接。Except 里匹配的不接（盖过 Keys）。
 	// 例：Keys [{Glob: "gpt-*"}]、Except [{Exact: "gpt-5-mini"}] 接 gpt-5.5，不接 gpt-5-mini。
 	Keys   []KeyMatch
@@ -98,6 +102,12 @@ func (n *Node) serves(r *Route, key, harness string) bool {
 	return n.Weight > 0 && n.has(r.Need) && n.AcceptsFor(key, harness)
 }
 
+// Ejection 是一条按路由键的摘除：key 匹配当前请求的路由键时，这个节点到这个时刻都不能用。
+type Ejection struct {
+	Key   string
+	Until time.Time
+}
+
 // Pool 是一组可以互相替换的节点。
 type Pool struct {
 	Name     string
@@ -111,6 +121,7 @@ type RetryPolicy struct {
 	MaxWait        time.Duration // 单次等待上限，例：30 秒
 	MaxTotal       time.Duration // 一个请求所有重试的总时长上限；0 表示不限
 	BudgetRatio    float64       // 重试占比上限（照 Envoy retry budget）；0 表示不限
+	MaxWaitTotal   time.Duration // 所有候选都在冷却、且最早恢复在这么久以内时，等一次再挑；0 表示不等
 	CredentialWait time.Duration // 一个请求等新凭据的上限；0 表示 10 秒
 }
 
@@ -151,6 +162,33 @@ type Route struct {
 	Pool      string
 	Attrs     Attrs
 	Need      Attrs // 只挑 Attrs 含这些键值的节点；nil 表示不限
+	// Tiers 不为 nil 时，只在这些节点里挑，值是这条路由给节点的层（小的先用），不再看 Node.Tier。
+	// 业务里来自模型路由规则：同一规则内的目标账号按层回退，链外账号不在表里（fallback_rest 才加进来）。
+	Tiers map[string]int
+	// Weights 不为 nil 时给这些节点这条路由自己的权重（同层轮流、粘性散列用）；不在表里的节点用 Node.Weight。
+	Weights map[string]uint32
+	// Restrict 为真时，Key 已经命中但 Tiers 里没有能接这个键的节点，这条路由也算匹配（挑号时报没有节点），
+	// 不再往后找通配的路由，保证显式模型规则不会掉到链外账号。
+	Restrict bool
+}
+
+// tierOf 是节点 n 在这条路由下的层；false 表示这条路由不收 n。
+func (r *Route) tierOf(n *Node) (int, bool) {
+	if r.Tiers == nil {
+		return n.Tier, true
+	}
+	t, ok := r.Tiers[n.ID]
+	return t, ok
+}
+
+// weightOf 是节点 n 在这条路由下的权重。
+func (r *Route) weightOf(n *Node) uint32 {
+	if r != nil && r.Weights != nil {
+		if w, ok := r.Weights[n.ID]; ok {
+			return w
+		}
+	}
+	return n.Weight
 }
 
 // 快照编好的样子：按池分好节点，按入口路径分好路由，按地址分好入口。
@@ -222,19 +260,53 @@ func compile(s *Snapshot, upstreams, clients map[string]bool) (*compiled, error)
 	return c, nil
 }
 
-// route 按入口路径和路由键找路由：第一条键匹配、池里有节点能接这个键的。
-func (c *compiled) route(path, key, harness string) (Route, bool) {
+// matchRoute 按入口路径和路由键找路由：第一条键匹配、池里有节点能接这个键的。strict 表示命中了 Restrict 路由但
+// 目标里没有能接这个键的节点（仍算匹配，挑号时报没有号接）。
+func (c *compiled) matchRoute(path, key, harness string) (r Route, ok, strict bool) {
 	for _, r := range c.routes[path] {
 		if !r.Key.matchHarness(key, harness) {
 			continue
 		}
 		for _, n := range c.pools[r.Pool].nodes {
-			if n.serves(&r, key, harness) {
-				return r, true
+			if _, ok := r.tierOf(n); ok && n.serves(&r, key, harness) {
+				return r, true, false
 			}
 		}
+		if r.Restrict {
+			return r, true, true
+		}
 	}
-	return Route{}, false
+	return Route{}, false, false
+}
+
+// route 按入口路径和路由键找路由。
+func (c *compiled) route(path, key, harness string) (Route, bool) {
+	r, ok, _ := c.matchRoute(path, key, harness)
+	return r, ok
+}
+
+// matchKeys 按候选路由键（例 agy 的目标模型、退回 base 模型）依次找路由：优先进能用节点的非 strict 路由，
+// 都没有时才用命中的第一条 Restrict 路由。
+func (c *compiled) matchKeys(path string, keys []string, harness string) (Route, string, bool) {
+	var fallback Route
+	var fbKey string
+	hasFB := false
+	for _, key := range keys {
+		r, ok, strict := c.matchRoute(path, key, harness)
+		if !ok {
+			continue
+		}
+		if !strict {
+			return r, key, true
+		}
+		if !hasFB {
+			fallback, fbKey, hasFB = r, key, true
+		}
+	}
+	if hasFB {
+		return fallback, fbKey, true
+	}
+	return Route{}, "", false
 }
 
 // addEntries 查入口：客户端转换器在本程序里、地址的写法对、地址不重复（两个写法在 http.ServeMux 里撞了也算重复，

@@ -33,7 +33,7 @@ func TestErrorsConfigurable(t *testing.T) {
 }
 
 // 默认错误表（official.yaml，anthropic-sub、anthropic-key 共用）：401 刷新、刷新过冷却 30 分钟；403 冷却 30 分钟；
-// 额度窗口被拒的 429 冷却到重置时刻（取被拒窗口里最晚的）；只有 Retry-After 的 429 同号等；什么都没有的 429 照旧回错；
+// 额度窗口被拒的 429 冷却到重置时刻（取被拒窗口里最晚的）；只有 Retry-After 的 429 同号等；什么都没有的 429 指数退避；
 // 529、5xx 换号不冷却；组织被停用的文字算停用。错误体、头是合成的。
 func TestDefaultErrors(t *testing.T) {
 	now := time.Unix(1763600000, 0)
@@ -68,7 +68,7 @@ func TestDefaultErrors(t *testing.T) {
 				{Name: "anthropic-ratelimit-unified-representative-claim", Value: "overage"}, {Name: "Retry-After", Value: "5"}},
 				rate, nil, plugin.RetrySame, 0, 5 * time.Second, llm.PresetRetryAfter},
 			{"只有 Retry-After", 429, plugin.Header{{Name: "Retry-After", Value: "12"}}, rate, nil, plugin.RetrySame, 0, 12 * time.Second, llm.PresetRetryAfter},
-			{"什么都没给的 429", 429, plugin.Header{{Name: "x-should-retry", Value: "true"}}, rate, nil, plugin.Return, 0, 0, ""},
+			{"什么都没给的 429", 429, plugin.Header{{Name: "x-should-retry", Value: "true"}}, rate, nil, plugin.RetryOther, time.Second, 0, llm.PresetCooldownBackoff},
 			{"529", 529, nil, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`, nil, plugin.RetryOther, 0, 0, llm.PresetRetryOther},
 			{"500", 500, nil, `{"type":"error","error":{"type":"api_error","message":"x"}}`, nil, plugin.RetryOther, 0, 0, llm.PresetRetryOther},
 			{"组织停用", 400, nil, `{"type":"error","error":{"type":"invalid_request_error","message":"This organization has been disabled."}}`, nil,

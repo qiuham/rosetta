@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/store"
 	"rosetta/testsupport/fakecodex"
 )
 
@@ -107,5 +108,73 @@ func TestAccountConcurrencyOverride(t *testing.T) {
 	waitFirstLine(t, e.post(ctxB, round1Body()))
 	if rs := e.responses(); len(rs) != 2 || rs[0].Header.Get("Authorization") == rs[1].Header.Get("Authorization") {
 		t.Fatalf("号自己的上限要生效：上游收到 %d 个", len(rs))
+	}
+}
+
+// 所有号都满了：并发换号不消耗 max_attempts；整次请求只等一个 max_concurrency_wait，不按号数重复等。
+func TestAccountConcurrencyAllBusyWaitsOnce(t *testing.T) {
+	ids := []string{"cx01", "cx02", "cx03", "cx04", "cx05", "cx06"}
+	e := newEnv(t, ids, conf{limits: "limits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s, " +
+		"max_attempts: 6, max_concurrency: 1, max_concurrency_wait: 300ms}\n"})
+	replies := make([]fakecodex.Reply, 0, len(ids))
+	for range ids {
+		replies = append(replies, halfReply())
+	}
+	e.fc.Push(replies...)
+	cancels := make([]context.CancelFunc, 0, len(ids))
+	defer func() {
+		for _, c := range cancels {
+			c()
+		}
+	}()
+	for range ids {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancels = append(cancels, cancel)
+		waitFirstLine(t, e.post(ctx, round1Body()))
+	}
+	start := time.Now()
+	res := e.post(context.Background(), round1Body())
+	b := string(readAll(t, res.Body))
+	elapsed := time.Since(start)
+	if res.StatusCode != http.StatusTooManyRequests || !strings.Contains(b, "并发满了") {
+		t.Fatalf("全满应回 429：%d %s", res.StatusCode, b)
+	}
+	// 6 个号如果每个各等一次要 1.8 秒；只等一次约 300 毫秒。
+	if elapsed > 900*time.Millisecond {
+		t.Fatalf("全满只等一次 300ms：用了 %s", elapsed)
+	}
+	if n := len(e.responses()); n != len(ids) {
+		t.Fatalf("号都满时不发上游：收到 %d 个", n)
+	}
+}
+
+// 路由规则只允许 cx01：cx01 并发满时，链外空闲的 cx02 不能误判成“还有空号”跳过排队；应等 max_concurrency_wait 后 429。
+func TestConcurrencyRestrictedRouteWaits(t *testing.T) {
+	e := newEnv(t, []string{"cx01", "cx02"}, conf{limits: "limits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s, " +
+		"max_concurrency: 1, max_concurrency_wait: 400ms}\n"})
+	rule := &store.RoutingRule{Pattern: "*", Enabled: true, Strategy: "round_robin",
+		Targets: []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "cx01"}}}
+	if err := e.gw.Store.SaveRoutingRule(context.Background(), rule); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.gw.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	e.fc.Push(halfReply())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	waitFirstLine(t, e.post(ctx, round1Body()))
+	start := time.Now()
+	res := e.post(context.Background(), round1Body())
+	b := string(readAll(t, res.Body))
+	elapsed := time.Since(start)
+	if res.StatusCode != http.StatusTooManyRequests || !strings.Contains(b, "并发满了") {
+		t.Fatalf("受路由限制的号满了应 429：%d %s", res.StatusCode, b)
+	}
+	if elapsed < 300*time.Millisecond {
+		t.Fatalf("应等 max_concurrency_wait，不该被链外空闲号骗成立即换号：用了 %s", elapsed)
+	}
+	if n := len(e.responses()); n != 1 {
+		t.Fatalf("链外 cx02 不该收到请求：上游收到 %d 个", n)
 	}
 }

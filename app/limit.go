@@ -9,6 +9,7 @@ import (
 
 	"rosetta/account"
 	"rosetta/core"
+	"rosetta/sdk/plugin"
 )
 
 // 每个号的并发上限（limits.max_concurrency，号自己的 max_concurrency 盖过它；0 表示不限）。只在业务层做，核心不动：
@@ -16,15 +17,15 @@ import (
 //  1. 名额在核心取凭据时占（limitedCreds.Get）。核心每次尝试都先取这次挑到的号的凭据，所以“取凭据”就是“这个请求要在
 //     这个号上发了”。一个请求同一时刻最多占一个号的名额：换到下一个号时放掉上一个；请求结束（fresh 包的处理函数返回，
 //     流也写完了）时放掉。
-//  2. 号满了：同一个插件还有别的号有空，就对核心说“这个号暂时拿不到凭据”（core.CredError，Kind Later，不写摘除时刻），
-//     核心只在这个请求里排除它、换号，不冷却它。同一个插件的号都满了，就在挑到的号上等，最多 limits.max_concurrency_wait，
+//  2. 号满了：当前路由还有别的号有空，就对核心说“这个号暂时拿不到凭据”（core.CredError，Kind Later，不写摘除时刻），
+//     核心只在这个请求里排除它、换号，不冷却它。当前路由的号都满了，就在挑到的号上等，最多 limits.max_concurrency_wait，
 //     等不到回 429。照 sub2api：满了换号（粘性的号也换，不单独排队，plan-features.md 6.7），都满了排队 30 秒
 //     （fallback_wait_timeout，internal/config/config.go 2608-2611），超时回 429（handler/gateway_handler.go 428-436）。
 //  3. 名额按“号 + 世代”记，只在本进程里：换进程时新旧两个工作进程各数各的（设计稿 5.8），最多短时到两倍。
 //  4. 不经过 fresh 的请求（管理网页手动的额度探测）不占名额。
 //
-// 局限（业务层做不到的）：核心挑号时不知道号满了，满的号仍会被挑中、再换掉，每次占核心的一次尝试（limits.max_attempts）；
-// 号都满时只能在核心挑到的那个号上等，不能等“任何一个号空出来”。
+// 局限（业务层做不到的）：核心挑号时不知道号满了，满的号仍会被挑中、再换掉；这种没发出去的尝试不占 limits.max_attempts
+// （core failure.noAttempt），只在这个请求里换号。
 
 // errBusy 是号的并发满了（只进日志）。
 var errBusy = errors.New("这个号的并发满了")
@@ -81,10 +82,11 @@ func (l *limiter) inUse(k slotKey) int {
 // slotHolder 是一个请求占着的名额（放在请求的 context 里，fresh 放进去）。一个请求的尝试一个接一个，不并发；
 // 管理接口的额度探测（核心的 Send）在同一个请求里、同一个号上发，不另占。
 type slotHolder struct {
-	mu   sync.Mutex
-	key  slotKey
-	held bool // 占着 key 的一个名额（不限的号不占）
-	on   bool // 正在 key 上（不限的号也算）
+	mu        sync.Mutex
+	key       slotKey
+	held      bool      // 占着 key 的一个名额（不限的号不占）
+	on        bool      // 正在 key 上（不限的号也算）
+	waitUntil time.Time // 全满时这一次请求最多等到何时；换了号也不重新计时
 }
 
 type slotHolderKey struct{}
@@ -141,19 +143,30 @@ func (g *Gateway) take(ctx context.Context, node string, gen uint64) error {
 	if g.othersFree(ctx, acct) {
 		return busy(nil)
 	}
-	timer := time.NewTimer(g.Loader.Current().Limits.MaxConcurrencyWait)
+	now := g.now()
+	if h.waitUntil.IsZero() {
+		h.waitUntil = now.Add(g.Loader.Current().Limits.MaxConcurrencyWait)
+	}
+	remaining := h.waitUntil.Sub(now)
+	if remaining <= 0 {
+		return busy(errors.New("当前路由的号都满了，等到上限"))
+	}
+	timer := time.NewTimer(remaining)
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timer.C:
-			return busy(errors.New("同一个插件的号都满了，等到上限"))
+			return busy(errors.New("当前路由的号都满了，等到上限"))
 		case <-wait:
 		}
 		if ok, wait = g.slots.tryTake(k, limit); ok {
 			h.key, h.held, h.on = k, true, true
 			return nil
+		}
+		if g.othersFree(ctx, acct) {
+			return busy(nil)
 		}
 	}
 }
@@ -163,29 +176,37 @@ func busy(err error) *core.CredError {
 	if err == nil {
 		err = errBusy
 	}
-	return &core.CredError{Kind: core.Later, Err: err,
+	return &core.CredError{Kind: core.Later, Err: err, SignalKind: plugin.KindCapacity, Reason: "concurrency",
 		Failure: core.Failure{Status: http.StatusTooManyRequests, Code: core.CodeRateLimit, Message: "账号都忙（并发满了），稍后再试"}}
 }
 
-// othersFree 报告同一个插件里有没有别的能接这次请求的号还有空（不在冷却、没到上限、接这次的模型）。
-// 核心把路由键放进了 ctx（core.RouteKeyFrom）；没有路由键时（单测、手发）不按模型过滤。
+// othersFree 报告当前路由能接这次请求的其他号里，有没有还有并发空位的（不在冷却、没到上限、接这次的模型，
+// 并且是当前路由规则允许的节点）。不按插件过滤：同一个模型可以由多个插件/provider 的号提供。核心把路由键和路由放进了 ctx
+// （core.RouteKeyFrom、core.RouteFrom）；没有路由键时（单测、手发）不按模型过滤。
 func (g *Gateway) othersFree(ctx context.Context, self account.Account) bool {
 	cooling := map[string]bool{}
 	now := g.now()
+	model := core.RouteKeyFrom(ctx)
 	for _, c := range g.Pool.Active() {
-		if c.Until.After(now) {
+		if c.Until.After(now) && (c.Model == "" || c.Model == model) {
 			cooling[c.Account] = true
 		}
 	}
 	var serves map[string]bool
-	if model := core.RouteKeyFrom(ctx); model != "" {
+	if model != "" {
 		serves = map[string]bool{}
+		rt, hasRoute := core.RouteFrom(ctx)
 		for _, n := range g.candidatesFor(model, core.HarnessFrom(ctx)) {
+			if hasRoute && rt.Tiers != nil {
+				if _, ok := rt.Tiers[n.acct.ID]; !ok {
+					continue
+				}
+			}
 			serves[n.acct.ID] = true
 		}
 	}
 	for _, a := range g.roster(ctx).Accounts() {
-		if a.ID == self.ID || a.Plugin != self.Plugin || a.Paused || cooling[a.ID] {
+		if a.ID == self.ID || a.Paused || cooling[a.ID] {
 			continue
 		}
 		if serves != nil && !serves[a.ID] {

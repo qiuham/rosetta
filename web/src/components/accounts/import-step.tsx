@@ -21,7 +21,7 @@ export type Imported = { account: string; email: string; plan: string; updated: 
 type Source = { name: string; data: string }
 
 /** 带过来的设置写进号的哪一项 → 网页上的叫法。 */
-const toLabel: Record<string, string> = { note: "备注", proxy: "代理", priority: "优先级", max_concurrency: "并发数", headers: "请求头", options: "账号设置" }
+const toLabel: Record<string, string> = { note: "备注", proxy: "代理", max_concurrency: "并发数", headers: "请求头", options: "账号设置" }
 const formatLabel: Record<string, string> = { rosetta: "rosetta", cpa: "CPA", sub2api: "sub2api" }
 
 /** 文件内容转 base64（接口的 data）。 */

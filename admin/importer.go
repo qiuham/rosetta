@@ -347,8 +347,6 @@ func dropSetting(it *importItem, p Problem) bool {
 		it.Acct.Options = ""
 	case "note":
 		it.Acct.Note = ""
-	case "priority":
-		it.Acct.Priority = 0
 	case "max_concurrency":
 		it.Acct.MaxConcurrency = 0
 	}

@@ -8,8 +8,8 @@ import (
 	"rosetta/sdk/plugin"
 )
 
-// 默认错误表（official.yaml）里 step3 补的几行：号停用、402/403 冷却 30 分钟、5xx 换号不冷却、带说明的 429、
-// 401 刷新过还失效冷却 30 分钟、Retry-After 超过上限交给核心；不带说明的 429 照旧回错。错误体是合成的。
+// 默认错误表（official.yaml）：号停用、402/403 冷却 30 分钟、5xx 换号不冷却、带说明的 429、
+// 401 刷新过还失效冷却 30 分钟、Retry-After 超过上限交给核心；不带说明的 429 指数退避、只冷却 1 秒起。错误体是合成的。
 func TestDefaultErrorsStep3(t *testing.T) {
 	now := time.Unix(1763600000, 0)
 	c := &defaultOptions.Common
@@ -37,7 +37,7 @@ func TestDefaultErrorsStep3(t *testing.T) {
 			nil, plugin.RetrySame, 0, 3 * time.Second, "codex.429-transient"},
 		{"401 第一次刷新", 401, nil, `{"error":{"code":"token_expired"}}`, nil, plugin.RetrySame, 0, 0, "codex.401"},
 		{"401 刷新过还失效", 401, nil, `{"error":{"code":"token_expired"}}`, []string{llm.MarkRefreshed}, plugin.RetryOther, 30 * time.Minute, 0, "codex.401"},
-		{"不带说明的 429", 429, nil, `{"error":{"message":"Too Many Requests"}}`, nil, plugin.Return, 0, 0, ""},
+		{"不带说明的 429", 429, nil, `{"error":{"message":"Too Many Requests"}}`, nil, plugin.RetryOther, time.Second, 0, llm.PresetCooldownBackoff},
 	}
 	for _, x := range cases {
 		s := classify(c, x.status, x.hdr, []byte(x.body), now, x.marks)

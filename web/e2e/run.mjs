@@ -5,7 +5,7 @@
 //   2. 用命令行加 api key 号 ak01（假 key）；起假上游和 rosetta serve（端口 18800-18999）。
 //   3. 无头浏览器打开管理网页：还没有管理员，页面说明怎么用命令建；用命令建管理员 admin（密码从标准输入给），刷新。
 //   4. 登录 → 建 key（从弹窗读出原文）→ 用这个 key 发一条 POST /v1/messages（假上游回）→ 请求记录页看到这一条。
-//   5. 账号页：加号对话框 5 步加一个 API key 号 ak02（优先级 -1）→ 用 key 发一条请求 →
+//   5. 账号页：加号对话框 5 步加一个 API key 号 ak02 → 用 key 发一条请求 →
 //      ak02 的卡片上今天的 token 从 0 变成 103；“设置”对话框改备注，保存前看到改动再确认；登录加号走到第 4 步（只生成登录地址）；
 //      测试连接：一个号通、一个号不通（假上游回 403）、3 个号批量测，请求记录里标成测试。
 //   6. 顺带把侧边栏每一页、几个弹窗点一遍，记下页面上的报错、失败的接口、浏览器控制台的错误，截图。最后登出。
@@ -283,13 +283,15 @@ async function main() {
   const up = await fakeUpstream()
   cli(["account", "add", dir, "ak01", "--plugin", "anthropic", "--credentials", path.join(dir, "ak01.json")])
   for (const id of ["cc11", "cc12"]) {
-    cli(["account", "add", dir, id, "--plugin", "anthropic", "--credentials", path.join(dir, `${id}.json`), "--priority", "9"]) // 数大，对话不挑它们
+    cli(["account", "add", dir, id, "--plugin", "anthropic", "--credentials", path.join(dir, `${id}.json`)])
+    cli(["account", "set", dir, id, "--enabled", "false"]) // 暂停，对话不挑它们
   }
   // DeepSeek 的号（v5-deepseek；地址指向假上游，DeepSeek 插件的默认地址是官方的）：截它的设置对话框
   cli(["account", "add", dir, "ds01", "--plugin", "deepseek", "--format", "claude", "--base-url", `http://127.0.0.1:${upPort}`, "--credentials", path.join(dir, "ak01.json")])
-  // 再加一个 chat 格式的 DeepSeek 号；优先级数大，对话不挑它。
+  // 再加一个 chat 格式的 DeepSeek 号；暂停，对话不挑它。
   cli(["account", "add", dir, "ds03", "--plugin", "deepseek", "--format", "chat", "--base-url", `http://127.0.0.1:${upPort}/v1`,
-    "--credentials", path.join(dir, "ak01.json"), "--priority", "9"])
+    "--credentials", path.join(dir, "ak01.json")])
+  cli(["account", "set", dir, "ds03", "--enabled", "false"])
   await startRosetta()
   log("rosetta 起来了", base)
   // 插件编号（v3-pluginid）：装上时生成，存在插件目录的 state.json（默认 <配置目录>/plugins）；网页的插件地址用它。
@@ -438,7 +440,7 @@ async function main() {
   await shot("03-requests")
   log("请求记录里看到了这一条（带 token 和命中率）")
 
-  // 5b. 账号页：加号对话框 5 步（插件 claude、填 API key），新号 ak02 优先级 -1（比 ak01 先用）
+  // 5b. 账号页：加号对话框 5 步（插件 claude、填 API key），新号 ak02（ak01 已暂停，请求会走 ak02）
   current = "accounts·加号"
   await page.goto(`${base}/accounts`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
@@ -456,12 +458,11 @@ async function main() {
   await add.getByText("名称 ak01 已存在").waitFor({ timeout: 10000 })
   await add.getByLabel("名称").fill("ak02")
   await add.getByLabel("备注").fill("e2e 第二个号")
+  await add.getByRole("button", { name: /更多设置/ }).click()
   await add.getByLabel("代理").fill("127.0.0.1:1080")
   await add.getByRole("button", { name: "下一步" }).click()
   await add.getByText("格式错误").first().waitFor({ timeout: 10000 }) // 代理写法点了下一步才查
   await add.getByLabel("代理").fill("")
-  await add.getByLabel("优先级").fill("-1")
-  await add.getByRole("button", { name: /更多设置/ }).click()
   await shot("s4-add-3-basic")
   await add.getByRole("button", { name: "下一步" }).click()
   await add.getByLabel("API key").fill(upstreamKey)
@@ -473,7 +474,9 @@ async function main() {
   await add.getByRole("button", { name: "查看账号", exact: true }).click()
   log("加号对话框 5 步加了 ak02（API key），结果页拉到了清单")
 
-  // 5d. 发一条请求，ak02 的卡片上今天的 token 从 0 变成 103（12 + 88 + 0 + 3）
+  // 5d. 发一条请求，ak02 的卡片上今天的 token 从 0 变成 103（12 + 88 + 0 + 3）。
+  //     没有账号优先级了：请求前暂停 ak01，确保这一条落在 ak02，测完再启用 ak01。
+  cli(["account", "set", dir, "ak01", "--enabled", "false"])
   const card = page.locator('[data-account="ak02"]')
   const todayTokens = card.locator('[data-slot="today-stats"] [data-slot="stat"]', { hasText: "今日 Token" })
   await todayTokens.filter({ hasText: /^今日 Token\s*0$/ }).waitFor({ timeout: 10000 })
@@ -483,6 +486,7 @@ async function main() {
     await page.waitForLoadState("networkidle").catch(() => undefined)
     return /^今日 Token\s*103$/.test((await todayTokens.innerText()).trim())
   }, 20000)
+  cli(["account", "set", dir, "ak01", "--enabled", "true"])
   await shot("s4-card-tokens")
   log("ak02 的卡片：今天 0 token → 103 token")
 
@@ -507,6 +511,8 @@ async function main() {
   await page.getByRole("button", { name: "添加账号", exact: true }).click()
   await add.getByRole("listitem").filter({ hasText: /^Anthropic/ }).first().click()
   await add.getByRole("button", { name: /^浏览器授权/ }).click()
+  await add.getByRole("button", { name: "下一步" }).click()
+  await add.getByText("请填写名称").waitFor({ timeout: 5000 })
   await add.getByLabel("名称").fill("cc01")
   await add.getByRole("button", { name: "下一步" }).click()
   await add.getByText(/等待授权/).waitFor({ timeout: 10000 })
@@ -637,7 +643,7 @@ async function main() {
     ["accounts", "导入", [page.getByRole("button", { name: "添加账号", exact: true }), dialogs.getByRole("listitem").filter({ hasText: /^OpenAI/ }).first(), dialogs.getByRole("button", { name: /^导入/ })]],
     ["accounts", "DeepSeek", [page.getByRole("button", { name: "添加账号", exact: true }), dialogs.locator('[data-card="deepseek"]'),
       dialogs.getByRole("button", { name: /^API Key/ })]],
-    ["accounts", "批量修改优先级", [page.getByRole("checkbox", { name: /^选择 / }).first(), page.getByRole("button", { name: "修改优先级" })]],
+    ["accounts", "批量修改代理", [page.getByRole("checkbox", { name: /^选择 / }).first(), page.getByRole("button", { name: "修改代理" })]],
     ["accounts", "列表布局", [page.getByRole("button", { name: "列表", exact: true })]],
     ["accounts", "卡片布局", [page.getByRole("button", { name: "卡片", exact: true })]],
     ["keys", "创建密钥", [page.getByRole("button", { name: "创建密钥" })]],
@@ -646,6 +652,7 @@ async function main() {
     ["users", "编辑", [page.getByRole("button", { name: /的操作$/ }).first(), page.getByRole("menuitem", { name: "编辑" })]],
     ["users", "修改密码", [page.getByRole("button", { name: /的操作$/ }).first(), page.getByRole("menuitem", { name: "修改密码" })]],
     ["users", "删除确认", [page.getByRole("button", { name: /的操作$/ }).first(), page.getByRole("menuitem", { name: "删除" })]],
+    ["routing", "新建规则", [page.getByRole("button", { name: "新建规则" }).first()]],
     ["plugins", "安装插件", [page.getByRole("button", { name: "安装插件" })]],
     ["plugins", "更多菜单", [page.getByRole("button", { name: /的更多操作$/ }).first()]],
     ["plugins", "卸载确认", [page.getByRole("button", { name: /的更多操作$/ }).first(), page.getByRole("menuitem", { name: "卸载" })]],
@@ -702,6 +709,7 @@ async function main() {
   await page.emulateMedia({ colorScheme: "light" })
   await dsCard.click()
   await pAdd.getByRole("button", { name: /^API Key/ }).click()
+  await pAdd.getByRole("button", { name: /更多设置/ }).click()
   const baseBox = pAdd.getByLabel("地址")
   const wantPlaceholder = async (want) => waitFor(`地址占位是 ${want}`, async () => (await baseBox.getAttribute("placeholder")) === want, 5000)
   await wantPlaceholder("https://api.deepseek.com")
@@ -886,6 +894,7 @@ async function main() {
   await eAdd.locator(`[data-plugin-card="${anthID}"]`).click()
   await eAdd.getByText("平台：DeepSeek · 插件：Claude 直连").waitFor({ timeout: 10000 })
   await eAdd.getByRole("button", { name: /^API Key/ }).click()
+  await eAdd.getByRole("button", { name: /更多设置/ }).click()
   // 地址占位：Anthropic 插件写了插件设置的地址（指向假上游），盖过插件的默认地址（号 > 插件设置 > 插件，同后端 resolved）。
   await waitFor("地址占位是插件设置的地址", async () => (await eAdd.getByLabel("地址").getAttribute("placeholder")) === `http://127.0.0.1:${upPort}`, 5000)
   await eAdd.getByLabel("名称").fill("ds09")
@@ -1346,7 +1355,7 @@ async function main() {
   await page.getByRole("button", { name: "列设置" }).click()
   const colItems = page.getByRole("menuitemcheckbox")
   const colNames = (await colItems.allInnerTexts()).map((t) => t.trim())
-  for (const want of ["平台", "套餐", "状态", "用量", "今日 Token", "缓存命中", "重置卡", "余额", "优先级", "并发数", "代理", "模型数", "订阅到期", "令牌过期", "最近使用"]) {
+  for (const want of ["平台", "套餐", "状态", "用量", "今日 Token", "缓存命中", "重置卡", "余额", "并发数", "代理", "模型数", "订阅到期", "令牌过期", "最近使用"]) {
     if (!colNames.includes(want)) throw new Error(`列设置里没有“${want}”：${colNames.join("、")}`)
   }
   for (const item of await colItems.all()) {
@@ -1369,7 +1378,7 @@ async function main() {
   for (const item of await page.getByRole("menuitemcheckbox").all()) {
     const name = (await item.innerText()).trim()
     const on = (await item.getAttribute("aria-checked")) === "true"
-    const def = !["缓存命中", "优先级", "并发数", "代理", "自定义设置", "模型数", "令牌过期", "最近使用", "创建时间"].includes(name)
+    const def = !["缓存命中", "并发数", "代理", "自定义设置", "模型数", "令牌过期", "最近使用", "创建时间"].includes(name)
     if (on !== def) await item.click() // 回到默认的列（后面的检查按默认列）
   }
   await page.keyboard.press("Escape")

@@ -281,7 +281,8 @@ func hostOf(u string) string {
 
 // Presets 是 Codex 错误表许用的信号预设。
 var Presets = llm.Presets(llm.PresetUsageLimit, llm.PresetUsageWindow, llm.PresetRetryAfter, llm.PresetRetryOther,
-	llm.PresetCredentialInvalid, llm.PresetStripThinking, llm.PresetReturn, llm.PresetCooldown, llm.PresetDisable)
+	llm.PresetCredentialInvalid, llm.PresetStripThinking, llm.PresetReturn, llm.PresetCooldown, llm.PresetCooldownBackoff,
+	llm.PresetModelMissing, llm.PresetDisable)
 
 // Converter 是 Codex 上游转换器，实现 plugin.Upstream[ir.Request, ir.Event]。零值可用。
 type Converter struct{}
@@ -609,7 +610,7 @@ func (r *reader) emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
 	if fl := r.dec.Failure(); fl != nil {
 		sig := withTurnState(carryRetryMarks(classify(r.errs, fl.Status, r.hdr, fl.Body, r.now, r.marks), r.marks), r.turnState)
 		info := responses.ParseError(fl.Status, fl.Body)
-		if _, disable := llm.DisableReason(sig.Reason); disable {
+		if sig.Kind == plugin.KindDisabled {
 			info = responses.ParseErrorNoContext(fl.Status, fl.Body)
 		}
 		out.Failure = &plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}
@@ -637,7 +638,7 @@ func (r *reader) FailureSession() []byte { return r.tracker.failureBytes() }
 func (r *reader) Classify(e *plugin.ErrReply) plugin.Verdict {
 	sig := withTurnState(carryRetryMarks(classify(r.errs, e.Status, e.Header, e.Body, r.now, r.marks), r.marks), r.turnState)
 	info := responses.ParseError(e.Status, e.Body)
-	if _, disable := llm.DisableReason(sig.Reason); disable {
+	if sig.Kind == plugin.KindDisabled {
 		info = responses.ParseErrorNoContext(e.Status, e.Body)
 	}
 	return plugin.Verdict{Signal: sig, Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}

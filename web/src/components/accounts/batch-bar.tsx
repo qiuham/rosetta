@@ -1,4 +1,4 @@
-import { ArrowUpDownIcon, GlobeIcon, KeyRoundIcon, PlugZapIcon, PowerIcon, PowerOffIcon, Trash2Icon, XIcon } from "lucide-react"
+import { GlobeIcon, KeyRoundIcon, PlugZapIcon, PowerIcon, PowerOffIcon, Trash2Icon, XIcon } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
@@ -7,7 +7,7 @@ import type { AccountBatch } from "@/api/client"
 
 /**
  * 批量操作条（照 sub2api 的 AccountBulkActionsBar）：勾选以后从底部浮出。
- * 已选几个、全选当前筛选结果、清空；测试连接、启用（一起撤冷却）、暂停、改优先级、改代理（这两个先问新值）、刷新令牌、删除（删除要确认）。
+ * 已选几个、全选当前筛选结果、清空；测试连接、启用（一起撤冷却）、暂停、改代理（先问新值）、刷新令牌、删除（删除要确认）。
  */
 export function BatchBar({ count, total, busy, onAll, onClear, onAction, onTest }: {
   count: number
@@ -31,7 +31,6 @@ export function BatchBar({ count, total, busy, onAll, onClear, onAction, onTest 
         <Button variant="ghost" size="sm" disabled={busy} onClick={onTest}><PlugZapIcon data-icon="inline-start" />测试连接</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAction("enable")}><PowerIcon data-icon="inline-start" />启用</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAction("disable")}><PowerOffIcon data-icon="inline-start" />暂停</Button>
-        <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAction("priority")}><ArrowUpDownIcon data-icon="inline-start" />修改优先级</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAction("proxy")}><GlobeIcon data-icon="inline-start" />修改代理</Button>
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAction("refresh")}><KeyRoundIcon data-icon="inline-start" />刷新令牌</Button>
         <Button variant="destructive" size="sm" disabled={busy} onClick={() => onAction("delete")}><Trash2Icon data-icon="inline-start" />删除</Button>

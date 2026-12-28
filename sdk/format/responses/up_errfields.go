@@ -1,10 +1,7 @@
 package responses
 
 import (
-	"math"
-	"strconv"
 	"strings"
-	"time"
 
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm/toolname"
@@ -119,33 +116,4 @@ func scalar(n *jsonv.Node) string {
 		return n.Num()
 	}
 	return ""
-}
-
-// parseInstant 读 Unix 秒（可带小数）或 RFC 3339 的时刻。
-func ParseInstant(v string) (time.Time, bool) {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return time.Time{}, false
-	}
-	if sec, ok := ParseNumber(v); ok {
-		if sec <= 0 || sec > float64(math.MaxInt32)*4 {
-			return time.Time{}, false
-		}
-		whole, frac := math.Modf(sec)
-		return time.Unix(int64(whole), int64(frac*1e9)), true
-	}
-	t, err := time.Parse(time.RFC3339, v)
-	return t, err == nil
-}
-
-func ParseNumber(v string) (float64, bool) {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return 0, false
-	}
-	f, err := strconv.ParseFloat(v, 64)
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-		return 0, false
-	}
-	return f, true
 }

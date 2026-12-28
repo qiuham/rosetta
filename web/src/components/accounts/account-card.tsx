@@ -128,7 +128,6 @@ export function AccountCard({ account: a, selected, act }: { account: Account; s
         <AccountHealth id={a.id} />
 
         <div className="flex flex-wrap gap-1.5" data-slot="props">
-          <Chip title="数值越小优先级越高">优先级 {a.priority}</Chip>
           <Chip>并发 {a.max_concurrency || "不限制"}</Chip>
           <Chip>{a.proxy ? "代理" : "无代理"}</Chip>
           {changed.length ? <Chip tone="accent" title={changed.join("、")}>自定义 {changed.length} 项</Chip> : null}

@@ -62,7 +62,7 @@ func (r *rawReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 func (r *rawReader) contextFailure(fl *ir.Failure, info ir.ErrorInfo, out *plugin.Step[ir.Event]) {
 	sig := withTurnState(carryRetryMarks(classify(r.errs, fl.Status, r.hdr, fl.Body, r.now, r.marks), r.marks), r.turnState)
 	out.Raw, out.Events, out.Flush = nil, nil, false
-	if _, disable := llm.DisableReason(sig.Reason); disable {
+	if sig.Kind == plugin.KindDisabled {
 		f := responses.ParseErrorNoContext(fl.Status, fl.Body).Failure()
 		out.Failure, out.Signal = &f, sig
 		return
@@ -114,7 +114,7 @@ func (r *rawReader) FailureSession() []byte { return r.tracker.failureBytes() }
 func (r *rawReader) Classify(e *plugin.ErrReply) plugin.Verdict {
 	sig := withTurnState(carryRetryMarks(classify(r.errs, e.Status, e.Header, e.Body, r.now, r.marks), r.marks), r.turnState)
 	if info, ok := responses.ContextLengthError(e.Status, e.Body); ok {
-		if _, disable := llm.DisableReason(sig.Reason); disable {
+		if sig.Kind == plugin.KindDisabled {
 			return plugin.Verdict{Signal: sig, Failure: responses.ParseErrorNoContext(e.Status, e.Body).Failure()}
 		}
 		return plugin.Verdict{Signal: sig, Failure: info.Failure()}

@@ -47,13 +47,12 @@ func (a *Admin) accountModels(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, b)
 }
 
-// batchBody 是 POST /api/accounts/batch 的正文。action 是 enable、disable、delete、priority（改成 priority）、
-// proxy（改成 proxy，空串是不走代理）、refresh（马上刷新令牌，refresh.go）。
+// batchBody 是 POST /api/accounts/batch 的正文。action 是 enable、disable、delete、proxy（改成 proxy，空串是不走代理）、
+// refresh（马上刷新令牌，refresh.go）。
 type batchBody struct {
-	IDs      []string `json:"ids"`
-	Action   string   `json:"action"`
-	Priority *int     `json:"priority"`
-	Proxy    *string  `json:"proxy"`
+	IDs    []string `json:"ids"`
+	Action string   `json:"action"`
+	Proxy  *string  `json:"proxy"`
 }
 
 // batchResult 是一个号的结果。ok 为假时 error 说原因，例“没有这一项”。
@@ -73,16 +72,16 @@ func (a *Admin) batchAction(ctx context.Context, b batchBody) (func(id string) e
 		return func(id string) error { return a.d.Store.SetAccountEnabled(ctx, id, false, store.ReasonManualDisable) }, ""
 	case "delete":
 		return func(id string) error { return a.d.Store.DeleteAccount(ctx, id) }, ""
-	case "priority", "proxy":
-		if (b.Action == "priority") != (b.Priority != nil) || (b.Action == "proxy") != (b.Proxy != nil) {
-			return nil, "action 是 priority 时只写 priority，是 proxy 时只写 proxy"
+	case "proxy":
+		if b.Proxy == nil {
+			return nil, "action 是 proxy 时要写 proxy"
 		}
-		ch := store.AccountChange{Priority: b.Priority, Proxy: b.Proxy}
+		ch := store.AccountChange{Proxy: b.Proxy}
 		return func(id string) error { return a.d.UpdateAccount(ctx, id, ch) }, "" // 和改一个号同一套检查（例：代理写法）
 	case "refresh":
 		return func(id string) error { return a.refreshBatch(ctx, id) }, ""
 	}
-	return nil, fmt.Sprintf("action 要写 enable、disable、delete、priority、proxy 或 refresh，不能写 %q", b.Action)
+	return nil, fmt.Sprintf("action 要写 enable、disable、delete、proxy 或 refresh，不能写 %q", b.Action)
 }
 
 // batchAccounts 批量启用、停用、删号，一个号一个号地做，每个号的结果分开回（回 200）；
@@ -118,7 +117,7 @@ func (a *Admin) batchAccounts(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case errors.Is(err, store.ErrNotFound):
 				res.Error = "账号不存在"
-			case !isStoreError(err) && (b.Action == "priority" || b.Action == "proxy" || b.Action == "refresh"):
+			case !isStoreError(err) && (b.Action == "proxy" || b.Action == "refresh"):
 				res.Error = err.Error() // 检查没过（说给人听）
 			default:
 				a.d.Log.Warn("批量改账号出错", "account", id, "action", b.Action, "err", err)

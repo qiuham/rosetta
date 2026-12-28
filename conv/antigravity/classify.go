@@ -59,10 +59,7 @@ func (e errField) wait(h plugin.Header, now time.Time) time.Duration {
 			return min(d, plugin.MaxEject)
 		}
 	}
-	if d, ok := llm.RetryAfter(h.Get("Retry-After"), now); ok {
-		return d
-	}
-	return -1
+	return llm.Wait(h.Get("Retry-After"), now)
 }
 
 // detail 读 error.details 的一项：reason 记进错误码；RetryInfo 的 retryDelay、ErrorInfo 的 metadata.quotaResetDelay 记下。

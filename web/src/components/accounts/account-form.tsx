@@ -5,6 +5,7 @@ import type { AccountDraft, Converter, HeaderRow } from "@/components/accounts/d
 import { PlatformIcon } from "@/components/plugin-tag"
 import { Field as OptionField, fillOriginals, inheritedOf, OptionsForm, RowsTable, type JSONSchema, type Layer } from "@/components/options-form"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Field as ShadField, FieldDescription, FieldError, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -55,9 +56,47 @@ export function AccountForm({ mode, plugin, converter, draft, onDraft, problems 
   // 格式：几种格式的插件是号选的；一种格式的是转换器的。
   const fmt = multiFormat ? draft.format : converter?.format ?? ""
   const defaultBase = plugin.settings.base_url || (fmt ? plugin.base_urls[fmt] : "") || ""
-  const otherProblems = problems.filter((p) => !["id", "note", "proxy", "base_url", "format", "platform", "priority", "max_concurrency", "headers", "options"].includes(p.field))
+  const otherProblems = problems.filter((p) => !["id", "note", "proxy", "base_url", "format", "platform", "max_concurrency", "headers", "options"].includes(p.field))
   const headersSchema = schema?.properties?.headers
   const settingProblems = ["options", "headers", "max_concurrency"].map(problem).filter(Boolean)
+  const connectionProblems = ["proxy", "base_url"].map(problem).filter(Boolean)
+  const expanded = edit || open || connectionProblems.length > 0
+  const proxyField = (
+    <Field label="代理" htmlFor="af-proxy" problem={problem("proxy")} hint="留空不使用代理">
+      <Input id="af-proxy" autoComplete="off" spellCheck={false} placeholder="socks5://127.0.0.1:1080" value={draft.proxy} onChange={(e) => set("proxy", e.target.value)} />
+    </Field>
+  )
+  const baseField = (
+    <Field label="地址" required={!defaultBase} htmlFor="af-base" problem={problem("base_url")} hint={defaultBase ? "留空则使用默认地址" : undefined}>
+      <Input id="af-base" autoComplete="off" spellCheck={false} placeholder={defaultBase || "https://"} value={draft.base_url} onChange={(e) => set("base_url", e.target.value)} />
+    </Field>
+  )
+  const platformField = multi && !edit ? (
+    <Field label="平台" required problem={problem("platform")}>
+      <Select value={draft.platform} onValueChange={(v) => set("platform", String(v ?? ""))} items={plugin.platforms.map((p) => ({ value: p.name, label: p.title }))}>
+        <SelectTrigger className="w-56" aria-label="平台"><SelectValue placeholder="请选择" /></SelectTrigger>
+        <SelectContent>
+          {plugin.platforms.map((p) => <SelectItem key={p.name} value={p.name}><PlatformIcon platform={p} />{p.title}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </Field>
+  ) : null
+  const formatField = multiFormat ? (
+    <Field label="接口格式" required problem={problem("format")}>
+      <Select value={draft.format} onValueChange={(v) => set("format", String(v ?? ""))} items={plugin.formats.map((f) => ({ value: f, label: f }))}>
+        <SelectTrigger className="w-56" aria-label="接口格式"><SelectValue placeholder="请选择" /></SelectTrigger>
+        <SelectContent>{plugin.formats.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
+      </Select>
+    </Field>
+  ) : null
+  const noCoolingField = (
+    <Field label="关闭冷却" htmlFor="af-nocool" hint="失败后照常换号或重试，但不记冷却">
+      <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
+        <Checkbox id="af-nocool" checked={draft.disable_cooling} onCheckedChange={(v) => set("disable_cooling", v === true)} />
+        <span>不记冷却</span>
+      </label>
+    </Field>
+  )
   const settings = converter && schema ? (
     <OptionsForm layout="dialog" schema={schema} inherited={inherited} official={fillOriginals(converter.defaults, converter.originals)}
       value={draft.options} onChange={(v) => set("options", v)}
@@ -83,42 +122,33 @@ export function AccountForm({ mode, plugin, converter, draft, onDraft, problems 
       <Field label="备注" htmlFor="af-note" problem={problem("note")}>
         <Input id="af-note" autoComplete="off" value={draft.note} onChange={(e) => set("note", e.target.value)} />
       </Field>
-      <Field label="代理" htmlFor="af-proxy" problem={problem("proxy")} hint="留空不使用代理">
-        <Input id="af-proxy" autoComplete="off" spellCheck={false} placeholder="socks5://127.0.0.1:1080" value={draft.proxy} onChange={(e) => set("proxy", e.target.value)} />
-      </Field>
-      {multi && !edit ? (
-        <Field label="平台" required problem={problem("platform")}>
-          <Select value={draft.platform} onValueChange={(v) => set("platform", String(v ?? ""))} items={plugin.platforms.map((p) => ({ value: p.name, label: p.title }))}>
-            <SelectTrigger className="w-56" aria-label="平台"><SelectValue placeholder="请选择" /></SelectTrigger>
-            <SelectContent>
-              {plugin.platforms.map((p) => <SelectItem key={p.name} value={p.name}><PlatformIcon platform={p} />{p.title}</SelectItem>)}
-            </SelectContent>
-          </Select>
-        </Field>
-      ) : null}
-      {multiFormat ? (
-        <Field label="接口格式" required problem={problem("format")}>
-          <Select value={draft.format} onValueChange={(v) => set("format", String(v ?? ""))} items={plugin.formats.map((f) => ({ value: f, label: f }))}>
-            <SelectTrigger className="w-56" aria-label="接口格式"><SelectValue placeholder="请选择" /></SelectTrigger>
-            <SelectContent>{plugin.formats.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
-          </Select>
-        </Field>
-      ) : null}
-      <Field label="地址" required={!defaultBase} htmlFor="af-base" problem={problem("base_url")} hint={defaultBase ? "留空则使用默认地址" : undefined}>
-        <Input id="af-base" autoComplete="off" spellCheck={false} placeholder={defaultBase || "https://"} value={draft.base_url} onChange={(e) => set("base_url", e.target.value)} />
-      </Field>
-      <Field label="优先级" htmlFor="af-pri" problem={problem("priority")} hint="数值越小优先级越高">
-        <Input id="af-pri" type="number" className="w-32" value={draft.priority} onChange={(e) => set("priority", e.target.value)} />
-      </Field>
-      {edit ? settings : (
+      {edit ? (
         <>
-          <Button type="button" variant="ghost" size="sm" className="w-fit px-1.5" aria-expanded={open} onClick={() => setOpen(!open)}>
-            <ChevronDownIcon data-icon="inline-start" className={cn("transition-transform", !open && "-rotate-90")} />更多设置
+          {proxyField}
+          {platformField}
+          {formatField}
+          {baseField}
+          {noCoolingField}
+          {settings}
+        </>
+      ) : (
+        <>
+          {platformField}
+          {formatField}
+          <Button type="button" variant="ghost" size="sm" className="w-fit px-1.5" aria-expanded={expanded} onClick={() => setOpen(!open)}>
+            <ChevronDownIcon data-icon="inline-start" className={cn("transition-transform", !expanded && "-rotate-90")} />更多设置
           </Button>
-          {open ? <div className="border-l-2 pl-4">{settings}</div> : settingProblems.length ? <p className="text-xs text-destructive">更多设置有错误</p> : null}
+          {expanded ? (
+            <div className="grid gap-4 border-l-2 pl-4">
+              {proxyField}
+              {baseField}
+              {noCoolingField}
+              {settings}
+            </div>
+          ) : settingProblems.length ? <p className="text-xs text-destructive">更多设置有错误</p> : null}
         </>
       )}
-      {(edit || open) && settingProblems.map((p, i) => <p key={i} className="text-xs break-words text-destructive">{p}</p>)}
+      {expanded && settingProblems.map((p, i) => <p key={i} className="text-xs break-words text-destructive">{p}</p>)}
       {otherProblems.map((p, i) => <p key={i} className="text-xs break-words text-destructive">{p.message}</p>)}
     </div>
   )

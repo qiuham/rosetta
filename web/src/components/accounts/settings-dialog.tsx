@@ -231,7 +231,7 @@ export function SettingsDialog({ account, plugins, tab, onTab, onOpenChange, onS
                 <TabsTrigger value="credential">凭证</TabsTrigger>
               </TabsList></div>
               <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                <TabsContent value="basic"><SettingsTab key={`${account.id}-${account.options}-${account.priority}-${account.proxy}`} account={account}
+                <TabsContent value="basic"><SettingsTab key={`${account.id}-${account.options}-${account.proxy}-${account.disable_cooling}`} account={account}
                   plugin={plugins.find((p) => p.id === account.plugin)} onSaved={onSaved} /></TabsContent>
                 <TabsContent value="models"><ModelsTab account={account} /></TabsContent>
                 <TabsContent value="credential"><CredentialTab account={account} onRelogin={() => onRelogin(account)} /></TabsContent>

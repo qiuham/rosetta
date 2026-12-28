@@ -349,8 +349,8 @@ func changed(ctx context.Context, st store.Store, id string, ch store.AccountCha
 			*f.dst = *f.src
 		}
 	}
-	if ch.Priority != nil {
-		a.Priority = *ch.Priority
+	if ch.DisableCooling != nil {
+		a.DisableCooling = *ch.DisableCooling
 	}
 	if ch.Headers != nil {
 		a.Headers = *ch.Headers

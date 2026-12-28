@@ -137,6 +137,16 @@ func (s *Server[M, E]) RouteFor(entryPath, key, harness string) (Route, bool) {
 	return c.route(entryPath, key, harness)
 }
 
+// MatchRouteFor 按候选路由键依次找路由（和核心挑路由同一套规则：先用有可用节点的，都没有再落到 Restrict 的）；
+// 返回命中的路由、命中的键。业务包在核心尝试循环外查路由（数 token）时用它。
+func (s *Server[M, E]) MatchRouteFor(entryPath string, keys []string, harness string) (Route, string, bool) {
+	c := s.snap.Load()
+	if c == nil {
+		return Route{}, "", false
+	}
+	return c.matchKeys(entryPath, keys, harness)
+}
+
 // Converters 返回本程序编进来的上游转换器的实现名，排好序。业务包拼快照时用（5.5）。
 func (s *Server[M, E]) Converters() []string {
 	out := make([]string, 0, len(s.cfg.Upstreams))
@@ -324,12 +334,13 @@ func (b *budget) allow(ratio float64) bool {
 
 // fail 是一次尝试的失败。
 type failure struct {
-	f        Failure
-	sig      Signal
-	real     bool // 上游回了错误（非 2xx 或流里的失败事件）
-	fatal    bool // 客户端的错：不重试，直接回
-	canceled bool // 客户端断开
-	outcome  Outcome
+	f         Failure
+	sig       Signal
+	real      bool // 上游回了错误（非 2xx 或流里的失败事件）
+	fatal     bool // 客户端的错：不重试，直接回
+	canceled  bool // 客户端断开
+	noAttempt bool // 还没向上游发这次尝试（例如并发满载/取不到凭据）：不占 MaxAttempts
+	outcome   Outcome
 }
 
 func explainFailure(status int, code, msg string) Failure {

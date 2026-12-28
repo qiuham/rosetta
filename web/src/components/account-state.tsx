@@ -16,9 +16,12 @@ export function AccountState({ account }: { account: Account }) {
     case "limited": {
       const cd = account.cooldown!
       const left = formatLeft(cd.until)
-      return <ToneBadge tone="yellow" title={`${reasonText(cd.reason)} · ${formatShort(cd.until)} 恢复`}>限流{left ? ` · ${left} 后恢复` : ""}</ToneBadge>
+      return <ToneBadge tone="yellow" title={`${reasonText(cd.reason)}${cd.model ? `（${cd.model}）` : ""} · ${formatShort(cd.until)} 恢复`}>限流{left ? ` · ${left} 后恢复` : ""}</ToneBadge>
     }
-    default:
-      return <ToneBadge tone="green">正常</ToneBadge>
+    default: {
+      const cd = account.cooldown
+      const title = cd?.model ? `模型 ${cd.model} 冷却中：${reasonText(cd.reason)} · ${formatShort(cd.until)} 恢复` : undefined
+      return <ToneBadge tone="green" title={title}>正常</ToneBadge>
+    }
   }
 }

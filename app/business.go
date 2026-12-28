@@ -15,6 +15,7 @@ import (
 	"rosetta/pool"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
+	"rosetta/sdk/plugin"
 	"rosetta/store"
 )
 
@@ -41,9 +42,19 @@ type reporter struct {
 
 // Eject 把摘除写进冷却记录（数据库里，别的工作进程 1 秒内看到）。原因记成以前冷却记录的原因，规则名记信号的原因。
 func (r reporter) Eject(node string, _ uint64, until time.Time, reason string) {
-	r.g.Pool.Cool(pool.Cooldown{Account: node, Until: until, Reason: coolReason(reason), Rule: reason})
-	if _, ok := llm.DisableReason(reason); ok {
-		go r.g.disable(node, reason) // Reporter 不能阻塞：写库在后台
+	r.EjectScoped(node, 0, core.EjectInfo{Until: until, Reason: reason})
+}
+
+// EjectScoped 同 Eject，支持按路由键（模型）冷却、通用语义和指数退避。
+func (r reporter) EjectScoped(node string, _ uint64, e core.EjectInfo) {
+	c := pool.Cooldown{Account: node, Model: e.Key, Until: e.Until, Reason: coolReason(e.Kind, e.Reason), Rule: e.Reason}
+	if e.BackoffBase > 0 {
+		r.g.Pool.CoolBackoff(c, e.BackoffBase, e.BackoffMax)
+	} else {
+		r.g.Pool.Cool(c)
+	}
+	if plugin.Kind(e.Kind) == plugin.KindDisabled {
+		go r.g.disable(node, e.Reason) // Reporter 不能阻塞：写库在后台
 	}
 }
 
@@ -60,19 +71,22 @@ func (g *Gateway) disable(id, reason string) {
 	g.log.Error("上游说号被停用，已停用这个号，要人工处理", "account", id, "reason", reason)
 }
 
-// coolReason 把信号的原因换成冷却记录的原因：额度窗口用完、凭据不可用、别的算限流。
-func coolReason(reason string) pool.Reason {
-	switch {
-	case reason == llm.PresetUsageLimit, reason == llm.PresetUsageWindow,
-		strings.HasPrefix(reason, "codex.429-usage-limit"), strings.HasPrefix(reason, "codex.429-window"):
+// coolReason 把信号的通用语义换成冷却记录的原因。转换器必须给 Kind，不再看 Reason 字符串猜厂商/规则名。
+func coolReason(kind, _ string) pool.Reason {
+	switch plugin.Kind(kind) {
+	case plugin.KindQuota:
 		return pool.ReasonWindowExhausted
-	case strings.HasPrefix(reason, "credential"):
+	case plugin.KindAuth:
 		return pool.ReasonAuth
-	}
-	if _, ok := llm.DisableReason(reason); ok {
+	case plugin.KindDisabled:
 		return pool.ReasonDisabled
+	case plugin.KindModelMissing:
+		return pool.ReasonModelMissing
+	case plugin.KindCapacity:
+		return pool.ReasonCapacity
+	default:
+		return pool.ReasonRateLimited
 	}
-	return pool.ReasonRateLimited
 }
 
 // Meter 把转换器交的额度窗口（llm.Quotas：Codex、Claude 订阅号的回复头，Antigravity、Codex 的查额度回复）记进数据库，
@@ -103,6 +117,9 @@ func usageRows(node string, seen time.Time, qs []llm.QuotaWindow) []store.Usage 
 
 // Record 记一行日志，写一条请求记录（以前 pipeline 的 call.done）。模型名记换名以后的。
 func (r reporter) Record(rec core.Record) {
+	if rec.Outcome == core.Completed && rec.Node != "" {
+		r.g.Pool.ResetLevel(rec.Node, rec.RouteKey)
+	}
 	if rec.Class == llm.ClassQuotaProbe && rec.Node != "" && rec.Status != 0 {
 		r.g.probed(rec.Node, rec.Start) // 客户端自己发来的额度探测也算
 	}

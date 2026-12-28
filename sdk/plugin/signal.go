@@ -12,12 +12,32 @@ const (
 	RetryOther             // 换节点再试
 )
 
+// Kind 是信号的通用语义大类。核心和业务层只认它，不解析 Reason 字符串（Reason 仍记日志、规则名和计数）。
+type Kind string
+
+// 信号的通用语义大类。
+const (
+	KindRateLimit      Kind = "rate_limit"      // 限流、临时过载
+	KindQuota          Kind = "quota"           // 额度窗口用完
+	KindAuth           Kind = "auth"            // 凭据不可用，要刷新或重新登录
+	KindCapacity       Kind = "capacity"        // 上游容量/连接等临时问题
+	KindModelMissing   Kind = "model_missing"   // 这个号不支持这个模型
+	KindDisabled       Kind = "disabled"        // 号被上游停用
+	KindTransport      Kind = "transport"       // 网络/传输错误
+	KindProtocol       Kind = "protocol"        // 上游协议错误
+	KindInvalidRequest Kind = "invalid_request" // 客户端的错
+)
+
 // Signal 是上游转换器把上游错误翻成的通用决定（设计稿 5.4）。
 type Signal struct {
 	Then              Then
 	Times             int           // RetrySame 时同一节点最多再试几次（按 Reason 分开数），例：1
 	Wait              time.Duration // 再试前等多久，例：Retry-After 给的 2 秒；比 RetryPolicy.MaxWait 长时不等，摘除到那时、换节点
 	EjectUntil        time.Time     // 零值表示不摘除
+	OnlyKey           bool          // 摘除只针对本次路由键（模型），不摘整个节点
+	Kind              Kind          // 通用语义大类；空表示没有分类
+	BackoffBase       time.Duration // 非零表示按连续失败次数指数退避，EjectUntil 只是核心本地用的临时摘除
+	BackoffMax        time.Duration // 退避时长上限
 	CredentialInvalid bool          // 凭据失效：调 Credentials.Invalid，等新凭据
 	Marks             []string      // 下一次尝试交给同一个转换器的标记，例："strip_thinking"
 	Reason            string        // 日志和记录用，也是 Times 的计数键，例："usage_limit"

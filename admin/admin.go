@@ -96,6 +96,9 @@ type Deps struct {
 	// Restart 请主进程用程序文件起新工作进程、旧的交班（POST /api/system/restart）。不是主进程起的工作进程时
 	// 返回错误（说给人听）。组装根给 app 的 Gateway.Restart；nil 时这个接口回 404。
 	Restart func() error
+	// SimulateRouting 模拟一次模型路由（POST /api/routing/simulate）：返回命中的规则、展开后的候选账号顺序和被跳过的原因。
+	// 组装根给 app 的 Gateway.SimulateRouting；nil 时这个接口回 404。
+	SimulateRouting func(ctx context.Context, model string) (RoutingSimulation, error)
 }
 
 // ErrProbeUnsupported 是这个号不能查额度（不在用、没有查额度的请求：没有余额查询的 API key 号）：接口回 400。
@@ -228,6 +231,7 @@ func (a *Admin) Handler() http.Handler {
 	api("GET /api/stats", a.stats)
 	api("GET /api/availability", a.availability)
 	a.pluginRoutes(api)
+	a.routingRuleRoutes(api)
 	a.systemRoutes(api)
 	api("GET /api/users", a.users)
 	api("POST /api/users", a.addUser)

@@ -15,15 +15,21 @@ import (
 
 // SaveCooldown 见 store.Store。
 func (d *DB) SaveCooldown(ctx context.Context, c store.Cooldown) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO cooldowns (account, until_at, reason, rule) VALUES (?, ?, ?, ?)
-	ON CONFLICT (account) DO UPDATE SET until_at = excluded.until_at, reason = excluded.reason, rule = excluded.rule`,
-		c.Account, millis(c.Until), c.Reason, c.Rule)
+	_, err := d.db.ExecContext(ctx, `INSERT INTO cooldowns (account, model, until_at, reason, rule, level) VALUES (?, ?, ?, ?, ?, ?)
+	ON CONFLICT (account, model) DO UPDATE SET until_at = excluded.until_at, reason = excluded.reason, rule = excluded.rule, level = excluded.level`,
+		c.Account, c.Model, millis(c.Until), c.Reason, c.Rule, c.Level)
+	return err
+}
+
+// ClearCooldowns 见 store.Store。
+func (d *DB) ClearCooldowns(ctx context.Context, account string) error {
+	_, err := d.db.ExecContext(ctx, `DELETE FROM cooldowns WHERE account = ?`, account)
 	return err
 }
 
 // Cooldowns 见 store.Store。
 func (d *DB) Cooldowns(ctx context.Context, now time.Time) ([]store.Cooldown, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT account, until_at, reason, rule FROM cooldowns WHERE until_at > ? ORDER BY account`,
+	rows, err := d.db.QueryContext(ctx, `SELECT account, model, until_at, reason, rule, level FROM cooldowns WHERE until_at > ? ORDER BY account, model`,
 		now.UnixMilli())
 	if err != nil {
 		return nil, err
@@ -33,7 +39,7 @@ func (d *DB) Cooldowns(ctx context.Context, now time.Time) ([]store.Cooldown, er
 	for rows.Next() {
 		var c store.Cooldown
 		var until int64
-		if err := rows.Scan(&c.Account, &until, &c.Reason, &c.Rule); err != nil {
+		if err := rows.Scan(&c.Account, &c.Model, &until, &c.Reason, &c.Rule, &c.Level); err != nil {
 			return nil, err
 		}
 		c.Until = fromMillis(until)

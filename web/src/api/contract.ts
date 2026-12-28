@@ -292,8 +292,6 @@ export type Account = {
   format: string
   /** 号的平台（例 deepseek、openai），总有（11-27 起只有一个平台的插件也写上）。卡片、列表、筛选都按它。 */
   platform: string
-  /** 优先级，数小的先用。 */
-  priority: number
   /** 号的设置（第 3 层，YAML 或 JSON 文本）。 */
   options: string
   headers: Record<string, string>
@@ -327,7 +325,7 @@ export type Account = {
   /** 下次刷新的时刻；不会自动刷新（api key 号、停用、要重新登录、不知道过期时刻）时是 null。 */
   next_refresh_at: Stamp
   /** 没在冷却时为 null。reason 例如 window_exhausted；rule 是哪条错误规则定的。 */
-  cooldown: { until: Stamp; reason: string; rule: string } | null
+  cooldown: { until: Stamp; reason: string; rule: string; model?: string } | null
   usage: UsageWindow[]
   /** 重置卡（v3-credits 加）；API key 号查到的账户余额也在这（currency 是币种，v4-billing）。 */
   credits: AccountCredits
@@ -337,6 +335,8 @@ export type Account = {
   models: number
   /** 同时最多几个请求：号自己设了用号的，否则是配置的 limits.max_concurrency；0 不限。 */
   max_concurrency: number
+  /** 这个号失败后不记冷却（账号层开关）。 */
+  disable_cooling: boolean
   /** 上次拉成模型清单的时刻；没拉到过是 null。11-26 step4-accounts-ui 加。 */
   models_fetched_at: Stamp
   /** 上次拉清单的错误（清单还是上次拉成功的）；没错是空串。 */
@@ -345,6 +345,48 @@ export type Account = {
   settings: Record<string, unknown> | null
   /** 这个号自己写了、盖过上一层的项：号的设置里的每个选项名，加 base_url、headers、max_concurrency（写了时）。例 ["model_map","proxy"]。 */
   overrides: string[]
+}
+
+// ───────────────────────────── 模型路由（routing） ─────────────────────────────
+
+/** 路由目标类型：平台（platform，该平台下全部账号）或单个账号（account）。 */
+export type RoutingTargetType = "platform" | "account"
+
+export type RoutingTarget = { tier: number; seq: number; type: RoutingTargetType; target_id: string; weight: number }
+
+/** 一条模型路由规则：pattern 是模型名精确值或通配，targets 按 tier、seq 排好，tier 小的层先用。 */
+export type RoutingRule = {
+  id: number
+  pattern: string
+  enabled: boolean
+  strategy: string
+  fallback_rest: boolean
+  sort_order: number
+  note: string
+  updated_at: Stamp
+  targets: RoutingTarget[]
+}
+
+export type RoutingRules = { rules: RoutingRule[] }
+
+/** POST/PUT 的路由规则正文；targets 不含 seq（服务端按同层先后编）。 */
+export type RoutingRuleInput = {
+  pattern: string
+  enabled: boolean
+  strategy: string
+  fallback_rest: boolean
+  sort_order: number
+  note: string
+  targets: Array<{ tier: number; type: RoutingTargetType; target_id: string; weight: number }>
+}
+
+export type RoutingSimulation = {
+  model: string
+  rule_id?: number
+  rule_pattern?: string
+  fallback_rest?: boolean
+  candidates: Array<{ account: string; platform: string; tier: number; available: boolean; reason?: string }>
+  warnings: string[]
 }
 
 /** GET /api/accounts —— 管理员。已实现。插件列表另见 GET /api/plugins。 */
@@ -358,11 +400,12 @@ export type AccountSettings = {
   format?: string
   /** 平台：几个平台的插件要写；只有一个平台的插件可不写。 */
   platform?: string
-  priority?: number
   options?: string
   headers?: Record<string, string>
   /** 这个号同时最多几个请求；0 用配置的 limits.max_concurrency。 */
   max_concurrency?: number
+  /** 这个号失败后不记冷却（账号层开关）。 */
+  disable_cooling?: boolean
 }
 
 /**
@@ -399,7 +442,7 @@ export type CheckResult = { ok: boolean; problems: Problem[] }
  * sources 是上传的文件（JSON 或 zip，按内容认）或贴的一段 JSON，data 是 base64。预览不写库；导入用同样的正文，再认一遍再写库，
  * 所以预览看到什么就写什么。names 是预览表里改的名字（键是行的 key），skip 是去掉的行。正文最大 16 MB。错误：400 没有内容。
  * 每行：action 是 add（新号）、update（认出是已有的号，只换令牌）、skip、fail（reason 说原因）；carried 是带过来的设置
- * （from 原字段名，to 号的哪一项：note、proxy、priority、max_concurrency、headers、options）；dropped 是没带过来的字段和原因。
+ * （from 原字段名，to 号的哪一项：note、proxy、max_concurrency、headers、options）；dropped 是没带过来的字段和原因。
  */
 export type ImportBody = { plugin?: string; sources: Array<{ name: string; data: string }>; names?: Record<string, string>; skip?: string[] }
 export type ImportAction = "add" | "update" | "skip" | "fail"
@@ -439,8 +482,6 @@ export type SuggestedMap = { plugin: string; account: string; source: "models" |
  */
 export type AccountBatch =
   | { ids: string[]; action: "enable" | "disable" | "delete" }
-  /** 11-26 step4-accounts-ui 加：改优先级、改代理（空串是不走代理），和改一个号同一套检查。 */
-  | { ids: string[]; action: "priority"; priority: number }
   | { ids: string[]; action: "proxy"; proxy: string }
   /** 11-26 v2-refresh 加：马上刷新令牌；失败的号 error 是原因（例“授权已撤销”）。 */
   | { ids: string[]; action: "refresh" }
@@ -665,7 +706,7 @@ export type Plugin = {
   /** 适用平台（至少一个）：从平台目录里选，能在插件详情页改（11-27）；一个平台可以有几个插件。 */
   platforms: PlatformDoc[]
   /** 插件设置（rosetta.yaml 的 plugin_settings）。options 是插件的选项原样转成 JSON，没写是 null。 */
-  settings: { base_url: string; count_tokens: string; options: unknown }
+  settings: { base_url: string; count_tokens: string; disable_cooling: boolean; options: unknown }
   /** 各号清单的并集有几个模型。 */
   models: number
   accounts: Array<{ account: string; fetched_at: Stamp; error: string; models: ModelEntry[] }>
@@ -1041,6 +1082,13 @@ export const endpoints = [
   { method: "POST", path: "/accounts/{id}/refresh", who: "管理员", status: "已实现", returns: "RefreshResult", batch: "v2-refresh" },
   { method: "POST", path: "/oauth/start", who: "管理员", status: "已实现", body: "OAuthStart", returns: "OAuthStarted", batch: "4-1" },
   { method: "POST", path: "/oauth/finish", who: "管理员", status: "已实现", body: "OAuthFinish", returns: "OAuthFinished", batch: "4-1" },
+
+  { method: "GET", path: "/routing/rules", who: "管理员", status: "已实现", returns: "RoutingRules" },
+  { method: "POST", path: "/routing/rules", who: "管理员", status: "已实现", body: "RoutingRuleInput", returns: "RoutingRules" },
+  { method: "PUT", path: "/routing/rules/{id}", who: "管理员", status: "已实现", body: "RoutingRuleInput", returns: "RoutingRules" },
+  { method: "DELETE", path: "/routing/rules/{id}", who: "管理员", status: "已实现", returns: "RoutingRules" },
+  { method: "POST", path: "/routing/rules/reorder", who: "管理员", status: "已实现", body: "{ids:number[]}", returns: "RoutingRules" },
+  { method: "POST", path: "/routing/simulate", who: "管理员", status: "已实现", body: "{model:string}", returns: "RoutingSimulation" },
 
   { method: "GET", path: "/requests", who: "登录", status: "已实现", returns: "RequestPage", batch: "3-11 加列、普通用户只看自己" },
   { method: "GET", path: "/requests/{seq}", who: "登录", status: "已实现", returns: "RequestDetail", batch: "3-11" },

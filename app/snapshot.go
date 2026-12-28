@@ -294,14 +294,21 @@ func weight(a account.Account, keys []core.KeyMatch) uint32 {
 func (g *Gateway) snapshot() (*core.Snapshot, map[string]nodeInfo, *entryTable) {
 	cfg := g.Loader.Current()
 	s := &core.Snapshot{Taken: g.now(), Pools: []core.Pool{{Name: poolName,
-		Retry:    core.RetryPolicy{MaxAttempts: cfg.Limits.MaxAttempts, MaxWait: cfg.Limits.MaxRetryWait, CredentialWait: 10 * time.Second},
+		Retry: core.RetryPolicy{MaxAttempts: cfg.Limits.MaxAttempts, MaxWait: cfg.Limits.MaxRetryWait,
+			MaxTotal: cfg.Limits.MaxRetryTotal, BudgetRatio: cfg.Limits.RetryBudgetRatio,
+			MaxWaitTotal: cfg.Limits.MaxWaitTotal, CredentialWait: 10 * time.Second},
 		Timeouts: core.Timeouts{FirstByte: cfg.Limits.FirstByteTimeout, Idle: cfg.Limits.IdleTimeout}}}}
 	nodes := map[string]nodeInfo{}
 	ros := g.Rosters.Current(context.Background())
+	rules, err := g.Store.RoutingRules(context.Background())
+	if err != nil {
+		g.log.Warn("读模型路由规则失败，按默认（全部账号同一层）挑号", "err", err)
+		rules = nil
+	}
 	g.Pool.Sync()
-	cool := map[string]pool.Cooldown{}
+	cool := map[string][]pool.Cooldown{}
 	for _, cd := range g.Pool.Active() {
-		cool[cd.Account] = cd
+		cool[cd.Account] = append(cool[cd.Account], cd)
 	}
 	for _, a := range ros.Accounts() {
 		if a.Plugin == "" {
@@ -323,7 +330,8 @@ func (g *Gateway) snapshot() (*core.Snapshot, map[string]nodeInfo, *entryTable) 
 			continue
 		}
 		n := core.Node{ID: a.ID, Gen: a.Gen, Pool: poolName, Endpoint: core.Endpoint{BaseURL: a.BaseURL, HTTP1Only: e.HTTP1, Proxy: a.Proxy},
-			Converter: e.Name, Opts: o, Weight: 1, Tier: a.Priority, Group: e.Name}
+			Converter: e.Name, Opts: o, Weight: 1, Group: e.Name,
+			NoCooldown: cfg.Limits.DisableCooling || cfg.SettingsOf(a.Plugin).DisableCooling || a.DisableCooling}
 		if c, ok := o.(interface{ CommonOptions() *llm.Common }); ok {
 			n.Keys, n.Except = g.keysOf(a, c.CommonOptions(), o)
 		}
@@ -337,10 +345,16 @@ func (g *Gateway) snapshot() (*core.Snapshot, map[string]nodeInfo, *entryTable) 
 			}
 			n.Attrs[llm.AttrModels] = strings.Join(listed, ",")
 		}
-		if cd, ok := cool[a.ID]; ok {
-			n.EjectedUntil = cd.Until
-			if cd.Reason == pool.ReasonAuth && g.relieved(a) {
-				n.EjectedUntil = time.Time{}
+		if cds, ok := cool[a.ID]; ok {
+			for _, cd := range cds {
+				if cd.Model != "" {
+					n.Ejections = append(n.Ejections, core.Ejection{Key: cd.Model, Until: cd.Until})
+					continue
+				}
+				n.EjectedUntil = cd.Until
+				if cd.Reason == pool.ReasonAuth && g.relieved(a) {
+					n.EjectedUntil = time.Time{}
+				}
 			}
 		}
 		s.Nodes = append(s.Nodes, n)
@@ -351,17 +365,35 @@ func (g *Gateway) snapshot() (*core.Snapshot, map[string]nodeInfo, *entryTable) 
 	if err != nil { // 加载配置时查过（checkClients），这里只会是程序里的客户端插件自己的默认值不对
 		g.log.Warn("客户端插件的入口有问题，有问题的先不用", "err", err)
 	}
-	s.Entries, s.Routes = t.entries, routesOf(t)
+	s.Entries, s.Routes = t.entries, routesOf(t, rules, nodes)
 	return s, nodes, t
 }
 
 // routesOf 是入口的路由（照 CPA）：对话的入口各一条，接全部模型；数 token 的入口两条：先找能转给上游数的节点
-// （count=upstream），没有再本地估。
-func routesOf(t *entryTable) []core.Route {
+// （count=upstream），没有再本地估。有模型路由规则时，每条规则按匹配的具体程度排在前面，规则里带目标账号的层；
+// 最后再留一条全班账号的兜底（没有规则匹配的模型走它）。
+func routesOf(t *entryTable, rules []store.RoutingRule, nodes map[string]nodeInfo) []core.Route {
 	var out []core.Route
-	up := core.Attrs{"count": config.CountUpstream}
-	for _, e := range t.entries {
+	addRule := func(e core.Entry, tiers map[string]int, weights map[string]uint32, km core.KeyMatch, restrict bool) {
 		if t.ops[e.Path] == llm.OpCountTokens {
+			up := core.Attrs{"count": config.CountUpstream}
+			out = append(out,
+				core.Route{EntryPath: e.Path, Key: km, Pool: poolName, Need: up, Attrs: up, Tiers: tiers, Weights: weights},
+				core.Route{EntryPath: e.Path, Key: km, Pool: poolName, Attrs: core.Attrs{"count": config.CountLocal}, Tiers: tiers, Weights: weights, Restrict: restrict})
+			return
+		}
+		out = append(out, core.Route{EntryPath: e.Path, Key: km, Pool: poolName, Tiers: tiers, Weights: weights, Restrict: restrict})
+	}
+	for _, e := range t.entries {
+		for _, r := range routingRulesOrder(rules) {
+			if !r.Enabled {
+				continue
+			}
+			tiers, weights := ruleTiers(r, nodes)
+			addRule(e, tiers, weights, routeKeyMatch(r.Pattern), !r.FallbackRest)
+		}
+		if t.ops[e.Path] == llm.OpCountTokens {
+			up := core.Attrs{"count": config.CountUpstream}
 			out = append(out, core.Route{EntryPath: e.Path, Pool: poolName, Need: up, Attrs: up},
 				core.Route{EntryPath: e.Path, Pool: poolName, Attrs: core.Attrs{"count": config.CountLocal}})
 			continue

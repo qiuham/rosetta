@@ -49,11 +49,9 @@ func (g *Gateway) routeFor(entryPath string, caller core.Caller, req *core.Req, 
 	if ks := g.routeKeys(caller, req, ins.RouteKey); len(ks) > 0 {
 		keys = ks
 	}
-	for _, k := range keys {
-		if rt, ok := g.Core.RouteFor(entryPath, k, caller.Harness); ok {
-			ins.RouteKey = k
-			return rt, true
-		}
+	if rt, key, ok := g.Core.MatchRouteFor(entryPath, keys, caller.Harness); ok {
+		ins.RouteKey = key
+		return rt, true
 	}
 	return core.Route{}, false
 }

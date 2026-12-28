@@ -97,7 +97,7 @@ func usage() {
   rosetta migrate <配置目录>       （旧配置写了 upstreams 时：给数据库里的号写上插件名，打出新的 plugin_settings 段）
   rosetta account add <配置目录> <名字> --plugin <插件> --credentials <JSON 文件或 -> [--header 名字=值 ...]
                                    [--note 备注] [--proxy 代理] [--base-url 地址] [--format claude|responses|chat]
-                                   [--platform 平台（插件适用几个平台时要写，例 deepseek）] [--priority 数] [--options 号的设置文件（YAML 或 JSON）]
+                                   [--platform 平台（插件适用几个平台时要写，例 deepseek）] [--options 号的设置文件（YAML 或 JSON）]
   rosetta account list <配置目录>
   rosetta account del <配置目录> <名字>
   rosetta account set <配置目录> <名字> [--enabled true|false] [--max-concurrency <数>] [号的设置，同 add]

@@ -258,6 +258,13 @@ func (m *memCooldowns) SaveCooldown(_ context.Context, c store.Cooldown) error {
 	return nil
 }
 
+func (m *memCooldowns) ClearCooldowns(_ context.Context, account string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.m, account)
+	return nil
+}
+
 func (m *memCooldowns) Cooldowns(_ context.Context, now time.Time) ([]store.Cooldown, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -346,5 +353,93 @@ func TestCooldownSyncAcrossProcesses(t *testing.T) {
 	}
 	if !seen["a1"] {
 		t.Fatalf("撤掉的冷却应同步过来：%v", seen)
+	}
+}
+
+// 按模型冷却和连续退避：同账号不同模型互不影响；退避按级数翻倍，成功后清零。
+func TestModelCooldownAndBackoff(t *testing.T) {
+	clk := newClock()
+	p := New(clk.now)
+	p.Cool(Cooldown{Account: "a1", Model: "m1", Until: clk.now().Add(time.Hour), Reason: ReasonModelMissing, Rule: "m"})
+	p.Cool(Cooldown{Account: "a1", Until: clk.now().Add(2 * time.Hour), Reason: ReasonRateLimited, Rule: "acc"})
+	act := p.Active()
+	if len(act) != 2 || act[0].Model != "" || act[1].Model != "m1" || act[1].Reason != ReasonModelMissing {
+		t.Fatalf("按账号、模型分开：%+v", act)
+	}
+	p.CoolBackoff(Cooldown{Account: "a2", Model: "m1", Reason: ReasonRateLimited, Rule: "r"}, time.Second, 10*time.Second)
+	p.CoolBackoff(Cooldown{Account: "a2", Model: "m1", Reason: ReasonRateLimited, Rule: "r"}, time.Second, 10*time.Second) // 还在冷却里不升级
+	for _, c := range p.Active() {
+		if c.Account == "a2" && c.Model == "m1" {
+			if c.Level != 1 || !c.Until.Equal(clk.now().Add(time.Second)) {
+				t.Fatalf("第 1 次级数、1 秒：%+v", c)
+			}
+		}
+	}
+	clk.add(2 * time.Second) // 旧冷却到期，级数保留
+	p.CoolBackoff(Cooldown{Account: "a2", Model: "m1", Reason: ReasonRateLimited, Rule: "r"}, time.Second, 10*time.Second)
+	for _, c := range p.Active() {
+		if c.Account == "a2" && c.Model == "m1" {
+			if c.Level != 2 || !c.Until.Equal(clk.now().Add(2*time.Second)) {
+				t.Fatalf("第 2 次级数、2 秒：%+v", c)
+			}
+		}
+	}
+	clk.add(3 * time.Second)
+	p.CoolBackoff(Cooldown{Account: "a2", Model: "m1", Reason: ReasonRateLimited, Rule: "r"}, time.Second, 10*time.Second)
+	for _, c := range p.Active() {
+		if c.Account == "a2" && c.Model == "m1" {
+			if c.Level != 3 || !c.Until.Equal(clk.now().Add(4*time.Second)) {
+				t.Fatalf("第 3 次级数、4 秒：%+v", c)
+			}
+		}
+	}
+	p.ResetLevel("a2", "m1")
+	clk.add(5 * time.Second)
+	p.CoolBackoff(Cooldown{Account: "a2", Model: "m1", Reason: ReasonRateLimited, Rule: "r"}, time.Second, 10*time.Second)
+	for _, c := range p.Active() {
+		if c.Account == "a2" && c.Model == "m1" {
+			if c.Level != 1 || !c.Until.Equal(clk.now().Add(time.Second)) {
+				t.Fatalf("成功后清零，从 1 秒重来：%+v", c)
+			}
+		}
+	}
+}
+
+// 退避并发不误升级：两个同时到的失败只升到第 1 级；成功后 ResetLevel 把持久化的 level 也清到 0（重启不复活）。
+func TestBackoffRaceAndResetPersisted(t *testing.T) {
+	clk := newClock()
+	st := &memCooldowns{m: map[string]store.Cooldown{}}
+	p := New(clk.now)
+	if err := p.Persist(context.Background(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.CoolBackoff(Cooldown{Account: "a3", Model: "m1", Reason: ReasonRateLimited, Rule: "r"}, time.Second, 10*time.Second)
+		}()
+	}
+	wg.Wait()
+	for _, c := range p.Active() {
+		if c.Account == "a3" && (c.Level != 1 || !c.Until.Equal(clk.now().Add(time.Second))) {
+			t.Fatalf("并发失败只该升到第 1 级：%+v", c)
+		}
+	}
+	p.ResetLevel("a3", "m1")
+	if c := st.m["a3"]; c.Level != 0 {
+		t.Fatalf("清级数要写进存储：%+v", c)
+	}
+	again := New(clk.now)
+	if err := again.Persist(context.Background(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	clk.add(2 * time.Second)
+	again.CoolBackoff(Cooldown{Account: "a3", Model: "m1", Reason: ReasonRateLimited, Rule: "r"}, time.Second, 10*time.Second)
+	for _, c := range again.Active() {
+		if c.Account == "a3" && c.Level != 1 {
+			t.Fatalf("重启后应从第 1 级重来：%+v", c)
+		}
 	}
 }

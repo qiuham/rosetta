@@ -133,7 +133,8 @@ func (o *Options) Originals() map[string]any {
 
 // Presets 是 Antigravity 错误表许用的信号预设。没有重试标记，所以没有 strip_thinking。
 var Presets = llm.Presets(llm.PresetUsageLimit, llm.PresetUsageWindow, llm.PresetRetryAfter, llm.PresetRetryOther,
-	llm.PresetCredentialInvalid, llm.PresetReturn, llm.PresetCooldown, llm.PresetDisable)
+	llm.PresetCredentialInvalid, llm.PresetReturn, llm.PresetCooldown, llm.PresetCooldownBackoff, llm.PresetModelMissing,
+	llm.PresetDisable)
 
 // Converter 是 Antigravity 上游转换器，实现 plugin.Upstream[ir.Request, ir.Event]。零值可用。
 type Converter struct{}

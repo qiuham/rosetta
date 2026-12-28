@@ -206,8 +206,9 @@ type usageItem struct {
 
 type cooldownItem struct {
 	Account string `json:"account"`
-	Until   string `json:"until"` // 北京时间，例如 2026-11-28 02:17:30
-	Left    string `json:"left"`  // 还要等多久，例如 191h59m30s
+	Model   string `json:"model,omitempty"` // 只冷却这个模型时写模型名；整个号时为空
+	Until   string `json:"until"`           // 北京时间，例如 2026-11-28 02:17:30
+	Left    string `json:"left"`            // 还要等多久，例如 191h59m30s
 	Reason  string `json:"reason"`
 	Rule    string `json:"rule"`
 }
@@ -229,7 +230,7 @@ func (g *Gateway) status(w http.ResponseWriter, r *http.Request) {
 	b := statusBody{Version: st.Version, LastError: st.LastError, Cooldowns: []cooldownItem{}, Plugins: g.Catalog.Reports(false), Usage: []usageItem{}}
 	now := g.Pool.Now()
 	for _, c := range g.Pool.Active() {
-		b.Cooldowns = append(b.Cooldowns, cooldownItem{Account: c.Account, Until: beijingTime(c.Until),
+		b.Cooldowns = append(b.Cooldowns, cooldownItem{Account: c.Account, Model: c.Model, Until: beijingTime(c.Until),
 			Left: c.Until.Sub(now).Round(time.Second).String(), Reason: string(c.Reason), Rule: c.Rule})
 	}
 	us, err := g.Store.Usage(r.Context())

@@ -29,8 +29,6 @@ type Account struct {
 	BaseURL string
 	// Proxy 是这个号所有请求走的代理（对话、刷新、取身份、拉清单）；空表示不走代理（照环境变量）。例 socks5://127.0.0.1:1080。
 	Proxy string
-	// Priority 是优先级：数小的先用，默认 0（用户 11-26 定）。
-	Priority int
 	// Options 是号的设置（第 3 层，YAML 或 JSON 文本），和插件的选项同一套加载；空表示都用上层的。
 	Options string
 	Headers map[string]string // 这个号自己的请求头（account add --header），叠在选项的 headers 后面；值为空串表示不发
@@ -43,6 +41,8 @@ type Account struct {
 	MaxConcurrency int
 	// Paused 是人工暂停的号（store.Account.Paused）：在快照里，但不挑它接请求；刷新、查额度、拉清单照做。
 	Paused bool
+	// DisableCooling 为真时这个号失败照常换号/重试，但不记冷却（账号层开关）。
+	DisableCooling bool
 }
 
 // View 是交给执行器的号（cred.Account）：执行器要的几项，按值抄。

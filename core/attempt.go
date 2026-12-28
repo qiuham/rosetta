@@ -491,13 +491,24 @@ func (c *call[M, E]) credential(n *Node) (Credential, *failure) {
 
 // credFailure：凭据取不到。节点摘除到 Until，换节点。
 func (c *call[M, E]) credFailure(n *Node, ce *CredError) *failure {
-	c.s.log(LevelWarn, "取不到凭据", "req", c.id, "node", n.ID, "err", errString(ce.Err))
+	kind, reason := ce.SignalKind, ce.Reason
+	if kind == "" {
+		kind = plugin.KindAuth
+	}
+	if reason == "" {
+		reason = "credential"
+	}
+	if kind == plugin.KindAuth {
+		c.s.log(LevelWarn, "取不到凭据", "req", c.id, "node", n.ID, "err", errString(ce.Err))
+	} else {
+		c.s.log(LevelInfo, "这一次尝试没发出去", "req", c.id, "node", n.ID, "reason", reason, "err", errString(ce.Err))
+	}
 	f := ce.Failure
 	if f.Status == 0 {
 		f = c.s.explain(ExplainCredential, explainFailure(http.StatusServiceUnavailable, CodeAPI, "节点 "+n.ID+" 的凭据不可用"),
 			ExplainInfo{RequestID: c.id, Pool: c.pool.pool.Name, RouteKey: c.ins.RouteKey, Cred: ce.Kind})
 	}
-	return &failure{f: f, sig: Signal{Then: RetryOther, EjectUntil: ce.Until, Reason: "credential"}}
+	return &failure{f: f, sig: Signal{Then: RetryOther, EjectUntil: ce.Until, Reason: reason, Kind: kind}, noAttempt: true}
 }
 
 func (c *call[M, E]) meter(n *Node, ms []Meter) {

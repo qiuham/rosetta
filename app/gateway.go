@@ -176,7 +176,7 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 			return cat.SyncAccount(ctx, id)
 		},
 		SuggestMap: g.SuggestMap, Test: g.TestAccount, Refresh: g.RefreshToken, NextRefresh: g.creds.NextRefresh,
-		Updates: updateDeps(l.Current, o.Now)})
+		SimulateRouting: g.SimulateRouting, Updates: updateDeps(l.Current, o.Now)})
 	mux, ah := http.NewServeMux(), adm.Handler()
 	mux.Handle("/api/", ah)
 	mux.Handle("/", g.fresh(g.site(ah)))

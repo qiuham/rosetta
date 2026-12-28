@@ -78,7 +78,7 @@ func TestRendezvous(t *testing.T) {
 			t.Fatalf("同一个粘性键换了节点：%s → %s", first.ID, n.ID)
 		}
 	}
-	p.eject(first, now.Add(time.Minute), now)
+	p.eject(first, "", now.Add(time.Minute), now)
 	if n := p.pick(ps, &Route{}, "k", nil, "alice\x00s1", now, "").node; n == first {
 		t.Fatal("摘除的节点还被挑中")
 	}
@@ -165,7 +165,7 @@ func TestTiersAndKeys(t *testing.T) {
 		t.Errorf("gpt-5 没有带属性的节点，要走第二条路由：%+v", r)
 	}
 	for _, n := range []*Node{cp.nodes["a"], cp.nodes["b"]} {
-		p.eject(n, now.Add(time.Minute), now)
+		p.eject(n, "", now.Add(time.Minute), now)
 	}
 	if got := seq("gpt-5", 2); got != "dd" {
 		t.Errorf("第 1 层都摘除了，要用第 2 层的 d：%s", got)
@@ -185,5 +185,27 @@ func TestKeyMatchHarness(t *testing.T) {
 	n := &Node{ID: "a", Weight: 1, Keys: []KeyMatch{{Exact: "gemini-4-neon", Harness: "agy"}}}
 	if n.Accepts("gemini-4-neon") || n.AcceptsFor("gemini-4-neon", "claude_code") || !n.AcceptsFor("gemini-4-neon", "agy") {
 		t.Fatal("Harness 不能匹配别的客户端")
+	}
+}
+
+// 按路由键摘除：只挡这个模型，别的模型照常挑；本地摘除也分路由键。
+func TestKeyedEjection(t *testing.T) {
+	a := &Node{ID: "a", Weight: 1, Ejections: []Ejection{{Key: "m1", Until: time.Now().Add(time.Hour)}}}
+	ps := &poolState{pool: Pool{Name: "p"}, nodes: []*Node{a}}
+	p := newPicker()
+	now := time.Now()
+	if r := p.pick(ps, &Route{}, "m1", nil, "", now, ""); r.node != nil {
+		t.Fatalf("m1 在冷却，不应挑到：%+v", r)
+	}
+	if r := p.pick(ps, &Route{}, "m2", nil, "", now, ""); r.node != a {
+		t.Fatalf("m2 不受影响：%+v", r)
+	}
+	a.Ejections = nil
+	p.eject(a, "m1", now.Add(time.Hour), now)
+	if r := p.pick(ps, &Route{}, "m1", nil, "", now, ""); r.node != nil {
+		t.Fatalf("本地按模型摘除：%+v", r)
+	}
+	if r := p.pick(ps, &Route{}, "m2", nil, "", now, ""); r.node != a {
+		t.Fatalf("别的模型不受影响：%+v", r)
 	}
 }

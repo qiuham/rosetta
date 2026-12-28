@@ -4,7 +4,7 @@ import { toast } from "sonner"
 
 import { AccountForm } from "@/components/accounts/account-form"
 import { ImportStep } from "@/components/accounts/import-step"
-import { converterOf, emptyDraft, settingsOf, type AccountDraft } from "@/components/accounts/draft"
+import { converterOf, draftProblems, emptyDraft, settingsOf, type AccountDraft } from "@/components/accounts/draft"
 import { canProbe } from "@/components/accounts/model"
 import { checkModelKey, MapTable } from "@/components/options-form"
 import { AuthTag, PlatformIcon } from "@/components/plugin-tag"
@@ -193,7 +193,7 @@ export function AddDialog({ open, onOpenChange, plugins, relogin, onChanged, onV
           ) : null}
 
           {step === "basic" && plugin ? (
-            <BasicStep plugin={plugin} several={candidates.length > 1} method={method} converter={converter} draft={draft} onDraft={setDraft}
+            <BasicStep plugin={plugin} several={candidates.length > 1} method={method} converter={converter} draft={draft} setDraft={setDraft}
               onBack={() => setStep("method")} onNext={() => setStep("cred")} />
           ) : null}
 
@@ -221,14 +221,14 @@ export function AddDialog({ open, onOpenChange, plugins, relogin, onChanged, onV
 
 /** 第 3 步：基本信息和“高级”。名字先本地查写法；名字重名、代理、设置等点“下一步”时再问后端（不在每次输入时调接口）。
  * 有问题时不能下一步。映射表先填插件给的推荐起点表（有的话）。 */
-function BasicStep({ plugin, several, method, converter, draft, onDraft, onBack, onNext }: {
+function BasicStep({ plugin, several, method, converter, draft, setDraft, onBack, onNext }: {
   plugin: Plugin
   /** 这个平台有几个插件适用（选过插件）：这一行带上插件名称。 */
   several: boolean
   method: Method
   converter: ReturnType<typeof converterOf>
   draft: AccountDraft
-  onDraft: (d: AccountDraft) => void
+  setDraft: React.Dispatch<React.SetStateAction<AccountDraft>>
   onBack: () => void
   onNext: () => void
 }) {
@@ -238,19 +238,13 @@ function BasicStep({ plugin, several, method, converter, draft, onDraft, onBack,
   const [checking, setChecking] = React.useState(false)
   const gen = React.useRef(0) // 表单改一次加一；旧的“下一步”检查回来时发现代次变了就丢掉
   React.useEffect(() => () => { gen.current++ }, []) // 离开这一步（点“上一步”、关窗）也不让旧响应再前进
-  const id = draft.id.trim()
-  // 名称写法当场本地查；重名、代理、设置等点“下一步”时再问后端，输入时不发请求。
-  const idProblem = id !== "" && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(id)
-    ? "名称须以字母或数字开头，只能包含字母、数字、_ . -" : ""
-  const shown: Problem[] = [
-    ...(idProblem ? [{ field: "id", message: idProblem }] : []),
-    ...problems.filter((p) => p.field !== "id" || !idProblem),
-  ]
+  const local = draftProblems(draft, plugin, converter)
+  const shown: Problem[] = [...local, ...problems.filter((p) => !local.some((x) => x.field === p.field))]
   const onFormDraft = (d: AccountDraft) => {
     gen.current++
     setProblems([]) // 改了任何一项，上次点“下一步”查出来的问题先清掉；再点时重查
     setChecking(false)
-    onDraft(d)
+    setDraft(d)
   }
   const seeded = React.useRef(false)
   React.useEffect(() => {
@@ -258,15 +252,20 @@ function BasicStep({ plugin, several, method, converter, draft, onDraft, onBack,
     seeded.current = true
     api.suggestedMap(plugin.id).then((s) => {
       if (s.source === "none" || Object.keys(s.map).length === 0) return
-      onDraft({ ...draft, options: { ...draft.options, model_map: s.map } })
+      setDraft((prev) => prev.options.model_map ? prev : ({ ...prev, options: { ...prev.options, model_map: s.map } }))
     }).catch(() => undefined)
-  }, [plugin.id, draft, onDraft])
+  }, [plugin.id, draft.options.model_map, setDraft])
   const next = async () => {
-    if (checking || !id || idProblem) return
+    if (checking) return
+    const localProblems = draftProblems(draft, plugin, converter)
+    if (localProblems.length > 0) {
+      setProblems(localProblems)
+      return
+    }
     const g = gen.current
     setChecking(true)
     try {
-      const r = await guard(() => api.checkAccount({ id, plugin: plugin.id, auth, ...settingsOf(draft) }))
+      const r = await guard(() => api.checkAccount({ id: draft.id.trim(), plugin: plugin.id, auth, ...settingsOf(draft) }))
       if (g !== gen.current) return
       setProblems(r.problems)
       if (r.problems.length === 0) onNext()
@@ -276,14 +275,13 @@ function BasicStep({ plugin, several, method, converter, draft, onDraft, onBack,
       if (g === gen.current) setChecking(false)
     }
   }
-  const ready = id !== "" && !idProblem && !checking
   return (
     <div className="grid gap-4">
       <p className="text-sm text-muted-foreground">{headLine(plugin, draft.platform, several)} · {methods[method].title}</p>
       <AccountForm mode="new" plugin={plugin} converter={converter} draft={draft} onDraft={onFormDraft} problems={shown} />
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>上一步</Button>
-        <Button disabled={!ready} onClick={() => void next()}>{checking ? <Spinner data-icon="inline-start" /> : null}下一步</Button>
+        <Button disabled={checking} onClick={() => void next()}>{checking ? <Spinner data-icon="inline-start" /> : null}下一步</Button>
       </DialogFooter>
     </div>
   )
@@ -301,27 +299,37 @@ const errText = (err: unknown) => (err instanceof Error ? err.message : String(e
 
 /** 回调地址里的 state（贴的是不是这次登录的，先在网页上看一眼）；整段地址、查询串、Claude 的 code#state 都认。
  * query 为真表示贴的是一段地址或查询串，原样交给服务端解析；只有 code 时才需要网页补上这次登录的 state。 */
-function callbackInput(text: string): { state: string | null; query: boolean } {
+function callbackInput(text: string): { state: string | null; query: boolean; problem?: string } {
   const t = text.trim()
-  if (!t) return { state: null, query: false }
+  if (!t) return { state: null, query: false, problem: "请粘贴回调 URL" }
+  if (t.length > 4096) return { state: null, query: false, problem: "回调 URL 太长（最多 4 KB）" }
   const isURL = /^[a-z][a-z0-9+.-]*:/i.test(t) || t.startsWith("/") || t.includes("?")
   if (isURL || t.includes("=")) {
+    let u: URL
     try {
-      const u = isURL ? new URL(t, "http://local") : new URL("http://local/?" + t.replace(/^\?/, ""))
-      let state = u.searchParams.get("state")
-      if (!state && u.searchParams.get("code") && u.hash) {
-        const frag = u.hash.slice(1)
-        if (frag && !frag.includes("=")) state = decodeURIComponent(frag)
-      }
-      return { state, query: true }
+      u = isURL ? new URL(t, "http://local") : new URL("http://local/?" + t.replace(/^\?/, ""))
     } catch {
-      return { state: null, query: true }
+      return { state: null, query: true, problem: "回调 URL 格式错误" }
     }
+    const err = u.searchParams.get("error") ?? ""
+    const code = u.searchParams.get("code") ?? ""
+    let state = u.searchParams.get("state")
+    if (!state && code && u.hash) {
+      const frag = u.hash.slice(1)
+      if (frag && !frag.includes("=")) state = frag
+    }
+    if (err || u.searchParams.get("error_description")) return { state, query: true }
+    if (!code) return { state, query: true, problem: "回调 URL 缺少 code 或 error" }
+    if (!state) return { state, query: true, problem: "回调 URL 缺少 state" }
+    return { state, query: true }
   }
+  if (/\s/.test(t)) return { state: null, query: false, problem: "回调内容不能包含空白字符" }
   const i = t.indexOf("#")
   if (i >= 0) {
+    const code = t.slice(0, i)
     const state = t.slice(i + 1)
-    return { state: state || null, query: false }
+    if (!code || !state) return { state: state || null, query: false, problem: "回调内容缺少 code 或 state" }
+    return { state, query: false }
   }
   return { state: null, query: false }
 }
@@ -365,11 +373,13 @@ function LoginStep({ plugin, relogin, draft, onBack, onDone, guard }: {
     once.current = true
     void start()
   }, [start])
+  const parsed = callbackInput(callback)
+  const callbackMismatch = !!parsed.state && !!started && parsed.state !== started.state
+  const callbackIssue = callback.trim() ? parsed.problem ?? (callbackMismatch ? "回调 URL 与本次登录不符" : "") : ""
   const submit = async () => {
     const text = callback.trim()
-    const parsed = callbackInput(text)
-    if (parsed.state && started && parsed.state !== started.state) {
-      setStatus({ kind: "failed", text: "回调 URL 与本次登录不符" })
+    if (parsed.problem || callbackMismatch) {
+      setStatus({ kind: "failed", text: parsed.problem ?? "回调 URL 与本次登录不符" })
       return
     }
     setStatus({ kind: "redeeming" })
@@ -408,6 +418,7 @@ function LoginStep({ plugin, relogin, draft, onBack, onDone, guard }: {
           <FieldLabel htmlFor="cb"><span><b>2.</b> 粘贴回调 URL</span></FieldLabel>
           <Textarea id="cb" className="h-20 font-mono text-xs" placeholder="http://localhost:…/callback?code=…&state=…"
             value={callback} onChange={(e) => setCallback(e.target.value)} />
+          {callbackIssue ? <p className="text-xs text-destructive">{callbackIssue}</p> : null}
           {import.meta.env.MODE === "mock" && started ? (
             <Button type="button" variant="ghost" size="xs" className="justify-self-start"
               onClick={() => setCallback(`http://localhost:1455/auth/callback?code=mock&state=${started.state}`)}>模拟填入</Button>
@@ -422,7 +433,7 @@ function LoginStep({ plugin, relogin, draft, onBack, onDone, guard }: {
       </Item>
       <DialogFooter>
         {onBack ? <Button variant="outline" onClick={onBack}>上一步</Button> : null}
-        <Button disabled={!started || !callback.trim() || status.kind === "redeeming"} onClick={() => void submit()}>完成授权</Button>
+        <Button disabled={!started || !callback.trim() || !!callbackIssue || status.kind === "redeeming"} onClick={() => void submit()}>完成授权</Button>
       </DialogFooter>
     </div>
   )

@@ -61,7 +61,7 @@ func accountCmd(args []string) error {
 }
 
 // accountSet 是 account set <配置目录> <名字> [--enabled true|false] [--max-concurrency <数>] [号的设置]，至少写一个。
-// 号的设置：--note、--proxy、--base-url、--format、--platform、--priority、--options <文件或 ->（同 account add；插件、认证方式不能改）。
+// 号的设置：--note、--proxy、--base-url、--format、--platform、--options <文件或 ->（同 account add；插件、认证方式不能改）。
 // 启用时一起撤掉冷却、清掉停用原因（号被上游停用、人工确认没问题以后用）；停用时原因写“人工停用”。
 func accountSet(args []string) error {
 	o, err := parseOpts(args, nil, append([]string{"--enabled", "--max-concurrency"}, settingFlags...))
@@ -144,7 +144,7 @@ func withStore(dir string, fn func(*config.Config, store.Store) error) error {
 }
 
 // settingFlags 是 account add、account set 都能写的号的设置。
-var settingFlags = []string{"--note", "--proxy", "--base-url", "--format", "--platform", "--priority", "--options"}
+var settingFlags = []string{"--note", "--proxy", "--base-url", "--format", "--platform", "--options"}
 
 // settingsChange 把写了的号的设置换成 store.AccountChange。--options 是号的设置（第 3 层）的文件，YAML 或 JSON；- 从标准输入读。
 func settingsChange(flags map[string]string, stdin io.Reader) (store.AccountChange, error) {
@@ -156,13 +156,6 @@ func settingsChange(flags map[string]string, stdin io.Reader) (store.AccountChan
 		return nil
 	}
 	ch.Note, ch.Proxy, ch.BaseURL, ch.Format, ch.Platform = str("--note"), str("--proxy"), str("--base-url"), str("--format"), str("--platform")
-	if v, ok := flags["--priority"]; ok {
-		n, err := strconv.Atoi(v)
-		if err != nil {
-			return ch, fmt.Errorf("--priority 要写整数，不能写 %q", v)
-		}
-		ch.Priority = &n
-	}
 	if path, ok := flags["--options"]; ok {
 		var b []byte
 		var err error
@@ -189,7 +182,7 @@ type addArgs struct {
 
 // parseAddArgs 解 account add 的参数：<配置目录> <名字> --plugin <插件> --credentials <JSON 文件或 -> [--header K=V ...]
 // --plugin 写插件编号、名称或插件类型都行（例 p_3f9a2c、OpenAI、openai；app.ResolvePlugin）。
-// [--note 备注] [--proxy 代理] [--base-url 地址] [--format claude|responses|chat] [--platform 平台] [--priority 数] [--options 文件]。
+// [--note 备注] [--proxy 代理] [--base-url 地址] [--format claude|responses|chat] [--platform 平台] [--options 文件]。
 // 选项可以写成 --plugin x 或 --plugin=x，可以写在位置参数前后。
 func parseAddArgs(args []string) (*addArgs, error) {
 	a := &addArgs{}
@@ -275,9 +268,6 @@ func accountAdd(args []string) error {
 			*f.dst = *f.src
 		}
 	}
-	if ch.Priority != nil {
-		acct.Priority = *ch.Priority
-	}
 	return withStore(a.dir, func(cfg *config.Config, st store.Store) error {
 		if acct.Plugin, err = app.ResolvePlugin(cfg, a.plugin); err != nil {
 			return fmt.Errorf("加账号 %s：%w", a.id, err)
@@ -341,13 +331,13 @@ func accountList(w io.Writer, dir string) error {
 			return nil
 		}
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "名字\t插件\t类型\t优先级\t启用\t凭据\t过期\t冷却到\t5 小时用量\t每周用量\t并发上限\t停用原因")
+		_, _ = fmt.Fprintln(tw, "名字\t插件\t类型\t启用\t凭据\t过期\t冷却到\t5 小时用量\t每周用量\t并发上限\t停用原因")
 		for _, a := range accts {
 			plugin := cmp.Or(names[a.Plugin], a.Plugin)
 			if plugin == "" {
 				plugin = "（没迁移：上游 " + a.Legacy + "）"
 			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.ID, plugin, a.Auth, a.Priority, yesNo(a.Enabled), orText(a.CredState, "读不了"),
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.ID, plugin, a.Auth, yesNo(a.Enabled), orText(a.CredState, "读不了"),
 				shortTime(a.ExpiresAt), coolText(a.Cooldown), usageText(a, 300), usageText(a, 10080), concurrencyText(a.MaxConcurrency),
 				orText(a.DisabledReason, "-"))
 		}
@@ -375,7 +365,11 @@ func coolText(c *store.Cooldown) string {
 	if c == nil {
 		return "-"
 	}
-	return shortTime(c.Until) + "（" + c.Reason + "）"
+	what := c.Reason
+	if c.Model != "" {
+		what = c.Model + " " + what
+	}
+	return shortTime(c.Until) + "（" + what + "）"
 }
 
 // usageText 写一个窗口的用量，例如 12%（11-20 03:00 重置）。没看到过写 -。

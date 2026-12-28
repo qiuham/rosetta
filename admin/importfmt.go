@@ -38,7 +38,7 @@ type importItem struct {
 	Name   string // 起名的起点：原文件名去掉 .json，sub2api 用原名
 	Acct   store.Account
 	Cred   store.Credential
-	// Carried 是带过来的设置：原字段名 → 写进号的哪一项（note、proxy、priority、max_concurrency、headers、options）。
+	// Carried 是带过来的设置：原字段名 → 写进号的哪一项（note、proxy、max_concurrency、headers、options）。
 	Carried []carried
 	Dropped []dropped       // 没带过来的字段
 	Fail    string          // 失败的原因（认不出、缺令牌、没有对应的插件）
@@ -252,18 +252,13 @@ func parseCPA(key, name string, m map[string]any, typ string) importItem {
 }
 
 // cpaSettings 照 CPA 读认证文件的字段（internal/watcher/synthesizer/file.go 第 214 到 302 行）：proxy_url → 代理；
-// priority → 优先级（CPA 是数大的先用，config.example.yaml 第 654 行；rosetta 数小的先用，所以取相反数）；
-// note → 备注；headers → 请求头。
+// note → 备注；headers → 请求头。priority 由路由规则取代，导入时忽略（会记在没带过来的项里）。
 func cpaSettings(it *importItem, m map[string]any) {
 	for _, k := range []string{"proxy_url", "proxy-url"} {
 		if p := str(m, k); p != "" && it.Acct.Proxy == "" {
 			it.Acct.Proxy = p
 			it.carry(k, "proxy")
 		}
-	}
-	if p, ok := intOf(m["priority"]); ok {
-		it.Acct.Priority = -p
-		it.carry("priority", "priority")
 	}
 	if n := str(m, "note"); n != "" {
 		it.Acct.Note = n
@@ -314,6 +309,8 @@ func cpaReason(k string) string {
 		return "导入后均为启用"
 	case "weight":
 		return "不支持权重"
+	case "priority":
+		return "优先级改在路由页配置"
 	}
 	return "不支持此项"
 }
@@ -327,8 +324,7 @@ var sub2apiPlatforms = map[string]string{"anthropic": "anthropic", "openai": "op
 // service/antigravity_oauth_service.go 第 459 到 482 行（各平台写进 credentials 的字段）、
 // frontend/src/composables/useAccountOAuth.ts 第 166 到 178 行（Claude 号的 extra）。
 var (
-	sub2apiQuietTop = []string{"name", "platform", "type", "credentials", "extra", "confirm_mixed_channel_risk", "notes", "priority",
-		"concurrency"}
+	sub2apiQuietTop  = []string{"name", "platform", "type", "credentials", "extra", "confirm_mixed_channel_risk", "notes", "concurrency"}
 	sub2apiQuietCred = []string{"access_token", "refresh_token", "id_token", "expires_at", "expires_in", "token_type", "scope",
 		"email", "chatgpt_account_id", "project_id", "api_key", "base_url", "plan_type", "subscription_expires_at", "_token_version",
 		"model_mapping", "api_protocol"}
@@ -498,17 +494,13 @@ func sub2apiProtocol(protocol, base string) (format, baseURL string) {
 // NoPlugin 是号的平台没有插件适用时的原因（导入时不导入；迁移时停用）。
 const NoPlugin = "暂无插件"
 
-// sub2apiSettings 读 sub2api 号的设置：notes → 备注，priority → 优先级（sub2api 也是数小的先用），concurrency → 并发上限，
+// sub2apiSettings 读 sub2api 号的设置：notes → 备注，concurrency → 并发上限，
 // proxy_key → 代理（按导出里的 proxies 找地址），credentials.model_mapping → 模型映射（sub2api 也是客户端名字 → 上游名字，
-// service/account.go 第 626 行）。
+// service/account.go 第 626 行）。priority 由路由规则取代，导入时忽略。
 func sub2apiSettings(it *importItem, m, cred map[string]any, proxies map[string]string) {
 	if n := str(m, "notes"); n != "" {
 		it.Acct.Note = n
 		it.carry("notes", "note")
-	}
-	if p, ok := intOf(m["priority"]); ok && p != 0 {
-		it.Acct.Priority = p
-		it.carry("priority", "priority")
 	}
 	if c, ok := intOf(m["concurrency"]); ok && c > 0 {
 		it.Acct.MaxConcurrency = c
@@ -627,7 +619,7 @@ func str(m map[string]any, k string) string {
 	return strings.TrimSpace(s)
 }
 
-// intOf 读整数：JSON 数字或数字字符串（CPA 的 priority 两种都收，sdk/cliproxy/auth/priority.go 第 21 到 30 行）。
+// intOf 读整数：JSON 数字或数字字符串。
 func intOf(v any) (int, bool) {
 	switch x := v.(type) {
 	case float64:

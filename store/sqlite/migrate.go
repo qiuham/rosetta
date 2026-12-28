@@ -315,6 +315,50 @@ CREATE TABLE oauth_logins (
 	`
 ALTER TABLE requests ADD COLUMN first_token_ms BIGINT;
 `,
+	// 第 29 版：冷却支持按模型（Model 非空只冷却那个模型）和指数退避级数（Level）；旧行 model 填空串、level 填 0。
+	// 主键改成 (account, model)，SQLite 改不了主键，表要重建。
+	`
+CREATE TABLE cooldowns_v2 (
+	account  TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+	model    TEXT NOT NULL DEFAULT '',
+	until_at BIGINT NOT NULL,
+	reason   TEXT NOT NULL,
+	rule     TEXT NOT NULL,
+	level    INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (account, model)
+);
+INSERT INTO cooldowns_v2 (account, model, until_at, reason, rule, level)
+SELECT account, '', until_at, reason, rule, 0 FROM cooldowns;
+DROP TABLE cooldowns;
+ALTER TABLE cooldowns_v2 RENAME TO cooldowns;
+ALTER TABLE accounts ADD COLUMN disable_cooling INTEGER NOT NULL DEFAULT 0;
+`,
+	// 第 30 版：模型路由规则（store.RoutingRule、RoutingTarget）。
+	`
+CREATE TABLE routing_rules (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	pattern       TEXT NOT NULL UNIQUE,
+	enabled       INTEGER NOT NULL DEFAULT 1,
+	strategy      TEXT NOT NULL DEFAULT 'round_robin',
+	fallback_rest INTEGER NOT NULL DEFAULT 0,
+	sort_order    INTEGER NOT NULL DEFAULT 0,
+	note          TEXT NOT NULL DEFAULT '',
+	updated_at    BIGINT NOT NULL DEFAULT 0
+);
+CREATE TABLE routing_targets (
+	rule_id     INTEGER NOT NULL REFERENCES routing_rules (id) ON DELETE CASCADE,
+	tier        INTEGER NOT NULL,
+	seq         INTEGER NOT NULL,
+	target_type TEXT NOT NULL,
+	target_id   TEXT NOT NULL,
+	weight      INTEGER NOT NULL DEFAULT 1,
+	PRIMARY KEY (rule_id, tier, seq)
+);
+`,
+	// 第 31 版：调度顺序全归路由规则，删掉旧账号优先级列。
+	`
+ALTER TABLE accounts DROP COLUMN priority;
+`,
 }
 
 // migrate 把表结构升到最新。每个版本一个事务；事务一开始就拿写锁（_txlock=immediate），

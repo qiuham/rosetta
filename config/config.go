@@ -67,6 +67,8 @@ type HostSettings struct {
 	BaseURL string `yaml:"base_url" jsonschema:"title=地址,description=账号未填地址时使用,section=connection,order=10"`
 	// CountTokens 是 POST /v1/messages/count_tokens 怎么答：local（默认，本地估）或 upstream（转给吃 claude 格式的号）。
 	CountTokens string `yaml:"count_tokens" jsonschema:"title=Token 计数方式,enum=local:本地估算,enum=upstream:转发,section=other,order=10"`
+	// DisableCooling 为真时这个插件的号失败照常换号/重试，但不记冷却。
+	DisableCooling bool `yaml:"disable_cooling" jsonschema:"title=关闭冷却,description=失败后照常换号或重试，但不记冷却,section=error,order=30"`
 }
 
 // HostKeys 是插件设置里宿主读的键（HostSettings 的 yaml 名）；别的键都是插件的选项。
@@ -95,6 +97,11 @@ func (p *PluginSettings) UnmarshalYAML(n *yaml.Node) error {
 			dst = &p.BaseURL
 		case "count_tokens":
 			dst = &p.CountTokens
+		case "disable_cooling":
+			if v.Kind != yaml.ScalarNode || v.Decode(&p.DisableCooling) != nil {
+				return fmt.Errorf("第 %d 行：plugin_settings 里的 disable_cooling 要写 true 或 false", v.Line)
+			}
+			continue
 		default:
 			rest.Content = append(rest.Content, k, v)
 			continue
@@ -140,11 +147,16 @@ type Limits struct {
 	FirstByteTimeout time.Duration `yaml:"first_byte_timeout"` // 发出到第一个内容块的上限，默认 120 秒
 	IdleTimeout      time.Duration `yaml:"idle_timeout"`       // 流里两个事件之间的上限，默认 120 秒
 	MaxRetryWait     time.Duration `yaml:"max_retry_wait"`     // retry_same 等待的上限，默认 30 秒
-	// MaxConcurrency 是每个号同时最多几个请求在上游，默认 10（用户 11-25 定；0 表示不限，CPA 单进程不限，sub2api 默认 3）。
+	MaxRetryTotal    time.Duration `yaml:"max_retry_total"`    // 一个请求所有重试的总时长上限，默认 60 秒（0 表示不限）
+	RetryBudgetRatio float64       `yaml:"retry_budget_ratio"` // 重试占比上限（正在重试的请求数 ÷ 正在处理的请求数，最少 3 个），默认 0.2；0 表示不限
+	MaxWaitTotal     time.Duration `yaml:"max_wait_total"`     // 所有候选都在冷却时最多等一次多久再试，默认 20 秒
+	// MaxConcurrency 是每个号同时最多几个请求在上游，默认 20（用户 12-28 定；0 表示不限，CPA 单进程不限，sub2api 默认 3）。
 	// 号自己写了（rosetta account set --max-concurrency）就用号的。满了先换别的号；同一个插件的号都满了，在挑到的号上
 	// 等最多 MaxConcurrencyWait，还等不到就回 429（app 的 limiter）。
 	MaxConcurrency     int           `yaml:"max_concurrency"`
 	MaxConcurrencyWait time.Duration `yaml:"max_concurrency_wait"` // 号都满时最多等多久，默认 30 秒（照 sub2api 的 fallback_wait_timeout）
+	// DisableCooling 为真时全局关闭冷却：失败照常换号/重试，但不记冷却；插件设置和账号可以各自覆盖（窄的说了算）。
+	DisableCooling bool `yaml:"disable_cooling"`
 }
 
 // Defaults 是 Limits 的默认值。
@@ -154,7 +166,10 @@ var Defaults = Limits{
 	FirstByteTimeout:   120 * time.Second,
 	IdleTimeout:        120 * time.Second,
 	MaxRetryWait:       30 * time.Second,
-	MaxConcurrency:     10, // 用户 11-25 定
+	MaxRetryTotal:      60 * time.Second,
+	RetryBudgetRatio:   0.2,
+	MaxWaitTotal:       20 * time.Second,
+	MaxConcurrency:     20, // 用户 12-28 定
 	MaxConcurrencyWait: 30 * time.Second,
 }
 
@@ -358,9 +373,10 @@ const DefaultListen = "127.0.0.1:8080"
 
 // Parse 解析宿主的顶层键并检查。不认识的键报错，带行号。w 见 Wiring。
 func Parse(dir string, nodes map[string]*yaml.Node, w Wiring) (*Config, error) {
-	// MaxConcurrency 先填默认值再解码：没写时用默认值，写 0 表示不限（fill 补不了，因为 0 是合法值）。
+	// MaxConcurrency、MaxRetryTotal、RetryBudgetRatio 先填默认值再解码：没写时用默认值，写 0 表示不限（fill 补不了，因为 0 是合法值）。
 	// listen 同理：没写时用 DefaultListen。
-	c := &Config{Listen: DefaultListen, Limits: Limits{MaxConcurrency: Defaults.MaxConcurrency}}
+	c := &Config{Listen: DefaultListen, Limits: Limits{MaxConcurrency: Defaults.MaxConcurrency,
+		MaxRetryTotal: Defaults.MaxRetryTotal, RetryBudgetRatio: Defaults.RetryBudgetRatio}}
 	targets := map[string]any{"listen": &c.Listen, "database": &c.Database, "plugin_settings": &c.Settings,
 		"limits": &c.Limits, "transport": &c.Transport, "compile": &c.Compile, "client_updates": &c.ClientUpdates}
 	var errs []error
@@ -580,6 +596,9 @@ func (c *Config) fill() {
 	if l.MaxRetryWait <= 0 {
 		l.MaxRetryWait = d.MaxRetryWait
 	}
+	if l.MaxWaitTotal <= 0 {
+		l.MaxWaitTotal = d.MaxWaitTotal
+	}
 	if l.MaxConcurrencyWait <= 0 {
 		l.MaxConcurrencyWait = d.MaxConcurrencyWait
 	}
@@ -593,6 +612,12 @@ func (c *Config) check() error {
 	}
 	if c.Limits.MaxConcurrency < 0 {
 		errs = append(errs, fmt.Errorf("limits：max_concurrency 不能是负数（0 表示不限），写了 %d", c.Limits.MaxConcurrency))
+	}
+	if c.Limits.MaxRetryTotal < 0 {
+		errs = append(errs, fmt.Errorf("limits：max_retry_total 不能是负数（0 表示不限），写了 %v", c.Limits.MaxRetryTotal))
+	}
+	if c.Limits.RetryBudgetRatio < 0 || c.Limits.RetryBudgetRatio > 1 {
+		errs = append(errs, fmt.Errorf("limits：retry_budget_ratio 要在 0 到 1 之间，写了 %v", c.Limits.RetryBudgetRatio))
 	}
 	if c.Compile.Enabled && c.Compile.Source == "" {
 		errs = append(errs, errors.New("compile：enabled 为真时要写 source（rosetta 源码目录）"))

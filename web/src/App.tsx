@@ -7,6 +7,7 @@ import { DashboardPage } from "@/components/dashboard-page"
 import { KeysPage } from "@/components/keys-page"
 import { LoginPage } from "@/components/login-page"
 import { RequestsPage } from "@/components/requests-page"
+import { RoutingPage } from "@/components/routing-page"
 import { SiteHeader } from "@/components/site-header"
 import { PluginsPage } from "@/components/plugins-page"
 import { UsagePage } from "@/components/usage-page"
@@ -81,6 +82,7 @@ function Shell({ session, onSignOut, onRefresh }: { session: Session; onSignOut:
           {page.id === "dashboard" && <DashboardPage />}
           {page.id === "usage" && <UsagePage />}
           {page.id === "accounts" && <AccountsPage />}
+          {page.id === "routing" && <RoutingPage />}
           {page.id === "requests" && <RequestsPage />}
           {page.id === "plugins" && <PluginsPage />}
           {page.id === "users" && <UsersPage />}

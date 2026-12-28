@@ -76,13 +76,13 @@ func TestCheckChange(t *testing.T) {
 	if r := e.check(`{"id":"cx02","options":"nope: 1"}`); r.OK || r.fields() != "options" {
 		t.Fatalf("写错的设置：%+v", r)
 	}
-	if r := e.check(`{"id":"cx02","priority":5,"options":"model_map: {a: b}"}`); !r.OK {
+	if r := e.check(`{"id":"cx02","options":"model_map: {a: b}"}`); !r.OK {
 		t.Fatalf("对的改动：%+v", r)
 	}
-	if as, _ := e.st.Accounts(context.Background()); as[1].Priority != 0 || as[1].Options != "" {
+	if as, _ := e.st.Accounts(context.Background()); as[1].Options != "" {
 		t.Fatalf("查不该写库：%+v", as[1])
 	}
-	if code, _ := e.do(http.MethodPost, "/api/accounts/check", e.admin, `{"id":"cx09","priority":1}`); code != http.StatusNotFound {
+	if code, _ := e.do(http.MethodPost, "/api/accounts/check", e.admin, `{"id":"cx09","options":"model_map: {a: b}"}`); code != http.StatusNotFound {
 		t.Fatalf("没有的号：%d", code)
 	}
 }
@@ -152,11 +152,8 @@ func TestAccountOverrides(t *testing.T) {
 }
 
 // 批量改优先级、代理：和改一个号同一套检查，代理写错的每个号都失败、不写。
-func TestBatchPriorityProxy(t *testing.T) {
+func TestBatchProxy(t *testing.T) {
 	e := newEnv(t, nil)
-	if rs := e.batch(`{"ids":["cx01","cx02"],"action":"priority","priority":7}`); len(rs) != 2 || !rs[0].OK || !rs[1].OK {
-		t.Fatalf("改优先级：%+v", rs)
-	}
 	if rs := e.batch(`{"ids":["cx01"],"action":"proxy","proxy":"ftp://x"}`); len(rs) != 1 || rs[0].OK || !strings.Contains(rs[0].Error, "代理") {
 		t.Fatalf("代理写错：%+v", rs)
 	}
@@ -164,11 +161,11 @@ func TestBatchPriorityProxy(t *testing.T) {
 		t.Fatalf("改代理：%+v", rs)
 	}
 	as, _ := e.st.Accounts(context.Background())
-	if as[0].Priority != 7 || as[1].Priority != 7 || as[0].Proxy != "socks5://127.0.0.1:1080" || as[1].Proxy != "" {
+	if as[0].Proxy != "socks5://127.0.0.1:1080" || as[1].Proxy != "" {
 		t.Fatalf("改以后：%+v", as)
 	}
-	if code, _ := e.do(http.MethodPost, "/api/accounts/batch", e.admin, `{"ids":["cx01"],"action":"priority"}`); code != http.StatusBadRequest {
-		t.Fatalf("没写 priority：%d", code)
+	if code, _ := e.do(http.MethodPost, "/api/accounts/batch", e.admin, `{"ids":["cx01"],"action":"proxy"}`); code != http.StatusBadRequest {
+		t.Fatalf("没写 proxy：%d", code)
 	}
 }
 

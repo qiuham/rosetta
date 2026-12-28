@@ -7,7 +7,6 @@ import (
 
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/jsonv"
-	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
@@ -227,7 +226,7 @@ func TestDisableMessagesBeatsContext(t *testing.T) {
 	if v.Signal.Then == plugin.Return || !strings.Contains(v.Signal.Reason, "account disabled") || v.Failure.Body != nil {
 		t.Errorf("Raw HTTP 封号冲突：%+v", v)
 	}
-	if _, disable := llm.DisableReason(v.Signal.Reason); !disable {
+	if v.Signal.Kind != plugin.KindDisabled {
 		t.Errorf("Raw HTTP 应是 disable：%q", v.Signal.Reason)
 	}
 	info, _ := v.Failure.Detail.(ir.ErrorInfo)
@@ -237,7 +236,7 @@ func TestDisableMessagesBeatsContext(t *testing.T) {
 	// 转换 HTTP。
 	rd := &reader{dec: (responses.Codec{}).DecodeStream(&ir.Request{Model: "m"}), now: now, errs: &c}
 	cv := rd.Classify(&plugin.ErrReply{Status: 502, Body: body})
-	if _, disable := llm.DisableReason(cv.Signal.Reason); !disable || cv.Failure.Status != 502 {
+	if cv.Signal.Kind != plugin.KindDisabled || cv.Failure.Status != 502 {
 		t.Errorf("转换 HTTP 封号冲突：%+v", cv)
 	}
 	if ci, _ := cv.Failure.Detail.(ir.ErrorInfo); ci.Code == "context_length_exceeded" {
@@ -254,7 +253,7 @@ func TestDisableMessagesBeatsContext(t *testing.T) {
 	if len(after.Raw) != 0 || after.Failure == nil || after.Failure.Body != nil || after.Signal.Then == plugin.Return {
 		t.Fatalf("SSE 封号冲突：%+v", after)
 	}
-	if _, disable := llm.DisableReason(after.Signal.Reason); !disable {
+	if after.Signal.Kind != plugin.KindDisabled {
 		t.Errorf("SSE 应是 disable：%q", after.Signal.Reason)
 	}
 	if strings.Contains(string(after.Failure.Detail.(ir.ErrorInfo).Message), "instructions") {

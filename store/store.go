@@ -19,8 +19,8 @@ import (
 
 // Store 是存取接口。实现要并发安全；同一个数据库可能同时被 rosetta serve 和命令行打开。
 type Store interface {
-	// Revision 是账号、key、用户的修订号：加删号、加删 key、改 key 的主人、加删改用户都加一（改密码、会话不加）。
-	// 服务每个请求查一次，变了才重读账号和 key（RosterLoader）。
+	// Revision 是账号、key、用户和路由规则的修订号：加删号、加删 key、改 key 的主人、加删改用户、改路由规则都加一（改密码、会话不加）。
+	// 服务每个请求查一次，变了才重读账号和 key（RosterLoader）并重拼快照。
 	Revision(ctx context.Context) (int64, error)
 
 	// AddAccount 在一个事务里加账号和它的凭据。编号已有时返回 ErrExists。
@@ -75,6 +75,16 @@ type Store interface {
 	// 账号没有时返回 ErrNotFound。冷却不在这里撤：启用的命令和管理接口用 EnableAccount（一起撤冷却）。
 	SetAccountEnabled(ctx context.Context, id string, enabled bool, reason string) error
 
+	// RoutingRules 是全部模型路由规则，按 SortOrder、ID 排序；每条带按 Tier、Seq 排好的目标。
+	RoutingRules(ctx context.Context) ([]RoutingRule, error)
+	// SaveRoutingRule 新增或改写一条路由规则连同它的目标（一个事务），修订号加一。
+	// ID 为 0 时新增并把新编号写回；改改写不存在的编号回 ErrNotFound。Pattern 为空或重复时回错。
+	SaveRoutingRule(ctx context.Context, r *RoutingRule) error
+	// DeleteRoutingRule 删一条路由规则，修订号加一。没有时返回 ErrNotFound。
+	DeleteRoutingRule(ctx context.Context, id int64) error
+	// ReorderRoutingRules 按 ids 的先后写规则 SortOrder（0 起），修订号加一；ids 必须是现在全部规则的编号，否则回 ErrNotFound。
+	ReorderRoutingRules(ctx context.Context, ids []int64) error
+
 	// AddKey 加客户端 key。名字或 sha256 已有时返回 ErrExists；k.User 不存在时返回 ErrNotFound。
 	AddKey(ctx context.Context, k Key) error
 	// SetKeyUser 把 key 改归到另一个用户。key 或用户不存在时返回 ErrNotFound。
@@ -115,9 +125,11 @@ type Store interface {
 	// User 不是 user 时不删，返回这一行和 forbidden=true（计划 5.4 第 7 条，照 CPA/sub2api）。
 	TakeOAuthLogin(ctx context.Context, state, user string, now time.Time) (l *OAuthLogin, forbidden bool, err error)
 
-	// SaveCooldown 记下一个账号的冷却，盖掉它以前的那条。
+	// SaveCooldown 记下一个账号（或账号的某个模型）的冷却，盖掉它以前的那条。
 	SaveCooldown(ctx context.Context, c Cooldown) error
-	// Cooldowns 是 now 时还没到期的冷却，按账号编号排序。
+	// ClearCooldowns 删掉一个账号的全部冷却（账号级和所有模型级）；没有时也不报错。
+	ClearCooldowns(ctx context.Context, account string) error
+	// Cooldowns 是 now 时还没到期的冷却，按账号编号、模型排序。
 	Cooldowns(ctx context.Context, now time.Time) ([]Cooldown, error)
 
 	// SaveAccountModels 记下一个账号的模型清单。
@@ -174,7 +186,6 @@ type Account struct {
 	BaseURL  string       // 号自己写的地址；空表示用插件设置的或插件的默认地址
 	Format   string       // 几种格式的插件（例 deepseek）的号的格式（claude、responses 或 chat）；别的插件为空
 	Platform string       // 号属于插件的哪个平台，例 deepseek；插件只有一个平台时可以为空
-	Priority int          // 优先级，数小的先用，默认 0
 	Options  string       // 号的设置（第 3 层选项，YAML 或 JSON 文本）；空表示不改上层的
 	// Legacy 是迁移前的号属于的上游名（表结构第 11 版以前的 accounts.upstream）。rosetta migrate 按它换成插件后清空。
 	Legacy    string
@@ -187,6 +198,8 @@ type Account struct {
 	// DisabledReason 是停用的原因：上游说号被停用（封号）时业务包自动写，例“disable: TOS_VIOLATION”；人工停用写 ReasonManualDisable。
 	// 启用时清空。
 	DisabledReason string
+	// DisableCooling 为真时这个号失败照常换号/重试，但不记冷却（账号层关闭冷却）。
+	DisableCooling bool
 }
 
 // Paused 报告号是不是人工暂停的：不接请求，但令牌刷新、查额度、查余额、拉模型清单照做（照 sub2api 的 schedulable=false、
@@ -196,20 +209,20 @@ func (a Account) Paused() bool { return !a.Enabled && a.DisabledReason == Reason
 // Business 是业务各包用的样子（account.Account）。地址是号自己写的（空表示用上层的），组装根再补成生效的。
 func (a Account) Business() account.Account {
 	return account.Account{ID: a.ID, Plugin: a.Plugin, Auth: a.Auth, Format: a.Format, Platform: a.Platform, BaseURL: a.BaseURL,
-		Proxy: a.Proxy, Priority: a.Priority, Options: a.Options, Headers: a.Headers, Identity: a.Identity, Gen: uint64(a.CreatedAt.UnixMilli()),
-		MaxConcurrency: a.MaxConcurrency, Paused: a.Paused()}
+		Proxy: a.Proxy, Options: a.Options, Headers: a.Headers, Identity: a.Identity, Gen: uint64(a.CreatedAt.UnixMilli()),
+		MaxConcurrency: a.MaxConcurrency, Paused: a.Paused(), DisableCooling: a.DisableCooling}
 }
 
 // AccountChange 是 UpdateAccount 要改的项：nil 的不改。插件和认证方式不在这里（建号后不能改）。
 type AccountChange struct {
-	Note     *string
-	Proxy    *string
-	BaseURL  *string
-	Format   *string
-	Platform *string
-	Priority *int
-	Options  *string
-	Headers  *map[string]string // 整个换；空映射表示没有
+	Note           *string
+	Proxy          *string
+	BaseURL        *string
+	Format         *string
+	Platform       *string
+	Options        *string
+	Headers        *map[string]string // 整个换；空映射表示没有
+	DisableCooling *bool
 }
 
 // ReasonManualDisable 是人工停用（暂停，见 Account.Paused）时写的原因。
@@ -289,12 +302,14 @@ type Session struct {
 	ExpiresAt time.Time
 }
 
-// Cooldown 是一条冷却。
+// Cooldown 是一条冷却。Model 为空是整个账号；非空只冷却这个路由键（模型）。Level 是连续退避的级数（0 表示不是退避）。
 type Cooldown struct {
 	Account string
+	Model   string
 	Until   time.Time
 	Reason  string // 例如 window_exhausted
 	Rule    string // 哪条 error 规则定的
+	Level   int
 }
 
 // AccountModels 是一个账号的模型清单。

@@ -84,7 +84,6 @@ function columns(act: CardActions, isSelected: (id: string) => boolean, all: { c
       },
     }),
     col.display({ id: "balance", header: "余额", meta: { className: num }, cell: ({ row }) => <BalanceCell account={row.original} /> }),
-    col.display({ id: "priority", header: "优先级", meta: { className: num }, cell: ({ row }) => muted(row.original.priority) }),
     col.display({ id: "concurrency", header: "并发数", meta: { className: num }, cell: ({ row }) => muted(row.original.max_concurrency || "不限制") }),
     col.display({ id: "proxy", header: "代理", cell: ({ row }) => muted(row.original.proxy ? "代理" : "无代理") }),
     col.display({

@@ -16,6 +16,7 @@ type Side[M, E any] struct {
 	Class     string // 请求类别（Attempt.Class）
 	Caller    Caller
 	StickyKey string
+	RouteKey  string // 这次是按哪个模型/路由键发的（只冷却模型的信号用；空时退到 OutRequest.Model）
 	Header    Header // 当作客户端请求头交给转换器（Input.Raw.Header）；可以空
 	// Writer 收回复（例：管理员测试连接要看回复的文字、第一个字什么时候到）；nil 时回复丢掉。
 	Writer ClientWriter[E]
@@ -49,7 +50,7 @@ func (s *Server[M, E]) Send(ctx context.Context, r Side[M, E]) (SideResult, erro
 		return SideResult{}, ErrNoNode
 	}
 	c := &call[M, E]{s: s, client: sideEntry[M, E]{w: r.Writer}, ctx: ctx, start: s.cfg.Now(), id: s.cfg.NewID(), snap: snap, side: true,
-		caller: r.Caller, req: &Req{Header: r.Header}, ins: Inspect{StickyKey: r.StickyKey, Class: r.Class}, mid: r.Mid, route: Route{Attrs: r.Attrs},
+		caller: r.Caller, req: &Req{Header: r.Header}, ins: Inspect{StickyKey: r.StickyKey, RouteKey: r.RouteKey, Class: r.Class}, mid: r.Mid, route: Route{Attrs: r.Attrs},
 		pool: snap.pools[n.Pool], out: &out{w: &sideOut{}, g: s.guard}, exclude: map[nodeKey]bool{}, sameCount: map[string]int{}}
 	c.slot = s.guard.open(c.id)
 	c.out.slot = c.slot
@@ -62,7 +63,7 @@ func (s *Server[M, E]) Send(ctx context.Context, r Side[M, E]) (SideResult, erro
 	if f != nil {
 		res.Signal = f.sig
 		if !f.sig.EjectUntil.IsZero() {
-			c.ejectNode(n, f.sig.EjectUntil, f.sig.Reason)
+			c.ejectNode(n, f.sig)
 		}
 		res.Status = f.f.Status
 		return res, errors.New(f.f.Message)

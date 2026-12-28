@@ -327,7 +327,6 @@ type accountItem struct {
 	Note, Proxy     string
 	BaseURL         string `json:"base_url"`
 	Format          string
-	Priority        int
 	Options         string
 	Headers         map[string]string
 	Enabled         bool
@@ -430,12 +429,12 @@ func TestUpdateAccount(t *testing.T) {
 func TestUpdateAccountSettings(t *testing.T) {
 	e := newEnv(t, nil)
 	if code, b := e.do(http.MethodPatch, "/api/accounts/cx02", e.admin,
-		`{"note":"备注","proxy":"socks5://127.0.0.1:1080","priority":3,"options":"model_map: {a: b}","headers":{"X-A":"1"}}`); code != http.StatusNoContent {
+		`{"note":"备注","proxy":"socks5://127.0.0.1:1080","options":"model_map: {a: b}","headers":{"X-A":"1"}}`); code != http.StatusNoContent {
 		t.Fatalf("改设置：%d %s", code, b)
 	}
 	var b struct{ Accounts []accountItem }
 	e.get("/api/accounts", &b)
-	if a := b.Accounts[1]; a.Note != "备注" || a.Proxy != "socks5://127.0.0.1:1080" || a.Priority != 3 || a.Options != "model_map: {a: b}" ||
+	if a := b.Accounts[1]; a.Note != "备注" || a.Proxy != "socks5://127.0.0.1:1080" || a.Options != "model_map: {a: b}" ||
 		a.Headers["X-A"] != "1" {
 		t.Fatalf("改设置以后：%+v", a)
 	}
@@ -452,7 +451,7 @@ func TestUpdateAccountSettings(t *testing.T) {
 		}
 	}
 	e.get("/api/accounts", &b)
-	if a := b.Accounts[1]; a.Plugin != pluginids.OpenAI || a.Priority != 3 || a.Proxy != "socks5://127.0.0.1:1080" {
+	if a := b.Accounts[1]; a.Plugin != pluginids.OpenAI || a.Proxy != "socks5://127.0.0.1:1080" {
 		t.Fatalf("改不过的一项都不该写进去：%+v", a)
 	}
 }
@@ -460,14 +459,14 @@ func TestUpdateAccountSettings(t *testing.T) {
 // 导入账号和删号：和 rosetta account add/del 同一组检查；错误里不带凭据内容。
 func TestImportAndDeleteAccount(t *testing.T) {
 	e := newEnv(t, nil)
-	good := `{"id":"cx03","plugin":"p_a00002","note":"张三的号","priority":2,"credentials":"{\"access_token\":\"test-access-x\",\"refresh_token\":\"test-refresh-x\"}"}`
+	good := `{"id":"cx03","plugin":"p_a00002","note":"张三的号","credentials":"{\"access_token\":\"test-access-x\",\"refresh_token\":\"test-refresh-x\"}"}`
 	if code, b := e.do(http.MethodPost, "/api/accounts", e.admin, good); code != http.StatusCreated {
 		t.Fatalf("导入：%d %s", code, b)
 	}
 	if c, err := e.st.Credential(context.Background(), "cx03"); err != nil || c.RefreshToken != "test-refresh-x" {
 		t.Fatalf("凭据没进数据库：%v", err)
 	}
-	if as, _ := e.st.Accounts(context.Background()); as[2].Note != "张三的号" || as[2].Priority != 2 || as[2].Plugin != pluginids.OpenAI {
+	if as, _ := e.st.Accounts(context.Background()); as[2].Note != "张三的号" || as[2].Plugin != pluginids.OpenAI {
 		t.Fatalf("号的设置没存：%+v", as[2])
 	}
 	cases := map[string]struct {

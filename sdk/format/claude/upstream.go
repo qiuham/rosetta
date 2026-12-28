@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"rosetta/sdk/errtab"
 	"rosetta/sdk/jsonv"
@@ -300,7 +299,8 @@ func DefaultOptions() Options {
 
 // presets 是错误表许用的信号预设。credential_invalid 也许用：api key 不刷新，凭据回“不刷新”，核心摘除这个号、换号。
 var presets = llm.Presets(llm.PresetUsageLimit, llm.PresetUsageWindow, llm.PresetRetryAfter, llm.PresetRetryOther,
-	llm.PresetCredentialInvalid, llm.PresetStripThinking, llm.PresetReturn, llm.PresetCooldown, llm.PresetDisable)
+	llm.PresetCredentialInvalid, llm.PresetStripThinking, llm.PresetReturn, llm.PresetCooldown, llm.PresetCooldownBackoff,
+	llm.PresetModelMissing, llm.PresetDisable)
 
 // Validate 查选项。
 func (o *Options) Validate() error {
@@ -452,7 +452,7 @@ func SignalWith(c *llm.Common, a *plugin.Attempt, facts func(h plugin.Header, f 
 	now, marks := a.Now, a.Marks
 	return func(status int, h plugin.Header, body []byte) plugin.Signal {
 		typ, msg := ErrorFields(body)
-		f := errtab.Facts{Now: now, Wait: Wait(h.Get("Retry-After"), now), Marks: marks}
+		f := errtab.Facts{Now: now, Wait: llm.Wait(h.Get("Retry-After"), now), Marks: marks}
 		var codes []string
 		if facts != nil {
 			codes = facts(h, &f)
@@ -466,14 +466,6 @@ func SignalWith(c *llm.Common, a *plugin.Attempt, facts func(h plugin.Header, f 
 		}
 		return plugin.Signal{Then: plugin.Return}
 	}
-}
-
-// Wait 是 Retry-After 写成错误表事实的等待时长：没写或写错时 -1。
-func Wait(v string, now time.Time) time.Duration {
-	if d, ok := llm.RetryAfter(v, now); ok {
-		return d
-	}
-	return -1
 }
 
 // framerOf 按回复头选分帧：SSE 按 SSE 切，否则整个报文体算一个事件（非流式的整包回复）。

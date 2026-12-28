@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -26,5 +27,47 @@ func RetryAfter(v string, now time.Time) (time.Duration, bool) {
 	if err != nil {
 		return 0, false
 	}
-	return max(t.Sub(now), 0), true
+	d := max(t.Sub(now), 0)
+	if d > plugin.MaxEject {
+		return 0, false
+	}
+	return d, true
+}
+
+// Wait 是 Retry-After 写成错误表事实的等待时长：没写或写错时 -1（预设用自己的默认值）。
+func Wait(v string, now time.Time) time.Duration {
+	if d, ok := RetryAfter(v, now); ok {
+		return d
+	}
+	return -1
+}
+
+// ParseInstant 读 Unix 秒（可带小数）或 RFC 3339 的时刻，给上游错误体里的重置时刻用。
+func ParseInstant(v string) (time.Time, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return time.Time{}, false
+	}
+	if sec, ok := ParseNumber(v); ok {
+		if sec <= 0 || sec > float64(math.MaxInt32)*4 {
+			return time.Time{}, false
+		}
+		whole, frac := math.Modf(sec)
+		return time.Unix(int64(whole), int64(frac*1e9)), true
+	}
+	t, err := time.Parse(time.RFC3339, v)
+	return t, err == nil
+}
+
+// ParseNumber 读一个有限数字，给上游错误体里的秒数、百分比等用。
+func ParseNumber(v string) (float64, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, false
+	}
+	return f, true
 }
