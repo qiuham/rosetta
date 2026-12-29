@@ -1,5 +1,5 @@
 /**
- * 模拟数据：一个像真的 rosetta——4 个平台（Anthropic、OpenAI、Google、DeepSeek）、3 个客户端（Claude Code、Codex、
+ * 模拟数据：一个像真的 rosetta——8 个平台（Anthropic、OpenAI、Google、DeepSeek、MiniMax、智谱 GLM、Kimi、阿里云百炼）、3 个客户端（Claude Code、Codex、
  * Antigravity CLI）、十几个号、几个用户和十几个 key、近 30 天的请求和 token、用量、冷却、模型清单、配置的加载状态。
  * 只在 npm run dev:mock 时加载，构建产物里没有它。接入类型的设置、路由规则各有自己的逻辑，见 types.ts、routing.ts。
  * 随机数用固定种子，每次打开看到的一样（时刻跟着现在走）。
@@ -100,6 +100,22 @@ export const platformDefs: MockPlatform[] = [
   { name: "deepseek", title: "DeepSeek", color: "#4d6bfe", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://api.deepseek.com", claude: "https://api.deepseek.com/anthropic", responses: "https://api.deepseek.com" }, simulates: "",
     models: [m("deepseek-v4", 1), m("deepseek-v4-reasoner", 2)],
+    startMap: {} },
+  { name: "minimax", title: "MiniMax", color: "#e73562", formats: ["chat", "claude", "responses"], auths: ["apikey"],
+    base_urls: { chat: "https://api.minimax.cn/v1", claude: "https://api.minimax.cn/anthropic", responses: "https://api.minimax.cn/v1" }, simulates: "",
+    models: [m("MiniMax-M4", 1), m("MiniMax-M3.1-Flash", 2)],
+    startMap: {} },
+  { name: "zhipu", title: "智谱 GLM", color: "#3859ff", formats: ["chat", "claude", "responses"], auths: ["apikey"],
+    base_urls: { chat: "https://open.bigmodel.cn/api/coding/paas/v4", claude: "https://open.bigmodel.cn/api/anthropic", responses: "https://open.bigmodel.cn/api/v1" }, simulates: "",
+    models: [m("glm-5.4", 1), m("glm-5.3", 2), m("glm-5.3-flash", 3)],
+    startMap: {} },
+  { name: "kimi", title: "Kimi", color: "#5b5bd6", formats: ["chat", "claude", "responses"], auths: ["apikey"],
+    base_urls: { chat: "https://api.kimi.com/coding/v1", claude: "https://api.kimi.com/coding", responses: "https://api.kimi.com/coding/v1" }, simulates: "",
+    models: [m("k3.1-pro", 1), m("k3.2-flash", 2), m("k3-256k", 3)],
+    startMap: {} },
+  { name: "bailian", title: "阿里云百炼", color: "#ff6a00", formats: ["chat", "claude", "responses"], auths: ["apikey"],
+    base_urls: { chat: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", claude: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic", responses: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" }, simulates: "",
+    models: [m("qwen4-max", 1), m("qwen3.8-flash", 2), m("deepseek-v4", 3), m("glm-5.3", 4), m("kimi-k3", 5)],
     startMap: {} },
 ]
 

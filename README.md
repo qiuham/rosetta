@@ -45,6 +45,10 @@ rosetta 是一个 AI API 网关，把 Claude、Codex、Antigravity 的订阅账�
 | OpenAI | `openai` | OAuth（ChatGPT，Codex） | `gpt-*` |
 | Google | `google` | OAuth（Google 账号） | `gemini-*` |
 | DeepSeek | `deepseek` | API Key | `deepseek-*` |
+| MiniMax | `minimax` | API Key | `MiniMax-*` |
+| 智谱 GLM | `zhipu` | API Key | `glm-*` |
+| Kimi | `kimi` | API Key | `kimi-*` 等 |
+| 阿里云百炼 | `bailian` | API Key | `qwen*`、`deepseek-*` 等 |
 
 
 ## 截图

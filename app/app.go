@@ -24,6 +24,7 @@ import (
 	"rosetta/conv/codex"
 	"rosetta/core"
 	"rosetta/executor/anthropic"
+	"rosetta/executor/apikey"
 	"rosetta/executor/deepseek"
 	"rosetta/executor/google"
 	"rosetta/executor/oauth"
@@ -141,8 +142,10 @@ func newExecutor(current func() *config.Config, find func(id string) (account.Ac
 			Settings: typed(set, antigravity.Defaults), Usage: usage}), nil
 	case "deepseek":
 		return deepseek.New(deepseek.Options{Creds: st}), nil
+	case "apikey":
+		return apikey.New(apikey.Options{Creds: st, Platform: p.Name}), nil
 	default:
-		return nil, fmt.Errorf("平台 %s 的执行器 %q 不认识（有 openai、anthropic、google、deepseek）", p.Name, kind)
+		return nil, fmt.Errorf("平台 %s 的执行器 %q 不认识（有 openai、anthropic、google、deepseek、apikey）", p.Name, kind)
 	}
 }
 

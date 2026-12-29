@@ -130,3 +130,39 @@
   kind: header
   text: 'Content-Type: application/json'
   why: 结构：请求体是 JSON，换成别的值请求就坏了
+- file: conv/minimax/minimax.go
+  kind: url
+  text: https://api.minimax.cn/v1
+  why: 值（暂留，未做成选项）：minimax 的 chat、responses 格式默认地址（MiniMax 官方文档）。平台设置、号的 base_url 能盖
+- file: conv/minimax/minimax.go
+  kind: url
+  text: https://api.minimax.cn/anthropic
+  why: 值（暂留，未做成选项）：minimax 的 claude 格式默认地址（MiniMax 官方文档）。平台设置、号的 base_url 能盖
+- file: conv/zhipu/zhipu.go
+  kind: url
+  text: https://open.bigmodel.cn/api/coding/paas/v4
+  why: 值（暂留，未做成选项）：zhipu 的 chat 格式默认地址（GLM Coding Plan 官方文档）。平台设置、号的 base_url 能盖
+- file: conv/zhipu/zhipu.go
+  kind: url
+  text: https://open.bigmodel.cn/api/anthropic
+  why: 值（暂留，未做成选项）：zhipu 的 claude 格式默认地址（GLM Coding Plan 官方文档）。平台设置、号的 base_url 能盖
+- file: conv/zhipu/zhipu.go
+  kind: url
+  text: https://open.bigmodel.cn/api/v1
+  why: 值（暂留，未做成选项）：zhipu 的 responses 格式默认地址（GLM Coding Plan 官方文档）。平台设置、号的 base_url 能盖
+- file: conv/kimi/kimi.go
+  kind: url
+  text: https://api.kimi.com/coding/v1
+  why: 值（暂留，未做成选项）：kimi 的 chat、responses 格式默认地址（Kimi Code 官方文档）。平台设置、号的 base_url 能盖
+- file: conv/kimi/kimi.go
+  kind: url
+  text: https://api.kimi.com/coding
+  why: 值（暂留，未做成选项）：kimi 的 claude 格式默认地址（Kimi Code 官方文档）。平台设置、号的 base_url 能盖
+- file: conv/bailian/bailian.go
+  kind: url
+  text: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+  why: 值（暂留，未做成选项）：bailian 的 chat、responses 格式默认地址（阿里云百炼 Token Plan 文档）。平台设置、号的 base_url 能盖
+- file: conv/bailian/bailian.go
+  kind: url
+  text: https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic
+  why: 值（暂留，未做成选项）：bailian 的 claude 格式默认地址（阿里云百炼 Token Plan 文档）。平台设置、号的 base_url 能盖

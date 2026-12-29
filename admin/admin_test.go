@@ -473,7 +473,7 @@ func TestImportAndDeleteAccount(t *testing.T) {
 		want string
 	}{
 		"重号":     {good, 409, "已存在"},
-		"平台不对":   {addBody("cx04", "nope", `{"access_token":"test-access-x","refresh_token":"y"}`), 400, "平台 nope 不在本程序里（有 anthropic、openai、google、deepseek）"},
+		"平台不对":   {addBody("cx04", "nope", `{"access_token":"test-access-x","refresh_token":"y"}`), 400, "平台 nope 不在本程序里（有 anthropic、openai、google、deepseek、minimax、zhipu、kimi、bailian）"},
 		"认证方式不收": {addBody("cx04", "openai", `{"api_key":"test-access-x"}`), 400, "平台 OpenAI 不支持 apikey 账号"},
 		"几种格式没写": {addBody("ds01", "deepseek", `{"api_key":"test-access-x"}`), 400, "平台 DeepSeek 的接口格式须为"},
 		"缺字段":    {addBody("cx04", "openai", `{"access_token":"test-access-x"}`), 400, "缺 refresh_token"},
@@ -579,6 +579,7 @@ func TestTypesAndSync(t *testing.T) {
 		names = append(names, x.Kind+"/"+x.Name+"="+x.Title)
 	}
 	if strings.Join(names, ",") != "platform/anthropic=Anthropic,platform/openai=OpenAI,platform/google=Google,platform/deepseek=DeepSeek,"+
+		"platform/minimax=MiniMax,platform/zhipu=智谱 GLM,platform/kimi=Kimi,platform/bailian=阿里云百炼,"+
 		"client/claude_code=Claude Code,client/codex_cli=Codex,client/antigravity_cli=Antigravity CLI" {
 		t.Fatalf("类型：%v", names)
 	}

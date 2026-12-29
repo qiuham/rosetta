@@ -8,7 +8,7 @@
 #              （TLS 档案按官方客户端写 ClientHello，设计稿第十一节“以后再做”的 T 系列，11-24 做；连它自己用的
 #              andybalholm/brotli、klauspost/compress（证书压缩）、golang.org/x/crypto、x/sys、x/text（x/net/idna 用））。
 #              核心也直接用 andybalholm/brotli 解 br 回复体（11-24 用户批：utls 本来就依赖它，不多引依赖；照官方 Claude Code 报 br）。
-#   转换器       conv/{anthropic,codex,antigravity,deepseek}、executor/{anthropic,openai,google,deepseek}：直接导入的 rosetta 包
+#   转换器       conv/{anthropic,codex,antigravity,deepseek,minimax,zhipu,kimi,bailian}、executor/{anthropic,openai,google,deepseek,apikey}：直接导入的 rosetta 包
 #              只许 SDK（rosetta/sdk/...）。不许 store、account、auth、config、app、core 和别的框架包。
 #              暂时允许同一个转换器的执行器导入自己的转换器（converter_pairs；合成一个转换器包以后删）。
 #   转换器     conv/... 另有标准库白名单（9.2）：只许下面 std_ok 里的；别的（os、net、net/http、sync、unsafe、reflect、runtime 等）一律拦。
@@ -45,7 +45,7 @@ if grep -n 'rosetta ' sdk/go.mod | grep -v '^1:module'; then
 fi
 
 # 转换器：只看每个转换器包自己的直接导入（不含测试文件）。
-converters='./conv/anthropic ./conv/codex ./conv/antigravity ./conv/deepseek ./conv/claudecode ./conv/codexcli ./conv/antigravitycli ./executor/anthropic ./executor/openai ./executor/google ./executor/deepseek'
+converters='./conv/anthropic ./conv/codex ./conv/antigravity ./conv/deepseek ./conv/minimax ./conv/zhipu ./conv/kimi ./conv/bailian ./conv/claudecode ./conv/codexcli ./conv/antigravitycli ./executor/anthropic ./executor/openai ./executor/google ./executor/deepseek ./executor/apikey'
 # 暂时允许的“转换器 → 同一转换器的另一半”（执行器和转换器还没合成一个包；deepseek 的 Claude 格式拉模型清单用 anthropic 执行器的翻页）。
 converter_pairs=' rosetta/executor/anthropic>rosetta/conv/anthropic rosetta/executor/google>rosetta/conv/antigravity rosetta/executor/openai>rosetta/conv/codex '
 for p in $(go list $converters); do

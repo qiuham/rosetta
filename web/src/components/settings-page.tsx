@@ -113,7 +113,7 @@ export function SettingsPage() {
   const pick = (k: TypeKind, name?: string) => navigate(href("/settings", { kind: k === "client" ? "client" : undefined, type: name }), true)
   return (
     <>
-      <PageHeader title="接入设置" description="平台设置是账号的默认值；客户端设置控制各 CLI 怎么连这里。" />
+      <PageHeader title="接入设置" description="平台和客户端设置" />
       <Tabs value={kind} onValueChange={(v) => pick(v as TypeKind)}>
         <TabsList variant="line" className="h-auto! justify-start">
           <TabsTrigger value="platform" className="h-8 flex-none px-3">平台设置</TabsTrigger>
@@ -145,7 +145,7 @@ export function SettingsPage() {
 /** 一个类型的设置面板：读详情，读完把详情交给 SettingsEditor。 */
 function TypeSettingsPanel({ kind, name, all, onSaved }: { kind: TypeKind; name: string; all: TypeItem[]; onSaved: () => void }) {
   const load = React.useCallback(async () => {
-    if (!name) throw new Error("还没有可配置的类型")
+    if (!name) throw new Error("暂无可配置项")
     return api.typeDetail(kind, name)
   }, [kind, name])
   const detail = useLoad(load)
@@ -227,14 +227,14 @@ function SettingsEditor({ kind, d, item, onSaved }: { kind: TypeKind; d: TypeDet
       </div>
       {kind === "platform" ? (
         <Card className="mb-4">
-          <CardHeader><CardTitle className="text-sm">平台通用设置</CardTitle><CardDescription>账号没单独填的项用这里的值。</CardDescription></CardHeader>
+          <CardHeader><CardTitle className="text-sm">默认设置</CardTitle><CardDescription>账号未单独覆盖时生效</CardDescription></CardHeader>
           <CardContent>
             <OptionsForm key={gen} schema={schema} inherited={defaults} value={value} onChange={setValue} disabled={busy} />
           </CardContent>
         </Card>
       ) : (
         <Card>
-          <CardHeader><CardTitle className="text-sm">客户端设置</CardTitle><CardDescription>路径、密钥位置、模型列表地址；改完对新请求生效。</CardDescription></CardHeader>
+          <CardHeader><CardTitle className="text-sm">客户端设置</CardTitle><CardDescription>保存后对新请求生效</CardDescription></CardHeader>
           <CardContent><OptionsForm key={gen} schema={schema} inherited={defaults} value={value} onChange={setValue} disabled={busy} /></CardContent>
         </Card>
       )}
@@ -249,7 +249,7 @@ function SettingsEditor({ kind, d, item, onSaved }: { kind: TypeKind; d: TypeDet
       ) : null}
       <Dialog open={confirm !== null} onOpenChange={(o) => { if (!o) setConfirm(null) }}>
         <DialogContent className="sm:max-w-3xl">
-          <DialogHeader><DialogTitle>保存 {confirm?.length ?? 0} 项修改？</DialogTitle><DialogDescription>{item.title} 的设置会写回 rosetta.yaml。</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>保存 {confirm?.length ?? 0} 项修改？</DialogTitle><DialogDescription>将写入 rosetta.yaml</DialogDescription></DialogHeader>
           {confirm ? <ChangeList changes={confirm} /> : null}
           <DialogFooter>
             <Button variant="outline" onClick={() => setConfirm(null)}>取消</Button>
@@ -261,7 +261,7 @@ function SettingsEditor({ kind, d, item, onSaved }: { kind: TypeKind; d: TypeDet
         onConfirm={async () => { const go = leave; setLeave(null); go?.() }} />
       <Dialog open={models} onOpenChange={setModels}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader><DialogTitle>新模型</DialogTitle><DialogDescription>账号同步到的清单里有、平台模型目录里没有</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>新模型</DialogTitle><DialogDescription>同步清单中未收录的模型</DialogDescription></DialogHeader>
           <ul className="max-h-80 overflow-y-auto rounded-md border font-mono text-xs" aria-label="新模型">
             {(item.new_models ?? []).map((m) => <li key={m} className="border-t px-3 py-1.5 first:border-t-0">{m}</li>)}
           </ul>

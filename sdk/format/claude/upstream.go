@@ -17,7 +17,8 @@ import (
 
 // 上游方向：claude 格式（Anthropic Messages）的上游转换器 Upstream，和它用的几样：请求编码（EncodeRequest，upenc.go）、
 // 流的解码（Decoder，upstream_decode.go）、直通时看流（Watcher，upwatch.go）、错误体的读法（ParseError、ErrorFields）。
-// 转换器 anthropic（conv/anthropic）的两个转换器也用这几样；Upstream 由只有 API key 的转换器登记（例 conv/deepseek），
+// 转换器 anthropic（conv/anthropic）的两个转换器也用这几样；Upstream 由用 X-Api-Key 的 API key 转换器登记（例 conv/deepseek），
+// 用 Authorization: Bearer 的登记 Bearer（例 conv/minimax、conv/zhipu、conv/kimi、conv/bailian），
 // 转换器自己只写选项默认值。以前是 conv/anthropic 的 compatible-claude 和它的编解码（v5-deepseek 搬来）。
 //
 // Upstream：POST {地址}{messages_path}，鉴权头 X-Api-Key，默认身份只有 anthropic-version。Claude 入口来的请求、数 token 两头直通

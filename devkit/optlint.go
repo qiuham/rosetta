@@ -60,7 +60,7 @@ func ConvDirs(root string) ([]string, error) {
 			out = append(out, "conv/"+e.Name())
 		}
 	}
-	for _, n := range []string{"anthropic", "openai", "google", "deepseek"} {
+	for _, n := range []string{"anthropic", "openai", "google", "deepseek", "apikey"} {
 		out = append(out, "executor/"+n)
 	}
 	for _, n := range []string{"claude", "chat", "responses"} {

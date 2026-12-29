@@ -7,10 +7,14 @@ import (
 	"rosetta/conv/anthropic"
 	"rosetta/conv/antigravity"
 	"rosetta/conv/antigravitycli"
+	"rosetta/conv/bailian"
 	"rosetta/conv/claudecode"
 	"rosetta/conv/codex"
 	"rosetta/conv/codexcli"
 	"rosetta/conv/deepseek"
+	"rosetta/conv/kimi"
+	"rosetta/conv/minimax"
+	"rosetta/conv/zhipu"
 	"rosetta/sdk/llm/reg"
 )
 
@@ -19,10 +23,22 @@ var registry = []reg.UpstreamConv{
 	reg.OfUpstream(anthropic.AnthropicKey),  // anthropic-key
 	reg.OfUpstream(anthropic.AnthropicSub),  // anthropic-sub
 	reg.OfUpstream(antigravity.Antigravity), // antigravity
+	reg.OfUpstream(bailian.Chat),            // bailian-chat
+	reg.OfUpstream(bailian.Claude),          // bailian-claude
+	reg.OfUpstream(bailian.Responses),       // bailian-responses
 	reg.OfUpstream(codex.Codex),             // codex
 	reg.OfUpstream(deepseek.Chat),           // deepseek-chat
 	reg.OfUpstream(deepseek.Claude),         // deepseek-claude
 	reg.OfUpstream(deepseek.Responses),      // deepseek-responses
+	reg.OfUpstream(kimi.Chat),               // kimi-chat
+	reg.OfUpstream(kimi.Claude),             // kimi-claude
+	reg.OfUpstream(kimi.Responses),          // kimi-responses
+	reg.OfUpstream(minimax.Chat),            // minimax-chat
+	reg.OfUpstream(minimax.Claude),          // minimax-claude
+	reg.OfUpstream(minimax.Responses),       // minimax-responses
+	reg.OfUpstream(zhipu.Chat),              // zhipu-chat
+	reg.OfUpstream(zhipu.Claude),            // zhipu-claude
+	reg.OfUpstream(zhipu.Responses),         // zhipu-responses
 }
 
 // clientRegistry 是编进本程序的客户端，按名字排序。
@@ -35,7 +51,11 @@ var clientRegistry = []reg.ClientConv{
 // platformRegistry 是编进本程序的平台，按名字排序。
 var platformRegistry = []reg.Platform{
 	anthropic.Platform,   // anthropic
+	bailian.Platform,     // bailian
 	deepseek.Platform,    // deepseek
 	antigravity.Platform, // google
+	kimi.Platform,        // kimi
+	minimax.Platform,     // minimax
 	codex.Platform,       // openai
+	zhipu.Platform,       // zhipu
 }

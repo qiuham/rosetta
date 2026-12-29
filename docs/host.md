@@ -2378,7 +2378,7 @@ CPA 的函数签名没变。脚本改了一处：冷缓存那项的包从 `codec
 
 ## 二十五、平台、客户端与模型路由
 
-内置平台：`anthropic`、`openai`、`google`、`deepseek`。账号的 `platform` 和 `auth` 在建号后不变。客户端及其入口见 [客户端接入](plan-inbound.md)。静态登记和转换器分层见 [SDK](sdk.md)。
+内置平台：`anthropic`、`openai`、`google`、`deepseek`、`minimax`、`zhipu`、`kimi`、`bailian`。账号的 `platform` 和 `auth` 在建号后不变。客户端及其入口见 [客户端接入](plan-inbound.md)。静态登记和转换器分层见 [SDK](sdk.md)。
 
 ### 接入设置
 

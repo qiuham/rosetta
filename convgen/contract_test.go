@@ -8,10 +8,14 @@ import (
 	"rosetta/conv/anthropic"
 	"rosetta/conv/antigravity"
 	"rosetta/conv/antigravitycli"
+	"rosetta/conv/bailian"
 	"rosetta/conv/claudecode"
 	"rosetta/conv/codex"
 	"rosetta/conv/codexcli"
 	"rosetta/conv/deepseek"
+	"rosetta/conv/kimi"
+	"rosetta/conv/minimax"
+	"rosetta/conv/zhipu"
 	"rosetta/sdk/cred"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/reg"
@@ -68,6 +72,18 @@ func TestAbilities(t *testing.T) {
 		{reg.OfUpstream(deepseek.Claude), "deepseek", nil, false, true, false},
 		{reg.OfUpstream(deepseek.Chat), "deepseek", nil, false, true, false},
 		{reg.OfUpstream(deepseek.Responses), "deepseek", nil, false, true, false},
+		{reg.OfUpstream(minimax.Chat), "minimax", nil, false, false, false},
+		{reg.OfUpstream(minimax.Claude), "minimax", nil, false, false, false},
+		{reg.OfUpstream(minimax.Responses), "minimax", nil, false, false, false},
+		{reg.OfUpstream(zhipu.Chat), "zhipu", nil, false, false, false},
+		{reg.OfUpstream(zhipu.Claude), "zhipu", nil, false, false, false},
+		{reg.OfUpstream(zhipu.Responses), "zhipu", nil, false, false, false},
+		{reg.OfUpstream(kimi.Chat), "kimi", nil, false, false, false},
+		{reg.OfUpstream(kimi.Claude), "kimi", nil, false, false, false},
+		{reg.OfUpstream(kimi.Responses), "kimi", nil, false, false, false},
+		{reg.OfUpstream(bailian.Chat), "bailian", nil, false, false, false},
+		{reg.OfUpstream(bailian.Claude), "bailian", nil, false, false, false},
+		{reg.OfUpstream(bailian.Responses), "bailian", nil, false, false, false},
 	} {
 		o, err := c.conv.Load()
 		if err != nil {

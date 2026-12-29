@@ -9,7 +9,7 @@ import { EmptyState, LoadError } from "@/components/states"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -74,8 +74,8 @@ const strategyLabels = {
 } as const
 
 const rebindLabels = {
-  any: "换号后改绑",
-  quota: "账号不可用才改绑",
+  any: "换号即改绑",
+  quota: "限流/额度等才改绑",
   never: "固定不换号",
 } as const
 
@@ -133,37 +133,15 @@ function patternKind(pattern: string) {
 }
 
 function strategyLabel(strategy: RoutingStrategy) {
-  return strategy ? strategyLabels[strategy] : "默认"
+  return strategy ? strategyLabels[strategy] : "系统默认"
 }
 
 function rebindLabel(rebind: RebindOn) {
-  return rebind ? rebindLabels[rebind] : "默认"
+  return rebind ? rebindLabels[rebind] : "系统默认"
 }
 
 function exhaustedLabel(value: OnExhausted) {
   return value === "fallback_all" ? exhaustedLabels.fallback_all : exhaustedLabels.stop
-}
-
-function strategyHelp(strategy: RoutingStrategy) {
-  switch (strategy) {
-    case "round_robin": return "平均轮流。"
-    case "weighted_round_robin": return "按权重轮流。"
-    case "fill_first": return "先用第一个可用的。"
-    default: return ""
-  }
-}
-
-function rebindHelp(rebind: RebindOn) {
-  switch (rebind) {
-    case "any": return "换号成功后改绑新账号。"
-    case "quota": return "限流、额度、鉴权、键不支持、停用才改绑。"
-    case "never": return "一直用原账号。"
-    default: return ""
-  }
-}
-
-function exhaustedHelp(value: OnExhausted) {
-  return value === "fallback_all" ? "再试规则没列出的账号。" : ""
 }
 
 function optionLabel(items: { value: string; label: string }[], value: unknown, fallback = "") {
@@ -286,7 +264,7 @@ export function RoutingPage() {
     <>
       <PageHeader
         title="路由"
-        description="模型从上到下匹配，命中后按里面的顺序选账号。"
+        description="按顺序匹配模型"
         actions={<Button size="sm" onClick={openNew} disabled={types.loading || accounts.loading}><PlusIcon data-icon="inline-start" />新建规则</Button>}
       />
       {rules.error ? <LoadError message={rules.error} onRetry={rules.reload} /> : null}
@@ -296,13 +274,13 @@ export function RoutingPage() {
       <Card>
         <CardHeader>
           <CardTitle>路由模拟</CardTitle>
-          <CardDescription>看会命中哪条规则、先选谁、跳过谁；不发真实请求。</CardDescription>
+          <CardDescription>测试规则命中，不发真实请求</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <form className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(10rem,0.6fr)_minmax(9rem,0.5fr)_auto] md:items-end" onSubmit={(e) => { e.preventDefault(); void simulate() }}>
             <Field>
-              <FieldLabel htmlFor="routing-sim-model">模型名</FieldLabel>
-              <Input id="routing-sim-model" className="font-mono" placeholder="例如 deepseek-flash、gpt-6.1-sol" value={model}
+              <FieldLabel htmlFor="routing-sim-model">模型</FieldLabel>
+              <Input id="routing-sim-model" className="font-mono" placeholder="输入模型名" value={model}
                 onChange={(e) => { invalidateSim(); setModel(e.target.value) }} aria-label="模拟的模型名" />
             </Field>
             <Field>
@@ -329,16 +307,16 @@ export function RoutingPage() {
               {simming ? <Spinner data-icon="inline-start" /> : null}模拟
             </Button>
           </form>
-          {!types.loading && !clients.length && !types.error ? <p className="text-sm text-muted-foreground">没有可模拟的客户端入口。</p> : null}
+          {!types.loading && !clients.length && !types.error ? <p className="text-sm text-muted-foreground">暂无可用客户端</p> : null}
           {simError ? <p role="alert" className="text-sm text-destructive">{simError}</p> : null}
           {sim ? <SimulationResult simulation={sim} clientTitle={clients.find((item) => item.name === sim.client)?.title ?? sim.client} /> : null}
         </CardContent>
       </Card>
 
       {!list.length && !rules.loading ? (
-        <EmptyState title="还没有路由规则" icon={<RouteIcon />}
+        <EmptyState title="暂无路由规则" icon={<RouteIcon />}
           action={<Button size="sm" onClick={openNew} disabled={types.loading || accounts.loading}><PlusIcon data-icon="inline-start" />新建规则</Button>}>
-          没有规则时，默认走全部账号。
+          未配置时走全部可用账号
         </EmptyState>
       ) : null}
 
@@ -354,11 +332,11 @@ export function RoutingPage() {
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="flex min-w-0 flex-col gap-1.5">
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="outline">顺序 {index + 1}</Badge>
+                      <Badge variant="outline">#{index + 1}</Badge>
                       <CardTitle className="break-all font-mono text-base">{rule.pattern}</CardTitle>
                       <Badge variant="outline">{patternKind(rule.pattern)}</Badge>
                       {!rule.enabled ? <Badge variant="secondary">已停用</Badge> : null}
-                      {shadow ? <Badge variant="secondary" className="text-amber-700 dark:text-amber-400">已被遮挡</Badge> : null}
+                      {shadow ? <Badge variant="secondary" className="text-amber-700 dark:text-amber-400">被遮挡</Badge> : null}
                     </div>
                     {rule.note ? <CardDescription>{rule.note}</CardDescription> : null}
                   </div>
@@ -377,7 +355,7 @@ export function RoutingPage() {
               <CardContent className="flex flex-col gap-3">
                 {shadow ? (
                   <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-400" data-shadowed-by={rule.shadowed_by}>
-                    被上方规则 <code className="font-mono font-medium">{shadow.pattern}</code> 遮挡，这条规则不会命中。
+                    被上方 <code className="font-mono font-medium">{shadow.pattern}</code> 遮挡，不会命中
                   </p>
                 ) : null}
                 {[rule.strategy ? strategyLabel(rule.strategy) : "", rule.rebind_on ? rebindLabel(rule.rebind_on) : "", rule.on_exhausted === "fallback_all" ? exhaustedLabel(rule.on_exhausted) : ""].some(Boolean) ? (
@@ -390,7 +368,7 @@ export function RoutingPage() {
                     <React.Fragment key={stageIndex}>
                       {stageIndex > 0 ? (
                         <div className="flex items-center gap-1 pl-2 text-[11px] text-muted-foreground">
-                          <ChevronDownIcon className="size-3" />都不可用再试下面
+                          <ChevronDownIcon className="size-3" />不可用则回退
                         </div>
                       ) : null}
                       <div className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:flex-wrap sm:items-center">
@@ -409,7 +387,7 @@ export function RoutingPage() {
                     </React.Fragment>
                   ))}
                   {!rule.stages.length || rule.stages.some((stage) => !stage.targets.length)
-                    ? <p className="text-xs text-destructive">存在没有目标的阶段，请编辑规则。</p>
+                    ? <p className="text-xs text-destructive">有阶段未选目标</p>
                     : null}
                 </div>
               </CardContent>
@@ -424,8 +402,8 @@ export function RoutingPage() {
       ) : null}
 
       <ConfirmDialog open={deleting !== null} onOpenChange={(open) => { if (!open) setDeleting(null) }}
-        title={`删除路由规则 ${deleting?.pattern ?? ""}？`} confirmText="删除"
-        description="删除后，匹配它的模型会继续匹配后面的规则。"
+        title={`删除规则 ${deleting?.pattern ?? ""}？`} confirmText="删除"
+        description="删除后将按后续规则匹配"
         onConfirm={async () => {
           await guard(() => api.deleteRoutingRule(deleting!.id))
           rules.reload()
@@ -441,7 +419,7 @@ function SimulationResult({ simulation: sim, clientTitle }: { simulation: Routin
     <div className="flex flex-col gap-4 rounded-lg border p-3" data-slot="routing-sim-result">
       <dl className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
         <div className="min-w-0">
-          <dt className="text-xs text-muted-foreground">实际匹配的模型名</dt>
+          <dt className="text-xs text-muted-foreground">匹配模型</dt>
           <dd className="mt-1 break-all font-mono text-xs" data-slot="routing-route-key">{sim.route_key || "-"}</dd>
         </div>
         <div className="min-w-0">
@@ -449,7 +427,7 @@ function SimulationResult({ simulation: sim, clientTitle }: { simulation: Routin
           <dd className="mt-1">{clientTitle || sim.client || "-"}</dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-xs text-muted-foreground">预计首选账号</dt>
+          <dt className="text-xs text-muted-foreground">首选账号</dt>
           <dd className="mt-1 break-all font-mono text-xs" data-slot="routing-next">{sim.next || "无"}</dd>
         </div>
         <div className="min-w-0">
@@ -457,16 +435,16 @@ function SimulationResult({ simulation: sim, clientTitle }: { simulation: Routin
           <dd className="mt-1 flex flex-wrap items-center gap-2">
             {sim.rule_id
               ? <><code className="break-all rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{sim.rule_pattern}</code><Badge variant="outline">{patternKind(sim.rule_pattern)}</Badge></>
-              : <span>未命中，按默认账号池分配</span>}
+              : <span>未命中，走默认池</span>}
           </dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">选号方式</dt>
+          <dt className="text-xs text-muted-foreground">路由策略</dt>
           <dd className="mt-1" data-slot="routing-effective-strategy">{strategyLabel(sim.strategy)}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">换号 / 都用不了</dt>
-          <dd className="mt-1 text-xs">{rebindLabel(sim.rebind_on)}；{exhaustedLabel(sim.on_exhausted)}</dd>
+          <dt className="text-xs text-muted-foreground">改绑 / 耗尽</dt>
+          <dd className="mt-1 text-xs">{rebindLabel(sim.rebind_on)} · {exhaustedLabel(sim.on_exhausted)}</dd>
         </div>
       </dl>
       {sim.warnings.length ? (
@@ -476,14 +454,14 @@ function SimulationResult({ simulation: sim, clientTitle }: { simulation: Routin
       ) : null}
       <div className="flex flex-col gap-2">
         <div>
-          <h3 className="text-sm font-medium">候选账号（按优先阶段列出）</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">按优先阶段列出，不可用的账号会跳过。</p>
+          <h3 className="text-sm font-medium">候选账号</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">按阶段与目标列出，非实际尝试顺序</p>
         </div>
         {sim.candidates.length ? sim.candidates.map((candidate, index) => {
           const target = candidate.target
           const stageLabel = target
             ? `第 ${candidate.stage + 1} 优先`
-            : sim.rule_id ? "规则外兜底账号" : "默认账号"
+            : sim.rule_id ? "规则外兜底" : "默认池"
           return (
             <div key={`${candidate.stage}-${candidate.account}-${index}`} data-candidate={candidate.account} data-stage={candidate.stage}
               className={cn("flex flex-col gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs", candidate.account === sim.next && "border-primary/40")}>
@@ -499,18 +477,18 @@ function SimulationResult({ simulation: sim, clientTitle }: { simulation: Routin
               <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
                 {target
                   ? <>
-                      <span>来自：{target.type === "platform"
-                        ? `平台「${platformLabel(target.target_id)}」（全部账号）`
-                        : `账号「${target.target_id}」`}</span>
+                      <span>目标：{target.type === "platform"
+                        ? `平台 ${platformLabel(target.target_id)}`
+                        : `账号 ${target.target_id}`}</span>
                       {sim.strategy === "weighted_round_robin" ? <span>权重 {target.weight}</span> : null}
                     </>
-                  : <span>{sim.rule_id ? "规则没列出的其他账号" : "未命中规则，默认分配"}</span>}
-                {candidate.upstream_model ? <span className="break-all">发给上游的模型名：<code className="font-mono text-foreground">{candidate.upstream_model}</code></span> : null}
+                  : <span>{sim.rule_id ? "规则外账号" : "默认池"}</span>}
+                {candidate.upstream_model ? <span className="break-all">上游模型：<code className="font-mono text-foreground">{candidate.upstream_model}</code></span> : null}
               </div>
-              {!candidate.available && candidate.reason ? <p className="text-destructive">跳过原因：{candidate.reason}</p> : null}
+              {!candidate.available && candidate.reason ? <p className="text-destructive">跳过：{candidate.reason}</p> : null}
             </div>
           )
-        }) : <p className="text-xs text-muted-foreground">没有候选账号。</p>}
+        }) : <p className="text-xs text-muted-foreground">无候选账号</p>}
       </div>
     </div>
   )
@@ -530,13 +508,13 @@ function effectiveTargetCounts(stages: { targets: { type: RoutingTargetType; tar
 
 function targetSummary(target: DraftTarget, platforms: TypeItem[], accounts: Account[], weighted: boolean, count: number) {
   const weight = weighted ? `，权重 ${target.weight || "?"}` : ""
-  if (!target.target_id) return "未选择"
+  if (!target.target_id) return "未选"
   if (target.type === "platform") {
     const platform = platforms.find((item) => item.name === target.target_id)
-    return platform ? `平台 ${platform.title}（${count} 个账号${weight}）` : `平台 ${target.target_id}（不存在${weight}）`
+    return platform ? `${platform.title}（${count} 个账号${weight}）` : `${target.target_id}（不存在${weight}）`
   }
   const account = accounts.find((item) => item.id === target.target_id)
-  return account ? `账号 ${account.id}（${platformLabel(account.platform)}${weight}）` : `账号 ${target.target_id}（不存在${weight}）`
+  return account ? `${account.id}（${platformLabel(account.platform)}${weight}）` : `${target.target_id}（不存在${weight}）`
 }
 
 function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved, guard }: {
@@ -558,7 +536,7 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
     value: `platform:${platform.name}`,
     kind: "platform" as const,
     id: platform.name,
-    label: `平台 · ${platform.title}（全部账号）`,
+    label: `平台 · ${platform.title}`,
   })), [platforms])
   const accountOptions = React.useMemo(() => accounts.map((account) => ({
     value: `account:${account.id}`,
@@ -584,11 +562,11 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
     if (busy) return
     setError("")
     const body = bodyOf(d)
-    if (!body.pattern) { setError("请填写模型匹配模式"); return }
-    if (!body.stages.length || body.stages.some((stage) => !stage.targets.length)) { setError("每个优先至少选一个平台或账号"); return }
-    if (body.stages.some((stage) => stage.targets.some((target) => !target.target_id))) { setError("每个目标都要选平台或账号"); return }
+    if (!body.pattern) { setError("请填写匹配模式"); return }
+    if (!body.stages.length || body.stages.some((stage) => !stage.targets.length)) { setError("每个阶段至少选一个目标"); return }
+    if (body.stages.some((stage) => stage.targets.some((target) => !target.target_id))) { setError("存在未选择的目标"); return }
     if (weighted && d.stages.some((stage) => stage.targets.some((target) => readWeight(target.weight) === null))) {
-      setError("权重必须是 1 到 4294967295 的整数")
+      setError("权重需为 1–4294967295 的整数")
       return
     }
     setBusy(true)
@@ -604,32 +582,32 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
   }
 
   const strategyItems = [
-    { value: "default", label: "默认" },
+    { value: "default", label: "系统默认" },
     { value: "round_robin", label: "等权轮转" },
     { value: "weighted_round_robin", label: "加权轮转" },
     { value: "fill_first", label: "固定优先" },
   ]
   const rebindItems = [
-    { value: "default", label: "默认" },
-    { value: "any", label: "换号成功就改绑" },
-    { value: "quota", label: "账号不可用才改绑" },
-    { value: "never", label: "固定不换号" },
+    { value: "default", label: "系统默认" },
+    { value: "any", label: rebindLabels.any },
+    { value: "quota", label: rebindLabels.quota },
+    { value: "never", label: rebindLabels.never },
   ]
   const exhaustedItems = [
-    { value: "stop", label: "报错" },
-    { value: "fallback_all", label: "试规则外账号" },
+    { value: "stop", label: exhaustedLabels.stop },
+    { value: "fallback_all", label: exhaustedLabels.fallback_all },
   ]
   const customOptions = [
     d.strategy ? strategyLabel(d.strategy) : "",
     d.rebind_on ? rebindLabel(d.rebind_on) : "",
     d.on_exhausted === "fallback_all" ? exhaustedLabel(d.on_exhausted) : "",
   ].filter(Boolean)
-  const advancedSummary = customOptions.length ? customOptions.join(" · ") : "默认"
+  const advancedSummary = customOptions.join(" · ")
   const targetCounts = effectiveTargetCounts(d.stages, accounts)
   const preview = [
-    `模型 ${d.pattern.trim() || "（未填）"}`,
-    ...d.stages.map((stage, index) => `第 ${index + 1} 优先 ${stage.targets.map((target, targetIndex) => targetSummary(target, platforms, accounts, weighted, targetCounts[index]?.[targetIndex] ?? 0)).join("、") || "未选择"}`),
-    d.on_exhausted === "fallback_all" ? "都不可用试规则外账号" : "都不可用报错",
+    d.pattern.trim() || "未填模型",
+    ...d.stages.map((stage, index) => `第 ${index + 1} 优先 ${stage.targets.map((target, targetIndex) => targetSummary(target, platforms, accounts, weighted, targetCounts[index]?.[targetIndex] ?? 0)).join("、") || "未选"}`),
+    exhaustedLabel(d.on_exhausted),
   ].join(" → ")
 
   return (
@@ -637,7 +615,6 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
       <DialogContent className="flex max-h-[min(90svh,52rem)] flex-col gap-0 p-0 sm:max-w-3xl">
         <DialogHeader className="border-b p-4">
           <DialogTitle>{d.id ? "编辑路由规则" : "新建路由规则"}</DialogTitle>
-          <DialogDescription>设置匹配模型和账号优先级。</DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
           <div className="rounded-lg border bg-muted/30 px-3 py-2 text-sm leading-relaxed" data-slot="rule-preview">
@@ -650,18 +627,18 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
                 <FieldLabel htmlFor="routing-pattern">模型匹配模式</FieldLabel>
                 <Input id="routing-pattern" className="font-mono" placeholder="deepseek-* 或 *" value={d.pattern}
                   onChange={(e) => setD((prev) => ({ ...prev, pattern: e.target.value }))} />
-                <FieldDescription>精确名、通配（如 <code>deepseek-*</code>），或 <code>*</code> 全部模型。</FieldDescription>
+                <FieldDescription>精确名或通配，<code>*</code> 匹配全部</FieldDescription>
               </Field>
               <Field>
-                <FieldLabel htmlFor="routing-note">备注（可选）</FieldLabel>
-                <Input id="routing-note" placeholder="例如：DeepSeek 官方优先" value={d.note}
+                <FieldLabel htmlFor="routing-note">备注</FieldLabel>
+                <Input id="routing-note" placeholder="可选" value={d.note}
                   onChange={(e) => setD((prev) => ({ ...prev, note: e.target.value }))} />
               </Field>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
               <span>快捷：</span>
               {[
-                { label: "全部模型 *", value: "*" },
+                { label: "全部 *", value: "*" },
                 { label: "deepseek-*", value: "deepseek-*" },
                 { label: "claude-*", value: "claude-*" },
                 { label: "gpt-*", value: "gpt-*" },
@@ -671,7 +648,7 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
             </div>
             <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
               <Switch checked={d.enabled} onCheckedChange={(value) => setD((prev) => ({ ...prev, enabled: value }))} aria-label="启用这条规则" />
-              启用这条规则
+              启用
             </label>
           </section>
 
@@ -683,14 +660,14 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
                 <React.Fragment key={stageIndex}>
                 {stageIndex > 0 ? (
                   <div className="flex items-center gap-1 pl-2 text-[11px] text-muted-foreground">
-                    <ChevronDownIcon className="size-3" />都不可用再试下面
+                    <ChevronDownIcon className="size-3" />不可用则回退
                   </div>
                 ) : null}
                 <section className="flex flex-col gap-3 rounded-lg border p-3" data-stage-index={stageIndex}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <h4 className="text-sm font-medium">{title}</h4>
-                      <Badge variant="outline">{stageIndex === 0 ? "先用" : "备用"}</Badge>
+                      <Badge variant="outline">{stageIndex === 0 ? "首选" : "备用"}</Badge>
                     </div>
                     <div className="flex items-center gap-1">
                       <Button type="button" variant="ghost" size="icon-sm" disabled={stageIndex === 0} aria-label={`${title}上移`} onClick={() => moveStage(stageIndex, -1)}><ChevronUpIcon /></Button>
@@ -717,19 +694,19 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
                             <SelectContent>
                               {platformOptions.length ? (
                                 <SelectGroup>
-                                  <SelectLabel>平台（该平台下的全部账号）</SelectLabel>
+                                  <SelectLabel>平台</SelectLabel>
                                   {platformOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                                 </SelectGroup>
                               ) : null}
                               {accountOptions.length ? (
                                 <SelectGroup>
-                                  <SelectLabel>账号（只走这一个账号）</SelectLabel>
+                                  <SelectLabel>账号</SelectLabel>
                                   {accountOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                                 </SelectGroup>
                               ) : null}
                               {missing ? (
                                 <SelectGroup>
-                                  <SelectLabel>当前保存的值</SelectLabel>
+                                  <SelectLabel>已失效</SelectLabel>
                                   <SelectItem value={currentValue}>{target.target_id}（不存在）</SelectItem>
                                 </SelectGroup>
                               ) : null}
@@ -751,13 +728,13 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
                   </div>
                   <Button type="button" variant="outline" size="sm" className="w-fit" onClick={() => setStage(stageIndex, (current) => ({
                     targets: [...current.targets, makeTarget(current.targets[0]?.type ?? (platforms.length ? "platform" : "account"))],
-                  }))}><PlusIcon data-icon="inline-start" />添加平台或账号</Button>
+                  }))}><PlusIcon data-icon="inline-start" />添加目标</Button>
                 </section>
                 </React.Fragment>
               )
             })}
             <Button type="button" variant="outline" size="sm" className="w-fit"
-              onClick={() => setD((prev) => ({ ...prev, stages: [...prev.stages, makeStage(platforms)] }))}><PlusIcon data-icon="inline-start" />添加备用优先</Button>
+              onClick={() => setD((prev) => ({ ...prev, stages: [...prev.stages, makeStage(platforms)] }))}><PlusIcon data-icon="inline-start" />添加备用阶段</Button>
           </section>
 
           <div className="rounded-lg border">
@@ -765,36 +742,35 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
               aria-expanded={showAdvanced} onClick={() => setShowAdvanced((value) => !value)}>
               <span className="flex min-w-0 items-center gap-2">
                 <span className="text-sm font-medium">高级选项</span>
-                <span className="truncate text-xs text-muted-foreground">{advancedSummary}</span>
+                {advancedSummary ? <span className="truncate text-xs text-muted-foreground">{advancedSummary}</span> : null}
               </span>
               <ChevronDownIcon className={cn("size-4 shrink-0 text-muted-foreground transition-transform", showAdvanced && "rotate-180")} />
             </button>
             {showAdvanced ? (
               <div className="grid gap-4 border-t p-3 sm:grid-cols-3">
                 <Field>
-                  <FieldLabel>选号方式</FieldLabel>
+                  <FieldLabel>路由策略</FieldLabel>
                   <Select value={d.strategy || "default"} items={strategyItems}
                     onValueChange={(value) => setD((prev) => ({ ...prev, strategy: (value === "default" ? "" : value) as RoutingStrategy }))}>
-                    <SelectTrigger className="w-full" aria-label="路由策略"><SelectValue>{(value) => optionLabel(strategyItems, value, "默认")}</SelectValue></SelectTrigger>
+                    <SelectTrigger className="w-full" aria-label="路由策略"><SelectValue>{(value) => optionLabel(strategyItems, value, "系统默认")}</SelectValue></SelectTrigger>
                     <SelectContent>
                       {strategyItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
                     </SelectContent>
                   </Select>
-                  {strategyHelp(d.strategy) ? <FieldDescription>{strategyHelp(d.strategy)}</FieldDescription> : null}
                 </Field>
                 <Field>
-                  <FieldLabel>会话换号</FieldLabel>
+                  <FieldLabel>会话改绑</FieldLabel>
                   <Select value={d.rebind_on || "default"} items={rebindItems}
                     onValueChange={(value) => setD((prev) => ({ ...prev, rebind_on: (value === "default" ? "" : value) as RebindOn }))}>
-                    <SelectTrigger className="w-full" aria-label="会话改绑条件"><SelectValue>{(value) => optionLabel(rebindItems, value, "默认")}</SelectValue></SelectTrigger>
+                    <SelectTrigger className="w-full" aria-label="会话改绑条件"><SelectValue>{(value) => optionLabel(rebindItems, value, "系统默认")}</SelectValue></SelectTrigger>
                     <SelectContent>
                       {rebindItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
                     </SelectContent>
                   </Select>
-                  {rebindHelp(d.rebind_on) ? <FieldDescription>{rebindHelp(d.rebind_on)}</FieldDescription> : null}
+                  {d.rebind_on === "quota" ? <FieldDescription>限流、额度、鉴权、键不支持、停用才改绑；5xx、容量、网络不改绑</FieldDescription> : null}
                 </Field>
                 <Field>
-                  <FieldLabel>都用不了时</FieldLabel>
+                  <FieldLabel>全部不可用</FieldLabel>
                   <Select value={d.on_exhausted} items={exhaustedItems}
                     onValueChange={(value) => setD((prev) => ({ ...prev, on_exhausted: value as OnExhausted }))}>
                     <SelectTrigger className="w-full" aria-label="候选用完后的做法"><SelectValue>{(value) => optionLabel(exhaustedItems, value, "报错")}</SelectValue></SelectTrigger>
@@ -802,7 +778,6 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
                       {exhaustedItems.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}
                     </SelectContent>
                   </Select>
-                  {exhaustedHelp(d.on_exhausted) ? <FieldDescription>{exhaustedHelp(d.on_exhausted)}</FieldDescription> : null}
                 </Field>
               </div>
             ) : null}

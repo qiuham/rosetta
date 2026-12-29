@@ -125,7 +125,7 @@ Anthropic、Codex、Antigravity 三个上游转换器还是自己从头写、调
 1. SDK 模块只许导入标准库、SDK 自己、第三方白名单（`go.yaml.in/yaml/v3`、`santhosh-tekuri/jsonschema`、`klauspost/compress`、`golang.org/x/text`）。
 2. `sdk/go.mod` 不许 `require rosetta`。
 3. `sdk/convert` 只许导入标准库。
-4. 转换器包直接导入的 rosetta 包只许是 `rosetta/sdk/...`。转换器包是：`conv/{anthropic,codex,antigravity,deepseek}`、`executor/{anthropic,openai,google,deepseek}`。
+4. 转换器包直接导入的 rosetta 包只许是 `rosetta/sdk/...`。转换器包是：`conv/{anthropic,codex,antigravity,deepseek,minimax,zhipu,kimi,bailian}`、`executor/{anthropic,openai,google,deepseek,apikey}`。
 5. 暂时允许 3 对：`executor/anthropic → conv/anthropic`、`executor/google → conv/antigravity`、`executor/openai → conv/codex`（v4-options 起执行器读转换器的选项结构）。执行器和转换器合成一个转换器包以后删掉。
 6. `conv/*` 另有标准库白名单（设计稿 9.2），不许第三方包。
 7. `conv/` 下多了包，要先加进脚本的转换器清单。
