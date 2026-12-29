@@ -286,32 +286,9 @@ export function RoutingPage() {
     <>
       <PageHeader
         title="路由"
-        description="让不同模型的请求走指定的平台或账号。规则从上到下匹配，命中第一条启用的规则就生效。"
+        description="模型按规则从上到下匹配，命中第一条后按其中的优先顺序选账号。"
         actions={<Button size="sm" onClick={openNew} disabled={types.loading || accounts.loading}><PlusIcon data-icon="inline-start" />新建规则</Button>}
       />
-      <Card>
-        <CardHeader>
-          <CardTitle>怎么配路由</CardTitle>
-          <CardDescription>规则从上到下匹配，命中第一条就生效，不会因为里面没有可用账号而跳去看下一条。没命中任何规则时，全部账号按系统默认方式分配。</CardDescription>
-        </CardHeader>
-        <CardContent className="grid gap-3 sm:grid-cols-3">
-          <div className="rounded-lg border bg-muted/20 p-3">
-            <p className="text-sm font-medium">1. 写管哪些模型</p>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">填模型名（如 <code>deepseek-flash</code>）、通配（如 <code>deepseek-*</code>），或填 <code>*</code> 管全部模型。</p>
-          </div>
-          <div className="rounded-lg border bg-muted/20 p-3">
-            <p className="text-sm font-medium">2. 排先用谁、备用谁</p>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">第 1 优先先用，里面的账号都不可用才试第 2 优先。每一优先可以放整个平台（该平台的所有账号）或某个具体账号。</p>
-          </div>
-          <div className="rounded-lg border bg-muted/20 p-3">
-            <p className="text-sm font-medium">3. 用模拟验证</p>
-            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">保存后在下方的「路由模拟」输入客户端实际发送的模型名，看命中哪条规则、首选账号和被跳过的原因。</p>
-          </div>
-          <p className="text-xs leading-relaxed text-muted-foreground sm:col-span-3">
-            例：让 <code>deepseek-*</code> 先用 DeepSeek 的所有账号，都不行再用 OpenAI 的账号 —— 第 1 优先加「平台 DeepSeek」，点「添加备用阶段」加第 2 优先并放「平台 OpenAI」。
-          </p>
-        </CardContent>
-      </Card>
       {rules.error ? <LoadError message={rules.error} onRetry={rules.reload} /> : null}
       {types.error ? <LoadError message={types.error} onRetry={types.reload} /> : null}
       {accounts.error ? <LoadError message={accounts.error} onRetry={accounts.reload} /> : null}
@@ -319,7 +296,7 @@ export function RoutingPage() {
       <Card>
         <CardHeader>
           <CardTitle>路由模拟</CardTitle>
-          <CardDescription>输入客户端实际发送的模型名，点模拟就能看到命中哪条规则、会先走哪个账号、哪些账号被跳过。不会真的发请求，也不会改变账号选择状态或占用并发。</CardDescription>
+          <CardDescription>输入模型名，查看会命中哪条规则、先走哪个账号、跳过谁；不会真的发请求。</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">
           <form className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(10rem,0.6fr)_minmax(9rem,0.5fr)_auto] md:items-end" onSubmit={(e) => { e.preventDefault(); void simulate() }}>
@@ -361,7 +338,7 @@ export function RoutingPage() {
       {!list.length && !rules.loading ? (
         <EmptyState title="还没有路由规则" icon={<RouteIcon />}
           action={<Button size="sm" onClick={openNew} disabled={types.loading || accounts.loading}><PlusIcon data-icon="inline-start" />新建规则</Button>}>
-          没有规则时，所有模型都按系统默认方式在全部账号里分配。可以先在上面的「路由模拟」里输入模型名看看当前会走谁。
+          没有规则时，全部账号按系统默认方式分配。
         </EmptyState>
       ) : null}
 
@@ -370,6 +347,7 @@ export function RoutingPage() {
           const shadow = rule.enabled && rule.shadowed_by
             ? list.find((item) => item.id === rule.shadowed_by)
             : undefined
+          const targetCounts = effectiveTargetCounts(rule.stages, accts)
           return (
             <Card key={rule.id} data-rule={rule.id} className={cn(!rule.enabled && "opacity-70")}>
               <CardHeader>
@@ -409,20 +387,26 @@ export function RoutingPage() {
                 </div>
                 <div className="flex flex-col gap-2">
                   {rule.stages.map((stage, stageIndex) => (
-                    <div key={stageIndex} className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:flex-wrap sm:items-center">
-                      <Badge variant="secondary" className="w-fit shrink-0">第 {stageIndex + 1} 优先</Badge>
-                      <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-                        {stage.targets.map((target, targetIndex) => (
-                          <span key={`${target.type}-${target.target_id}-${targetIndex}`} className="flex max-w-full flex-wrap items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-xs">
-                            <span className="text-muted-foreground">{target.type === "platform" ? "平台" : "账号"}</span>
-                            {target.type === "platform"
-                              ? <PlatformTag platform={target.target_id} />
-                              : <><span className="break-all font-mono">{accountLabel(target.target_id)}</span></>}
-                            {rule.strategy === "weighted_round_robin" ? <span className="text-muted-foreground">权重 {target.weight}</span> : null}
-                          </span>
-                        ))}
+                    <React.Fragment key={stageIndex}>
+                      {stageIndex > 0 ? (
+                        <div className="flex items-center gap-1 pl-2 text-[11px] text-muted-foreground">
+                          <ChevronDownIcon className="size-3" />上一优先都不可用时再试
+                        </div>
+                      ) : null}
+                      <div className="flex flex-col gap-2 rounded-lg border p-3 sm:flex-row sm:flex-wrap sm:items-center">
+                        <Badge variant="secondary" className="w-fit shrink-0">第 {stageIndex + 1} 优先</Badge>
+                        <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+                          {stage.targets.map((target, targetIndex) => (
+                            <span key={`${target.type}-${target.target_id}-${targetIndex}`} className="flex max-w-full flex-wrap items-center gap-1.5 rounded-md border bg-background px-2 py-1 text-xs">
+                              {target.type === "platform"
+                                ? <><PlatformTag platform={target.target_id} /><span className="text-muted-foreground">{targetCounts[stageIndex]?.[targetIndex] ?? 0} 个账号</span></>
+                                : <><span className="text-muted-foreground">账号</span><span className="break-all font-mono">{accountLabel(target.target_id)}</span></>}
+                              {rule.strategy === "weighted_round_robin" ? <span className="text-muted-foreground">权重 {target.weight}</span> : null}
+                            </span>
+                          ))}
+                        </div>
                       </div>
-                    </div>
+                    </React.Fragment>
                   ))}
                   {!rule.stages.length || rule.stages.some((stage) => !stage.targets.length)
                     ? <p className="text-xs text-destructive">存在没有目标的阶段，请编辑规则。</p>
@@ -532,6 +516,29 @@ function SimulationResult({ simulation: sim, clientTitle }: { simulation: Routin
   )
 }
 
+/** 每个目标实际拿到的账号数：和后端一样，一个账号只归它第一次出现的那个目标。 */
+function effectiveTargetCounts(stages: { targets: { type: RoutingTargetType; target_id: string }[] }[], accounts: Account[]) {
+  const seen = new Set<string>()
+  return stages.map((stage) => stage.targets.map((target) => {
+    const ids = target.type === "platform"
+      ? accounts.filter((account) => account.platform === target.target_id && !seen.has(account.id)).map((account) => account.id)
+      : target.target_id && accounts.some((account) => account.id === target.target_id) && !seen.has(target.target_id) ? [target.target_id] : []
+    for (const id of ids) seen.add(id)
+    return ids.length
+  }))
+}
+
+function targetSummary(target: DraftTarget, platforms: TypeItem[], accounts: Account[], weighted: boolean, count: number) {
+  const weight = weighted ? `，权重 ${target.weight || "?"}` : ""
+  if (!target.target_id) return "未选择"
+  if (target.type === "platform") {
+    const platform = platforms.find((item) => item.name === target.target_id)
+    return platform ? `平台 ${platform.title}（${count} 个账号${weight}）` : `平台 ${target.target_id}（不存在${weight}）`
+  }
+  const account = accounts.find((item) => item.id === target.target_id)
+  return account ? `账号 ${account.id}（${platformLabel(account.platform)}${weight}）` : `账号 ${target.target_id}（不存在${weight}）`
+}
+
 function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved, guard }: {
   draft: Draft
   onOpenChange: (open: boolean) => void
@@ -613,23 +620,32 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
     { value: "fallback_all", label: "继续试规则外的账号" },
   ]
   const advancedSummary = `账号选择：${strategyLabel(d.strategy)}；会话改绑：${rebindLabel(d.rebind_on)}；所有优先不可用：${exhaustedLabel(d.on_exhausted)}`
+  const targetCounts = effectiveTargetCounts(d.stages, accounts)
+  const preview = [
+    `模型 ${d.pattern.trim() || "（未填）"}`,
+    ...d.stages.map((stage, index) => `第 ${index + 1} 优先 ${stage.targets.map((target, targetIndex) => targetSummary(target, platforms, accounts, weighted, targetCounts[index]?.[targetIndex] ?? 0)).join("、") || "未选择"}`),
+    d.on_exhausted === "fallback_all" ? "都不可用试规则外账号" : "都不可用报错",
+  ].join(" → ")
 
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[min(90svh,52rem)] flex-col gap-0 p-0 sm:max-w-3xl">
         <DialogHeader className="border-b p-4">
           <DialogTitle>{d.id ? "编辑路由规则" : "新建路由规则"}</DialogTitle>
-          <DialogDescription>给一类模型指定先走哪些平台或账号。规则从上到下匹配，命中第一条就生效，不会因为里面没有可用账号而跳去看后面的规则。</DialogDescription>
+          <DialogDescription>选择要匹配的模型，再排先用谁、备用谁。</DialogDescription>
         </DialogHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto p-4">
+          <div className="rounded-lg border bg-muted/30 px-3 py-2 text-sm leading-relaxed" data-slot="rule-preview">
+            <span className="text-xs text-muted-foreground">效果预览：</span>{preview}
+          </div>
           <section className="flex flex-col gap-3">
-            <h3 className="text-sm font-medium">① 这条规则管哪些模型</h3>
+            <h3 className="text-sm font-medium">① 模型</h3>
             <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(12rem,0.7fr)]">
               <Field>
                 <FieldLabel htmlFor="routing-pattern">模型匹配模式</FieldLabel>
                 <Input id="routing-pattern" className="font-mono" placeholder="deepseek-* 或 *" value={d.pattern}
                   onChange={(e) => setD((prev) => ({ ...prev, pattern: e.target.value }))} />
-                <FieldDescription>支持精确模型名、通配符（如 <code>deepseek-*</code>）；填 <code>*</code> 匹配全部模型。</FieldDescription>
+                <FieldDescription>精确名、通配（如 <code>deepseek-*</code>），或 <code>*</code> 全部模型。</FieldDescription>
               </Field>
               <Field>
                 <FieldLabel htmlFor="routing-note">备注（可选）</FieldLabel>
@@ -638,7 +654,7 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
               </Field>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-              <span>快速填入：</span>
+              <span>快捷：</span>
               {[
                 { label: "全部模型 *", value: "*" },
                 { label: "deepseek-*", value: "deepseek-*" },
@@ -655,14 +671,17 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
           </section>
 
           <section className="flex flex-col gap-3">
-            <div>
-              <h3 className="text-sm font-medium">② 先用谁、备用谁</h3>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">先试第 1 优先。这一优先里的账号都不可用（不接这个模型、冷却中、停用或并发满）时，才会试第 2 优先。同一优先里可以加多个平台或账号。</p>
-            </div>
+            <h3 className="text-sm font-medium">② 优先顺序</h3>
             {d.stages.map((stage, stageIndex) => {
               const title = `第 ${stageIndex + 1} 优先`
               return (
-                <section key={stageIndex} className="flex flex-col gap-3 rounded-lg border p-3" data-stage-index={stageIndex}>
+                <React.Fragment key={stageIndex}>
+                {stageIndex > 0 ? (
+                  <div className="flex items-center gap-1 pl-2 text-[11px] text-muted-foreground">
+                    <ChevronDownIcon className="size-3" />上一优先都不可用时再试
+                  </div>
+                ) : null}
+                <section className="flex flex-col gap-3 rounded-lg border p-3" data-stage-index={stageIndex}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <h4 className="text-sm font-medium">{title}</h4>
@@ -729,19 +748,19 @@ function RuleDialog({ draft: initial, onOpenChange, platforms, accounts, onSaved
                     targets: [...current.targets, makeTarget(current.targets[0]?.type ?? (platforms.length ? "platform" : "account"))],
                   }))}><PlusIcon data-icon="inline-start" />添加平台或账号</Button>
                 </section>
+                </React.Fragment>
               )
             })}
             <Button type="button" variant="outline" size="sm" className="w-fit"
-              onClick={() => setD((prev) => ({ ...prev, stages: [...prev.stages, makeStage(platforms)] }))}><PlusIcon data-icon="inline-start" />添加备用阶段（上一优先全不可用时才用）</Button>
+              onClick={() => setD((prev) => ({ ...prev, stages: [...prev.stages, makeStage(platforms)] }))}><PlusIcon data-icon="inline-start" />添加备用优先</Button>
           </section>
 
           <div className="rounded-lg border">
             <button type="button" className="flex w-full items-start justify-between gap-3 p-3 text-left hover:bg-muted/30"
               aria-expanded={showAdvanced} onClick={() => setShowAdvanced((value) => !value)}>
               <span className="min-w-0">
-                <span className="block text-sm font-medium">③ 高级设置（一般不用改）</span>
-                <span className="mt-0.5 block text-xs leading-relaxed text-muted-foreground">账号怎么选、同一会话换不换号、所有优先都不可用时怎么办。</span>
-                <span className="mt-1 block text-xs text-muted-foreground">当前：{advancedSummary}</span>
+                <span className="block text-sm font-medium">③ 高级选项</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">{advancedSummary}</span>
               </span>
               <ChevronDownIcon className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform", showAdvanced && "rotate-180")} />
             </button>

@@ -835,7 +835,7 @@ async function main() {
   await ruleDlg.getByLabel("模型匹配模式").fill("zz-e2e-*")
   await ruleDlg.getByRole("combobox", { name: "第 1 优先目标 1", exact: true }).click()
   await page.getByRole("option").filter({ hasText: "平台 ·" }).first().click()
-  await ruleDlg.getByRole("button", { name: /高级设置/ }).click()
+  await ruleDlg.getByRole("button", { name: /高级选项/ }).click()
   await ruleDlg.getByLabel("路由策略").click()
   await page.getByRole("option", { name: "固定优先", exact: true }).click()
   await ruleDlg.getByRole("button", { name: "保存", exact: true }).click()
