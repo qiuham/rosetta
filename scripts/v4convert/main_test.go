@@ -375,7 +375,7 @@ func TestMoveAgyHeaders(t *testing.T) {
 		"新头插在中间":            {in: `{agy: {headers: [{name: Host}, {name: X-A, value: "1"}, ` + ua + `, ` + slots + `, ` + ct + `, ` + ae + `]}}`, err: "先后"},
 		"少了凭据的位置":           {in: `{agy: {headers: [{name: Host}, ` + ua + `, {name: Content-Length}, ` + ct + `, ` + ae + `]}}`, err: "Authorization"},
 		"改了 Content-Type":   {in: `{agy: {headers: [{name: Host}, ` + ua + `, ` + slots + `, {name: Content-Type, value: x}, ` + ae + `]}}`, err: "Content-Type"},
-		"值里有 {version}":     {in: `{agy: {headers: [{name: Host}, {name: User-Agent, value: "x/{version}"}, ` + slots + `, ` + ct + `, ` + ae + `]}}`, err: "{version}"},
+		"User-Agent 带版本模板": {in: `{agy: {headers: [{name: Host}, {name: User-Agent, value: "x/{version}"}, ` + slots + `, ` + ct + `, ` + ae + `]}}`, want: "{agy: {user_agent: 'x/{version}'}}\n"},
 		"写了两次":              {in: `{agy: {headers: [{name: Host}, {name: host}]}}`, err: "两次"},
 		"平台也写了":             {in: mine + `}`, platform: headerUse{own: true}, err: "先手动合成一处"},
 		"锚点":                {in: `{x: &h [], agy: {headers: *h}}`, err: "锚点"},

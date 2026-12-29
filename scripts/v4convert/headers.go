@@ -55,7 +55,7 @@ func moveAgyHeaders(m *yaml.Node) (headerUse, error) {
 	if err := value(agy, "headers").Decode(&list); err != nil {
 		return use, fmt.Errorf("agy.headers 读不了：%w", err)
 	}
-	diff, err := diffAgyHeaders(list)
+	diff, ua, err := diffAgyHeaders(list)
 	if err != nil {
 		return use, err
 	}
@@ -75,8 +75,19 @@ func moveAgyHeaders(m *yaml.Node) (headerUse, error) {
 				return use, fmt.Errorf("agy.headers 和 headers 都写了 %s，先手动合成一处", d.Name)
 			}
 		}
-		if err := prependHeaders(m, diff); err != nil {
-			return use, err
+		if len(diff) > 0 {
+			if err := prependHeaders(m, diff); err != nil {
+				return use, err
+			}
+		}
+	}
+	if ua != "" {
+		if u := value(agy, "user_agent"); u != nil {
+			if u.Value != ua {
+				return use, fmt.Errorf("agy.headers 的 User-Agent 和 agy.user_agent 不一样，先手动合成一处")
+			}
+		} else {
+			agy.Content = append(agy.Content, scalar("user_agent"), scalar(ua))
 		}
 	}
 	i := index(agy, "headers")
@@ -90,14 +101,15 @@ func moveAgyHeaders(m *yaml.Node) (headerUse, error) {
 }
 
 // diffAgyHeaders 是列表 list 和官方列表的差别，写成 headers 的写法：改值、删掉、加在最后。
-func diffAgyHeaders(list []header) ([]header, error) {
+func diffAgyHeaders(list []header) ([]header, string, error) {
 	var out []header
+	var userAgent string
 	seen := map[string]header{}
 	last := -1 // 上一个官方头在官方列表里的位置
 	for _, h := range list {
 		k := strings.ToLower(h.Name)
 		if _, dup := seen[k]; dup || k == "" {
-			return nil, fmt.Errorf("agy.headers 里 %q 写了两次或没写名字", h.Name)
+			return nil, "", fmt.Errorf("agy.headers 里 %q 写了两次或没写名字", h.Name)
 		}
 		seen[k] = h
 		at := -1
@@ -108,12 +120,12 @@ func diffAgyHeaders(list []header) ([]header, error) {
 		}
 		switch {
 		case at < 0 && strings.Contains(h.Value, "{version}"):
-			return nil, fmt.Errorf("agy.headers 的 %s 用了 {version}，headers 不会替换它", h.Name)
+			return nil, "", fmt.Errorf("agy.headers 的 %s 用了 {version}，headers 不会替换它", h.Name)
 		case at < 0:
 			last = len(agyHeaders) // 新加的只能在官方的后面
 			out = append(out, header{Name: h.Name, Value: h.Value})
 		case at < last || agyHeaders[at].name != h.Name:
-			return nil, fmt.Errorf("agy.headers 改了 %s 的先后或大小写，headers 表达不了", h.Name)
+			return nil, "", fmt.Errorf("agy.headers 改了 %s 的先后或大小写，headers 表达不了", h.Name)
 		default:
 			last = at
 		}
@@ -125,16 +137,19 @@ func diffAgyHeaders(list []header) ([]header, error) {
 		switch {
 		case ok && (slot || h.Value == o.value):
 		case slot, o.name == "Content-Type":
-			return nil, fmt.Errorf("agy.headers 改掉了 %s，它由程序写，headers 不能改", o.name)
+			return nil, "", fmt.Errorf("agy.headers 改掉了 %s，它由程序写，headers 不能改", o.name)
 		case !ok:
 			changed = append(changed, header{Name: o.name, Delete: true})
 		case strings.Contains(h.Value, "{version}"):
-			return nil, fmt.Errorf("agy.headers 的 %s 用了 {version}，headers 不会替换它", o.name)
+			if o.name != "User-Agent" {
+				return nil, "", fmt.Errorf("agy.headers 的 %s 用了 {version}，headers 不会替换它", o.name)
+			}
+			userAgent = h.Value
 		default:
 			changed = append(changed, header{Name: o.name, Value: h.Value})
 		}
 	}
-	return append(changed, out...), nil
+	return append(changed, out...), userAgent, nil
 }
 
 // prependHeaders 把 hs 加在设置 m 的 headers 前面（以前 agy.headers 先于 headers 起作用）。
