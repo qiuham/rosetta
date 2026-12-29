@@ -31,7 +31,7 @@ export type SettingsTab = "basic" | "models" | "credential"
 export function PlatformSettingsLink({ platform, className, onLeave }: { platform: string; className?: string; onLeave?: () => void }) {
   return (
     <Button variant="link" size="xs" className={className} nativeButton={false} onClick={onLeave}
-      render={<a href={href("/settings", { kind: "platform", type: platform })} />}>平台默认设置</Button>
+      render={<a href={href("/settings", { kind: "platform", type: platform })} />}>平台设置</Button>
   )
 }
 

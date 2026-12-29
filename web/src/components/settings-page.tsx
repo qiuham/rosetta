@@ -99,7 +99,7 @@ function typeItemOf(d: TypeDetail | null, list: TypeItem[], kind: TypeKind, name
   return d?.type ?? list.find((t) => t.kind === kind && t.name === name)
 }
 
-/** 网关 → 接入设置：平台默认与客户端接入，左边类型列表、右边设置表单。 */
+/** 网关 → 接入设置：平台设置与客户端设置，左边类型列表、右边设置表单。 */
 export function SettingsPage() {
   const loc = useLocation()
   const kind: TypeKind = loc.query.get("kind") === "client" ? "client" : "platform"
@@ -113,11 +113,11 @@ export function SettingsPage() {
   const pick = (k: TypeKind, name?: string) => navigate(href("/settings", { kind: k === "client" ? "client" : undefined, type: name }), true)
   return (
     <>
-      <PageHeader title="接入设置" description="平台默认设置和客户端接入设置；账号自己的设置在账号页改，会覆盖平台默认。" />
+      <PageHeader title="接入设置" description="这里配置各平台和客户端的通用设置。平台设置是所有账号共用的默认值；账号自己单独改过的项会覆盖平台设置。" />
       <Tabs value={kind} onValueChange={(v) => pick(v as TypeKind)}>
         <TabsList variant="line" className="h-auto! justify-start">
-          <TabsTrigger value="platform" className="h-8 flex-none px-3">平台默认</TabsTrigger>
-          <TabsTrigger value="client" className="h-8 flex-none px-3">客户端接入</TabsTrigger>
+          <TabsTrigger value="platform" className="h-8 flex-none px-3">平台设置</TabsTrigger>
+          <TabsTrigger value="client" className="h-8 flex-none px-3">客户端设置</TabsTrigger>
         </TabsList>
       </Tabs>
       {types.error ? <LoadError message={types.error} onRetry={types.reload} /> : null}
@@ -227,14 +227,14 @@ function SettingsEditor({ kind, d, item, onSaved }: { kind: TypeKind; d: TypeDet
       </div>
       {kind === "platform" ? (
         <Card className="mb-4">
-          <CardHeader><CardTitle className="text-sm">平台默认设置</CardTitle><CardDescription>账号没写的项用这里的值；和内置默认相同的不显示重置按钮。</CardDescription></CardHeader>
+          <CardHeader><CardTitle className="text-sm">平台通用设置</CardTitle><CardDescription>账号没有单独填写的项会使用这里；和内置默认相同的不显示重置按钮。</CardDescription></CardHeader>
           <CardContent>
             <OptionsForm key={gen} schema={schema} inherited={defaults} value={value} onChange={setValue} disabled={busy} />
           </CardContent>
         </Card>
       ) : (
         <Card>
-          <CardHeader><CardTitle className="text-sm">客户端接入设置</CardTitle><CardDescription>这里改路径、密钥位置、模型列表地址；改完新请求生效。</CardDescription></CardHeader>
+          <CardHeader><CardTitle className="text-sm">客户端设置</CardTitle><CardDescription>路径、密钥位置、模型列表地址等；改完对新请求生效。</CardDescription></CardHeader>
           <CardContent><OptionsForm key={gen} schema={schema} inherited={defaults} value={value} onChange={setValue} disabled={busy} /></CardContent>
         </Card>
       )}

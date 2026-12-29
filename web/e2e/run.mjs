@@ -638,7 +638,7 @@ async function main() {
     ["users", "修改密码", [page.getByRole("button", { name: /的操作$/ }).first(), page.getByRole("menuitem", { name: "修改密码" })]],
     ["users", "删除确认", [page.getByRole("button", { name: /的操作$/ }).first(), page.getByRole("menuitem", { name: "删除" })]],
     ["routing", "新建规则", [page.getByRole("button", { name: "新建规则" }).first()]],
-    ["settings", "平台默认", [page.locator('[data-type-item="google"]')]],
+    ["settings", "平台设置", [page.locator('[data-type-item="google"]')]],
     ["dashboard", "我的密码", [page.locator('[data-sidebar="footer"] [data-sidebar="menu-button"]'), page.getByRole("menuitem", { name: "修改密码" })]],
   ]
   for (const [where, name, steps] of clicks) {
@@ -786,8 +786,8 @@ async function main() {
   await shot("pluginid-requests")
   log("仪表盘可用性、分布按平台（图标对齐），请求记录的账号列带平台标签")
 
-  // 8. 接入设置（平台默认 / 客户端接入）：无“对比官方”，本层改过的项才有“重置”；保存先检查再确认写入。
-  current = "settings·平台默认"
+  // 8. 接入设置（平台设置 / 客户端设置）：无“对比官方”，本层改过的项才有“重置”；保存先检查再确认写入。
+  current = "settings·平台设置"
   const saveBar = page.locator('[data-slot="save-bar"]')
   const diffBox = dialogs.getByLabel("改动", { exact: true })
   const yaml = () => fs.readFileSync(path.join(dir, "rosetta.yaml"), "utf8")
@@ -795,7 +795,7 @@ async function main() {
   await page.waitForLoadState("networkidle").catch(() => undefined)
   await page.getByRole("heading", { name: "Anthropic", exact: true }).waitFor({ timeout: 10000 })
   if (await page.getByRole("button", { name: /对比官方/ }).count()) throw new Error("设置页还有“对比官方”按钮")
-  if (await page.locator('[data-type-item]').count() !== 4) throw new Error("平台默认列表不是 4 个平台")
+  if (await page.locator('[data-type-item]').count() !== 4) throw new Error("平台设置列表不是 4 个平台")
   const countTokens = page.getByRole("combobox", { name: "Token 计数方式" })
   await countTokens.click()
   await page.getByRole("option", { name: "转发", exact: true }).click()
@@ -806,10 +806,10 @@ async function main() {
   await page.waitForLoadState("networkidle").catch(() => undefined)
   await page.getByRole("heading", { name: "Google", exact: true }).waitFor({ timeout: 10000 })
   if (await page.getByText(/模拟 Antigravity CLI/).count() === 0) throw new Error("Google 没显示模拟 Antigravity CLI")
-  await page.getByRole("tab", { name: "客户端接入" }).click()
+  await page.getByRole("tab", { name: "客户端设置" }).click()
   await page.locator('[data-type-item="codex_cli"]').click()
   await page.getByRole("heading", { name: "Codex", exact: true }).waitFor({ timeout: 10000 })
-  if (!(await page.locator("body").innerText()).includes("/v1/responses")) throw new Error("客户端接入没有显示生效路径")
+  if (!(await page.locator("body").innerText()).includes("/v1/responses")) throw new Error("客户端设置没有显示生效路径")
   // 改一个平台选项：保存 → 确认 diff → 写入 rosetta.yaml
   await page.goto(`${base}/settings?kind=platform&type=deepseek`)
   await page.waitForLoadState("networkidle").catch(() => undefined)
@@ -824,7 +824,7 @@ async function main() {
   if (!yaml().includes("deepseek-e2e-*")) throw new Error("rosetta.yaml 没写入模型白名单")
   await page.locator('[data-reset="模型白名单"]').click()
   if (await page.locator('[data-reset="模型白名单"]').count()) throw new Error("重置后还显示重置按钮")
-  log("接入设置：无对比官方、按项重置、客户端接入、保存确认写入")
+  log("接入设置：无对比官方、按项重置、客户端设置、保存确认写入")
 
   // 8r. 路由页：新建规则、上移、模拟
   current = "routing·规则"
@@ -833,6 +833,9 @@ async function main() {
   await page.getByRole("button", { name: "新建规则" }).first().click()
   const ruleDlg = page.getByRole("dialog")
   await ruleDlg.getByLabel("模型匹配模式").fill("zz-e2e-*")
+  await ruleDlg.getByRole("combobox", { name: "第 1 优先目标 1", exact: true }).click()
+  await page.getByRole("option").filter({ hasText: "平台 ·" }).first().click()
+  await ruleDlg.getByRole("button", { name: /高级设置/ }).click()
   await ruleDlg.getByLabel("路由策略").click()
   await page.getByRole("option", { name: "固定优先", exact: true }).click()
   await ruleDlg.getByRole("button", { name: "保存", exact: true }).click()
