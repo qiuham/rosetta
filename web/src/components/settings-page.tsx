@@ -113,7 +113,7 @@ export function SettingsPage() {
   const pick = (k: TypeKind, name?: string) => navigate(href("/settings", { kind: k === "client" ? "client" : undefined, type: name }), true)
   return (
     <>
-      <PageHeader title="接入设置" description="这里配置各平台和客户端的通用设置。平台设置是所有账号共用的默认值；账号自己单独改过的项会覆盖平台设置。" />
+      <PageHeader title="接入设置" description="平台设置是账号的默认值；客户端设置控制各 CLI 怎么连这里。" />
       <Tabs value={kind} onValueChange={(v) => pick(v as TypeKind)}>
         <TabsList variant="line" className="h-auto! justify-start">
           <TabsTrigger value="platform" className="h-8 flex-none px-3">平台设置</TabsTrigger>
@@ -227,14 +227,14 @@ function SettingsEditor({ kind, d, item, onSaved }: { kind: TypeKind; d: TypeDet
       </div>
       {kind === "platform" ? (
         <Card className="mb-4">
-          <CardHeader><CardTitle className="text-sm">平台通用设置</CardTitle><CardDescription>账号没有单独填写的项会使用这里；和内置默认相同的不显示重置按钮。</CardDescription></CardHeader>
+          <CardHeader><CardTitle className="text-sm">平台通用设置</CardTitle><CardDescription>账号没单独填的项用这里的值。</CardDescription></CardHeader>
           <CardContent>
             <OptionsForm key={gen} schema={schema} inherited={defaults} value={value} onChange={setValue} disabled={busy} />
           </CardContent>
         </Card>
       ) : (
         <Card>
-          <CardHeader><CardTitle className="text-sm">客户端设置</CardTitle><CardDescription>路径、密钥位置、模型列表地址等；改完对新请求生效。</CardDescription></CardHeader>
+          <CardHeader><CardTitle className="text-sm">客户端设置</CardTitle><CardDescription>路径、密钥位置、模型列表地址；改完对新请求生效。</CardDescription></CardHeader>
           <CardContent><OptionsForm key={gen} schema={schema} inherited={defaults} value={value} onChange={setValue} disabled={busy} /></CardContent>
         </Card>
       )}
