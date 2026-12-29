@@ -4,16 +4,16 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonw"
-	"rosetta/sdk/plugin"
 )
 
 var (
-	_ plugin.ModelLister = Client{}
-	_ plugin.Operator    = Client{}
+	_ convert.ModelLister = Client{}
+	_ convert.Operator    = Client{}
 )
 
-// Op 见 plugin.Operator：…/count_tokens 是数 token（Anthropic 的 POST /v1/messages/count_tokens），别的是对话。
+// Op 见 convert.Operator：…/count_tokens 是数 token（Anthropic 的 POST /v1/messages/count_tokens），别的是对话。
 func (Client) Op(path string) string {
 	if strings.HasSuffix(path, "/count_tokens") {
 		return opCountTokens
@@ -21,16 +21,16 @@ func (Client) Op(path string) string {
 	return ""
 }
 
-// Match 见 plugin.ModelLister：请求带 anthropic-version 头，或 User-Agent 以 claude-cli 开头时是 Claude 的客户端
+// Match 见 convert.ModelLister：请求带 anthropic-version 头，或 User-Agent 以 claude-cli 开头时是 Claude 的客户端
 // （CPA server_routes.go 第 641 到 646 行，docs/plan-features.md 7.6）。
-func (Client) Match(h plugin.Header) bool {
+func (Client) Match(h convert.Header) bool {
 	return h.Get("Anthropic-Version") != "" || strings.HasPrefix(h.Get("User-Agent"), "claude-cli")
 }
 
-// ModelList 见 plugin.ModelLister：Anthropic 的 GET /v1/models 写法（https://platform.claude.com/docs/en/api/models/list）：
+// ModelList 见 convert.ModelLister：Anthropic 的 GET /v1/models 写法（https://platform.claude.com/docs/en/api/models/list）：
 // {"data":[{"type":"model","id","display_name","created_at"}],"has_more":false,"first_id","last_id"}。
 // display_name 等于 id；分页参数不看，只回一页。
-func (Client) ModelList(models []plugin.Model) []byte {
+func (Client) ModelList(models []convert.Model) []byte {
 	b := []byte(`{"data":[`)
 	for i, m := range models {
 		if i > 0 {
@@ -56,7 +56,7 @@ func (Client) ModelList(models []plugin.Model) []byte {
 }
 
 // appendEnd 写第 i 个模型的 id；没有模型时写 null。
-func appendEnd(b []byte, models []plugin.Model, i int) []byte {
+func appendEnd(b []byte, models []convert.Model, i int) []byte {
 	if len(models) == 0 {
 		return append(b, "null"...)
 	}

@@ -6,10 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 )
 
@@ -37,22 +37,22 @@ func tokenSSE(cut bool) []byte {
 	return []byte(b.String())
 }
 
-var sseHead = plugin.Header{{Name: "Content-Type", Value: "text/event-stream"}}
+var sseHead = convert.Header{{Name: "Content-Type", Value: "text/event-stream"}}
 
 func want(u ir.Usage) string { return fmt.Sprint(u.AppendMeters(nil)) }
 
 func TestTokenMeters(t *testing.T) {
-	newReader := func() plugin.UpstreamReader[ir.Event] {
+	newReader := func() convert.UpstreamReader[ir.Event] {
 		return &reader{dec: (responses.Codec{}).DecodeStream(&ir.Request{}), errs: &defaultOptions.Common}
 	}
-	newRaw := func() plugin.UpstreamReader[ir.Event] {
+	newRaw := func() convert.UpstreamReader[ir.Event] {
 		return &rawReader{watch: responses.NewWatcher(), errs: &defaultOptions.Common}
 	}
 	streamed := want(ir.Usage{Input: 95, CacheRead: 17536, Output: 51})
 	cases := []struct {
 		name string
-		rd   func() plugin.UpstreamReader[ir.Event]
-		head plugin.Header
+		rd   func() convert.UpstreamReader[ir.Event]
+		head convert.Header
 		body []byte
 		want string // 空串：一个 token 计量都没有
 	}{
@@ -79,19 +79,19 @@ func TestTokenMeters(t *testing.T) {
 func TestTokenMetersWS(t *testing.T) {
 	o := Defaults()
 	at := time.Unix(1795491000, 0)
-	a := &plugin.Attempt{Node: "cx01", Opts: &o, ClientFormat: string(llm.FormatClaude), Caller: "k", StickyKey: "s1", N: 1, RequestID: "req1",
+	a := &convert.Attempt{Node: "cx01", Opts: &o, ClientFormat: string(llm.FormatClaude), Caller: "k", StickyKey: "s1", N: 1, RequestID: "req1",
 		Start: at, Now: at, BaseURL: "https://chatgpt.com/backend-api/codex"}
 	r := &ir.Request{Model: "gpt-6.2-sol", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}}
-	out, rd, err := Converter{}.Build(plugin.MidInput[ir.Request](nil, r), a)
-	if err != nil || out.Transport != plugin.TransportWebSocket {
+	out, rd, err := Converter{}.Build(convert.MidInput[ir.Request](nil, r), a)
+	if err != nil || out.Transport != convert.TransportWebSocket {
 		t.Fatalf("要走 WebSocket：%v %v", out, err)
 	}
-	var tokens []plugin.Meter
+	var tokens []convert.Meter
 	feed := func(frame string) {
-		var s plugin.Step[ir.Event]
-		rd.Feed(plugin.RawEvent{Frame: []byte(frame)}, &s)
+		var s convert.Step[ir.Event]
+		rd.Feed(convert.RawEvent{Frame: []byte(frame)}, &s)
 		for _, m := range s.Meter {
-			if m.Scope == plugin.PerRequest {
+			if m.Scope == convert.PerRequest {
 				tokens = append(tokens, m)
 			}
 		}

@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"rosetta/account"
+	"rosetta/admin"
 	"rosetta/app"
 	"rosetta/store"
 	"rosetta/store/sqlite"
 	"rosetta/testsupport/fakeag"
-	"rosetta/testsupport/pluginids"
 )
 
 // 经 app 组装的端到端测试：Claude Code 格式和 OpenAI 格式的请求经中间格式发给假 Antigravity（google 执行器）。
@@ -36,13 +36,13 @@ func newAGEnv(t *testing.T, project string) *agEnv {
 	return newAGEnvGoogle(t, project, `models: ["gemini-*"], model_map: {"gemini-4-neon": "gemini-4-neon-high"}`)
 }
 
-// newAGEnvGoogle 同 newAGEnv，google 插件的设置（models、model_map 等）由 google 给（写在 base_url、token_url 前面）。
+// newAGEnvGoogle 同 newAGEnv，google 平台的设置（models、model_map 等）由 google 给（写在 base_url、token_url 前面）。
 func newAGEnvGoogle(t *testing.T, project, google string) *agEnv {
 	t.Helper()
 	e := &agEnv{fa: fakeag.New(t)}
 	w := &env{t: t, dir: t.TempDir()}
 	w.write("resources/agy/1.5.18/prompt.json", fakeag.Prompt) // 合成的官方原文（第 1 层默认的资源名）
-	w.write("rosetta.yaml", "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n"+
+	w.write("rosetta.yaml", "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplatforms:\n"+
 		"  google: {"+google+", base_url: \""+e.fa.URL+"\", token_url: \""+e.fa.URL+"/token\", "+
 		// 上游回 401 时凭据算失效，刷新后同一个号再发一次（以前的 ag.401 规则，plan-antigravity.md 5.2）
 		"errors: [{status: 401, signal: credential_invalid}]}\n"+
@@ -57,9 +57,9 @@ func newAGEnvGoogle(t *testing.T, project, google string) *agEnv {
 	c := store.Credential{AccessToken: "test-ag-access-0", RefreshToken: "test-ag-refresh-0", ExpiresAt: time.Now().Add(time.Hour),
 		ProjectID: project, State: store.StateOK}
 	e.fa.AddToken(c.AccessToken, c.RefreshToken)
-	must(t, st.AddAccount(ctx, store.Account{ID: "ag01", Plugin: "google", Auth: account.AuthOAuth, Enabled: true}, c))
+	must(t, st.AddAccount(ctx, store.Account{ID: "ag01", Platform: "google", Auth: account.AuthOAuth, Enabled: true}, c))
 	_ = st.Close()
-	pluginids.Seed(t, w.dir)
+
 	gw, err := app.New(w.dir, app.Options{Poll: -1})
 	if err != nil {
 		t.Fatal(err)
@@ -213,7 +213,7 @@ func TestAntigravityAgyGateway(t *testing.T) {
 	for {
 		rs, err := e.gw.Store.Requests(context.Background(), store.RequestQuery{Limit: 10})
 		if err == nil && len(rs) == 1 {
-			if rs[0].Harness != "agy" || rs[0].Model != "gemini-4-neon-low" {
+			if rs[0].Harness != "antigravity_cli" || rs[0].Model != "gemini-4-neon-low" {
 				t.Fatalf("请求记录：%q %q，要 agy gemini-4-neon-low", rs[0].Harness, rs[0].Model)
 			}
 			break
@@ -230,7 +230,7 @@ func TestAntigravityAgyGateway(t *testing.T) {
 func TestAntigravityAgyGatewayDefaultRouting(t *testing.T) {
 	e := newAGEnvGoogle(t, "proj-1", "client_version: 1.5.18")
 	e.fa.Push(fakeag.Text("你好"))
-	if _, err := e.gw.Catalog.Sync(context.Background(), pluginids.Google); err != nil {
+	if _, err := e.gw.Catalog.Sync(context.Background(), "google"); err != nil {
 		t.Fatal(err)
 	}
 	if status, out := agyPost(t, e.srv.URL, "gemini-4-neon", "low"); status != 200 {
@@ -272,10 +272,14 @@ func TestAntigravityAgyGatewayEffortPicksSupportingAccount(t *testing.T) {
 	c2 := store.Credential{AccessToken: "test-ag-access-2", RefreshToken: "test-ag-refresh-2", ExpiresAt: time.Now().Add(time.Hour),
 		ProjectID: "proj-1", State: store.StateOK}
 	e.fa.AddToken(c2.AccessToken, c2.RefreshToken)
-	must(t, e.gw.Store.AddAccount(ctx, store.Account{ID: "ag02", Plugin: pluginids.Google, Auth: account.AuthOAuth,
+	must(t, e.gw.Store.AddAccount(ctx, store.Account{ID: "ag02", Platform: "google", Auth: account.AuthOAuth,
 		Options: `models: ["gemini-4-neon-high"]`, Enabled: true}, c2))
 	if err := e.gw.Refresh(); err != nil {
 		t.Fatal(err)
+	}
+	p, err := e.gw.SimulateRouting(ctx, admin.RoutingInput{Model: "gemini-4-neon", Client: "antigravity_cli", Effort: "high"})
+	if err != nil || p.Next != "ag02" || p.RouteKey != "gemini-4-neon-high" {
+		t.Fatalf("模拟：%+v %v", p, err)
 	}
 	e.fa.Push(fakeag.Text("你好"), fakeag.Text("你好"))
 	if status, out := agyPost(t, e.srv.URL, "gemini-4-neon", "high"); status != 200 {
@@ -298,8 +302,8 @@ func TestAntigravityAgyGatewayEffortPicksSupportingAccount(t *testing.T) {
 	}
 }
 
-// TestAntigravityNonAgyKeepsModel：其他 Chat 客户端带 reasoning_effort 时，不按 agy 网关的规则改模型名。
-func TestAntigravityNonAgyKeepsModel(t *testing.T) {
+// TestAntigravityEntryOwnsClient：接入客户端由路径决定，不按 User-Agent 猜测。
+func TestAntigravityEntryOwnsClient(t *testing.T) {
 	e := newAGEnv(t, "proj-1")
 	e.fa.Push(fakeag.Text("你好"))
 	body := `{"model":"gemini-4-neon","reasoning_effort":"low","messages":[{"role":"user","content":"hi"}]}`
@@ -318,8 +322,8 @@ func TestAntigravityNonAgyKeepsModel(t *testing.T) {
 	if res.StatusCode != 200 {
 		t.Fatalf("状态 %d", res.StatusCode)
 	}
-	if got := e.chats(t)[0]["model"]; got != "gemini-4-neon-high" {
-		t.Fatalf("非 agy 客户端按 model_map 发：%v", got)
+	if got := e.chats(t)[0]["model"]; got != "gemini-4-neon-low" {
+		t.Fatalf("应使用入口客户端的档位：%v", got)
 	}
 }
 
@@ -356,7 +360,7 @@ func agyPost(t *testing.T, url, model, effort string) (int, string) {
 func TestAntigravityAgyGatewayEfforts(t *testing.T) {
 	e := newAGEnvGoogle(t, "proj-1", `model_map: {"gemini-4-neon": "gemini-4-neon-high"}`)
 	e.fa.SetModels("gemini-4-neon-high", "gemini-4-neon-medium", "gemini-4-neon-low", "gemini-4-neon-xhigh")
-	if _, err := e.gw.Catalog.Sync(context.Background(), pluginids.Google); err != nil {
+	if _, err := e.gw.Catalog.Sync(context.Background(), "google"); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ model, effort, want string }{
@@ -382,7 +386,7 @@ func TestAntigravityAgyGatewayEfforts(t *testing.T) {
 func TestAntigravityAgyGatewayUnsupportedEffort(t *testing.T) {
 	e := newAGEnvGoogle(t, "proj-1", `model_map: {"gemini-4-neon": "gemini-4-neon-high"}`)
 	e.fa.SetModels("gemini-4-neon-high")
-	if _, err := e.gw.Catalog.Sync(context.Background(), pluginids.Google); err != nil {
+	if _, err := e.gw.Catalog.Sync(context.Background(), "google"); err != nil {
 		t.Fatal(err)
 	}
 	e.fa.Push(fakeag.Text("你好"))
@@ -408,5 +412,45 @@ func TestAntigravityClaudeCodeEffortMap(t *testing.T) {
 	_ = res.Body.Close()
 	if got := e.chats(t)[0]["model"]; got != "gemini-4-neon-high" {
 		t.Fatalf("Claude Code 的模型：%v", got)
+	}
+}
+
+// 同一个原名，ag01 映射到别的模型，只有 ag02 能做该档位展开。不能把 ag02 的键套给 ag01。
+func TestAntigravityExpansionStaysWithOwner(t *testing.T) {
+	e := newAGEnvGoogle(t, "proj-1", `models: ["gemini-*"]`)
+	ctx := context.Background()
+	opts := `model_map: {gemini-4-neon: gemini-4-carbon-high}`
+	must(t, e.gw.Store.UpdateAccount(ctx, "ag01", store.AccountChange{Options: &opts}))
+	must(t, e.gw.Store.AddAccount(ctx, store.Account{ID: "ag02", Platform: "google", Auth: account.AuthOAuth, Enabled: true}, store.Credential{State: store.StateOK}))
+	in := admin.RoutingInput{Client: "antigravity_cli", Model: "gemini-4-neon", Effort: "high"}
+	p, err := e.gw.SimulateRouting(ctx, in)
+	if err != nil || p.Next != "ag02" || p.RouteKey != "gemini-4-neon-high" || len(p.Candidates) != 2 || p.Candidates[0].Available {
+		t.Fatalf("不应绕过 ag01 映射：%+v %v", p, err)
+	}
+	rule := &store.RoutingRule{Pattern: in.Model, Enabled: true, Stages: []store.RoutingStage{{Targets: []store.RoutingTarget{{Type: "account", TargetID: "ag01"}}}}}
+	must(t, e.gw.Store.SaveRoutingRule(ctx, rule))
+	p, err = e.gw.SimulateRouting(ctx, in)
+	if err != nil || p.Next != "ag01" || p.RouteKey != in.Model || len(p.Candidates) != 1 || p.Candidates[0].UpstreamModel != "gemini-4-carbon-high" {
+		t.Fatalf("应按规则内映射：%+v %v", p, err)
+	}
+}
+
+func TestAntigravityBaseModelsRespectPlan(t *testing.T) {
+	e := newAGEnvGoogle(t, "proj-1", `models: [gemini-4-neon-high, gemini-4-neon-low]`)
+	hasBase := func(h map[string]string) bool {
+		t.Helper()
+		code, body := getModels(t, e.srv.URL, h)
+		if code != 200 {
+			t.Fatalf("%d %s", code, body)
+		}
+		return strings.Contains(body, `"id":"gemini-4-neon"`)
+	}
+	if !hasBase(nil) || hasBase(map[string]string{"Originator": "codex_cli_rs"}) {
+		t.Fatal("只应为支持展开的客户端列出原名")
+	}
+	rule := &store.RoutingRule{Pattern: "gemini-4-neon", Enabled: true, Stages: []store.RoutingStage{{Targets: []store.RoutingTarget{{Type: "platform", TargetID: "openai"}}}}}
+	must(t, e.gw.Store.SaveRoutingRule(context.Background(), rule))
+	if hasBase(nil) {
+		t.Fatal("原名被规则排除，不能列出")
 	}
 }

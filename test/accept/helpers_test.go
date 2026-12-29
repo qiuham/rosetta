@@ -30,7 +30,6 @@ import (
 	"rosetta/store/sqlite"
 	"rosetta/testsupport/claudesse"
 	"rosetta/testsupport/fakecodex"
-	"rosetta/testsupport/pluginids"
 )
 
 const testKey = "accept-client-key"
@@ -95,12 +94,11 @@ func newEnv(t testing.TB, o envOpt) *env {
 	}
 	var b strings.Builder
 	b.WriteString("listen: 127.0.0.1:0\ndatabase: data/rosetta.db\n")
-	fmt.Fprintf(&b, "plugin_settings:\n  openai: {models: [\"gpt-*\"], base_url: %q, token_url: %q, %s}\n",
+	fmt.Fprintf(&b, "platforms:\n  openai: {models: [\"gpt-*\"], base_url: %q, token_url: %q, %s}\n",
 		e.fc.URL+"/backend-api/codex", e.fc.URL+"/oauth/token", opts)
 	b.WriteString("limits: {first_byte_timeout: 10s, idle_timeout: 10s, max_retry_wait: 1s}\n")
 	e.write("rosetta.yaml", b.String())
 	e.seed(o.accounts)
-	pluginids.Seed(t, e.dir)
 	gw, err := app.New(e.dir, app.Options{Poll: -1, Client: o.client})
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +135,7 @@ func (e *env) seed(accounts []string) {
 	for _, a := range accounts {
 		c := store.Credential{AccessToken: "test-access-" + a, RefreshToken: "test-refresh-" + a, AccountID: "acct-" + a,
 			ExpiresAt: time.Now().Add(time.Hour), State: store.StateOK}
-		if err := st.AddAccount(ctx, store.Account{ID: a, Plugin: "openai", Enabled: true}, c); err != nil {
+		if err := st.AddAccount(ctx, store.Account{ID: a, Platform: "openai", Enabled: true}, c); err != nil {
 			e.t.Fatal(err)
 		}
 	}

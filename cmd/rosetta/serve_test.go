@@ -33,7 +33,7 @@ func TestServeMasterWorker(t *testing.T) {
 	addr := ln.Addr().String()
 	_ = ln.Close()
 	dir := t.TempDir()
-	conf := fmt.Sprintf("listen: %s\ndatabase: data/rosetta.db\nplugin_settings: {}\n", addr)
+	conf := fmt.Sprintf("listen: %s\ndatabase: data/rosetta.db\n", addr)
 	if err := os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}

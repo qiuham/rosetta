@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/chat"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
@@ -22,15 +22,15 @@ type captureOut struct {
 	bytes.Buffer
 }
 
-func (*captureOut) Head(int, plugin.Header) {}
-func (o *captureOut) Write(p []byte) error  { _, err := o.Buffer.Write(p); return err }
+func (*captureOut) Head(int, convert.Header) {}
+func (o *captureOut) Write(p []byte) error   { _, err := o.Buffer.Write(p); return err }
 
 func responsesStreamToChat(t *testing.T, stream string) string {
 	t.Helper()
 	dec := (responses.Codec{}).DecodeStream(&ir.Request{})
 	rd := sse.NewReader(strings.NewReader(stream))
 	out := &captureOut{}
-	w := (chat.Client{}).Writer(plugin.Inspect{ClientStream: true})
+	w := (chat.Client{}).Writer(convert.Inspect{ClientStream: true})
 	for {
 		ev, err := rd.Next()
 		if err != nil {

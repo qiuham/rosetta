@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
@@ -28,7 +28,7 @@ import (
 // function_call_output 跟着 user 消息（Anthropic 要求工具调用和结果在相邻的两条消息里，照 sub2api mergeConsecutiveMessages）。
 // 输入项自己的 id、status 不进中间格式：store=false 时上游不认这些编号（sub2api filterCodexInput 也删）。
 // 直接读 server 解析好的树：文字引用原文（ir.StrOf）。返回的错误是客户端的错（回 400）。
-func (Codec) DecodeRequest(body jsonv.Body, h plugin.Header) (*ir.Request, error) {
+func (Codec) DecodeRequest(body jsonv.Body, h convert.Header) (*ir.Request, error) {
 	n, err := topObject(body)
 	if err != nil {
 		return nil, err

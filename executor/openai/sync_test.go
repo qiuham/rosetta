@@ -25,7 +25,7 @@ func syncExec(fc *fakecodex.Server, version func() string) *Executor {
 	})
 }
 
-// 刷新请求的 User-Agent 用插件选项 client_version 填 {version}。
+// 刷新请求的 User-Agent 用平台选项 client_version 填 {version}。
 func TestRefreshUserAgentVersion(t *testing.T) {
 	for _, c := range []struct{ version, want string }{{"0.180.0", "0.180.0"}, {"", codex.Defaults().ClientVersion}} {
 		f := newFake(t)

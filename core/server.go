@@ -41,10 +41,6 @@ type Config[M, E any] struct {
 	SessionTTL time.Duration
 	// BeforeAttempt 在每次真正发出前调用。业务包可用它做前置动作；业务包自己发的 Side 不调用。
 	BeforeAttempt func(context.Context, *Attempt)
-	// RouteKeys 可选：把 Inspect 读出的路由键翻成候选路由键（按顺序试，第一条在快照里有路由的算，选中的键写回
-	// Inspect.RouteKey 给挑号、记录、转换器看）。例：agy 网关把模型和 reasoning_effort 拆开发，业务包按号支持的
-	// 模型目录合成实际模型名，先按目标模型路由，没有号接再退回原来的键。
-	RouteKeys func(caller Caller, req *Req, key string) []string
 	// HeldMax、HeldIdle 是留着的上游 WebSocket 连接（held.go）的上限：最多几条（0 表示 256）、空闲多久关掉（0 表示 10 分钟）。
 	HeldMax  int
 	HeldIdle time.Duration
@@ -113,38 +109,13 @@ func (s *Server[M, E]) Apply(snap *Snapshot) error {
 	}
 	c.mux = http.NewServeMux() // compile 查过写法、不重复，这里不会 panic
 	for _, e := range c.entries {
-		c.mux.Handle(e.Path, &entryHandler[M, E]{s: s, entry: e, client: s.cfg.Clients[e.Client]})
+		c.mux.Handle(e.Path, &entryHandler[M, E]{s: s, snap: c, entry: e, client: s.cfg.Clients[e.Client]})
 	}
 	s.snap.Store(c)
 	s.picker.reset(c)
 	s.profiles.Clear()
 	s.dropClients(c)
 	return nil
-}
-
-// Route 按当前快照查路由：入口路径 + 路由键 → 第一条匹配的路由。还没有快照或没有路由时返回 false。
-// 业务包的应用路由（例：本地数 token）要和核心用同一张路由表时用它。
-func (s *Server[M, E]) Route(entryPath, key string) (Route, bool) {
-	return s.RouteFor(entryPath, key, "")
-}
-
-// RouteFor 同 Route，按客户端（Caller.Harness）匹配带 Harness 的键。
-func (s *Server[M, E]) RouteFor(entryPath, key, harness string) (Route, bool) {
-	c := s.snap.Load()
-	if c == nil {
-		return Route{}, false
-	}
-	return c.route(entryPath, key, harness)
-}
-
-// MatchRouteFor 按候选路由键依次找路由（和核心挑路由同一套规则：先用有可用节点的，都没有再落到 Restrict 的）；
-// 返回命中的路由、命中的键。业务包在核心尝试循环外查路由（数 token）时用它。
-func (s *Server[M, E]) MatchRouteFor(entryPath string, keys []string, harness string) (Route, string, bool) {
-	c := s.snap.Load()
-	if c == nil {
-		return Route{}, "", false
-	}
-	return c.matchKeys(entryPath, keys, harness)
 }
 
 // Converters 返回本程序编进来的上游转换器的实现名，排好序。业务包拼快照时用（5.5）。
@@ -160,18 +131,13 @@ func (s *Server[M, E]) Converters() []string {
 // Handler 返回按当前快照的入口分发的 http.Handler：换快照时入口跟着换，不用重建。没有快照、没有这个入口时回 404。
 func (s *Server[M, E]) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c := s.snap.Load()
-		if c == nil {
-			http.NotFound(w, r)
-			return
-		}
-		c.mux.ServeHTTP(w, r)
+		s.View().ServeHTTP(w, r)
 	})
 }
 
 // Entry 报告当前快照里谁接请求 r：入口和它的路径写法。业务包分开模型入口和别的地址、给入口包一层（例：本地数 token）时用它。
-func (s *Server[M, E]) Entry(r *http.Request) (*Entry, bool) {
-	c := s.snap.Load()
+func (v View) Entry(r *http.Request) (*Entry, bool) {
+	c := v.snap
 	if c == nil {
 		return nil, false
 	}
@@ -274,6 +240,7 @@ func (s *Server[M, E]) log(level int, msg string, kv ...any) {
 }
 
 type entryHandler[M, E any] struct {
+	snap   *compiled
 	s      *Server[M, E]
 	entry  *Entry
 	client Client[M, E]
@@ -289,7 +256,7 @@ func (h *entryHandler[M, E]) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.guard.close(c.slot)
 	defer c.record()
 	defer c.recoverPanic()
-	c.snap = s.snap.Load()
+	c.snap = h.snap
 	if c.snap == nil {
 		c.failNow(Failure{Status: http.StatusServiceUnavailable, Code: CodeAPI, Message: "还没有配置快照"})
 		return

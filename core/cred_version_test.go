@@ -68,7 +68,7 @@ func TestCredentialInvalidUsesSentVersion(t *testing.T) {
 	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": contractEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": versionUp{}}, Callers: anyCaller{}, Credentials: creds, Reporter: &ejectLog{}})
 	if err := s.Apply(&Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 3, MaxWait: time.Millisecond}}},
-		Nodes:   []Node{{ID: "n1", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: up.URL}}},
+		Nodes:   []Node{{ID: "n1", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: up.URL}}},
 		Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}); err != nil {
 		t.Fatal(err)
 	}

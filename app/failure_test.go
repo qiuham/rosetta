@@ -9,8 +9,6 @@ import (
 
 	"rosetta/store"
 	"rosetta/testsupport/fakecodex"
-
-	"rosetta/testsupport/pluginids"
 )
 
 // 200 以后流里来了 server_is_overloaded：还没写内容，换号重试，客户端只看到第二个账号的回复。
@@ -127,7 +125,7 @@ func TestReloginRecoversWithoutRestart(t *testing.T) {
 	}
 	fresh := fakeCred("cx01")
 	fresh.RefreshToken = "test-refresh-relogin"
-	if err := e.gw.Store.AddAccount(ctx, store.Account{ID: "cx01", Plugin: pluginids.OpenAI, Platform: "openai", Enabled: true}, fresh); err != nil {
+	if err := e.gw.Store.AddAccount(ctx, store.Account{ID: "cx01", Platform: "openai", Enabled: true}, fresh); err != nil {
 		t.Fatal(err)
 	}
 	e.fc.Push(fakecodex.Text("resp_1", "好了"))

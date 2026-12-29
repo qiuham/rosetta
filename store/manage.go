@@ -186,7 +186,7 @@ func EnableAccount(ctx context.Context, st Store, id string, _ time.Time) error 
 	if err := st.SetAccountEnabled(ctx, id, true, ""); err != nil {
 		return err
 	}
-	return st.ClearCooldowns(ctx, id)
+	return st.ClearCooldowns(ctx, id, 0)
 }
 
 // AccountStatus 是一个账号给人看的状态：不含令牌。rosetta account list 和管理网页的账号页都用它。

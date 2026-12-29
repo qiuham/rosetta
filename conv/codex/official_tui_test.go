@@ -11,9 +11,9 @@ import (
 
 	"rosetta/conv/codex"
 	"rosetta/core/coretest"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 	"rosetta/sdk/testkit/perfcap"
 )
@@ -238,7 +238,7 @@ func TestOfficialTUICatches(t *testing.T) {
 	}
 	mutate := func(name string, f func(w1, w2 *testkit.Wire)) {
 		a1, a2 := *w1, *w2
-		a1.Header, a1.Frames = append(plugin.Header(nil), w1.Header...), append([][]byte(nil), w1.Frames...)
+		a1.Header, a1.Frames = append(convert.Header(nil), w1.Header...), append([][]byte(nil), w1.Frames...)
 		a2.Frames = append([][]byte(nil), w2.Frames...)
 		f(&a1, &a2)
 		if d := append(testkit.Compare(o1, &a1, r), testkit.Compare(o2, &a2, r)...); len(onlyReal(d)) == 0 {
@@ -415,7 +415,7 @@ func TestOfficialTUILocal(t *testing.T) {
 	}
 }
 
-func headerNames(h plugin.Header) string {
+func headerNames(h convert.Header) string {
 	var s []string
 	for _, f := range h {
 		s = append(s, f.Name)
@@ -423,8 +423,8 @@ func headerNames(h plugin.Header) string {
 	return strings.Join(s, ",")
 }
 
-func without(h plugin.Header, name string) plugin.Header {
-	var out plugin.Header
+func without(h convert.Header, name string) convert.Header {
+	var out convert.Header
 	for _, f := range h {
 		if !strings.EqualFold(f.Name, name) {
 			out = append(out, f)

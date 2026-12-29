@@ -6,104 +6,96 @@ import (
 	"fmt"
 	"net/http"
 	"path"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
 	"rosetta/store"
 )
 
-// routingRuleItem 是管理接口里的一条模型路由规则。targets 按 tier、seq 排好，tier 小的层先用。
-type routingRuleItem struct {
-	ID           int64               `json:"id"`
-	Pattern      string              `json:"pattern"`
-	Enabled      bool                `json:"enabled"`
-	Strategy     string              `json:"strategy"`
-	FallbackRest bool                `json:"fallback_rest"`
-	SortOrder    int                 `json:"sort_order"`
-	Note         string              `json:"note"`
-	UpdatedAt    *string             `json:"updated_at"`
-	Targets      []routingTargetItem `json:"targets"`
-}
+// 模型路由规则的增删改、重排和模拟。规则按 position 从小到大匹配，首条匹配的启用规则生效（store.RoutingRule）。
 
-type routingTargetItem struct {
-	Tier     int    `json:"tier"`
-	Seq      int    `json:"seq"`
-	Type     string `json:"type"`
-	TargetID string `json:"target_id"`
-	Weight   int    `json:"weight"`
+// routingRuleItem 是接口里的一条规则。
+type routingRuleItem struct {
+	ShadowedBy int64                `json:"shadowed_by"` // 完全遮挡本条的最早启用规则 ID；0 表示未发现
+	ID         int64                `json:"id"`
+	Pattern    string               `json:"pattern"`
+	Enabled    bool                 `json:"enabled"`
+	Position   int                  `json:"position"` // 只读：新规则排最后，改先后用 reorder
+	Stages     []store.RoutingStage `json:"stages"`
+	// Strategy、RebindOn 为空串表示用全局默认。
+	Strategy    string  `json:"strategy"`
+	RebindOn    string  `json:"rebind_on"`
+	OnExhausted string  `json:"on_exhausted"`
+	Note        string  `json:"note"`
+	UpdatedAt   *string `json:"updated_at"`
 }
 
 type routingRulesBody struct {
 	Rules []routingRuleItem `json:"rules"`
 }
 
+// routingRuleBody 是新增、改写一条规则的正文（整条换）。例：{"pattern":"deepseek-*","enabled":true,
+// "stages":[{"targets":[{"type":"platform","target_id":"deepseek","weight":3},{"type":"account","target_id":"mm01"}]}],
+// "strategy":"weighted_round_robin","rebind_on":"","on_exhausted":"stop","note":""}。
 type routingRuleBody struct {
-	Pattern      string              `json:"pattern"`
-	Enabled      bool                `json:"enabled"`
-	Strategy     string              `json:"strategy"`
-	FallbackRest bool                `json:"fallback_rest"`
-	SortOrder    int                 `json:"sort_order"`
-	Note         string              `json:"note"`
-	Targets      []routingTargetBody `json:"targets"`
+	Pattern     string             `json:"pattern"`
+	Enabled     bool               `json:"enabled"`
+	Stages      []routingStageBody `json:"stages"`
+	Strategy    string             `json:"strategy"`
+	RebindOn    string             `json:"rebind_on"`
+	OnExhausted string             `json:"on_exhausted"`
+	Note        string             `json:"note"`
+}
+
+const routingRuleShape = `{"pattern", "enabled", "stages", "strategy", "rebind_on", "on_exhausted", "note"}`
+
+type routingStageBody struct {
+	Targets []routingTargetBody `json:"targets"`
 }
 
 type routingTargetBody struct {
-	Tier     int    `json:"tier"`
 	Type     string `json:"type"`
 	TargetID string `json:"target_id"`
-	Weight   int    `json:"weight"`
+	Weight   *int   `json:"weight"` // 不写是 1；写了要是正整数（不想用的目标应当去掉，不靠权重 0）
 }
 
-type routingReorderBody struct {
-	IDs []int64 `json:"ids"`
+// RoutingInput 是模拟请求；可指定客户端和请求的思考档位。
+type RoutingInput struct {
+	Model  string `json:"model"`
+	Client string `json:"client"`
+	Effort string `json:"reasoning_effort"`
 }
 
-type routingSimulateBody struct {
-	Model string `json:"model"`
-}
-
-// RoutingSimulation 是 POST /api/routing/simulate 的结果：命中的规则和展开后的账号顺序，available 为假时 Reason 说原因。
+// RoutingSimulation 是 POST /api/routing/simulate 的结果：命中的规则、生效的策略和候选账号的顺序。
+// 没有规则命中时 RuleID 是 0，候选是默认计划的（全部账号）。
 type RoutingSimulation struct {
-	Model       string             `json:"model"`
-	RuleID      int64              `json:"rule_id,omitempty"`
-	RulePattern string             `json:"rule_pattern,omitempty"`
-	Fallback    bool               `json:"fallback_rest"`
+	Client      string `json:"client"`
+	RouteKey    string `json:"route_key"`
+	Next        string `json:"next"` // 未绑定时按当前轮转和冷却选中的首个尝试（占用并发前）
+	Model       string `json:"model"`
+	RuleID      int64  `json:"rule_id"`
+	RulePattern string `json:"rule_pattern"`
+	// Strategy、RebindOn、OnExhausted 是生效的值（规则没写时是全局默认）。
+	Strategy    string             `json:"strategy"`
+	RebindOn    string             `json:"rebind_on"`
+	OnExhausted string             `json:"on_exhausted"`
 	Candidates  []RoutingCandidate `json:"candidates"`
 	Warnings    []string           `json:"warnings"`
 }
 
+// RoutingCandidate 是一个候选账号；按阶段、目标、目标里的先后排。
 type RoutingCandidate struct {
-	Account   string `json:"account"`
-	Platform  string `json:"platform"`
-	Tier      int    `json:"tier"`
-	Available bool   `json:"available"`
-	Reason    string `json:"reason,omitempty"`
+	UpstreamModel string `json:"upstream_model,omitempty"`
+	Account       string `json:"account"`
+	Platform      string `json:"platform"`
+	Stage         int    `json:"stage"` // 第几阶段，从 0 起
+	// Target 是它归哪个目标（带权重）；没有规则命中、或是 fallback_all 补的末阶段时是 null。
+	Target    *store.RoutingTarget `json:"target"`
+	Available bool                 `json:"available"`
+	Reason    string               `json:"reason"` // 不可用的原因；可用时为空
 }
 
-func routingItem(r store.RoutingRule) routingRuleItem {
-	it := routingRuleItem{ID: r.ID, Pattern: r.Pattern, Enabled: r.Enabled, Strategy: r.Strategy, FallbackRest: r.FallbackRest,
-		SortOrder: r.SortOrder, Note: r.Note, UpdatedAt: stamp(r.UpdatedAt), Targets: []routingTargetItem{}}
-	for _, t := range r.Targets {
-		it.Targets = append(it.Targets, routingTargetItem{Tier: t.Tier, Seq: t.Seq, Type: t.Type, TargetID: t.TargetID, Weight: t.Weight})
-	}
-	return it
-}
-
-func (a *Admin) routingRules(w http.ResponseWriter, r *http.Request) {
-	rs, err := a.d.Store.RoutingRules(r.Context())
-	if err != nil {
-		a.storeError(w, "读取模型路由规则", err)
-		return
-	}
-	out := routingRulesBody{Rules: make([]routingRuleItem, 0, len(rs))}
-	for _, x := range rs {
-		out.Rules = append(out.Rules, routingItem(x))
-	}
-	writeJSON(w, http.StatusOK, out)
-}
-
-// routingRuleRoutes 登记模型路由规则的增删改、重排。
 func (a *Admin) routingRuleRoutes(api func(pattern string, h http.HandlerFunc)) {
 	api("GET /api/routing/rules", a.routingRules)
 	api("POST /api/routing/rules", a.addRoutingRule)
@@ -113,118 +105,128 @@ func (a *Admin) routingRuleRoutes(api func(pattern string, h http.HandlerFunc)) 
 	api("POST /api/routing/simulate", a.simulateRouting)
 }
 
-func (a *Admin) addRoutingRule(w http.ResponseWriter, r *http.Request) {
-	var b routingRuleBody
-	if !readBody(w, r, &b, `{"pattern", "enabled", "strategy", "fallback_rest", "sort_order", "note", "targets"}`) {
-		return
-	}
-	rule, err := a.ruleFromBody(r.Context(), 0, b, false)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := a.d.Store.SaveRoutingRule(r.Context(), rule); err != nil {
-		a.routingError(w, err)
-		return
-	}
-	a.writeRoutingRules(w, r)
-}
-
-func (a *Admin) updateRoutingRule(w http.ResponseWriter, r *http.Request) {
-	id, ok := parseID(w, r)
-	if !ok {
-		return
-	}
-	var b routingRuleBody
-	if !readBody(w, r, &b, `{"pattern", "enabled", "strategy", "fallback_rest", "sort_order", "note", "targets"}`) {
-		return
-	}
-	rule, err := a.ruleFromBody(r.Context(), id, b, !b.Enabled)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	if err := a.d.Store.SaveRoutingRule(r.Context(), rule); err != nil {
-		a.routingError(w, err)
-		return
-	}
-	a.writeRoutingRules(w, r)
-}
-
-func (a *Admin) deleteRoutingRule(w http.ResponseWriter, r *http.Request) {
-	id, ok := parseID(w, r)
-	if !ok {
-		return
-	}
-	if err := a.d.Store.DeleteRoutingRule(r.Context(), id); err != nil {
-		a.routingError(w, err)
-		return
-	}
-	a.writeRoutingRules(w, r)
-}
-
-func (a *Admin) reorderRoutingRules(w http.ResponseWriter, r *http.Request) {
-	var b routingReorderBody
-	if !readBody(w, r, &b, `{"ids"}`) {
-		return
-	}
-	if len(b.IDs) == 0 {
-		writeError(w, http.StatusBadRequest, "要写规则编号的顺序")
-		return
-	}
-	cur, err := a.d.Store.RoutingRules(r.Context())
-	if err != nil {
-		a.storeError(w, "读取模型路由规则", err)
-		return
-	}
-	if len(b.IDs) != len(cur) {
-		writeError(w, http.StatusBadRequest, "要按全部路由规则编号写顺序")
-		return
-	}
-	seen := map[int64]bool{}
-	have := map[int64]bool{}
-	for _, x := range cur {
-		have[x.ID] = true
-	}
-	for _, id := range b.IDs {
-		if !have[id] || seen[id] {
-			writeError(w, http.StatusBadRequest, "路由规则编号重复或不存在")
-			return
-		}
-		seen[id] = true
-	}
-	if err := a.d.Store.ReorderRoutingRules(r.Context(), b.IDs); err != nil {
-		a.routingError(w, err)
-		return
-	}
-	a.writeRoutingRules(w, r)
-}
-
-func (a *Admin) writeRoutingRules(w http.ResponseWriter, r *http.Request) {
+// routingRules 回全部规则，按先后。增删改、重排成功以后也回它。
+func (a *Admin) routingRules(w http.ResponseWriter, r *http.Request) {
 	rs, err := a.d.Store.RoutingRules(r.Context())
 	if err != nil {
-		a.storeError(w, "读取模型路由规则", err)
+		a.storeError(w, "读取路由规则", err)
 		return
 	}
 	out := routingRulesBody{Rules: make([]routingRuleItem, 0, len(rs))}
-	for _, x := range rs {
-		out.Rules = append(out.Rules, routingItem(x))
+	for i, x := range rs {
+		out.Rules = append(out.Rules, routingRuleItem{ShadowedBy: shadowedBy(rs[:i], x.Pattern), ID: x.ID, Pattern: x.Pattern, Enabled: x.Enabled, Position: x.Position, Stages: x.Stages,
+			Strategy: x.Strategy, RebindOn: x.RebindOn, OnExhausted: x.OnExhausted, Note: x.Note, UpdatedAt: stamp(x.UpdatedAt)})
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (a *Admin) routingError(w http.ResponseWriter, err error) {
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		writeError(w, http.StatusNotFound, "路由规则不存在")
-	case errors.Is(err, store.ErrExists):
-		writeError(w, http.StatusConflict, err.Error())
-	default:
-		a.storeError(w, "保存路由规则", err)
+// 对精确名直接使用路由的 glob 语义；对通配模式只在确定完全包含时提示，不能用一个样例猜测。
+func shadowedBy(above []store.RoutingRule, pattern string) int64 {
+	for _, r := range above {
+		if !r.Enabled {
+			continue
+		}
+		if !strings.ContainsAny(pattern, `*?[\`) {
+			if ok, _ := path.Match(r.Pattern, pattern); ok {
+				return r.ID
+			}
+			continue
+		}
+		prefix, ok := strings.CutSuffix(r.Pattern, "*")
+		if ok && !strings.ContainsAny(prefix, `*?[\`) && strings.HasPrefix(pattern, prefix) && !strings.ContainsAny(pattern[len(prefix):], `/\[`) {
+			return r.ID
+		}
+	}
+	return 0
+}
+
+func (a *Admin) addRoutingRule(w http.ResponseWriter, r *http.Request) { a.saveRoutingRule(w, r, 0) }
+
+func (a *Admin) updateRoutingRule(w http.ResponseWriter, r *http.Request) {
+	if id, ok := ruleID(w, r); ok {
+		a.saveRoutingRule(w, r, id)
 	}
 }
 
-func parseID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+// saveRoutingRule 新增（id 为 0，排最后）或改写一条规则（先后不变）。
+func (a *Admin) saveRoutingRule(w http.ResponseWriter, r *http.Request, id int64) {
+	var b routingRuleBody
+	if !readBody(w, r, &b, routingRuleShape) {
+		return
+	}
+	rule, err := b.rule()
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if rule.Enabled { // 停用的规则允许目标已经不在：号删了以后还能改、能停用
+		if err := a.checkTargets(r.Context(), rule); err != nil {
+			a.reply(w, "读取账号", nil, err)
+			return
+		}
+	}
+	a.routingMu.Lock()
+	defer a.routingMu.Unlock()
+	cur, err := a.d.Store.RoutingRules(r.Context())
+	if err != nil {
+		a.storeError(w, "读取路由规则", err)
+		return
+	}
+	rule.ID = id
+	if id == 0 {
+		if n := len(cur); n > 0 {
+			rule.Position = cur[n-1].Position + 1
+		}
+	} else {
+		i := slices.IndexFunc(cur, func(x store.RoutingRule) bool { return x.ID == id })
+		if i < 0 {
+			writeError(w, http.StatusNotFound, "路由规则不存在")
+			return
+		}
+		rule.Position = cur[i].Position
+	}
+	if err := a.d.Store.SaveRoutingRule(r.Context(), rule); err != nil {
+		a.storeError(w, "保存路由规则", err)
+		return
+	}
+	a.routingRules(w, r)
+}
+
+func (a *Admin) deleteRoutingRule(w http.ResponseWriter, r *http.Request) {
+	id, ok := ruleID(w, r)
+	if !ok {
+		return
+	}
+	if err := a.d.Store.DeleteRoutingRule(r.Context(), id); err != nil {
+		a.storeError(w, "删除路由规则", err)
+		return
+	}
+	a.routingRules(w, r)
+}
+
+// reorderRoutingRules 是 POST /api/routing/rules/reorder：{"ids": [...]} 要写全部规则的编号，按新的先后。
+func (a *Admin) reorderRoutingRules(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		IDs []int64 `json:"ids"`
+	}
+	if !readBody(w, r, &b, `{"ids"}`) {
+		return
+	}
+	a.routingMu.Lock()
+	defer a.routingMu.Unlock()
+	err := a.d.Store.ReorderRoutingRules(r.Context(), b.IDs)
+	switch {
+	case errors.Is(err, store.ErrNotFound): // 编号缺了、重复、不存在都是它：多半是别人刚增删过规则
+		writeError(w, http.StatusConflict, "规则已变化，请刷新后重试")
+	case err != nil:
+		a.storeError(w, "调整路由规则顺序", err)
+	default:
+		a.routingRules(w, r)
+	}
+}
+
+// ruleID 读地址里的规则编号；不是正整数时回 400。
+func ruleID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
 		writeError(w, http.StatusBadRequest, "路由规则编号要是正整数")
@@ -233,135 +235,57 @@ func parseID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	return id, true
 }
 
-// ruleFromBody 查一条提交的路由规则：模式写法、目标引用和层号、不能把同一个号放在不同层。
-func (a *Admin) ruleFromBody(ctx context.Context, id int64, b routingRuleBody, allowMissing bool) (*store.RoutingRule, error) {
-	pattern := strings.TrimSpace(b.Pattern)
-	if pattern == "" {
-		return nil, errors.New("请填写模型匹配模式")
+// rule 把正文换成规则，查写法（store.RoutingRule.Normalize）、权重、同一阶段里重复的目标。
+// 跨阶段的重复不算错：账号按首次出现的阶段算。
+func (b routingRuleBody) rule() (*store.RoutingRule, error) {
+	out := &store.RoutingRule{Pattern: b.Pattern, Enabled: b.Enabled, Strategy: b.Strategy, RebindOn: b.RebindOn,
+		OnExhausted: b.OnExhausted, Note: strings.TrimSpace(b.Note)}
+	for i, s := range b.Stages {
+		var st store.RoutingStage
+		for _, t := range s.Targets {
+			x := store.RoutingTarget{Type: t.Type, TargetID: strings.TrimSpace(t.TargetID), Weight: 1}
+			if t.Weight != nil {
+				if x.Weight = *t.Weight; x.Weight <= 0 {
+					return nil, fmt.Errorf("第 %d 阶段：目标 %s 的权重要是正整数，不能是 %d", i+1, x.TargetID, x.Weight)
+				}
+			}
+			if slices.ContainsFunc(st.Targets, func(y store.RoutingTarget) bool { return y.Type == x.Type && y.TargetID == x.TargetID }) {
+				return nil, fmt.Errorf("第 %d 阶段：目标 %s 重复", i+1, x.TargetID)
+			}
+			st.Targets = append(st.Targets, x)
+		}
+		out.Stages = append(out.Stages, st)
 	}
-	if _, err := path.Match(pattern, ""); err != nil {
-		return nil, fmt.Errorf("模型匹配模式 %q 写法不对：%v", pattern, err)
-	}
-	strategy := cmpOr(b.Strategy, "round_robin")
-	if strategy != "round_robin" {
-		return nil, fmt.Errorf("路由策略 %q 不支持，目前只支持 round_robin", strategy)
-	}
-	if len(b.Targets) == 0 {
-		return nil, errors.New("每一层至少要有一个目标（平台或账号）")
-	}
+	return out, out.Normalize()
+}
+
+// checkTargets 查规则的目标都在：平台要编进本程序，账号要在库里。
+func (a *Admin) checkTargets(ctx context.Context, r *store.RoutingRule) error {
 	accts, err := a.d.Store.Accounts(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	byID := make(map[string]store.Account, len(accts))
-	platforms := map[string]bool{}
-	if a.d.Platforms != nil {
-		for _, p := range a.d.Platforms() {
-			platforms[p.Name] = true
-		}
-	}
-	for _, x := range accts {
-		byID[x.ID] = x
-		if x.Platform != "" {
-			platforms[x.Platform] = true
-		}
-	}
-	tiers := map[int]bool{}
-	targets := make([]store.RoutingTarget, 0, len(b.Targets))
-	seqs := map[int]int{}
-	seenTargets := map[string]bool{}
-	accountTier := map[string]int{}
-	for _, t := range b.Targets {
-		if t.Tier < 0 {
-			return nil, errors.New("层号不能是负数")
-		}
-		if t.Type != store.RoutingPlatform && t.Type != store.RoutingAccount {
-			return nil, fmt.Errorf("路由目标类型 %q 不认识，要写 platform 或 account", t.Type)
-		}
-		t.TargetID = strings.TrimSpace(t.TargetID)
-		if t.TargetID == "" {
-			return nil, errors.New("路由目标要写平台名或账号名")
-		}
-		if t.Weight < 0 {
-			return nil, fmt.Errorf("目标 %s 的权重不能是负数", t.TargetID)
-		}
-		tk := targetKey(t.Type, t.TargetID)
-		if seenTargets[tk] {
-			return nil, fmt.Errorf("目标 %s %s 重复出现在规则里", t.Type, t.TargetID)
-		}
-		seenTargets[tk] = true
-		var ids []string
-		switch t.Type {
-		case store.RoutingAccount:
-			if _, ok := byID[t.TargetID]; !ok {
-				if !allowMissing {
-					return nil, fmt.Errorf("账号 %s 不存在", t.TargetID)
+	for _, s := range r.Stages {
+		for _, t := range s.Targets {
+			if t.Type == store.RoutingPlatform {
+				if _, ok := a.typeDoc(KindPlatform, t.TargetID); !ok {
+					return badRequest("平台 " + t.TargetID + " 不存在")
 				}
-			} else {
-				ids = []string{t.TargetID}
-			}
-		case store.RoutingPlatform:
-			if !platforms[t.TargetID] && !allowMissing {
-				return nil, fmt.Errorf("平台 %s 不在平台目录里", t.TargetID)
-			}
-			for _, x := range accts {
-				if x.Platform == t.TargetID {
-					ids = append(ids, x.ID)
-				}
+			} else if !slices.ContainsFunc(accts, func(x store.Account) bool { return x.ID == t.TargetID }) {
+				return badRequest("账号 " + t.TargetID + " 不存在")
 			}
 		}
-		for _, aid := range ids {
-			if old, ok := accountTier[aid]; ok && old == t.Tier {
-				return nil, fmt.Errorf("账号 %s 在同一层重复出现", aid)
-			} else if !ok || t.Tier < old {
-				// 允许前一层写显式账号、后一层写它所在的平台（展开时取最小层，见 app.ruleTiers）。
-				accountTier[aid] = t.Tier
-			}
-		}
-		tiers[t.Tier] = true
-		targets = append(targets, store.RoutingTarget{Tier: t.Tier, Seq: seqs[t.Tier], Type: t.Type, TargetID: t.TargetID, Weight: t.Weight})
-		seqs[t.Tier]++
 	}
-	ordered := make([]int, 0, len(tiers))
-	for t := range tiers {
-		ordered = append(ordered, t)
-	}
-	sort.Ints(ordered)
-	for i, t := range ordered {
-		if i != t {
-			return nil, fmt.Errorf("层号要从 0 连续排，不能跳过第 %d 层", i)
-		}
-	}
-	sort.SliceStable(targets, func(i, j int) bool {
-		if targets[i].Tier != targets[j].Tier {
-			return targets[i].Tier < targets[j].Tier
-		}
-		return targets[i].Seq < targets[j].Seq
-	})
-	for i := range targets {
-		if targets[i].Weight == 0 {
-			targets[i].Weight = 1
-		}
-	}
-	return &store.RoutingRule{ID: id, Pattern: pattern, Enabled: b.Enabled, Strategy: strategy, FallbackRest: b.FallbackRest,
-		SortOrder: b.SortOrder, Note: strings.TrimSpace(b.Note), Targets: targets}, nil
+	return nil
 }
 
-func targetKey(typ, id string) string { return typ + "\x00" + id }
-
-func cmpOr(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
-}
-
+// simulateRouting 是 POST /api/routing/simulate：{"model": 客户端请求的模型名}（Deps.SimulateRouting）。
 func (a *Admin) simulateRouting(w http.ResponseWriter, r *http.Request) {
 	if a.d.SimulateRouting == nil {
 		writeError(w, http.StatusNotFound, "不支持路由模拟")
 		return
 	}
-	var b routingSimulateBody
+	var b RoutingInput
 	if !readBody(w, r, &b, `{"model"}`) {
 		return
 	}
@@ -370,16 +294,19 @@ func (a *Admin) simulateRouting(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "请填写模型名")
 		return
 	}
-	res, err := a.d.SimulateRouting(r.Context(), model)
+	b.Model = model
+	if b.Client != "" {
+		if _, ok := a.typeDoc(KindClient, b.Client); !ok {
+			writeError(w, http.StatusBadRequest, "不认识的客户端 "+b.Client)
+			return
+		}
+	}
+	res, err := a.d.SimulateRouting(r.Context(), b)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		a.storeError(w, "模拟路由", err)
 		return
 	}
-	if res.Candidates == nil {
-		res.Candidates = []RoutingCandidate{}
-	}
-	if res.Warnings == nil {
-		res.Warnings = []string{}
-	}
+	res.Candidates = append([]RoutingCandidate{}, res.Candidates...)
+	res.Warnings = append([]string{}, res.Warnings...)
 	writeJSON(w, http.StatusOK, res)
 }

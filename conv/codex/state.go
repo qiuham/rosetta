@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // wsState 是记在会话状态里的东西：交互式 WebSocket 的增量续传状态，加上传输层临时回退/整会话禁用。
@@ -25,7 +25,7 @@ type wsState struct {
 	TurnState string `json:"turn_state,omitempty"`
 }
 
-func decodeState(s *plugin.Session) wsState {
+func decodeState(s *convert.Session) wsState {
 	if s == nil || len(s.Data) == 0 {
 		return wsState{}
 	}
@@ -79,7 +79,7 @@ type turnTracker struct {
 	failDirty bool // 失败也要写回（新接受 token 或 fallback/TUI 字段实际变化）
 }
 
-func newTurnTracker(a *plugin.Attempt, turn string, owns bool) *turnTracker {
+func newTurnTracker(a *convert.Attempt, turn string, owns bool) *turnTracker {
 	if !owns {
 		return nil
 	}

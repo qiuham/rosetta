@@ -65,6 +65,7 @@ type UsageWindow struct {
 
 // Usage 是一个账号一个窗口的用量。
 type Usage struct {
+	Gen     uint64 // 写回时校验账号世代，0 表示不指定。
 	Account string
 	UsageWindow
 	SeenAt time.Time // 从哪个时刻的回复里看到的

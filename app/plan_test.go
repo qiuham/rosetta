@@ -12,7 +12,7 @@ import (
 	"rosetta/testsupport/fakeapi"
 )
 
-// 订阅套餐（v4-plans）：查额度时插件从回复里认出套餐，记进数据库。全用假上游。
+// 订阅套餐（v4-plans）：查额度时平台从回复里认出套餐，记进数据库。全用假上游。
 
 // waitPlan 等号 id 的套餐记进数据库（reporter 经 Recorder 异步写），直到是 want。
 func waitPlan(t *testing.T, gw *app.Gateway, id, want string) {

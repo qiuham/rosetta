@@ -6,11 +6,11 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
@@ -29,7 +29,7 @@ import (
 
 // codexReader 是 HTTP 时的两种读者（reader、rawReader）：WebSocket 读者把 SSE 事件交给它们。
 type codexReader interface {
-	plugin.UpstreamReader[ir.Event]
+	convert.UpstreamReader[ir.Event]
 	done() bool          // 见过正常的结束事件
 	setTurnState(string) // 本轮已接受的 x-codex-turn-state（同一请求重试标记用）
 	respID() string      // 上游回复编号（成功时写回会话状态）
@@ -49,7 +49,7 @@ type wsReader struct {
 	body       *officialBody
 	raw        bool // 回复直通：事件写成 SSE 给客户端
 	sent       bool // 发过正式请求帧
-	scratch    plugin.Step[ir.Event]
+	scratch    convert.Step[ir.Event]
 	// 交互式的主请求（tui.go）：plan 是怎么发的，track 读回答的摘要，读完时把会话状态交给核心（Step.Session）。
 	// cont：这次只发了增量（带 previous_response_id）；上游说找不到上一个回复时同节点再试一次（核心已经忘掉状态、
 	// 关掉连接，再试时新开、发完整历史；照官方：previous_response_not_found 算可重试，sub2api 去掉 previous_response_id 重放）。
@@ -78,8 +78,8 @@ type httpFallback struct {
 	tracker *turnTracker
 }
 
-// ReadHead 见 plugin.UpstreamReader：先让内层 reader 读回复头，再观测 turn-state 并让内层用本轮生效值。
-func (r *httpFallback) ReadHead(status int, h plugin.Header) plugin.Head {
+// ReadHead 见 convert.UpstreamReader：先让内层 reader 读回复头，再观测 turn-state 并让内层用本轮生效值。
+func (r *httpFallback) ReadHead(status int, h convert.Header) convert.Head {
 	head := r.codexReader.ReadHead(status, h)
 	if tok := h.Get("x-codex-turn-state"); tok != "" && r.tracker != nil {
 		r.tracker.observe(tok)
@@ -90,8 +90,8 @@ func (r *httpFallback) ReadHead(status int, h plugin.Header) plugin.Head {
 	return head
 }
 
-// Finish 见 plugin.UpstreamReader。
-func (r *httpFallback) Finish(out *plugin.Step[ir.Event]) bool {
+// Finish 见 convert.UpstreamReader。
+func (r *httpFallback) Finish(out *convert.Step[ir.Event]) bool {
 	complete := r.codexReader.Finish(out)
 	if complete && out.Failure == nil && r.tracker != nil {
 		r.tracker.setResp(r.codexReader.respID())
@@ -102,7 +102,7 @@ func (r *httpFallback) Finish(out *plugin.Step[ir.Event]) bool {
 	return complete
 }
 
-// FailureSession 见 plugin.FailureState。
+// FailureSession 见 convert.FailureState。
 func (r *httpFallback) FailureSession() []byte { return r.tracker.failureBytes() }
 
 // 握手禁用和临时回退用的常量。
@@ -134,8 +134,8 @@ func fallbackCooldown(o *Options) time.Duration {
 // carryRetryMarks 在 RetrySame 的新信号里保留本次尝试已有的全部重试标记（WS 回退/禁用、turn-state、删思考块、
 // 凭据已刷新）：HTTP 回退或 WS 重试再遇到别的可重试错误时，核心会用新信号的 Marks 整体替换 Attempt.Marks，
 // 不能因此弹回 WebSocket、丢 turn-state、重新带上思考块或重复刷新凭据。
-func carryRetryMarks(sig plugin.Signal, marks []string) plugin.Signal {
-	if sig.Then != plugin.RetrySame {
+func carryRetryMarks(sig convert.Signal, marks []string) convert.Signal {
+	if sig.Then != convert.RetrySame {
 		return sig
 	}
 	for _, m := range marks {
@@ -155,9 +155,9 @@ func containsMark(marks []string, want string) bool {
 	return false
 }
 
-// ReadHead 见 plugin.UpstreamReader：握手的回复（101 或别的状态码）。复用连接时核心交回的是建连时缓存的旧握手头，
+// ReadHead 见 convert.UpstreamReader：握手的回复（101 或别的状态码）。复用连接时核心交回的是建连时缓存的旧握手头，
 // 不当作本轮 token 来源（官方 connect_websocket 传的 turn_state 是 None）。
-func (w *wsReader) ReadHead(status int, h plugin.Header) plugin.Head {
+func (w *wsReader) ReadHead(status int, h convert.Header) convert.Head {
 	w.headStatus = status
 	if !w.reused && status == statusSwitchingProtocols {
 		if s := h.Get("x-codex-turn-state"); s != "" {
@@ -179,13 +179,13 @@ func (w *wsReader) ReadHead(status int, h plugin.Header) plugin.Head {
 	return head
 }
 
-// Classify 见 plugin.UpstreamReader：握手回的不是 101。握手 426 是 Codex 的整会话禁用 WebSocket（HttpFallback::Session）：
+// Classify 见 convert.UpstreamReader：握手回的不是 101。握手 426 是 Codex 的整会话禁用 WebSocket（HttpFallback::Session）：
 // 保留原来的 Failure 格式，覆盖成同节点改走 HTTP 的重试，并把这个节点上的会话记 ws_disabled；HTTP POST 426 和流内包装
 // 426 都不走这里（流内走 Feed 的 w.main.Classify）。
-func (w *wsReader) Classify(e *plugin.ErrReply) plugin.Verdict {
+func (w *wsReader) Classify(e *convert.ErrReply) convert.Verdict {
 	v := w.main.Classify(e)
 	if e.Status == statusUpgradeRequired && w.headStatus != statusSwitchingProtocols {
-		sig := plugin.Signal{Then: plugin.RetrySame, Times: 1, Marks: []string{MarkWSDisable}, Reason: "codex.ws-426"}
+		sig := convert.Signal{Then: convert.RetrySame, Times: 1, Marks: []string{MarkWSDisable}, Reason: "codex.ws-426"}
 		sig = withTurnState(carryRetryMarks(sig, w.marks), w.turnState)
 		if w.ownsState && w.tracker != nil {
 			w.tracker.setDisabled()
@@ -196,10 +196,10 @@ func (w *wsReader) Classify(e *plugin.ErrReply) plugin.Verdict {
 	return v
 }
 
-// Finish 见 plugin.UpstreamReader：对方关了连接或读完了。预热没完、或正式请求一个字没回就断了（还没往客户端写东西）时，
+// Finish 见 convert.UpstreamReader：对方关了连接或读完了。预热没完、或正式请求一个字没回就断了（还没往客户端写东西）时，
 // 叫核心在同一个号上改用 HTTP 再试一次（MarkWSFallback），并记 5 分钟临时回退状态。正常成功时清掉旧的临时回退状态
 // （交互式由 record 写新 wsState；非跟踪请求只在状态里带过 fallback 时清，避免 TUI 附带请求误抹主请求状态）。
-func (w *wsReader) Finish(out *plugin.Step[ir.Event]) bool {
+func (w *wsReader) Finish(out *convert.Step[ir.Event]) bool {
 	complete := w.sent && w.main.Finish(out)
 	if !complete && !w.flushed && !out.Flush && out.Failure == nil {
 		w.fallback(out, "上游的流没结束就断了")
@@ -224,14 +224,14 @@ func (w *wsReader) Finish(out *plugin.Step[ir.Event]) bool {
 
 // WSTooLarge 见核心的可选 WebSocket 发送上限钩子：握手声明的单条上限比要发的消息小，照官方 WebsocketMessageTooLarge
 // 改走 HTTP（同无输出断连的回退信号）。
-func (w *wsReader) WSTooLarge(out *plugin.Step[ir.Event]) {
+func (w *wsReader) WSTooLarge(out *convert.Step[ir.Event]) {
 	w.fallback(out, "上游的 WebSocket 消息超过上限")
 }
 
 // fallback 把“还没往客户端写东西就失败”记成临时回退 HTTP 的信号。
-func (w *wsReader) fallback(out *plugin.Step[ir.Event], msg string) {
-	out.Failure = &plugin.Failure{Status: 502, Code: plugin.CodeAPI, Message: msg} // 同核心的空回复（core/attempt.go）；改用 HTTP 再试是信号的事，客户端看到的文字不变
-	sig := plugin.Signal{Then: plugin.RetrySame, Times: 1, Marks: []string{MarkWSFallback}, Reason: MarkWSFallback}
+func (w *wsReader) fallback(out *convert.Step[ir.Event], msg string) {
+	out.Failure = &convert.Failure{Status: 502, Code: convert.CodeAPI, Message: msg} // 同核心的空回复（core/attempt.go）；改用 HTTP 再试是信号的事，客户端看到的文字不变
+	sig := convert.Signal{Then: convert.RetrySame, Times: 1, Marks: []string{MarkWSFallback}, Reason: MarkWSFallback}
 	sig = withTurnState(carryRetryMarks(sig, w.marks), w.turnState)
 	if w.ownsState && w.tracker != nil {
 		w.tracker.setTempFallback(w.now, w.cooldown)
@@ -240,14 +240,14 @@ func (w *wsReader) fallback(out *plugin.Step[ir.Event], msg string) {
 	out.Signal = sig
 }
 
-// FailureSession 见 plugin.FailureState：WS 失败（不走 Finish 的读错/超时等）也要写回 token/状态变化，写前清 TUI 字段。
+// FailureSession 见 convert.FailureState：WS 失败（不走 Finish 的读错/超时等）也要写回 token/状态变化，写前清 TUI 字段。
 func (w *wsReader) FailureSession() []byte { return w.tracker.failureBytes() }
 
 // withExhaustedFallback 给正式请求里的 RetrySame 信号挂上“重试耗尽改走 HTTP”的后备信号；Retry-After 超过冷却时延长冷却。
 // lostPrev（补完整历史重试）不挂；预热阶段不挂。
-func (w *wsReader) withExhaustedFallback(out *plugin.Step[ir.Event]) {
+func (w *wsReader) withExhaustedFallback(out *convert.Step[ir.Event]) {
 	sig := &out.Signal
-	if !w.sent || sig.Then != plugin.RetrySame || sig.Exhausted != nil || sig.Reason == prevNotFound ||
+	if !w.sent || sig.Then != convert.RetrySame || sig.Exhausted != nil || sig.Reason == prevNotFound ||
 		containsMark(sig.Marks, MarkWSFallback) || containsMark(sig.Marks, MarkWSDisable) {
 		return
 	}
@@ -255,7 +255,7 @@ func (w *wsReader) withExhaustedFallback(out *plugin.Step[ir.Event]) {
 	if sig.Wait > delay {
 		delay = sig.Wait
 	}
-	fb := plugin.Signal{Then: plugin.RetrySame, Times: 1, Marks: []string{MarkWSFallback}, Reason: MarkWSFallback, Wait: sig.Wait}
+	fb := convert.Signal{Then: convert.RetrySame, Times: 1, Marks: []string{MarkWSFallback}, Reason: MarkWSFallback, Wait: sig.Wait}
 	fb = withTurnState(carryRetryMarks(fb, sig.Marks), w.turnState)
 	if w.ownsState && w.tracker != nil {
 		st := w.tracker.base
@@ -265,8 +265,8 @@ func (w *wsReader) withExhaustedFallback(out *plugin.Step[ir.Event]) {
 	sig.Exhausted = &fb
 }
 
-// Feed 见 plugin.UpstreamReader：一条消息。
-func (w *wsReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+// Feed 见 convert.UpstreamReader：一条消息。
+func (w *wsReader) Feed(ev convert.RawEvent, out *convert.Step[ir.Event]) {
 	body := jsonv.ParseBody(ev.Frame)
 	n := body.JSON
 	typ := responses.StrField(n, "type")
@@ -299,7 +299,7 @@ func (w *wsReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 		w.prewarm(sev, n, out)
 		return
 	}
-	re := plugin.RawEvent{Value: sev}
+	re := convert.RawEvent{Value: sev}
 	if w.raw {
 		re.Frame = sse.EncodeEvent(nil, sev)
 	}
@@ -371,7 +371,7 @@ func (w *wsReader) setTurnStateFrom(n *jsonv.Node) {
 }
 
 // record 读交互式主请求的回答（输出项、回复编号），读完时把会话状态交给核心（tui.go）。
-func (w *wsReader) record(typ string, n *jsonv.Node, out *plugin.Step[ir.Event]) {
+func (w *wsReader) record(typ string, n *jsonv.Node, out *convert.Step[ir.Event]) {
 	if w.track == nil {
 		if typ == "response.completed" && out.Failure == nil {
 			if id := responses.StrField(responses.ObjField(n, "response"), "id"); id != "" {
@@ -396,15 +396,15 @@ func (w *wsReader) record(typ string, n *jsonv.Node, out *plugin.Step[ir.Event])
 }
 
 // lostPrev：只发了增量、上游说找不到上一个回复（previous_response_not_found）时，同节点再试一次（见 wsReader.cont）。
-func (w *wsReader) lostPrev(frame []byte, out *plugin.Step[ir.Event]) {
+func (w *wsReader) lostPrev(frame []byte, out *convert.Step[ir.Event]) {
 	if w.cont && out.Failure != nil && !isContextFailure(out.Failure) && bytes.Contains(frame, []byte(prevNotFound)) {
-		sig := plugin.Signal{Then: plugin.RetrySame, Times: 1, Marks: append([]string(nil), out.Signal.Marks...), Reason: prevNotFound}
+		sig := convert.Signal{Then: convert.RetrySame, Times: 1, Marks: append([]string(nil), out.Signal.Marks...), Reason: prevNotFound}
 		out.Signal = withTurnState(carryRetryMarks(sig, w.marks), w.turnState)
 	}
 }
 
 // isContextFailure 报告失败是不是规范化的上下文超限错误；这类错误不能改回重试。
-func isContextFailure(f *plugin.Failure) bool {
+func isContextFailure(f *convert.Failure) bool {
 	if f == nil {
 		return false
 	}
@@ -416,13 +416,13 @@ func isContextFailure(f *plugin.Failure) bool {
 const prevNotFound = "previous_response_not_found"
 
 // prewarm 读预热的回复：事件不要，只要失败和用量窗口；结束时发正式请求帧。
-func (w *wsReader) prewarm(sev *sse.Event, n *jsonv.Node, out *plugin.Step[ir.Event]) {
+func (w *wsReader) prewarm(sev *sse.Event, n *jsonv.Node, out *convert.Step[ir.Event]) {
 	s := &w.scratch
 	clear(s.Events)
-	s.Events, s.Raw, s.Meter, s.Failure, s.Signal = s.Events[:0], s.Raw[:0], s.Meter[:0], nil, plugin.Signal{}
-	w.warm.Feed(plugin.RawEvent{Value: sev}, s)
+	s.Events, s.Raw, s.Meter, s.Failure, s.Signal = s.Events[:0], s.Raw[:0], s.Meter[:0], nil, convert.Signal{}
+	w.warm.Feed(convert.RawEvent{Value: sev}, s)
 	for _, m := range s.Meter {
-		if m.Scope == plugin.PerAttempt { // 用量窗口要；预热回复的 token 用量不算这个请求的（正式请求的回复另有）
+		if m.Scope == convert.PerAttempt { // 用量窗口要；预热回复的 token 用量不算这个请求的（正式请求的回复另有）
 			out.Meter = append(out.Meter, m)
 		}
 	}
@@ -435,7 +435,7 @@ func (w *wsReader) prewarm(sev *sse.Event, n *jsonv.Node, out *plugin.Step[ir.Ev
 	}
 	id := responses.StrField(responses.ObjField(n, "response"), "id")
 	if id == "" {
-		out.Failure = &plugin.Failure{Status: 502, Code: plugin.CodeAPI, Message: "预热的回复没有编号"}
+		out.Failure = &convert.Failure{Status: 502, Code: convert.CodeAPI, Message: "预热的回复没有编号"}
 		return
 	}
 	w.sent = true
@@ -444,12 +444,12 @@ func (w *wsReader) prewarm(sev *sse.Event, n *jsonv.Node, out *plugin.Step[ir.Ev
 
 // wrappedError 把包着状态码的错误换成 HTTP 的错误回复：状态码、回复头（frame 里的 headers，和 error.headers）、
 // 错误体 {"error":{…}}。状态码是 2xx 时不算错误（照官方）。
-func wrappedError(n *jsonv.Node) (*plugin.ErrReply, bool) {
+func wrappedError(n *jsonv.Node) (*convert.ErrReply, bool) {
 	st, err := strconv.Atoi(n.Get("status").Num())
 	if err != nil || st >= 200 && st < 300 {
 		return nil, false
 	}
-	e := &plugin.ErrReply{Status: st}
+	e := &convert.ErrReply{Status: st}
 	for _, hs := range []*jsonv.Node{responses.ObjField(responses.ObjField(n, "error"), "headers"), responses.ObjField(n, "headers")} {
 		if hs == nil || hs.Kind() != jsonv.KindObject {
 			continue
@@ -460,7 +460,7 @@ func wrappedError(n *jsonv.Node) (*plugin.ErrReply, bool) {
 			if v.Kind() == jsonv.KindString {
 				val = v.Str()
 			}
-			e.Header = append(e.Header, plugin.Field{Name: hs.Key(i), Value: val})
+			e.Header = append(e.Header, convert.Field{Name: hs.Key(i), Value: val})
 		}
 	}
 	// 选内层错误：error 有内容时优先，否则 body.error；空对象也当作没有字段。
@@ -541,10 +541,10 @@ func appendOuterErrorFields(b []byte, n *jsonv.Node, first *bool) []byte {
 // {"plan_type","rate_limits":{"primary":{"used_percent","window_minutes","reset_after_seconds","reset_at"},"secondary":…}} →
 // X-Codex-Plan-Type、X-Codex-Primary-Used-Percent、-Window-Minutes、-Reset-After-Seconds、-Reset-At（secondary 同样）。
 // 计量（usageMeters）和回复直通时给客户端的头都用它。credits、promo 等别的字段不换（推断客户端用不上）。
-func rateLimitHeader(n *jsonv.Node) plugin.Header {
-	var h plugin.Header
+func rateLimitHeader(n *jsonv.Node) convert.Header {
+	var h convert.Header
 	if p := responses.StrField(n, "plan_type"); p != "" {
-		h = append(h, plugin.Field{Name: "X-Codex-Plan-Type", Value: p})
+		h = append(h, convert.Field{Name: "X-Codex-Plan-Type", Value: p})
 	}
 	rl := responses.ObjField(n, "rate_limits")
 	for _, k := range []string{"Primary", "Secondary"} {
@@ -555,7 +555,7 @@ func rateLimitHeader(n *jsonv.Node) plugin.Header {
 		for _, f := range [...][2]string{{"used_percent", "Used-Percent"}, {"window_minutes", "Window-Minutes"},
 			{"reset_after_seconds", "Reset-After-Seconds"}, {"reset_at", "Reset-At"}} {
 			if v := win.Get(f[0]); v != nil && v.Kind() == jsonv.KindNumber {
-				h = append(h, plugin.Field{Name: "X-Codex-" + k + "-" + f[1], Value: v.Num()})
+				h = append(h, convert.Field{Name: "X-Codex-" + k + "-" + f[1], Value: v.Num()})
 			}
 		}
 	}
@@ -576,8 +576,8 @@ func turnStateOf(marks []string) string {
 }
 
 // withTurnState：同节点再试的信号带上这次回复的 x-codex-turn-state（盖掉旧尝试带来的）。
-func withTurnState(sig plugin.Signal, state string) plugin.Signal {
-	if state == "" || sig.Then != plugin.RetrySame {
+func withTurnState(sig convert.Signal, state string) convert.Signal {
+	if state == "" || sig.Then != convert.RetrySame {
 		return sig
 	}
 	marks := make([]string, 0, len(sig.Marks)+1)

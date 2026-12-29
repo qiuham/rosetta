@@ -1,10 +1,8 @@
 import * as React from "react"
-import { GitCompareIcon } from "lucide-react"
 
 import { hunks, lineDiff, listDiff, tableDiff, tableRows, type Line } from "@/components/options-form/diff"
 import { brief, diffShape, durationText, isMap, kindOf, type JSONSchema } from "@/components/options-form/schema"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { cn } from "@/lib/utils"
 
 const addCls = "bg-green-500/15 text-green-800 dark:text-green-300"
@@ -112,26 +110,5 @@ export function DiffView({ schema, before, after }: { schema: JSONSchema; before
     <p className="font-mono text-xs" data-diff="value">
       <span className="text-red-700 line-through dark:text-red-300">{valueText(schema, before)}</span> → <span className="text-green-800 dark:text-green-300">{valueText(schema, after)}</span>
     </p>
-  )
-}
-
-/** “对比官方”小按钮（只看，不改值）：打开对话框，显示官方默认 → 当前生效的值。 */
-export function CompareButton({ schema, title, base, current }: { schema: JSONSchema; title: string; base: unknown; current: unknown }) {
-  const [open, setOpen] = React.useState(false)
-  const same = JSON.stringify(base ?? null) === JSON.stringify(current ?? null)
-  return (
-    <>
-      <Button type="button" variant="ghost" size="xs" className="text-muted-foreground" aria-label={`${title} 对比官方`} onClick={() => setOpen(true)}>
-        <GitCompareIcon data-icon="inline-start" />对比官方
-      </Button>
-      {open ? (
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogContent className="sm:max-w-3xl">
-            <DialogHeader><DialogTitle>{title}</DialogTitle></DialogHeader>
-            {same ? <p className="text-sm text-muted-foreground">与官方相同</p> : <DiffView schema={schema} before={base} after={current} />}
-          </DialogContent>
-        </Dialog>
-      ) : null}
-    </>
   )
 }

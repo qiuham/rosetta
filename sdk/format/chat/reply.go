@@ -4,10 +4,10 @@ import (
 	"strconv"
 	"strings"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
@@ -297,9 +297,9 @@ func (e *replyEncoder) head(status int, ctype string) {
 		return
 	}
 	e.headDone = true
-	h := plugin.Header{{Name: "Content-Type", Value: ctype}}
+	h := convert.Header{{Name: "Content-Type", Value: ctype}}
 	if strings.HasPrefix(ctype, "text/event-stream") {
-		h = append(plugin.Header{{Name: "Cache-Control", Value: "no-cache"}}, h...)
+		h = append(convert.Header{{Name: "Cache-Control", Value: "no-cache"}}, h...)
 	}
 	e.out.Head(status, h)
 }

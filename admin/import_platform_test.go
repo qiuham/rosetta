@@ -1,13 +1,9 @@
 package admin_test
 
-import (
-	"testing"
+import "testing"
 
-	"rosetta/admin"
-)
-
-// 导入 sub2api 的 API Key 号（v5-deepseek）：按号的平台挂适用它的插件（deepseek → DeepSeek 插件，地址照写、格式 chat）；
-// 没有插件适用的平台（智谱、Kimi、写了别的地址的 OpenAI……）不导入，原因“暂无插件”；官方地址的 anthropic 号挂 Anthropic。
+// 导入 sub2api 的 API Key 号：平台照写（deepseek 地址照写、格式 chat）；本程序没有的平台、不收 key 的平台、
+// 自定义地址的 anthropic 号不导入，写原因。
 func TestImportPlatform(t *testing.T) {
 	e, _ := newOAuthEnv(t)
 	key := func(name, platform, base string) map[string]any {
@@ -20,10 +16,12 @@ func TestImportPlatform(t *testing.T) {
 		key("km", "kimi", "https://api.moonshot.cn/v1"),
 		key("oai", "openai", "https://api.openai.com"),
 		key("ant", "anthropic", ""),
+		key("relay", "anthropic", "https://relay.example.invalid"),
 	}}
 	rows := postImport(t, e, true, map[string]any{"sources": []source{{Name: "粘贴", Data: jsonOf(map[string]any{"data": export})}}})
-	for k, w := range map[string]string{"粘贴#1": "add deepseek", "粘贴#2": "fail 暂无插件", "粘贴#3": "fail 暂无插件",
-		"粘贴#4": "fail 暂无插件", "粘贴#5": "add anthropic"} {
+	for k, w := range map[string]string{"粘贴#1": "add deepseek", "粘贴#2": "fail 暂不支持平台 zhipu", "粘贴#3": "fail 暂不支持平台 kimi",
+		"粘贴#4": "fail 平台 OpenAI 不支持 apikey 账号", "粘贴#5": "add anthropic",
+		"粘贴#6": "fail 不支持自定义地址的 Anthropic API Key 账号"} {
 		got := rows[k].Action + " " + rows[k].Platform
 		if rows[k].Action != "add" {
 			got = rows[k].Action + " " + rows[k].Reason
@@ -37,12 +35,12 @@ func TestImportPlatform(t *testing.T) {
 		t.Errorf("号 ds：%+v", a)
 	}
 	if _, ok := as["zp"]; ok {
-		t.Error("智谱暂无插件，不该导入")
+		t.Error("没有智谱平台，不该导入")
 	}
 }
 
 // 导入 sub2api 的 DeepSeek 号按上游协议（credentials.api_protocol）定格式：anthropic → claude（地址照写），
-// responses → responses（地址空着，用插件默认），chat_completions、adaptive、没写 → chat（地址补 /v1）。
+// responses → responses（地址空着，用平台默认），chat_completions、adaptive、没写 → chat（地址补 /v1）。
 // 11-29 线上导入的号是 anthropic 协议，以前一律导成 chat、地址拼成 …/anthropic/v1，发不出去。
 func TestImportProtocol(t *testing.T) {
 	e, _ := newOAuthEnv(t)
@@ -81,23 +79,6 @@ func TestImportProtocol(t *testing.T) {
 	} {
 		if a := as[id]; a.Format != w[0] || a.BaseURL != w[1] {
 			t.Errorf("号 %s：格式 %q 地址 %q，要 %q %q", id, a.Format, a.BaseURL, w[0], w[1])
-		}
-	}
-}
-
-// GuessPlatform：插件只有一个平台时是这个平台；几个时平台名对得上用它，对不上是空串（要人选）。
-func TestGuessPlatform(t *testing.T) {
-	multi := admin.PluginDoc{Platforms: []admin.PlatformDoc{{Name: "a"}, {Name: "b"}}}
-	for _, c := range []struct {
-		d         admin.PluginDoc
-		hint, out string
-	}{
-		{multi, "A", "a"},
-		{multi, "x", ""},
-		{admin.PluginDoc{Platforms: []admin.PlatformDoc{{Name: "a"}}}, "x", "a"},
-	} {
-		if got := admin.GuessPlatform(c.d, c.hint); got != c.out {
-			t.Errorf("%q：%q，要 %q", c.hint, got, c.out)
 		}
 	}
 }

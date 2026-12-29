@@ -5,10 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/errtab"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 )
 
 func TestClassify(t *testing.T) {
@@ -32,25 +32,25 @@ func TestClassify(t *testing.T) {
 		name   string
 		status int
 		body   string
-		want   plugin.Signal
+		want   convert.Signal
 	}{
-		{"没有 details 的 429", 429, ge("RESOURCE_EXHAUSTED", ""), plugin.Signal{Then: plugin.Return, Reason: reasonBare429}},
-		{"details 是空数组", 429, ge("RESOURCE_EXHAUSTED", `[]`), plugin.Signal{Then: plugin.Return, Reason: reasonBare429}},
-		{"details 是空对象", 429, ge("RESOURCE_EXHAUSTED", `{}`), plugin.Signal{Then: plugin.Return, Reason: reasonBare429}},
-		{"details 是 null", 429, ge("RESOURCE_EXHAUSTED", `null`), plugin.Signal{Then: plugin.Return, Reason: reasonBare429}},
-		{"不是 JSON 的 429", 429, `<html>`, plugin.Signal{Then: plugin.Return, Reason: reasonBare429}},
+		{"没有 details 的 429", 429, ge("RESOURCE_EXHAUSTED", ""), convert.Signal{Then: convert.Return, Reason: reasonBare429}},
+		{"details 是空数组", 429, ge("RESOURCE_EXHAUSTED", `[]`), convert.Signal{Then: convert.Return, Reason: reasonBare429}},
+		{"details 是空对象", 429, ge("RESOURCE_EXHAUSTED", `{}`), convert.Signal{Then: convert.Return, Reason: reasonBare429}},
+		{"details 是 null", 429, ge("RESOURCE_EXHAUSTED", `null`), convert.Signal{Then: convert.Return, Reason: reasonBare429}},
+		{"不是 JSON 的 429", 429, `<html>`, convert.Signal{Then: convert.Return, Reason: reasonBare429}},
 		{"带 details 的 429 查表", 429, ge("RESOURCE_EXHAUSTED", `[{"reason":"RATE_LIMIT_EXCEEDED"}]`),
-			plugin.Signal{Then: plugin.RetrySame, Times: 1, Wait: time.Second, Reason: llm.PresetRetryAfter}},
+			convert.Signal{Then: convert.RetrySame, Times: 1, Wait: time.Second, Reason: llm.PresetRetryAfter}},
 		{"带 details、表里没有：按 429 退避", 429, ge("RESOURCE_EXHAUSTED", `[{"reason":"SOME_NEW_REASON"}]`),
-			plugin.Signal{Then: plugin.RetryOther, Reason: llm.PresetCooldownBackoff}},
+			convert.Signal{Then: convert.RetryOther, Reason: llm.PresetCooldownBackoff}},
 		{"外面套数组的 429 也查表", 429, "[" + ge("RESOURCE_EXHAUSTED", `[{"reason":"RATE_LIMIT_EXCEEDED"}]`) + "]",
-			plugin.Signal{Then: plugin.RetrySame, Times: 1, Wait: time.Second, Reason: llm.PresetRetryAfter}},
+			convert.Signal{Then: convert.RetrySame, Times: 1, Wait: time.Second, Reason: llm.PresetRetryAfter}},
 		{"429 模型容量满：按 RetryInfo 等", 429, ge("RESOURCE_EXHAUSTED", `[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"1s"},{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"MODEL_CAPACITY_EXHAUSTED"}]`),
-			plugin.Signal{Then: plugin.RetrySame, Times: 1, Wait: time.Second, Reason: llm.PresetRetryAfter}},
+			convert.Signal{Then: convert.RetrySame, Times: 1, Wait: time.Second, Reason: llm.PresetRetryAfter}},
 		{"401 刷新", 401, `{"error":{"code":401,"status":"UNAUTHENTICATED"}}`,
-			plugin.Signal{Then: plugin.RetrySame, Times: 1, CredentialInvalid: true, Reason: llm.PresetCredentialInvalid}},
-		{"按 error.status 查", 503, `{"error":{"code":503,"status":"UNAVAILABLE"}}`, plugin.Signal{Then: plugin.RetryOther, Reason: llm.PresetRetryOther}},
-		{"别的 5xx 回错", 500, `{"error":{"code":500,"status":"INTERNAL"}}`, plugin.Signal{Then: plugin.Return}},
+			convert.Signal{Then: convert.RetrySame, Times: 1, CredentialInvalid: true, Reason: llm.PresetCredentialInvalid}},
+		{"按 error.status 查", 503, `{"error":{"code":503,"status":"UNAVAILABLE"}}`, convert.Signal{Then: convert.RetryOther, Reason: llm.PresetRetryOther}},
+		{"别的 5xx 回错", 500, `{"error":{"code":500,"status":"INTERNAL"}}`, convert.Signal{Then: convert.Return}},
 	}
 	for _, c := range cases {
 		got := classify(c.status, nil, []byte(c.body), o, now, nil)
@@ -100,7 +100,7 @@ headers: [{name: X-Extra, value: "1"}]
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := plugin.Header{{Name: "X-Trace-Id", Value: "t1"}, {Name: "Accept", Value: "*/*"}}
+	client := convert.Header{{Name: "X-Trace-Id", Value: "t1"}, {Name: "Accept", Value: "*/*"}}
 	got := header(o, client)
 	want := "Host=<槽>|User-Agent=antigravity/cli/2.40.0 (aidev_client; os_type=linux; arch=amd64; cl=1030252320; auth_method=consumer)|" +
 		"Content-Length=<槽>|Authorization=<槽>|Content-Type=application/json|Accept-Encoding=gzip|X-Trace-Id=t1|X-Extra=1"
@@ -113,11 +113,11 @@ headers: [{name: X-Extra, value: "1"}]
 	}
 }
 
-func headerString(h plugin.Header) string {
+func headerString(h convert.Header) string {
 	var s []string
 	for _, f := range h {
 		v := f.Value
-		if f.Slot != plugin.NoSlot {
+		if f.Slot != convert.NoSlot {
 			v = "<槽>"
 		}
 		s = append(s, f.Name+"="+v)

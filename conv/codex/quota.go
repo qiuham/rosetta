@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 )
 
 // 查额度（请求类别 llm.ClassQuotaQuery：管理员在号卡片上点“查额度”，app/probe.go）。
@@ -35,8 +35,8 @@ import (
 
 // quotaRequest 组装查额度的请求。节点地址不是 …/codex 结尾时查不了。
 // raw 是客户端请求（业务包自己发的有头没体，可以是 nil），只取它的头给 pass_headers。
-func quotaRequest(o *Options, a *plugin.Attempt, raw *plugin.Req) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
-	var client plugin.Header
+func quotaRequest(o *Options, a *convert.Attempt, raw *convert.Req) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
+	var client convert.Header
 	if raw != nil {
 		client = raw.Header
 	}
@@ -44,20 +44,20 @@ func quotaRequest(o *Options, a *plugin.Attempt, raw *plugin.Req) (*plugin.OutRe
 	if !ok {
 		return nil, nil, fmt.Errorf("号 %s 的地址不是 …/backend-api/codex，查不了额度", a.Node)
 	}
-	h := make(plugin.Header, 0, 8)
+	h := make(convert.Header, 0, 8)
 	if !o.ReplaceHeaders {
 		h = append(h, field("user-agent", headers{o: o, orig: o.TUIOriginator}.userAgent()))
 	}
-	h = append(h, plugin.Field{Name: "authorization", Slot: plugin.SlotRequired}, plugin.Field{Name: "chatgpt-account-id", Slot: plugin.SlotOptional},
+	h = append(h, convert.Field{Name: "authorization", Slot: convert.SlotRequired}, convert.Field{Name: "chatgpt-account-id", Slot: convert.SlotOptional},
 		field("x-openai-codex-luna-reserve", "1"), field("accept", "*/*"), field("accept-encoding", o.AcceptEncoding))
-	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "GET", Base: base, Path: o.QuotaPath, Header: o.Apply(o.Pass(h, client)), TLS: o.TLS}
+	out := &convert.OutRequest{Transport: convert.TransportHTTP, Method: "GET", Base: base, Path: o.QuotaPath, Header: o.Apply(o.Pass(h, client)), TLS: o.TLS}
 	now, marks, attrs := a.Now, a.Marks, a.NodeAttrs
 	return out, &ir.SideReader{
-		Read: func(ms []plugin.Meter, body []byte) []plugin.Meter {
+		Read: func(ms []convert.Meter, body []byte) []convert.Meter {
 			return llm.AppendPlan(whamMeters(ms, body, now), planName(o, replyPlan(body), attrs))
 		},
 		Parse: responses.ParseError,
-		Signal: func(status int, h plugin.Header, body []byte) plugin.Signal { // 同对话请求的错误表
+		Signal: func(status int, h convert.Header, body []byte) convert.Signal { // 同对话请求的错误表
 			return classify(&o.Common, status, h, body, now, marks)
 		},
 	}, nil
@@ -78,7 +78,7 @@ type whamLimit struct {
 }
 
 // whamMeters 读 wham/usage 的回复体 b（见文件开头），把窗口接在 ms 后面。now 是这次尝试开始的时刻（只有 reset_after_seconds 时用）。
-func whamMeters(ms []plugin.Meter, b []byte, now time.Time) []plugin.Meter {
+func whamMeters(ms []convert.Meter, b []byte, now time.Time) []convert.Meter {
 	var v struct {
 		RateLimit  *whamLimit `json:"rate_limit"`
 		Additional []struct {
@@ -102,7 +102,7 @@ func whamMeters(ms []plugin.Meter, b []byte, now time.Time) []plugin.Meter {
 }
 
 // appendWham 交一组的两个窗口：<prefix>.primary、<prefix>.secondary。
-func appendWham(ms []plugin.Meter, prefix, scope string, l *whamLimit, now time.Time) []plugin.Meter {
+func appendWham(ms []convert.Meter, prefix, scope string, l *whamLimit, now time.Time) []convert.Meter {
 	if l == nil {
 		return ms
 	}

@@ -12,8 +12,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
-	"rosetta/sdk/plugin"
 )
 
 // 第四关“对照官方报文”（设计稿 7.4）：同样的对话内容，让转换器生成请求，经核心真正的传输写到本机套接字，
@@ -28,12 +28,12 @@ import (
 
 // Wire 是线上的一个请求。
 type Wire struct {
-	Line    string        // 请求行，例："POST /backend-api/codex/responses HTTP/1.1"
-	Header  plugin.Header // 照线上的顺序和大小写，重复头逐条
-	Chunked bool          // 用分块传输
-	Body    []byte        // 解码后的请求体（去掉分块、按 Content-Encoding 解码）
-	Frames  [][]byte      // WebSocket：握手以后客户端发的消息，按顺序（解压后）
-	Conn    *Conn         // 连接层（Official 发的才有）：ClientHello、谈成的 ALPN、HTTP/2 的前几帧
+	Line    string         // 请求行，例："POST /backend-api/codex/responses HTTP/1.1"
+	Header  convert.Header // 照线上的顺序和大小写，重复头逐条
+	Chunked bool           // 用分块传输
+	Body    []byte         // 解码后的请求体（去掉分块、按 Content-Encoding 解码）
+	Frames  [][]byte       // WebSocket：握手以后客户端发的消息，按顺序（解压后）
+	Conn    *Conn          // 连接层（Official 发的才有）：ClientHello、谈成的 ALPN、HTTP/2 的前几帧
 }
 
 // ParseHeaderFile 解析样本里的头文件：第一行是请求行，之后一行一个头（照原始顺序和大小写）；冒号开头的行
@@ -49,7 +49,7 @@ func ParseHeaderFile(raw []byte) (*Wire, error) {
 		if !ok {
 			return nil, fmt.Errorf("头文件一行没有冒号：%d 字节", len(l))
 		}
-		w.Header = append(w.Header, plugin.Field{Name: name, Value: strings.TrimLeft(value, " \t")})
+		w.Header = append(w.Header, convert.Field{Name: name, Value: strings.TrimLeft(value, " \t")})
 	}
 	return w, nil
 }
@@ -70,7 +70,7 @@ func ParseWire(raw []byte, dec Decoder) (*Wire, error) {
 		if !ok {
 			return nil, fmt.Errorf("请求头一行没有冒号：第 %d 行", len(w.Header)+2)
 		}
-		w.Header = append(w.Header, plugin.Field{Name: name, Value: strings.TrimLeft(value, " \t")})
+		w.Header = append(w.Header, convert.Field{Name: name, Value: strings.TrimLeft(value, " \t")})
 	}
 	if strings.EqualFold(w.Header.Get("Transfer-Encoding"), "chunked") {
 		w.Chunked = true
@@ -233,8 +233,8 @@ func (c *cmp) body(path string, o, w []byte) {
 	}
 }
 
-func without(h plugin.Header, name string) plugin.Header {
-	var out plugin.Header
+func without(h convert.Header, name string) convert.Header {
+	var out convert.Header
 	for _, f := range h {
 		if !strings.EqualFold(f.Name, name) {
 			out = append(out, f)
@@ -244,17 +244,17 @@ func without(h plugin.Header, name string) plugin.Header {
 }
 
 // SortedLower 是头名换成小写、按名字排好（同名的保持原来的先后）的副本。
-func SortedLower(h plugin.Header) plugin.Header {
-	out := make(plugin.Header, len(h))
+func SortedLower(h convert.Header) convert.Header {
+	out := make(convert.Header, len(h))
 	for i, f := range h {
-		out[i] = plugin.Field{Name: strings.ToLower(f.Name), Value: f.Value}
+		out[i] = convert.Field{Name: strings.ToLower(f.Name), Value: f.Value}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
 // headerSet 不比顺序时比头名：官方有我们没有的报缺少，我们多的报多出（按名字，重复头按个数）。
-func (c *cmp) headerSet(off, ours plugin.Header) {
+func (c *cmp) headerSet(off, ours convert.Header) {
 	cnt := map[string]int{}
 	for _, f := range off {
 		cnt[f.Name]++
@@ -361,13 +361,13 @@ func matchPath(pattern, path string) bool {
 }
 
 // headers 比请求头：名字的顺序和大小写逐个比，重复头逐条比，再逐条比值。
-func (c *cmp) headers(off, ours plugin.Header) {
+func (c *cmp) headers(off, ours convert.Header) {
 	c.headerOrder(off, ours)
 	c.headerValues(off, ours)
 }
 
 // headerOrder 逐个比头名的顺序和大小写。
-func (c *cmp) headerOrder(off, ours plugin.Header) {
+func (c *cmp) headerOrder(off, ours convert.Header) {
 	n := max(len(off), len(ours))
 	for i := range n {
 		switch {
@@ -386,7 +386,7 @@ func (c *cmp) headerOrder(off, ours plugin.Header) {
 }
 
 // headerValues 逐条比头的值（按名字对上，重复头按第几个对上）。
-func (c *cmp) headerValues(off, ours plugin.Header) {
+func (c *cmp) headerValues(off, ours convert.Header) {
 	seen := map[string]int{}
 	for _, f := range off {
 		k := strings.ToLower(f.Name)
@@ -412,7 +412,7 @@ func (c *cmp) headerValues(off, ours plugin.Header) {
 	}
 }
 
-func countHeader(h plugin.Header, lower string) int {
+func countHeader(h convert.Header, lower string) int {
 	n := 0
 	for _, f := range h {
 		if strings.ToLower(f.Name) == lower {
@@ -423,7 +423,7 @@ func countHeader(h plugin.Header, lower string) int {
 }
 
 // nthHeader 是第 idx 个同名（不分大小写）头的值。
-func nthHeader(h plugin.Header, lower string, idx int) (string, bool) {
+func nthHeader(h convert.Header, lower string, idx int) (string, bool) {
 	for _, f := range h {
 		if strings.ToLower(f.Name) == lower {
 			if idx == 0 {

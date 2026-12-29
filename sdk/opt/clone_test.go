@@ -2,7 +2,7 @@ package opt
 
 import "testing"
 
-// 映射按键合并：解到新的一份上，默认值里的映射不变（以前插件设置写一次 model_map 就改了转换器的默认值）。
+// 映射按键合并：解到新的一份上，默认值里的映射不变（以前平台设置写一次 model_map 就改了转换器的默认值）。
 func TestLoadKeepsDefaultMaps(t *testing.T) {
 	type inner struct {
 		M map[string]string `yaml:"m"`

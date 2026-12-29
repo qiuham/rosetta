@@ -21,5 +21,8 @@ type AccountAPI struct {
 	ModelsPath string            `yaml:"models_path" jsonschema:"title=模型列表路径,description=拉取模型列表的路径,section=model,order=60"`
 }
 
+// HasAccountAPI 见 cred.AccountOptions：嵌了 AccountAPI 的选项都有它。
+func (*AccountAPI) HasAccountAPI() {}
+
 // API 返回替号发请求用的值（执行器读）。
 func (o *Options) API() *AccountAPI { return &o.AccountAPI }

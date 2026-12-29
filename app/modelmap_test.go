@@ -8,12 +8,10 @@ import (
 	"rosetta/account"
 	"rosetta/sdk/llm"
 	"rosetta/testsupport/fakeag"
-
-	"rosetta/testsupport/pluginids"
 )
 
 // Antigravity 的模型名映射（用户 11-26 定，照 CPA）：第 1 层默认值（official.yaml）不放映射，不写就原名发；
-// 插件设置（第 2 层）写几条用几条，最长的 * 前缀先用；不在映射里的名字原样发；model_map: {}、null 都等于不写。
+// 平台设置（第 2 层）写几条用几条，最长的 * 前缀先用；不在映射里的名字原样发；model_map: {}、null 都等于不写。
 func TestAntigravityModelMapLayers(t *testing.T) {
 	for _, c := range []struct {
 		name, options string
@@ -28,7 +26,7 @@ func TestAntigravityModelMapLayers(t *testing.T) {
 		{"null", `{model_map: null}`, map[string]string{"claude-haiku-4-5": "claude-haiku-4-5"}},
 	} {
 		dir := t.TempDir()
-		conf := "plugin_settings:\n  google: " + c.options + "\n"
+		conf := "platforms:\n  google: " + c.options + "\n"
 		if err := os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte(conf), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -38,12 +36,12 @@ func TestAntigravityModelMapLayers(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "resources", "agy", "1.5.18", "prompt.json"), []byte(fakeag.Prompt), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		pluginids.Seed(t, dir)
+
 		cfg, err := LoadConfig(dir)
 		if err != nil {
 			t.Fatalf("%s：%v", c.name, err)
 		}
-		o, err := options(cfg, convByName["antigravity"], account.Account{Plugin: pluginids.Google}, resourcesOf(cfg))
+		o, err := options(cfg, convByName["antigravity"], account.Account{Platform: "google"}, resourcesOf(cfg))
 		if err != nil {
 			t.Fatalf("%s：%v", c.name, err)
 		}

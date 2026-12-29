@@ -10,7 +10,7 @@ import (
 // r 是这次尝试的副本：要改时换新切片，不改原来的；没改的段原样留着（原文字节照搬）。
 func ApplySystem(r *Request, c *llm.Common) {
 	sp := &c.SystemPrompt
-	if sp.Replace == "" && len(sp.Remove) == 0 && len(sp.Prepend) == 0 {
+	if sp.IsZero() {
 		return
 	}
 	sys := r.System

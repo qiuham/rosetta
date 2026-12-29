@@ -1,11 +1,11 @@
-# 选项检查的白名单（devkit/optlint.go）：插件包里允许写死的字面量，每行写明为什么是“结构”。
+# 选项检查的白名单（devkit/optlint.go）：转换器和执行器包里允许写死的字面量，每行写明为什么是“结构”。
 # 理由以“结构：”开头的是真的结构（换了请求就坏、换单位、只在测试里用）；以“值（暂留，未做成选项）：”开头的是还没做成
 # 选项的值（v4-integ 合并 v4-options 后收紧，11-27），以后改成选项就删掉那一行。重新生成时新命中的行写“待定：新命中，改成选项或写明理由”。
-# 重新生成（已有的理由留着）：OPTLINT_UPDATE=1 go test ./devkit -run TestPluginValuesInOptions
+# 重新生成（已有的理由留着）：OPTLINT_UPDATE=1 go test ./devkit -run TestValuesInOptions
 - file: conv/anthropic/conv.go
   kind: url
   text: https://api.anthropic.com
-  why: 值（暂留，未做成选项）：anthropic 插件的默认地址（reg.Def.BaseURL）。插件设置、号的 base_url 能盖，v4-options 清单 A18 定维持现状
+  why: 值（暂留，未做成选项）：anthropic 的默认地址（reg.Upstream.BaseURL）。平台设置、号的 base_url 能盖，v4-options 清单 A18 定维持现状
 - file: conv/anthropic/official.go
   kind: header
   text: ': application/json'
@@ -15,9 +15,17 @@
   text: 'Cache-Control: no-cache'
   why: 结构：要上游不走缓存、回最新的账号资料（HTTP 语义）；执行器取资料（executor/anthropic identity.go）发的也是它
 - file: conv/antigravity/conv.go
+  kind: header
+  text: 'Accept-Encoding: gzip'
+  why: 结构：Go 标准库自己加的头（agy 是 Go 写的）；headers 选项能改
+- file: conv/antigravity/conv.go
+  kind: header
+  text: 'Content-Type: application/json'
+  why: 结构：请求体固定是 JSON，换了请求就坏
+- file: conv/antigravity/conv.go
   kind: url
   text: https://daily-cloudcode-pa.googleapis.com
-  why: 值（暂留，未做成选项）：antigravity 的默认地址（reg.Def.BaseURL）。插件设置、号的 base_url 能盖，v4-options 清单 C1 定维持现状
+  why: 值（暂留，未做成选项）：antigravity 的默认地址（reg.Upstream.BaseURL）。平台设置、号的 base_url 能盖，v4-options 清单 C1 定维持现状
 - file: conv/codex/classify.go
   kind: duration
   text: time.Hour
@@ -29,19 +37,19 @@
 - file: conv/codex/conv.go
   kind: url
   text: https://chatgpt.com/backend-api/codex
-  why: 值（暂留，未做成选项）：codex 的默认地址（reg.Def.BaseURL）。插件设置、号的 base_url 能盖，v4-options 清单 B1 定维持现状
+  why: 值（暂留，未做成选项）：codex 的默认地址（reg.Upstream.BaseURL）。平台设置、号的 base_url 能盖，v4-options 清单 B1 定维持现状
 - file: conv/deepseek/deepseek.go
   kind: url
   text: 'https://api.deepseek.com'
-  why: 值（暂留，未做成选项）：deepseek 的 chat、responses 格式的默认地址（reg.Def.BaseURL，DeepSeek 官方文档）。插件设置、号的 base_url 能盖，同 codex、antigravity 的默认地址
+  why: 值（暂留，未做成选项）：deepseek 的 chat、responses 格式的默认地址（reg.Upstream.BaseURL，DeepSeek 官方文档）。平台设置、号的 base_url 能盖，同 codex、antigravity 的默认地址
 - file: conv/deepseek/deepseek.go
   kind: url
   text: 'https://api.deepseek.com/anthropic'
-  why: 值（暂留，未做成选项）：deepseek 的 claude 格式的默认地址（reg.Def.BaseURL，DeepSeek 官方文档）。插件设置、号的 base_url 能盖，同 codex、antigravity 的默认地址
+  why: 值（暂留，未做成选项）：deepseek 的 claude 格式的默认地址（reg.Upstream.BaseURL，DeepSeek 官方文档）。平台设置、号的 base_url 能盖，同 codex、antigravity 的默认地址
 - file: executor/anthropic/anthropic.go
   kind: url
   text: https://api.anthropic.com
-  why: 结构：只在单独用执行器（测试）时用；网关里地址是号的生效地址（插件设置、号的 base_url）
+  why: 结构：只在单独用执行器（测试）时用；网关里地址是号的生效地址（平台设置、号的 base_url）
 - file: executor/anthropic/login.go
   kind: duration
   text: time.Second
@@ -53,7 +61,7 @@
 - file: executor/google/google.go
   kind: url
   text: https://daily-cloudcode-pa.googleapis.com
-  why: 结构：只在单独用执行器（测试）时用；网关里地址是号的生效地址（插件设置、号的 base_url）
+  why: 结构：只在单独用执行器（测试）时用；网关里地址是号的生效地址（平台设置、号的 base_url）
 - file: executor/google/login.go
   kind: duration
   text: time.Second
@@ -73,7 +81,7 @@
 - file: executor/openai/openai.go
   kind: url
   text: https://chatgpt.com/backend-api/codex
-  why: 结构：只在单独用执行器（测试）时用；网关里地址是号的生效地址（插件设置、号的 base_url）
+  why: 结构：只在单独用执行器（测试）时用；网关里地址是号的生效地址（平台设置、号的 base_url）
 - file: executor/openai/refresh.go
   kind: duration
   text: time.Second

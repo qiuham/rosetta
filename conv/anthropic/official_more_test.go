@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"rosetta/conv/anthropic"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 )
 
@@ -24,14 +24,14 @@ func mutBody(t *testing.T, w *testkit.Wire, f func(n *jsonv.Node) *jsonv.Node) *
 	return &c
 }
 
-func mutHeader(w *testkit.Wire, f func(h plugin.Header) plugin.Header) *testkit.Wire {
+func mutHeader(w *testkit.Wire, f func(h convert.Header) convert.Header) *testkit.Wire {
 	c := *w
-	c.Header = f(append(plugin.Header(nil), w.Header...))
+	c.Header = f(append(convert.Header(nil), w.Header...))
 	return &c
 }
 
-func setHeader(name, value string) func(plugin.Header) plugin.Header {
-	return func(h plugin.Header) plugin.Header {
+func setHeader(name, value string) func(convert.Header) convert.Header {
+	return func(h convert.Header) convert.Header {
 		for i := range h {
 			if strings.EqualFold(h[i].Name, name) {
 				h[i].Value = value
@@ -90,12 +90,12 @@ func TestOfficialCatches(t *testing.T) {
 		}
 		muts := map[string]*testkit.Wire{
 			"x-app 的值":   mutHeader(w, setHeader("x-app", "cli2")),
-			"头名大小写":      mutHeader(w, func(h plugin.Header) plugin.Header { h[3].Name = strings.ToLower(h[3].Name); return h }),
-			"两个头换位置":     mutHeader(w, func(h plugin.Header) plugin.Header { h[3], h[4] = h[4], h[3]; return h }),
-			"少 dispatch": mutHeader(w, func(h plugin.Header) plugin.Header { return opt.Without(h, "anthropic-dispatch-id") }),
+			"头名大小写":      mutHeader(w, func(h convert.Header) convert.Header { h[3].Name = strings.ToLower(h[3].Name); return h }),
+			"两个头换位置":     mutHeader(w, func(h convert.Header) convert.Header { h[3], h[4] = h[4], h[3]; return h }),
+			"少 dispatch": mutHeader(w, func(h convert.Header) convert.Header { return opt.Without(h, "anthropic-dispatch-id") }),
 			"请求种类":       mutHeader(w, setHeader("x-claude-code-request-class", "auxiliary")),
-			"少一个 beta":   mutHeader(w, func(h plugin.Header) plugin.Header { return beta(h, "message-threads-2026-08-12", "") }),
-			"beta 换成别的": mutHeader(w, func(h plugin.Header) plugin.Header {
+			"少一个 beta":   mutHeader(w, func(h convert.Header) convert.Header { return beta(h, "message-threads-2026-08-12", "") }),
+			"beta 换成别的": mutHeader(w, func(h convert.Header) convert.Header {
 				return beta(h, "cache-diagnosis-2026-04-07", "cache-diagnosis-2026-04-08")
 			}),
 			"turn_origin": mutBody(t, w, billingWith("cc_turn_origin", "agent")),
@@ -137,7 +137,7 @@ func TestOfficialCatches(t *testing.T) {
 }
 
 // beta 把 anthropic-beta 里的 from 换成 to（to 为空时删掉）。
-func beta(h plugin.Header, from, to string) plugin.Header {
+func beta(h convert.Header, from, to string) convert.Header {
 	for i := range h {
 		if strings.EqualFold(h[i].Name, "anthropic-beta") {
 			var out []string

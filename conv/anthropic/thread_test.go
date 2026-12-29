@@ -5,18 +5,18 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
-	"rosetta/sdk/plugin"
 )
 
 // 子代理（应用层认的类别 subagent；客户端在 billing 写 cc_is_subagent=true）：请求种类 subagent，总是 create，不读不记会话状态（推断，没有样本）。
 func TestSubagent(t *testing.T) {
 	o := SubDefaults()
 	body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.358.abc; cc_entrypoint=cli; cc_is_subagent=true;"}],"thinking":{"type":"adaptive"},"stream":true}`
-	st := &plugin.Session{Data: []byte(`{"m":"msg_x","r":"req_x","n":1,"o":"m"}`), At: time.Unix(0, 0)}
-	b := &ccBuild{o: &o, a: &plugin.Attempt{RequestID: "r", Session: st, Now: time.Unix(10, 0), Class: llm.ClassSubagent},
-		client: plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, cli)"}}}
+	st := &convert.Session{Data: []byte(`{"m":"msg_x","r":"req_x","n":1,"o":"m"}`), At: time.Unix(0, 0)}
+	b := &ccBuild{o: &o, a: &convert.Attempt{RequestID: "r", Session: st, Now: time.Unix(10, 0), Class: llm.ClassSubagent},
+		client: convert.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, cli)"}}}
 	out, tp, err := b.assemble([]byte(body))
 	if err != nil {
 		t.Fatal(err)
@@ -37,13 +37,13 @@ func TestSubagent(t *testing.T) {
 
 // thread: continue 被拒（400、404、409）时同一节点再试一次（核心忘掉会话状态，再试时 create）；create 被拒照错误表。
 func TestThreadSignal(t *testing.T) {
-	ret := plugin.Signal{Then: plugin.Return}
+	ret := convert.Signal{Then: convert.Return}
 	for _, c := range []struct {
 		cont   bool
 		status int
-		then   plugin.Then
-	}{{true, 400, plugin.RetrySame}, {true, 404, plugin.RetrySame}, {true, 409, plugin.RetrySame}, {true, 429, plugin.Return},
-		{false, 400, plugin.Return}} {
+		then   convert.Then
+	}{{true, 400, convert.RetrySame}, {true, 404, convert.RetrySame}, {true, 409, convert.RetrySame}, {true, 429, convert.Return},
+		{false, 400, convert.Return}} {
 		if s := threadSignal(&threadPlan{cont: c.cont}, c.status, ret); s.Then != c.then {
 			t.Errorf("continue=%v %d：%v", c.cont, c.status, s.Then)
 		}
@@ -66,13 +66,13 @@ func TestThreadTTL(t *testing.T) {
 		gap  time.Duration
 		cont bool
 	}{{10 * time.Second, true}, {289 * time.Second, true}, {291 * time.Second, false}, {299 * time.Second, false}} {
-		p := plan(&plugin.Session{Data: st, At: time.Unix(0, 0)}, body, classMain, "m", epCLI, time.Unix(0, 0).Add(c.gap), ttl)
+		p := plan(&convert.Session{Data: st, At: time.Unix(0, 0)}, body, classMain, "m", epCLI, time.Unix(0, 0).Add(c.gap), ttl)
 		if p.cont != c.cont || p.prevMsg != "msg_1" || p.prevReq != "req_1" || (c.cont && p.from != 2) {
 			t.Errorf("隔 %v：%+v", c.gap, p)
 		}
 	}
 	other := jsonv.MustParse(strings.Replace(body.String(), `"content":"a"`, `"content":"x"`, 1))
-	if p := plan(&plugin.Session{Data: st, At: time.Unix(0, 0)}, other, classMain, "m", epCLI, time.Unix(1, 0), 300*time.Second); p.cont || p.prevMsg != "" {
+	if p := plan(&convert.Session{Data: st, At: time.Unix(0, 0)}, other, classMain, "m", epCLI, time.Unix(1, 0), 300*time.Second); p.cont || p.prevMsg != "" {
 		t.Errorf("历史改了还接：%+v", p)
 	}
 }
@@ -90,7 +90,7 @@ func TestThreadEntrypointAndSafeguards(t *testing.T) {
 	put(tr.h, "Tb")
 	st := tr.state(&p0)
 	next := jsonv.MustParse(`{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"a"}]},{"role":"assistant","content":[{"type":"text","text":"b"}]},{"role":"user","content":[{"type":"text","text":"c"}]}],"system":[{"type":"text","text":"s"}]}`)
-	sess := &plugin.Session{Data: st, At: time.Unix(0, 0)}
+	sess := &convert.Session{Data: st, At: time.Unix(0, 0)}
 	p := plan(sess, next, classMain, "m", epCLI, time.Unix(1, 0), 300*time.Second)
 	if !p.cont || p.prevMsg != "msg_1" || p.safeguards == nil || p.next.Safe == "" {
 		t.Fatalf("同入口新用户消息：cont=%v prev=%q safe=%v nextSafe=%q", p.cont, p.prevMsg, p.safeguards, p.next.Safe)

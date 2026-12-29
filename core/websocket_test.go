@@ -456,7 +456,7 @@ func wsCoreServer(t *testing.T, base string, nodes []string, to Timeouts) *httpt
 		Upstreams: map[string]Upstream[int, int]{"conv": wsTestUp{}}, Callers: anyCaller{}, Credentials: tokenCreds{}})
 	snap := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 3}, Timeouts: to}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}
 	for _, n := range nodes {
-		snap.Nodes = append(snap.Nodes, Node{ID: n, Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: base}})
+		snap.Nodes = append(snap.Nodes, Node{ID: n, Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: base}})
 	}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)

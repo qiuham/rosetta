@@ -29,8 +29,8 @@ func TestServeShutsDown(t *testing.T) {
 func TestServeErrors(t *testing.T) {
 	for conf, want := range map[string]string{
 		"listen: 127.0.0.1:0\n": "没写 database",
-		"listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n  nope: {models: [m]}\n":     "插件 nope 不在本程序里",
-		"listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nupstreams:\n  - {name: x, executor: openai}\n": "先跑 rosetta migrate",
+		"listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplatforms:\n  nope: {models: [m]}\n":           "平台 nope 不在本程序里",
+		"listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nupstreams:\n  - {name: x, executor: openai}\n": "不认识的顶层键 upstreams",
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte(conf), 0o600); err != nil {
@@ -44,8 +44,8 @@ func TestServeErrors(t *testing.T) {
 }
 
 // examples 里的配置都能过（rosetta.yaml 能解析，每个上游的 options 能按它的转换器加载、校验）。
-// 都拷到临时目录再加载（加载时在配置目录的插件目录里写插件编号，不往仓库里写）。antigravity 的例子要官方原文的资源
-// （私有，不进仓库）：放一份合成的。例子的 plugin_settings 键写插件类型（openai、google……），加载时对上插件编号。
+// 都拷到临时目录再加载。antigravity 的例子要官方原文的资源
+// （私有，不进仓库）：放一份合成的。
 func TestExampleConfigCompiles(t *testing.T) {
 	b, err := os.ReadFile("../examples/codex/rosetta.yaml")
 	if err != nil {
@@ -76,7 +76,7 @@ func TestExampleConfigCompiles(t *testing.T) {
 	if _, err := app.LoadConfig(dir); err != nil {
 		t.Fatalf("antigravity：%v", err)
 	}
-	// all：Claude 订阅号、Codex、Antigravity、DeepSeek 4 个插件，要两份资源（合成的）
+	// all：Claude 订阅号、Codex、Antigravity、DeepSeek 4 个平台，要两份资源（合成的）
 	b, err = os.ReadFile("../examples/all/rosetta.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -96,14 +96,14 @@ func TestExampleConfigCompiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("all：%v", err)
 	}
-	if _, ok := cfg.Settings[cfg.IDOfType("google")]; !ok {
-		t.Fatalf("all 要写 antigravity 的插件设置：%v", cfg.Settings)
+	if _, ok := cfg.Platforms["google"]; !ok {
+		t.Fatalf("all 要写 antigravity 的平台设置：%v", cfg.Platforms)
 	}
 }
 
 // 配置目录里还有以前的 rules/ 时报错（规则引擎已退役，不悄悄不生效）；options 写错的键也报错。
 func TestLoadConfigRejects(t *testing.T) {
-	const base = "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n  openai: {models: [\"gpt-*\"]"
+	const base = "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplatforms:\n  openai: {models: [\"gpt-*\"]"
 	for _, c := range []struct {
 		name, conf, rule, want string
 	}{

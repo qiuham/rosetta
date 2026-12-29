@@ -6,7 +6,7 @@
 #   3. 包分层（scripts/check-layers.sh：core、sdk 不导入业务包和 llm，设计稿 plan-core-sdk.md 4.2）；
 #      测试只连本机（scripts/check-netguard.sh：每个测试程序都链接 sdk/netguard，正式代码不自己拨号）；
 #      golangci-lint run ./...（配置在 .golangci.yml）
-#   4. go test -race ./...（含选项不遗漏的检查：devkit 的 TestPluginValuesInOptions，白名单 devkit/optlint-allow.yaml）。
+#   4. go test -race ./...（含选项不遗漏的检查：devkit 的 TestValuesInOptions，白名单 devkit/optlint-allow.yaml）。
 #      第 4、5 项在断网的网络命名空间里跑（scripts/offline.sh：只有本机回环，本机真代理也连不到）；本机做不到时这一步失败。
 #   5. 分配次数闸门：不带 -race 再跑一遍名字以 Allocs 结尾的测试（-race 下分配次数不准，这些测试在 -race 下跳过）。
 #      合成形状（perfcap.Shapes）提交在仓库里，到哪都跑；按抓包定的上限只在本机有 testdata/private/cap 时才跑，

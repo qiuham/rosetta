@@ -5,11 +5,11 @@ import (
 	"testing"
 
 	"rosetta/conv/deepseek"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	_ "rosetta/sdk/netguard"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 )
 
 // 三种格式（合成请求，不发出去）：Claude 入口的请求发给 deepseek-claude 直通、Responses 入口转换后发给 deepseek-chat、
@@ -17,7 +17,7 @@ import (
 func TestFormats(t *testing.T) {
 	mid := &ir.Request{Model: "deepseek-v4", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("你好")}}}}}
 	for _, c := range []struct {
-		conv           plugin.Upstream[ir.Request, ir.Event]
+		conv           convert.Upstream[ir.Request, ir.Event]
 		opts           any
 		base, format   string
 		path, slot     string
@@ -31,20 +31,20 @@ func TestFormats(t *testing.T) {
 		if c.conv.Format() != c.format {
 			t.Errorf("%s：格式 %s", c.format, c.conv.Format())
 		}
-		raw := &plugin.Req{Body: []byte(`{"model":"deepseek-v4","messages":[]}`)}
-		var in plugin.Input[ir.Request]
+		raw := &convert.Req{Body: []byte(`{"model":"deepseek-v4","messages":[]}`)}
+		var in convert.Input[ir.Request]
 		if c.raw {
-			in = plugin.NewInput[ir.Request](raw, nil)
+			in = convert.NewInput[ir.Request](raw, nil)
 		} else {
-			in = plugin.MidInput[ir.Request](raw, mid.Clone())
+			in = convert.MidInput[ir.Request](raw, mid.Clone())
 		}
-		out, _, err := c.conv.Build(in, &plugin.Attempt{Opts: c.opts, ClientFormat: c.entry})
+		out, _, err := c.conv.Build(in, &convert.Attempt{Opts: c.opts, ClientFormat: c.entry})
 		if err != nil {
 			t.Fatalf("%s：%v", c.format, err)
 		}
 		slot := false
 		for _, f := range out.Header {
-			slot = slot || (f.Name == c.slot && f.Slot == plugin.SlotRequired)
+			slot = slot || (f.Name == c.slot && f.Slot == convert.SlotRequired)
 		}
 		if out.Path != c.path || !slot || !strings.Contains(string(out.Body), c.bodyHas) {
 			t.Errorf("%s：%s %v %s", c.format, out.Path, out.Header, out.Body)
@@ -56,7 +56,7 @@ func TestFormats(t *testing.T) {
 	}
 }
 
-// 余额查询是插件的选项：三个转换器的默认值一样（official.yaml），号、插件设置能改。
+// 余额查询是平台的选项：三个转换器的默认值一样（official.yaml），号、平台设置能改。
 func TestBalanceDefaults(t *testing.T) {
 	want := llm.BalanceQuery{Path: "/user/balance", Field: "balance_infos.0.total_balance", CurrencyField: "balance_infos.0.currency",
 		Currency: "CNY", WarnBelow: 10, LowBelow: 0.5, Every: 600}

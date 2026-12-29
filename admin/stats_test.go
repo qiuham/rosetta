@@ -11,11 +11,10 @@ import (
 	"time"
 
 	"rosetta/store"
-	"rosetta/testsupport/pluginids"
 )
 
 // 统计接口用的合成记录（北京时间 2026-11-20 10:30 是 now）。加上 newEnv 种的 4 行（old 昨天 ok；a 08:30 ok；
-// b 09:30 429；c 10:29 ok，这 4 行没写插件、平台和主人；启动时按号补上平台 openai），今天一共 7 行：
+// b 09:30 429；c 10:29 ok，平台都是 openai，这 4 行没写主人），今天一共 7 行：
 //
 //	ok 2（a、c）  quota 1（b）  upstream_error 2（d 502、g 流里出错）  no_account 1（e）  client_gone 1（f）
 //
@@ -28,8 +27,7 @@ func addStatsRecords(t *testing.T, e *env) {
 		return x
 	}
 	r := func(id, hm string, status, attempts int, user, account string, broken bool) store.RequestRecord {
-		return store.RequestRecord{At: at(hm), RequestID: id, Key: "tester", User: user, Model: "gpt-6.1-sol", Plugin: pluginids.OpenAI,
-			Platform: "openai", Account: account, Attempts: attempts, Status: status, StreamFailed: broken, Millis: 1000}
+		return store.RequestRecord{At: at(hm), RequestID: id, Key: "tester", User: user, Model: "gpt-6.1-sol", Platform: "openai", Account: account, Attempts: attempts, Status: status, StreamFailed: broken, Millis: 1000}
 	}
 	must(t, e.st.AddRequests(context.Background(), []store.RequestRecord{
 		r("d", "10:00", 502, 1, "tester", "cx01", false),
@@ -44,7 +42,7 @@ func addHourOK(t *testing.T, e *env) {
 	t.Helper()
 	at, _ := time.Parse(time.RFC3339, "2026-11-20T10:05:00+08:00")
 	must(t, e.st.AddRequests(context.Background(), []store.RequestRecord{{At: at, RequestID: "h", Key: "tester", User: "tester",
-		Model: "gpt-6.1-mini", Plugin: pluginids.OpenAI, Platform: "openai", Account: "cx01", Attempts: 1, Status: 200}}))
+		Model: "gpt-6.1-mini", Platform: "openai", Account: "cx01", Attempts: 1, Status: 200}}))
 }
 
 // userSession 给普通用户 name 开一个会话（登录只放管理员，这里直接写库），返回 cookie。
@@ -166,7 +164,7 @@ func TestStats(t *testing.T) {
 	s = get("from=2026-11-20T09:00:00%2B08:00&to=2026-11-20T11:00:00%2B08:00&by=day")
 	same(t, "按天、from 不在 0 点", s.rows(), "2026-11-20T00:00:00+08:00=6")
 	s = get("range=today&by=user&platform=openai")
-	same(t, "按用户、只看平台 openai（没写主人的 3 行启动时按号补了平台）", s.rows(), "=3 bob=2 tester=2")
+	same(t, "按用户、只看平台 openai（有 3 行没写主人）", s.rows(), "=3 bob=2 tester=2")
 	s = get("range=today&by=platform")
 	same(t, "按平台", s.rows(), "openai=7")
 	user := userSession(t, e, "tester")
@@ -211,7 +209,7 @@ type availability struct {
 }
 
 // 可用率：24 小时 24 根、90 天 90 根；openai 10 点这一根（c、d、e、g、h，f 断开不算）的可用率 2 ÷ 5、档位 down、主要错误按次数；
-// newEnv 种的 old、a、b、c 启动时按号补了平台 openai，也算进来；
+// newEnv 种的 old、a、b、c 也算进来；
 // 没请求的根是 none；带 platform 时有每个模型一行；没有的平台回 404。行只列有账号或有请求的平台（这里只有 openai）。
 func TestAvailability(t *testing.T) {
 	e := newEnv(t, nil)
@@ -302,7 +300,7 @@ func TestRequestDetailTest(t *testing.T) {
 	e := newEnv(t, nil)
 	at, _ := time.Parse(time.RFC3339, "2026-11-20T10:30:00+08:00")
 	must(t, e.st.AddRequests(context.Background(), []store.RequestRecord{{At: at, RequestID: "t1", Model: "gpt-6.2-sol",
-		Plugin: pluginids.OpenAI, Platform: "openai", Account: "cx01", Attempts: 1, Status: 200, Test: true}}))
+		Platform: "openai", Account: "cx01", Attempts: 1, Status: 200, Test: true}}))
 	var p struct{ Requests []requestRow }
 	e.get("/api/requests", &p)
 	var seq int64
@@ -355,15 +353,13 @@ func TestPerformanceMetrics(t *testing.T) {
 		return &store.Tokens{Input: in, CacheRead: read, CacheWrite: write, Output: out}
 	}
 	r := func(hm, id, model string, millis int64, first *int64, tokens *store.Tokens) store.RequestRecord {
-		return store.RequestRecord{At: at(hm), RequestID: id, Key: "perftest", User: "tester", Model: model, Plugin: pluginids.OpenAI,
-			Platform: "openai", Account: "cx01", Attempts: 1, Status: 200, Millis: millis, FirstTokenMS: first, Tokens: tokens, Transport: "sse"}
+		return store.RequestRecord{At: at(hm), RequestID: id, Key: "perftest", User: "tester", Model: model, Platform: "openai", Account: "cx01", Attempts: 1, Status: 200, Millis: millis, FirstTokenMS: first, Tokens: tokens, Transport: "sse"}
 	}
 	testReq := r("10:06", "test", "m1", 5000, ft(100), tok(1, 0, 0, 100))
 	testReq.Test = true
 	local := store.RequestRecord{At: at("10:05"), RequestID: "local", Key: "perftest", User: "tester", Model: "m1", Status: 200,
 		Millis: 1}
-	failed := store.RequestRecord{At: at("10:04"), RequestID: "fail", Key: "perftest", User: "tester", Model: "m1", Plugin: pluginids.OpenAI,
-		Platform: "openai", Account: "cx01", Attempts: 1, Status: 502, Millis: 200}
+	failed := store.RequestRecord{At: at("10:04"), RequestID: "fail", Key: "perftest", User: "tester", Model: "m1", Platform: "openai", Account: "cx01", Attempts: 1, Status: 502, Millis: 200}
 	must(t, e.st.AddRequests(context.Background(), []store.RequestRecord{
 		r("10:00", "p1", "m1", 2000, ft(500), tok(100, 900, 50, 200)),
 		r("10:01", "p2", "m1", 4000, ft(900), tok(50, 950, 0, 300)),

@@ -20,8 +20,6 @@ import (
 	"rosetta/store"
 	"rosetta/store/sqlite"
 	"rosetta/testsupport/fakeapi"
-
-	"rosetta/testsupport/pluginids"
 )
 
 // fakeProxy 是假的 HTTP 代理：把发给 upstream.invalid（不经代理就解析不了）的请求转到假上游 target。
@@ -115,9 +113,9 @@ func proxyRound(t *testing.T, fa *fakeapi.Server, proxy string) (int, string) {
 	_, _ = io.ReadAll(res.Body)
 	_ = res.Body.Close()
 	// ④ 拉模型清单
-	_, _ = g.Catalog.Sync(context.Background(), pluginids.Anthropic)
+	_, _ = g.Catalog.Sync(context.Background(), "anthropic")
 	// ⑤ 网页登录换令牌（code 是假的，假上游回 400；只看请求到没到）
-	l, cl, err := g.login(pluginids.Anthropic, proxy)
+	l, cl, err := g.login("anthropic", proxy)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,13 +147,13 @@ func requestKind(r fakeapi.Recorded) string {
 	}
 }
 
-// newProxyGateway 建网关：插件 anthropic 的地址和换令牌地址都是 upstream.invalid；号 cc01 是 oauth 号，令牌 1 分钟后过期、
+// newProxyGateway 建网关：平台 anthropic 的地址和换令牌地址都是 upstream.invalid；号 cc01 是 oauth 号，令牌 1 分钟后过期、
 // 没有账号编号，代理是 proxy（空表示不走代理）。
 func newProxyGateway(t *testing.T, fa *fakeapi.Server, proxy string) *Gateway {
 	t.Helper()
 	dir := t.TempDir()
 	for name, body := range map[string]string{
-		"rosetta.yaml": "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n" +
+		"rosetta.yaml": "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplatforms:\n" +
 			"  anthropic: {base_url: \"http://upstream.invalid\", token_url: \"http://upstream.invalid/v1/oauth/token\", models: [\"claude-*\"]}\n" +
 			"limits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s, max_attempts: 1}\n",
 		"resources/claude-code/2.1.358/subscriber-extras.json": `{"tools":{"cli":[{"name":"Artifact","description":"synthetic","input_schema":{"type":"object"}}]},` +
@@ -187,11 +185,11 @@ func newProxyGateway(t *testing.T, fa *fakeapi.Server, proxy string) *Gateway {
 	fa.AddOAuth("test-oauth-access-9", "test-oauth-refresh-9")
 	fa.PushToken(fakeapi.Reply{Status: http.StatusOK, Body: `{"token_type":"Bearer","access_token":"test-oauth-access-9",` +
 		`"refresh_token":"test-oauth-refresh-9","expires_in":28800}`})
-	if err := st.AddAccount(ctx, store.Account{ID: "cc01", Plugin: "anthropic", Auth: account.AuthOAuth, Proxy: proxy, Enabled: true}, c); err != nil {
+	if err := st.AddAccount(ctx, store.Account{ID: "cc01", Platform: "anthropic", Auth: account.AuthOAuth, Proxy: proxy, Enabled: true}, c); err != nil {
 		t.Fatal(err)
 	}
 	_ = st.Close()
-	pluginids.Seed(t, dir)
+
 	g, err := New(dir, Options{Poll: -1})
 	if err != nil {
 		t.Fatal(err)

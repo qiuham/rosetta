@@ -33,11 +33,6 @@ export type Stamp = string | null
 /** 出错时的正文。 */
 export type ErrorBody = { error: string }
 
-/**
- * 插件编号（11-27 起）：装上时生成，之后不变，例 p_3f9a2c。号、接口参数都写它；网页显示插件的名称（Plugin.name），
- * 只在插件页显示插件，别处按平台显示（PlatformDoc）。插件列表从 GET /api/plugins 来（动态）。
- */
-export type PluginName = string
 
 /** 号的凭据类型（用户 11-20 定）：oauth 是登录拿到的令牌（订阅号），apikey 是上游发的 key。 */
 export type AuthKind = "oauth" | "apikey"
@@ -55,7 +50,7 @@ export type Range = "today" | "7d" | "30d"
 export type Outcome = "ok" | "upstream_error" | "no_account" | "quota" | "client_error" | "client_gone"
 
 /**
- * token 数和缓存命中率。11-26 step4-tokens 加：各插件从上游回复的用量换算成这 4 个数。
+ * token 数和缓存命中率。11-26 step4-tokens 加：各平台从上游回复的用量换算成这 4 个数。
  * 合计时拿不到用量的请求（中途断开等）不算进去。
  * 缓存命中率 = cache_read ÷（input + cache_read + cache_write），查询时算；没有输入时是 null。
  * 例：未缓存 8000、读 90000、写 2000 → hit_rate 0.9。
@@ -248,7 +243,7 @@ export type AvailabilitySlot = {
 /**
  * GET /api/availability?span=90d|24h&platform=…&by=account —— 管理员。已实现（11-25 mvp-stats；11-27 按平台分；11-29 by=account 按号分）。
  * span=90d：每平台 90 根（每天一根，北京时间，最右边是今天）；span=24h：每根一小时，最右边是现在这个小时。
- * 平台是程序里加载了的插件的平台里、有账号或这段时间有请求的，按插件的先后排。带 platform 时只回这个平台，models 里是它这段时间用过的每个模型一行
+ * 平台是内置平台里、有账号或这段时间有请求的，按平台的先后排。带 platform 时只回这个平台，models 里是它这段时间用过的每个模型一行
  * （按客户端要的模型名，点开一行时网页再要）。只用真实请求算，不发探测。
  * 口径照 sub2api 的 SLA（ops_repo_dashboard.go:129-131：成功 ÷ (成功 + 非业务限制的错误)）、按小时汇总（ops_repo_preagg.go:22-33）；
  * 不同处：上游回的 429 sub2api 算错误，这里算 quota 不计。
@@ -280,17 +275,14 @@ export type UsageWindow = { scope: string; window_minutes: number; used_percent:
 export type Account = {
   /** 号的名字。 */
   id: string
-  /** 用哪个插件（插件编号）；迁移前的号为空串（legacy 是原来的上游名）。网页不显示插件，显示平台。 */
-  plugin: PluginName
-  legacy: string
   note: string
   /** 代理；空表示不走代理。 */
   proxy: string
-  /** 号自己写的地址；空表示用插件设置的或插件的默认地址。 */
+  /** 号自己写的地址；空表示用平台设置的或平台的默认地址。 */
   base_url: string
-  /** 兼容接口号的格式（claude、responses）；别的插件为空。 */
+  /** 多格式平台的账号选择的格式，单一格式时可为空。 */
   format: string
-  /** 号的平台（例 deepseek、openai），总有（11-27 起只有一个平台的插件也写上）。卡片、列表、筛选都按它。 */
+  /** 号的平台（例 deepseek、openai），建号后不能修改。卡片、列表、筛选都按它。 */
   platform: string
   /** 号的设置（第 3 层，YAML 或 JSON 文本）。 */
   options: string
@@ -314,7 +306,7 @@ export type Account = {
   expires_at: Stamp
   /** 订阅到期时刻（ChatGPT 号读 id_token，导入 sub2api 账号时带过来）；不知道时 null。v4-cards 加。 */
   subscription_until: Stamp
-  /** 订阅套餐的显示名（插件认出的，例 Max 20x、Pro 5x、Ultra；查询额度时更新）；没认出过是空串。v4-plans 加。 */
+  /** 订阅套餐的显示名（平台认出的，例 Max 20x、Pro 5x、Ultra；查询额度时更新）；没认出过是空串。v4-plans 加。 */
   plan: string
   /** 套餐是哪个时刻查到的；没认出过是 null。 */
   plan_at: Stamp
@@ -352,44 +344,48 @@ export type Account = {
 /** 路由目标类型：平台（platform，该平台下全部账号）或单个账号（account）。 */
 export type RoutingTargetType = "platform" | "account"
 
-export type RoutingTarget = { tier: number; seq: number; type: RoutingTargetType; target_id: string; weight: number }
-
-/** 一条模型路由规则：pattern 是模型名精确值或通配，targets 按 tier、seq 排好，tier 小的层先用。 */
-export type RoutingRule = {
-  id: number
-  pattern: string
-  enabled: boolean
-  strategy: string
-  fallback_rest: boolean
-  sort_order: number
-  note: string
-  updated_at: Stamp
-  targets: RoutingTarget[]
-}
-
-export type RoutingRules = { rules: RoutingRule[] }
-
-/** POST/PUT 的路由规则正文；targets 不含 seq（服务端按同层先后编）。 */
+export type RoutingTarget = { type: RoutingTargetType; target_id: string; weight: number }
+export type RoutingStage = { targets: RoutingTarget[] }
+export type RoutingStrategy = "" | "round_robin" | "weighted_round_robin" | "fill_first"
+export type RebindOn = "" | "any" | "quota" | "never"
+export type OnExhausted = "stop" | "fallback_all"
 export type RoutingRuleInput = {
   pattern: string
   enabled: boolean
-  strategy: string
-  fallback_rest: boolean
-  sort_order: number
+  stages: RoutingStage[]
+  strategy: RoutingStrategy
+  rebind_on: RebindOn
+  on_exhausted: OnExhausted
   note: string
-  targets: Array<{ tier: number; type: RoutingTargetType; target_id: string; weight: number }>
 }
-
+export type RoutingRule = RoutingRuleInput & { id: number; position: number; shadowed_by: number; updated_at: Stamp }
+export type RoutingRules = { rules: RoutingRule[] }
+export type RoutingInput = { model: string; client?: string; reasoning_effort?: string }
+export type RoutingCandidate = {
+  account: string
+  platform: string
+  stage: number
+  target: RoutingTarget | null
+  available: boolean
+  reason: string
+  upstream_model?: string
+}
 export type RoutingSimulation = {
   model: string
-  rule_id?: number
-  rule_pattern?: string
-  fallback_rest?: boolean
-  candidates: Array<{ account: string; platform: string; tier: number; available: boolean; reason?: string }>
+  client: string
+  route_key: string
+  /** 无会话、占用并发前的首选，可能因并发已满而换号。 */
+  next: string
+  rule_id: number
+  rule_pattern: string
+  strategy: RoutingStrategy
+  rebind_on: RebindOn
+  on_exhausted: OnExhausted
+  candidates: RoutingCandidate[]
   warnings: string[]
 }
 
-/** GET /api/accounts —— 管理员。已实现。插件列表另见 GET /api/plugins。 */
+/** GET /api/accounts —— 管理员。已实现。平台列表另见 GET /api/types。 */
 export type Accounts = { accounts: Account[] }
 
 /** 加号、改号都能写的号的设置（PATCH 时没写的不改）。 */
@@ -398,8 +394,6 @@ export type AccountSettings = {
   proxy?: string
   base_url?: string
   format?: string
-  /** 平台：几个平台的插件要写；只有一个平台的插件可不写。 */
-  platform?: string
   options?: string
   headers?: Record<string, string>
   /** 这个号同时最多几个请求；0 用配置的 limits.max_concurrency。 */
@@ -413,44 +407,42 @@ export type AccountSettings = {
  * credentials 是凭据 JSON 的原文（字符串），格式同 rosetta account add --credentials 的文件，写错时能说出第几行：
  *   - OAuth 号：{"access_token", "refresh_token", …}；
  *   - API key 号：{"api_key": "sk-…"}（上游发的 key，不是 rosetta 自己的 key）。凭据类型由服务端从内容认出。
- * 错误：400 写法、插件、设置、凭据不对，或这个插件不收这种凭据；409 名字已有。
+ * 错误：400 写法、平台、设置、凭据不对，或这个平台不收这种凭据；409 名字已有。
  */
-export type ImportAccount = { id: string; plugin: string; credentials: string } & AccountSettings
+export type ImportAccount = { id: string; platform: string; credentials: string } & AccountSettings
 
 /**
  * PATCH /api/accounts/{id} —— 管理员。已实现（和 rosetta account set 同一组函数）。只改写了的字段。
  * enabled=true 是手动启用：一起撤掉冷却、清掉停用原因；enabled=false 是人工停用。max_concurrency 写 0 表示用配置的。
- * 号的设置先和加号同一套检查，不过就一项都不改。插件、认证方式不能改（写了回 400）。
+ * 号的设置先和加号同一套检查，不过就一项都不改。平台、认证方式不能改（写了回 400）。
  * 成功 204。错误：400 并发是负数、设置不对；404 没有这个号。
  */
 export type AccountUpdate = { enabled?: boolean } & AccountSettings
 
 /**
  * POST /api/accounts/check —— 管理员。11-26 step4-accounts-ui 加。当场查，不写库：
- *   - 写了 plugin：查要新加的号（名字写法、名字已有、地址、格式、代理写法、请求头、号的设置），和加号同一套检查；
- *   - 没写 plugin：查对已有的号 id 的改动，和 PATCH 同一套检查。号没有回 404。
- * 总回 200，问题按项放在 problems 里（field 同字段名：id、plugin、base_url、format、proxy、headers、options、max_concurrency）。
- * 例：{"id":"ds01","plugin":"p_3f9a2c","auth":"apikey","format":"claude","base_url":"https://api.deepseek.com/anthropic"}
+ *   - 写了 platform：查要新加的号（名字写法、名字已有、地址、格式、代理写法、请求头、号的设置），和加号同一套检查；
+ *   - 没写 platform：查对已有的号 id 的改动，和 PATCH 同一套检查。号没有回 404。
+ * 总回 200，问题按项放在 problems 里（field 同字段名：id、platform、base_url、format、proxy、headers、options、max_concurrency）。
+ * 例：{"id":"ds01","platform":"deepseek","auth":"apikey","format":"claude","base_url":"https://api.deepseek.com/anthropic"}
  */
-export type AccountCheck = { id: string; plugin?: string; auth?: AuthKind } & AccountSettings
+export type AccountCheck = { id: string; platform?: string; auth?: AuthKind } & AccountSettings
 export type Problem = { field: string; message: string }
 export type CheckResult = { ok: boolean; problems: Problem[] }
 
 /**
  * POST /api/accounts/import/preview、POST /api/accounts/import —— 管理员。11-26 v2-import 改（暂定）：先预览后导入。
- * 认三种格式：rosetta 自己的凭据（插件用 plugin）、CPA 的认证文件（按 type 认插件）、sub2api 的账号导出（按平台和类型认）。
+ * 认三种格式：rosetta 自己的凭据（平台用 platform）、CPA 的认证文件（按 type 认平台）、sub2api 的账号导出（按平台和类型认）。
  * sources 是上传的文件（JSON 或 zip，按内容认）或贴的一段 JSON，data 是 base64。预览不写库；导入用同样的正文，再认一遍再写库，
  * 所以预览看到什么就写什么。names 是预览表里改的名字（键是行的 key），skip 是去掉的行。正文最大 16 MB。错误：400 没有内容。
  * 每行：action 是 add（新号）、update（认出是已有的号，只换令牌）、skip、fail（reason 说原因）；carried 是带过来的设置
  * （from 原字段名，to 号的哪一项：note、proxy、max_concurrency、headers、options）；dropped 是没带过来的字段和原因。
  */
-export type ImportBody = { plugin?: string; sources: Array<{ name: string; data: string }>; names?: Record<string, string>; skip?: string[] }
+export type ImportBody = { platform?: string; sources: Array<{ name: string; data: string }>; names?: Record<string, string>; skip?: string[] }
 export type ImportAction = "add" | "update" | "skip" | "fail"
 export type ImportRow = {
   key: string
   format: "rosetta" | "cpa" | "sub2api" | ""
-  plugin: string
-  /** 认出的平台（例 sub2api 的 deepseek 号记 deepseek，认不出记 other）；插件只有一个平台时为空串。 */
   platform: string
   auth: string
   name: string
@@ -465,12 +457,12 @@ export type ImportRow = {
 export type ImportRows = { rows: ImportRow[] }
 
 /**
- * GET /api/suggested-map?plugin=…&account=… —— 管理员。11-26 step4-accounts-ui 加（暂定）。推荐的模型映射（客户端发的名字 → 发给号的名字），
+ * GET /api/suggested-map?platform=…&account=… —— 管理员。11-26 step4-accounts-ui 加（暂定）。推荐的模型映射（客户端发的名字 → 发给号的名字），
  * 加号时预填，用户可改可删：写了 account 且这个号拉到了清单时按清单算（source=models，例清单有 claude-opus-5-5-high 就给
- * claude-opus-5-5 → claude-opus-5-5-high）；否则用插件给的起点表（source=default）；插件没有起点表时 source=none、map 为空。
- * 错误：400 没写 plugin；404 没有这个插件或号。
+ * claude-opus-5-5 → claude-opus-5-5-high）；否则用平台给的起点表（source=default）；平台没有起点表时 source=none、map 为空。
+ * 错误：400 没写 platform；404 没有这个平台或号。
  */
-export type SuggestedMap = { plugin: string; account: string; source: "models" | "default" | "none"; models: number; map: Record<string, string> }
+export type SuggestedMap = { platform: string; account: string; source: "models" | "default" | "none"; models: number; map: Record<string, string> }
 
 /** DELETE /api/accounts/{id} —— 管理员。已实现。连同凭据、冷却、模型清单、用量一起删。成功 204；404 没有。 */
 
@@ -478,7 +470,7 @@ export type SuggestedMap = { plugin: string; account: string; source: "models" |
  * POST /api/accounts/batch —— 管理员。已实现（mvp-accounts，照 sub2api 的 BatchDelete）。
  * action：enable（同 PATCH enabled=true，撤冷却）、disable（人工停用）、delete。一个号一个号地做，每个号的结果分开回；
  * 一个号失败（例如不存在）不影响别的号。重复的编号只做一次。回 200。错误：400 action 不对或 ids 为空。
- * 同步模型清单用 POST /sync（按插件同步）。
+ * 同步模型清单用 POST /sync（按平台同步）。
  */
 export type AccountBatch =
   | { ids: string[]; action: "enable" | "disable" | "delete" }
@@ -539,7 +531,7 @@ export type ProbeResult = { status: number; usage: ProbeWindow[]; error?: string
 
 /**
  * POST /api/accounts/{id}/test —— 管理员。11-26 v2-test 加（测试连接，暂定名）。在这个号上发一条最小的请求（"Hi"，
- * max_tokens 5），走和真实请求同一个插件、令牌、代理，不走路由挑号。body 可以空；model 空时用号清单里第一个能用的。
+ * max_tokens 5），走和真实请求同一个平台、令牌、代理，不走路由挑号。body 可以空；model 空时用号清单里第一个能用的。
  * 上游不通也回 200：ok 为假，带状态码、错误原文、这个错误怎么处理这个号（例“这个号冷却到 11-26 14:20（约 30 分钟）”）。
  * 这条请求记进请求记录（RequestRow.test 为真），统计照常算。错误：400 不能测（停用了、没有清单又没写模型）；404 没有这个号。
  */
@@ -562,17 +554,17 @@ export type TestResult = {
 
 /**
  * POST /api/oauth/start —— 管理员。已实现（admin/oauth.go）。
- * 加新号写 plugin 和 account（还能写号的设置）；重新登录已有的号只写 account。能登录的插件：auths 里有 oauth 的
- * （网页按 Plugin.auths 筛）。proxy 是换令牌走的代理（新号也存成号的代理）。
- * 返回授权地址和 state，10 分钟过期。错误：400 名字写法、插件不支持登录、代理写错、api key 号；404 重新登录的号没有；409 名字已有（加新号时）。
+ * 加新号写 platform 和 account（还能写号的设置）；重新登录已有的号只写 account。能登录的平台：auths 里有 oauth 的
+ * （网页按 TypeItem.auths 筛）。proxy 是换令牌走的代理（新号也存成号的代理）。
+ * 返回授权地址和 state，10 分钟过期。错误：400 名字写法、平台不支持登录、代理写错、api key 号；404 重新登录的号没有；409 名字已有（加新号时）。
  */
-export type OAuthStart = { plugin?: string; account: string } & AccountSettings
+export type OAuthStart = { platform?: string; account: string } & AccountSettings
 export type OAuthStarted = { url: string; state: string; expires_at: Stamp }
 
 /**
  * POST /api/oauth/finish —— 管理员。已实现（admin/oauth.go）。
  * callback 是浏览器地址栏里整段回调地址（也认只有查询串 code=…&state=…，和 Claude 回调页给的 code#state）。
- * 新号 201；更新已有的号 200：重新登录，或新登录的其实是已有的号（同一个插件、邮箱相同、账号编号和组织不冲突；照 CPA
+ * 新号 201；更新已有的号 200：重新登录，或新登录的其实是已有的号（同一个平台、邮箱相同、账号编号和组织不冲突；照 CPA
  * 同一个身份更新凭据），这时 account 是那个已有的号的编号。email、plan 不知道时为空串。
  * 错误：400 地址不对、带 error（正文是 error_description 原文）、code 不对；403 不是发起的管理员；
  *       409 重新登录登进去的是别的号（邮箱、账号编号或组织不一样）；410 没有这次登录（过期、已完成、state 不对）；
@@ -619,7 +611,7 @@ export type RequestRow = {
   test: boolean
   /** 11-29 加：客户端要的回复方式（照 sub2api 的 request_type）：http 一次回完、sse 流式。 */
   transport: Transport | ""
-  /** 11-30 加：发请求的客户端（客户端目录里的名字，例 claude_code，按 User-Agent 认）；认不出、测试连接是空串。 */
+  /** 11-30 加：发请求的客户端（客户端目录里的名字，例 claude_code，按入口确定）；认不出、测试连接是空串。 */
   harness: string
   /** 11-29 加：最后一次尝试怎么连的上游：http、sse、ws；没发出去时为空。 */
   upstream_transport: Transport | ""
@@ -673,163 +665,46 @@ export type RequestFilter = {
  */
 export type RequestDetail = RequestRow
 
-// ───────────────────────────── 插件和模型 ─────────────────────────────
+// ───────────────────────────── 平台和模型 ─────────────────────────────
 
 /** 一个模型。已实现。 */
 export type ModelEntry = { slug: string; visibility: string; priority: number; min_version: string }
 
-/**
- * 平台目录里的一个平台：网页显示的名称、图标、颜色。11-26 v3-platforms 加（暂定名）；v5-deepseek 起平台目录是框架预置的，
- * 平台不带默认地址（默认地址归插件，见 Plugin.base_urls）。
- * icon、icon_dark 是 SVG 原文（空时显示显示名的第一个字；icon_dark 空时深色主题也用 icon）；color 是 #rrggbb。
- * 例：{"name":"deepseek","title":"DeepSeek","icon":"<svg…>","icon_dark":"","color":"#4d6bfe"}。
- */
+/** 内置平台与客户端的显示信息，图标是 SVG 原文。 */
 export type PlatformDoc = { name: string; title: string; icon: string; icon_dark: string; color: string }
 
-/** GET /api/plugins 的一项：插件的元数据、插件设置（第 2 层）、用它的（启用的）号和每个号的模型清单。已实现（11-26）。 */
-export type Plugin = {
-  /** 插件编号（11-27 起），例 p_3f9a2c。网页上叫 Plugin ID。 */
-  id: PluginName
-  /** 名称（能在插件详情页改；默认是插件声明的显示名，例 OpenAI）。 */
-  name: string
-  /** 描述：用户自己写的一句话，默认空（11-27 用户定：空就不显示）。 */
-  note: string
-  /** 勾上的认证方式：oauth（网页登录、导入凭据）、apikey（填 key）。添加账号只按它列插件（v5-detail）。 */
-  auths: AuthKind[]
-  /** 插件实现了的认证方式；auths 只能从这里选（编辑插件对话框）。 */
-  supported_auths: AuthKind[]
-  /** 号上要选的格式（例 DeepSeek：chat、claude、responses）；只有一种格式的插件为空数组。 */
+export type TypeKind = "platform" | "client"
+export type TypeItem = PlatformDoc & {
+  kind: TypeKind
   formats: string[]
-  /** 默认地址：格式 → 地址（v5-deepseek；只有一种格式的插件键是那一种格式），例 DeepSeek {"claude":"https://api.deepseek.com/anthropic","chat":"https://api.deepseek.com"}。 */
+  auths: AuthKind[]
   base_urls: Record<string, string>
+  simulates: string
+  paths: string[]
   converters: string[]
-  /** 适用平台（至少一个）：从平台目录里选，能在插件详情页改（11-27）；一个平台可以有几个插件。 */
-  platforms: PlatformDoc[]
-  /** 插件设置（rosetta.yaml 的 plugin_settings）。options 是插件的选项原样转成 JSON，没写是 null。 */
-  settings: { base_url: string; count_tokens: string; disable_cooling: boolean; options: unknown }
-  /** 各号清单的并集有几个模型。 */
+  client_version: string
+  accounts: number
   models: number
-  accounts: Array<{ account: string; fetched_at: Stamp; error: string; models: ModelEntry[] }>
-  /** 新模型：各号已同步的清单里有、插件的模型目录里没有的（v5-detail）；没有模型目录的插件是 null。 */
   new_models: string[] | null
 }
-
-/**
- * 插件目录里一个插件的状态（admin/pluginmgr.go 的 PluginState）。已实现（step4-plugins）。
- * 随程序带的和上传的一视同仁（11-27：网页不分来源）：都能卸载、被上传的同名插件替换。卸载了的随程序带的插件状态是 removed，
- * 插件页底部“可安装”列出它（POST /plugins/{id}/install）；上传的卸载了就不再列出。
- */
-export type PluginState = {
-  /** 插件编号。 */
-  id: PluginName
-  /**
-   * 插件的种类：client 客户端插件（一种客户端的接法，例 Claude Code、Codex：地址、密钥位置、模型列表地址），
-   * upstream 上游插件（一种上游号的连法，例 Anthropic、OpenAI：号、平台、模型）。插件页分两栏。
-   */
-  kind: "client" | "upstream"
-  /** 客户端插件现在适用的客户端（客户端目录里的名字，例 ["cursor","opencode"]）；上游插件是空数组。插件页“编辑”能改。 */
-  harnesses: string[]
-  /** 名称。 */
+export type Types = { types: TypeItem[] }
+export type Converter = {
   name: string
-  note: string
-  /** 插件目录里定的版本：preset（源码目录里那份）或上传的版本号（内容 SHA-256 前 16 位）。 */
-  version: string
-  /** 正在跑的程序里是哪一版；不在程序里是空串。 */
-  running: string
-  removed: boolean
-  /** active 在用；pending 等编译、换进程；removing 卸载了、等换进程；removed 已卸载。 */
-  status: "active" | "pending" | "removing" | "removed"
-  /** 插件自己的版本（reg.Plugin.Version，例 1.0.0；state.json 记着装的是哪个版本）；没声明是空串。网页“版本”显示它。 */
-  plugin_version: string
-  /** 模拟的官方客户端名（reg.Plugin.Client，例 Claude Code）；不模拟官方客户端的插件是空串，网页不显示“模拟客户端”。 */
+  platform: string
   client: string
-  /** 选项 client_version 现在的值（默认值加插件设置）。网页“模拟客户端”写成 client 加它，例 Claude Code 2.1.358。 */
-  client_version: string
-  /** 检查更新（插件页按钮或 rosetta official check --save）查到的最新版；没查过是空串。比 client_version 新时标黄。 */
-  latest: string
+  auth: AuthKind | ""
+  format: string
+  schema: Record<string, unknown>
+  defaults: Record<string, unknown>
+  originals?: Record<string, unknown>
 }
-
-/**
- * GET /api/plugins —— 管理员。已实现。plugins 是编进本程序的插件（加号时能选的，按插件的 Order 排：Anthropic、OpenAI、Google，DeepSeek 最后）；
- * states 是插件目录里每个插件的状态（含等编译、卸载了的）；in_use 是每个插件（插件编号）在用的（启用的）号名。
- * POST /api/sync?plugin=… —— 管理员。已实现。马上给每个号拉一次模型清单（plugin 写插件编号；不写是全部插件），返回同样的格式。404 没有这个插件。
- */
-export type Plugins = {
-  plugins: Plugin[]
-  states: PluginState[]
-  in_use: Record<string, string[]>
-  platforms: PlatformDoc[]
-  /** 客户端插件现在接的地址：插件编号 → 地址（例 "POST /v1/responses"），按插件设置里的先后。 */
-  paths: Record<string, string[]>
-}
-
-/**
- * GET /api/harnesses —— 登录。11-30 加（客户端目录，和平台目录对称）：每个客户端的名称、图标、颜色，和接它的客户端插件吃的格式
- * （claude、responses、chat；没有客户端插件接它时是空串）。“使用密钥”按它列客户端、给配置写法；插件页、请求记录显示客户端。
- */
-export type HarnessDoc = PlatformDoc & { format: "" | "claude" | "responses" | "chat" }
-export type Harnesses = { harnesses: HarnessDoc[] }
-
-/**
- * GET /api/platforms —— 管理员。11-27 加（v4-plugin-eco，暂定名）。平台目录：编进本程序的全部插件声明过的平台的并集，
- * 按插件的先后、插件里平台的先后；同名平台取先声明的。插件改适用平台从这里选。GET /api/plugins 的 platforms 是同一份。
- */
-export type Platforms = { platforms: PlatformDoc[] }
-
-/**
- * POST /api/plugins 回 202 时的正文：收下的这一版（plugin 是插件编号）。同类型的插件已装时回 409 {error, exists: 插件编号, title: 名称}，
- * 确认后带 replace=true 再传一次就替换。
- */
-export type PluginVersion = {
-  id: string
-  plugin: string
-  /** 种类：client 客户端插件、upstream 上游插件（包里登记的是哪种转换器）。上传完网页切到这一种的标签。 */
-  kind: PluginState["kind"]
-  package: string
-  title: string
-  /** 包里声明的插件版本、模拟的官方客户端名。 */
-  plugin_version: string
-  client: string
-  converters: string[]
-  uploaded_at: string
-  by: string
-  files: number
-  bytes: number
-}
-
-/** 操作日志的一条：谁、何时、哪个插件、哪个版本、结果。 */
-export type PluginLogEntry = {
-  at: string
-  by: string
-  /** upload 上传；remove 卸载；install 安装随程序带的插件；update 改名称、描述、适用平台；build 后台编译的结果。 */
-  action: "upload" | "remove" | "install" | "update" | "build" | (string & {})
-  plugin: string
-  version: string
-  ok: boolean
-  result: string
-}
-
-/**
- * GET /api/plugins/{id} —— 管理员。已实现。插件详情（第二级页面），只管插件这一层（11-26 用户定：号的东西不在这里）。
- * id 是插件编号。程序里还没有的（等编译）plugin 是 null。404 没有这个插件。
- */
-export type PluginDetail = {
-  plugin: Plugin | null
-  state: PluginState | null
-  converters: Converters["converters"]
-  /** 插件设置里宿主的键（地址、令牌地址、数 token）的 JSON Schema（config.HostSettings；11-26 v2-form 加）。 */
+export type TypeDetail = {
+  type: TypeItem
+  converters: Converter[]
   host_schema: Record<string, unknown>
-  /** 插件设置：value 是 JSON 值（没写是 null），base 是 rosetta.yaml 的 sha256（保存时带回）。 */
   settings: { value: Record<string, unknown> | null; base: string }
-  /** 几个号在用它（含停用的）。 */
-  accounts: number
-  compile: CompileStatus | null
 }
 
-/**
- * PUT /api/plugins/{name}/settings —— 管理员。已实现。settings 是表单的 JSON 值（null 表示删掉这个插件的设置）。
- * 先跑和热加载同样的检查，不过回 400、不写；confirm 为假只回差异；为真写入。文件被改过回 409。
- */
 export type SettingsSave = { settings: Record<string, unknown> | null; base: string; confirm: boolean }
 export type SettingsSaved = {
   /** rosetta.yaml 的逐行差异，每行前面“ ”“-”“+”，“…”是省掉的没改的行；没改动是空串。 */
@@ -839,36 +714,6 @@ export type SettingsSaved = {
   written: boolean
   /** 写了以后文件的新 sha256（下次保存带它）。 */
   base: string
-}
-
-/** DELETE /api/plugins/{id} 回 409 时的正文：还在用它的号、写了插件设置没有。 */
-export type PluginConflict = { error: string; accounts: string[]; settings: boolean }
-
-/**
- * PATCH /api/plugins/{id} —— 管理员。11-27 加（v4-plugin-eco）。改名称、描述、适用平台（没写的不改），只改插件目录，不用重编；
- * 号、插件设置、请求记录都不动。名称 1 到 32 个字、不和别的插件重名；描述最多 200 个字，空串表示用插件声明的；
- * 适用平台从平台目录里选，至少一个。回 200 改后的插件。错误：400 不合规矩；404 没有这个插件；
- * 409 重名、去掉的平台有账号在用（PluginConflict，accounts 是在用的号）。
- * POST /api/plugins/{id}/install —— 管理员。装上卸载了的、随程序带的插件，回 202（同上传，后台安装）。
- */
-export type PluginChange = { name?: string; note?: string; platforms?: string[]; auths?: AuthKind[]; harnesses?: string[] }
-
-/** 检查更新表的一行（official.Source；rosetta.yaml 的 client_updates，v5-detail 暂定名）。 */
-export type UpdateSource = { client: string; kind: "json" | "github"; url: string; prefix?: string; command?: string }
-/** 检查更新的一行结果：客户端、rosetta 照的版本、最新版、查不到的原因。 */
-export type UpdateRow = { client: string; ours: string; latest: string; error: string }
-/**
- * GET /api/client-updates —— 管理员（v5-detail）。value 是 rosetta.yaml 写的表（没写是 null，用 defaults）；schema 是一行的 JSON Schema；
- * base 是文件 sha256（保存带回）；checked_at、clients 是上一次检查的结果。PUT 同路径 {value, base} 改表（null 删掉）；
- * POST /api/client-updates/check 按表查一次，回 {rows}。
- */
-export type ClientUpdates = {
-  value: UpdateSource[] | null
-  defaults: UpdateSource[]
-  schema: Record<string, unknown>
-  base: string
-  checked_at: string
-  clients: Record<string, UpdateRow>
 }
 
 // ───────────────────────────── 用户 ─────────────────────────────
@@ -948,7 +793,7 @@ export type MoveKey = { user: string }
 // ───────────────────────────── 配置（只读） ─────────────────────────────
 
 /**
- * GET /api/config —— 管理员。已实现（admin/plugins.go）。配置文件 rosetta.yaml 的加载状态。
+ * GET /api/config —— 管理员。已实现（admin/settings.go）。配置文件 rosetta.yaml 的加载状态。
  * 加载失败时旧配置接着用，last_error 不为空：网页每页顶上一条红色横幅，点进配置页看详情。
  */
 export type ConfigStatus = {
@@ -963,50 +808,6 @@ export type ConfigStatus = {
   /** 加载尝试总次数、失败次数。 */
   attempts: number
   failures: number
-}
-
-/**
- * GET /api/converters —— 管理员。已实现（admin/admin.go）。编进本程序的转换器和它们的选项说明，不含凭据：上游转换器，
- * 和客户端转换器（11-30 客户端插件加；auth 是空串）。插件设置（第 2 层）、号的设置（第 3 层，只有上游转换器有）盖过这里的默认值。
- */
-export type Converters = {
-  converters: Array<{
-    /** 实现名，例 codex。 */
-    name: string
-    /** 属于哪个插件（插件编号）。 */
-    plugin: string
-    /** 用这个转换器的号的认证方式（11-26 step4-accounts-ui 加）。号按插件、认证方式（兼容接口再加格式）找自己的转换器。客户端转换器是空串。 */
-    auth: AuthKind | ""
-    /** 吃哪种格式：claude、responses、gemini。 */
-    format: string
-    /** 选项的 JSON Schema（draft 2020-12）；每个字段的 default 是第 1 层默认值。 */
-    schema: Record<string, unknown>
-    /** 第 1 层默认值，字段名同 YAML。 */
-    defaults: Record<string, unknown>
-    /** 空着用官方原文的长文字（schema 的 x-original）的原文，和选项同形；“载入原文”用。没有时不写。 */
-    originals?: Record<string, unknown>
-  }>
-}
-
-/**
- * GET /api/compile —— 管理员。已实现（app/compile.go 的 CompileStatus）。后台编译的状态；组装根没给时回 404。
- */
-export type CompileStatus = {
-  enabled: boolean
-  /** off 关着；idle 没事做；building 在编；failed 上次失败（同一份源码不再试）；handoff 在接班。 */
-  state: "off" | "idle" | "building" | "failed" | "handoff" | (string & {})
-  /** 正在跑的程序的源码哈希。 */
-  running: string
-  /** 正在跑的程序的构建清单；手工编的程序没有（null）。字段多，网页只取下面几个，其余原样显示。 */
-  manifest: ({ built_at: string; steps: string; checks: string[] | null } & Record<string, unknown>) | null
-  /** 在编的源码哈希。 */
-  building?: string
-  last_error?: string
-  /** 上次编译结束的时刻（原样字符串）。 */
-  last_at?: string
-  /** 上次各步耗时。 */
-  last_steps?: string
-  pid: number
 }
 
 // ───────────────────────────── 接口一览 ─────────────────────────────
@@ -1088,25 +889,15 @@ export const endpoints = [
   { method: "PUT", path: "/routing/rules/{id}", who: "管理员", status: "已实现", body: "RoutingRuleInput", returns: "RoutingRules" },
   { method: "DELETE", path: "/routing/rules/{id}", who: "管理员", status: "已实现", returns: "RoutingRules" },
   { method: "POST", path: "/routing/rules/reorder", who: "管理员", status: "已实现", body: "{ids:number[]}", returns: "RoutingRules" },
-  { method: "POST", path: "/routing/simulate", who: "管理员", status: "已实现", body: "{model:string}", returns: "RoutingSimulation" },
+  { method: "POST", path: "/routing/simulate", who: "管理员", status: "已实现", body: "RoutingInput", returns: "RoutingSimulation" },
 
   { method: "GET", path: "/requests", who: "登录", status: "已实现", returns: "RequestPage", batch: "3-11 加列、普通用户只看自己" },
   { method: "GET", path: "/requests/{seq}", who: "登录", status: "已实现", returns: "RequestDetail", batch: "3-11" },
 
-  { method: "GET", path: "/plugins", who: "管理员", status: "已实现", returns: "Plugins" },
-  { method: "POST", path: "/plugins", who: "管理员", status: "已实现", returns: "PluginVersion" },
-  { method: "GET", path: "/plugins/log", who: "管理员", status: "已实现", returns: "{entries: PluginLogEntry[]}" },
-  { method: "GET", path: "/plugins/{name}", who: "管理员", status: "已实现", returns: "PluginDetail" },
-  { method: "DELETE", path: "/plugins/{name}", who: "管理员", status: "已实现", returns: "202；409 PluginConflict" },
-  { method: "PUT", path: "/plugins/{name}/settings", who: "管理员", status: "已实现", returns: "SettingsSaved" },
-  { method: "PATCH", path: "/plugins/{name}", who: "管理员", status: "已实现", body: "PluginChange", returns: "Plugin", batch: "v4-plugin-eco" },
-  { method: "POST", path: "/plugins/{name}/install", who: "管理员", status: "已实现", returns: "202", batch: "v4-plugin-eco" },
-  { method: "GET", path: "/platforms", who: "管理员", status: "已实现", returns: "Platforms", batch: "v4-plugin-eco" },
-  { method: "GET", path: "/harnesses", who: "登录", status: "已实现", returns: "Harnesses", batch: "客户端目录（11-30）" },
-  { method: "POST", path: "/sync", who: "管理员", status: "已实现", returns: "Plugins" },
-  { method: "GET", path: "/client-updates", who: "管理员", status: "已实现", returns: "ClientUpdates", batch: "v5-detail" },
-  { method: "PUT", path: "/client-updates", who: "管理员", status: "已实现", returns: "{base}", batch: "v5-detail" },
-  { method: "POST", path: "/client-updates/check", who: "管理员", status: "已实现", returns: "{rows: UpdateRow[]}", batch: "v5-detail" },
+  { method: "GET", path: "/types", who: "管理员", status: "已实现", returns: "Types" },
+  { method: "GET", path: "/types/{kind}/{name}", who: "管理员", status: "已实现", returns: "TypeDetail" },
+  { method: "PUT", path: "/types/{kind}/{name}/settings", who: "管理员", status: "已实现", body: "SettingsSave", returns: "SettingsSaved" },
+  { method: "POST", path: "/sync", who: "管理员", status: "已实现", returns: "Types" },
 
   { method: "GET", path: "/users", who: "管理员", status: "改动", returns: "Users", batch: "加 can_login、today" },
   { method: "POST", path: "/users", who: "管理员", status: "改动", body: "NewUser", returns: "{name}", batch: "普通用户能有密码" },
@@ -1120,8 +911,6 @@ export const endpoints = [
   { method: "DELETE", path: "/keys/{name}", who: "登录", status: "改动", returns: "204", batch: "普通用户删自己的" },
 
   { method: "GET", path: "/config", who: "管理员", status: "已实现", returns: "ConfigStatus" },
-  { method: "GET", path: "/converters", who: "管理员", status: "已实现", returns: "Converters" },
-  { method: "GET", path: "/compile", who: "管理员", status: "已实现", returns: "CompileStatus" },
   { method: "GET", path: "/system/version", who: "登录", status: "已实现", returns: "SystemVersion" },
   { method: "GET", path: "/system/check-updates", who: "管理员", status: "已实现", returns: "VersionCheck" },
   { method: "POST", path: "/system/update", who: "管理员", status: "已实现", returns: "UpdateResult" },

@@ -10,13 +10,13 @@ import (
 
 	"rosetta/conv/antigravity"
 	"rosetta/core/coretest"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/testsupport/fakeag"
 )
 
@@ -26,8 +26,8 @@ import (
 // withProject 包着转换器，给每次尝试补上项目编号（业务包的凭据给；testkit 的假凭据没有）；节点没给选项时用 agOpts()。
 type withProject struct{ antigravity.Converter }
 
-func (w withProject) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
-	a.NodeAttrs = plugin.Attrs{antigravity.AttrProject: "proj-" + a.Node}
+func (w withProject) Build(in convert.Input[ir.Request], a *convert.Attempt) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
+	a.NodeAttrs = convert.Attrs{antigravity.AttrProject: "proj-" + a.Node}
 	if a.Opts == nil {
 		a.Opts = defaultOpts
 	}
@@ -155,7 +155,7 @@ func sigsOf(t *testing.T, body []byte) []string {
 }
 
 func TestAttemptContract(t *testing.T) {
-	entries := map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}, "POST /v1/responses": responses.Client{}}
+	entries := map[string]convert.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}, "POST /v1/responses": responses.Client{}}
 	o := agOpts(t, `errors: [{status: 401, signal: credential_invalid}, {status: 429, code: RATE_LIMIT_EXCEEDED, signal: retry_other}]`)
 	opts := func(string) any { return o }
 	ok := sse(fakeag.Text("你好呀"))
@@ -181,7 +181,7 @@ func TestAttemptContract(t *testing.T) {
 			Replies: []coretest.Reply{sse(fakeag.GoogleError(500, "INTERNAL", "boom", ""))}, Check: wantAttempts(1, true, 500)},
 		{Name: "网页搜索工具回 400，不发上游", EntryPath: "POST /v1/messages", Body: claudeBody(true, webSearch), Check: wantAttempts(0, true, 400)},
 	}
-	coretest.Attempt(t, entries, plugin.Upstream[ir.Request, ir.Event](withProject{}), opts, cases)
+	coretest.Attempt(t, entries, convert.Upstream[ir.Request, ir.Event](withProject{}), opts, cases)
 }
 
 // wantAttempts 查上游请求数、是不是都发给同一个节点、回给客户端的状态码。
@@ -254,6 +254,6 @@ func TestNoProject(t *testing.T) {
 				t.Fatalf("回 %d，上游 %d 个请求：%s", r.Status, len(r.Upstream), r.Body)
 			}
 		}}}
-	coretest.Attempt(t, map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
-		plugin.Upstream[ir.Request, ir.Event](antigravity.Converter{}), func(string) any { return defaultOpts }, cases)
+	coretest.Attempt(t, map[string]convert.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
+		convert.Upstream[ir.Request, ir.Event](antigravity.Converter{}), func(string) any { return defaultOpts }, cases)
 }

@@ -9,7 +9,7 @@ import { tableFeaturesCore as features, type Columns } from "@/lib/table"
 /**
  * 数据表（shadcn Table，照 shadcn 的 Data Table 例子：圆角外框、表头浅底）。列用 lib/table 的 columnHelper 定义；
  * 排序、筛选、翻页由接口或页面做。第一列、最后一列多留一点边，内容不贴着圆角外框。
- * 账号页、插件页、API 密钥页、用户页、请求记录页都用它。
+ * 账号页、接入设置页、API 密钥页、用户页、请求记录页都用它。
  */
 export function DataTable<T extends RowData>({
   columns,
@@ -29,7 +29,7 @@ export function DataTable<T extends RowData>({
   empty: React.ReactNode
   /** 点一行时调（例如弹窗看详情）。给了它，行可点、悬停变色。 */
   onRowClick?: (row: T) => void
-  /** 每行加的属性，例如 data-plugin、选中时 data-state="selected"。 */
+  /** 每行加的属性，例如 data-platform、选中时 data-state="selected"。 */
   rowProps?: (row: T) => Record<string, string | undefined>
 }) {
   const table = useTable({ features, columns, data, getRowId: rowId })

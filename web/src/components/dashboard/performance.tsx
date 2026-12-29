@@ -1,6 +1,6 @@
 import * as React from "react"
 
-import { AccountName, PlatformTag } from "@/components/plugin-tag"
+import { AccountName, PlatformTag } from "@/components/platform-tag"
 import { Segmented } from "@/components/segmented"
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"

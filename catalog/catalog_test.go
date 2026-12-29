@@ -52,17 +52,17 @@ func (s *stub) set(f func(*stub)) {
 
 var t0 = time.Date(2026, 11, 19, 14, 0, 0, 0, time.UTC)
 
-// listed 报告插件 plugin 的号的清单并集里有没有 model；known 是并集不空。
-func listed(c *Catalog, plugin, model string) (has, known bool) {
-	u := c.ups[plugin]
+// listed 报告平台 platform 的号的清单并集里有没有 model；known 是并集不空。
+func listed(c *Catalog, platform, model string) (has, known bool) {
+	u := c.plats[platform]
 	u.mu.RLock()
 	defer u.mu.RUnlock()
 	return u.slugs[model], len(u.slugs) > 0
 }
 
-// models 是插件 plugin 的号的清单并集，按名字排。
-func models(c *Catalog, plugin string) []string {
-	u := c.ups[plugin]
+// models 是平台 platform 的号的清单并集，按名字排。
+func models(c *Catalog, platform string) []string {
+	u := c.plats[platform]
 	u.mu.RLock()
 	defer u.mu.RUnlock()
 	var out []string
@@ -82,7 +82,7 @@ func newStore(t *testing.T) store.Store {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	for _, id := range []string{"cx01", "cx02"} {
-		err := st.AddAccount(context.Background(), store.Account{ID: id, Plugin: "openai", Enabled: true},
+		err := st.AddAccount(context.Background(), store.Account{ID: id, Platform: "openai", Enabled: true},
 			store.Credential{AccessToken: "test-access", RefreshToken: "test-refresh", State: store.StateOK})
 		if err != nil {
 			t.Fatal(err)
@@ -92,7 +92,7 @@ func newStore(t *testing.T) store.Store {
 }
 
 func twoAccounts() []account.Account {
-	return []account.Account{{ID: "cx01", Plugin: "openai"}, {ID: "cx02", Plugin: "openai"}}
+	return []account.Account{{ID: "cx01", Platform: "openai"}, {ID: "cx02", Platform: "openai"}}
 }
 
 // accountClients 是每个号自己的客户端（网关里是号所在节点的，core.Server.NodeClient）。
@@ -138,15 +138,15 @@ func TestSyncModels(t *testing.T) {
 			t.Fatalf("并集里应该有 %s", m)
 		}
 	}
-	if ms, at := c.AccountModels(account.Account{ID: "cx02", Plugin: "openai"}); strings.Join(ms, ",") != "gpt-6.2-sol,codex-auto-review" || at.IsZero() {
+	if ms, at := c.AccountModels(account.Account{ID: "cx02", Platform: "openai"}); strings.Join(ms, ",") != "gpt-6.2-sol,codex-auto-review" || at.IsZero() {
 		t.Fatalf("号自己的清单（路由用）：%v %v", ms, at)
 	}
-	if ms, at := c.AccountModels(account.Account{ID: "cx09", Plugin: "openai"}); ms != nil || !at.IsZero() {
+	if ms, at := c.AccountModels(account.Account{ID: "cx09", Platform: "openai"}); ms != nil || !at.IsZero() {
 		t.Fatalf("没有清单的号：%v %v", ms, at)
 	}
 }
 
-// 某个号拉失败保留上次的清单；点名不存在的插件报错。
+// 某个号拉失败保留上次的清单；点名不存在的平台报错。
 func TestSyncFailures(t *testing.T) {
 	c, s := newTwoAccounts(t)
 	if _, err := c.Sync(context.Background(), ""); err != nil {
@@ -163,8 +163,8 @@ func TestSyncFailures(t *testing.T) {
 	if has, _ := listed(c, "openai", "gpt-6.2-sol"); !has {
 		t.Fatal("拉失败的号应该保留上次的清单")
 	}
-	if _, err := c.Sync(context.Background(), "nope"); !errors.Is(err, ErrUnknownPlugin) {
-		t.Fatalf("点名不存在的插件应该报错：%v", err)
+	if _, err := c.Sync(context.Background(), "nope"); !errors.Is(err, ErrUnknownPlatform) {
+		t.Fatalf("点名不存在的平台应该报错：%v", err)
 	}
 }
 
@@ -193,12 +193,12 @@ func TestStored(t *testing.T) {
 // 自动补拉：没有清单的号拉一次；拉到了以后不再拉（有清单的号不重拉）；新加的号下一轮补上。
 func TestFillNewAccounts(t *testing.T) {
 	c, s := newTwoAccounts(t)
-	u := c.ups["openai"]
+	u := c.plats["openai"]
 	ids := []string{"cx01"}
 	c.accounts = func() []account.Account {
 		var out []account.Account
 		for _, id := range ids {
-			out = append(out, account.Account{ID: id, Plugin: "openai"})
+			out = append(out, account.Account{ID: id, Platform: "openai"})
 		}
 		return out
 	}
@@ -225,7 +225,7 @@ func TestFillBackoff(t *testing.T) {
 	c, s := newTwoAccounts(t)
 	c.now = func() time.Time { return now }
 	s.set(func(s *stub) { s.failing = map[string]bool{"cx01": true} })
-	u := c.ups["openai"]
+	u := c.plats["openai"]
 	c.fill(context.Background(), u)
 	if s.calls["cx01"] != 1 || s.calls["cx02"] != 1 {
 		t.Fatalf("第一轮两个号都拉：%v", s.calls)
@@ -267,12 +267,12 @@ func TestFillAfterRestart(t *testing.T) {
 		failing: map[string]bool{"cx02": true}}
 	c := newCatalog(st, func() time.Time { return t0 })
 	c.Add(ctx, "openai", s)
-	c.fill(ctx, c.ups["openai"])
+	c.fill(ctx, c.plats["openai"])
 
 	s.set(func(s *stub) { s.failing, s.calls = nil, nil })
 	c2 := newCatalog(st, func() time.Time { return t0 })
 	c2.Add(ctx, "openai", s)
-	c2.fill(ctx, c2.ups["openai"])
+	c2.fill(ctx, c2.plats["openai"])
 	if s.calls["cx01"] != 0 || s.calls["cx02"] != 1 {
 		t.Fatalf("重启后只补拉没有清单的号：%v", s.calls)
 	}
@@ -285,7 +285,7 @@ func TestFillAfterRestart(t *testing.T) {
 func TestFillWaitsForSnapshot(t *testing.T) {
 	c, s := newTwoAccounts(t)
 	c.client = func(account.Account) (*http.Client, bool) { return nil, false }
-	u := c.ups["openai"]
+	u := c.plats["openai"]
 	c.fill(context.Background(), u)
 	if len(s.calls) != 0 || len(u.retry) != 0 {
 		t.Fatalf("没进快照的号不拉、不退避：%v %v", s.calls, u.retry)
@@ -347,5 +347,22 @@ func TestModelsAccountClient(t *testing.T) {
 	}
 	if ids := models(c, "openai"); strings.Join(ids, ",") != "gpt-6.1-sol,gpt-6.2-sol" {
 		t.Fatalf("没在用的号要保留上次的清单：%v", ids)
+	}
+}
+
+func TestRecreatedAccountRefetches(t *testing.T) {
+	c, s := newTwoAccounts(t)
+	ctx := context.Background()
+	u := c.plats["openai"]
+	a := account.Account{ID: "cx01", Platform: "openai", Gen: 1}
+	c.accounts = func() []account.Account { return []account.Account{a} }
+	c.fill(ctx, u)
+	a.Gen++
+	if ms, _ := c.AccountModels(a); len(ms) != 0 {
+		t.Fatal("沿用了旧账号模型", ms)
+	}
+	c.fill(ctx, u)
+	if s.calls[a.ID] != 2 {
+		t.Fatal("重建后应重新拉取", s.calls)
 	}
 }

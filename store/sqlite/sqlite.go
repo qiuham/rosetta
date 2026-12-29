@@ -12,10 +12,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -183,6 +181,9 @@ func (d *DB) Revision(ctx context.Context) (int64, error) {
 
 // AddAccount 见 store.Store。
 func (d *DB) AddAccount(ctx context.Context, a store.Account, c store.Credential) error {
+	if a.Platform == "" {
+		return fmt.Errorf("账号 %s 要写平台", a.ID)
+	}
 	if a.MaxConcurrency < 0 {
 		return errors.New("并发数不能是负数")
 	}
@@ -202,10 +203,10 @@ func (d *DB) AddAccount(ctx context.Context, a store.Account, c store.Credential
 		return err
 	}
 	return d.inTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO accounts (id, plugin, legacy_upstream, auth, note, proxy, base_url, format, platform,
+		_, err := tx.ExecContext(ctx, `INSERT INTO accounts (id, platform, auth, note, proxy, base_url, format,
 	options, headers, enabled, created_at, identity, max_concurrency, disabled_reason, disable_cooling)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			a.ID, a.Plugin, a.Legacy, string(auth), a.Note, a.Proxy, a.BaseURL, a.Format, a.Platform, a.Options, string(headers),
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			a.ID, a.Platform, string(auth), a.Note, a.Proxy, a.BaseURL, a.Format, a.Options, string(headers),
 			boolInt(a.Enabled), millis(orNow(a.CreatedAt)), identity, a.MaxConcurrency, a.DisabledReason, boolInt(a.DisableCooling))
 		if isConstraint(err) {
 			return fmt.Errorf("账号 %s：%w", a.ID, store.ErrExists)
@@ -256,7 +257,7 @@ func (d *DB) DeleteAccount(ctx context.Context, id string) error {
 
 // Accounts 见 store.Store。
 func (d *DB) Accounts(ctx context.Context) ([]store.Account, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT id, plugin, legacy_upstream, auth, note, proxy, base_url, format, platform, options,
+	rows, err := d.db.QueryContext(ctx, `SELECT generation,id, platform, auth, note, proxy, base_url, format, options,
 	headers, enabled, created_at, identity, max_concurrency, disabled_reason, disable_cooling
 	FROM accounts ORDER BY created_at, id`)
 	if err != nil {
@@ -269,7 +270,7 @@ func (d *DB) Accounts(ctx context.Context) ([]store.Account, error) {
 		var headers, identity string
 		var enabled, disableCooling int
 		var created int64
-		if err := rows.Scan(&a.ID, &a.Plugin, &a.Legacy, &a.Auth, &a.Note, &a.Proxy, &a.BaseURL, &a.Format, &a.Platform,
+		if err := rows.Scan(&a.Gen, &a.ID, &a.Platform, &a.Auth, &a.Note, &a.Proxy, &a.BaseURL, &a.Format,
 			&a.Options, &headers, &enabled, &created, &identity, &a.MaxConcurrency, &a.DisabledReason, &disableCooling); err != nil {
 			return nil, err
 		}
@@ -410,108 +411,6 @@ func (d *DB) UpdateAccount(ctx context.Context, id string, ch store.AccountChang
 	})
 }
 
-// MigrateAccount 见 store.Store。
-func (d *DB) MigrateAccount(ctx context.Context, id, plugin string, ch store.AccountChange) error {
-	if plugin == "" {
-		return fmt.Errorf("账号 %s：迁移要写插件", id)
-	}
-	return d.inTx(ctx, func(tx *sql.Tx) error {
-		var cur string
-		err := tx.QueryRowContext(ctx, `SELECT plugin FROM accounts WHERE id = ?`, id).Scan(&cur)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
-		case err != nil:
-			return err
-		case cur != "":
-			return fmt.Errorf("账号 %s 已经有插件 %s，插件建号后不能改", id, cur)
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE accounts SET plugin = ?, legacy_upstream = '' WHERE id = ?`, plugin, id); err != nil {
-			return err
-		}
-		if err := updateAccount(ctx, tx, id, ch); err != nil {
-			return err
-		}
-		return bump(ctx, tx)
-	})
-}
-
-// MigratePlugins 见 store.Store。
-func (d *DB) MigratePlugins(ctx context.Context, m store.PluginMigration) error {
-	return d.inTx(ctx, func(tx *sql.Tx) error {
-		changed := int64(0)
-		exec := func(q string, args ...any) (int64, error) {
-			res, err := tx.ExecContext(ctx, q, args...)
-			if err != nil {
-				return 0, err
-			}
-			return res.RowsAffected()
-		}
-		for _, from := range slices.Sorted(maps.Keys(m.Rename)) {
-			to := m.Rename[from]
-			if from == to {
-				continue
-			}
-			n, err := exec(`UPDATE accounts SET plugin = ? WHERE plugin = ?`, to, from)
-			if err != nil {
-				return err
-			}
-			changed += n
-			if _, err := exec(`UPDATE requests SET plugin = ? WHERE plugin = ?`, to, from); err != nil {
-				return err
-			}
-		}
-		n, err := retire(exec, m.Retired)
-		if err != nil {
-			return err
-		}
-		changed += n
-		for _, p := range slices.Sorted(maps.Keys(m.Platforms)) {
-			n, err := exec(`UPDATE accounts SET platform = ? WHERE plugin = ? AND platform = ''`, m.Platforms[p], p)
-			if err != nil {
-				return err
-			}
-			changed += n
-		}
-		if _, err := exec(`UPDATE requests SET platform = COALESCE((SELECT a.platform FROM accounts a WHERE a.id = requests.account), '')
-	WHERE platform = '' AND account <> ''`); err != nil {
-			return err
-		}
-		for _, p := range slices.Sorted(maps.Keys(m.Platforms)) {
-			if _, err := exec(`UPDATE requests SET platform = ? WHERE plugin = ? AND platform = ''`, m.Platforms[p], p); err != nil {
-				return err
-			}
-		}
-		if changed == 0 {
-			return nil
-		}
-		return bump(ctx, tx)
-	})
-}
-
-// retire 做退役插件的号的去向（store.RetiredPlugin）：按平台改挂，剩下的停用。返回改了几个号。
-func retire(exec func(q string, args ...any) (int64, error), rs []store.RetiredPlugin) (int64, error) {
-	changed := int64(0)
-	for _, r := range rs {
-		for _, pf := range slices.Sorted(maps.Keys(r.To)) {
-			n, err := exec(`UPDATE accounts SET plugin = ? WHERE plugin = ? AND platform = ?`, r.To[pf], r.From, pf)
-			if err != nil {
-				return 0, err
-			}
-			changed += n
-			if _, err := exec(`UPDATE requests SET plugin = ? WHERE plugin = ? AND platform = ?`, r.To[pf], r.From, pf); err != nil {
-				return 0, err
-			}
-		}
-		n, err := exec(`UPDATE accounts SET enabled = 0, disabled_reason = ? WHERE plugin = ? AND enabled = 1`, r.Reason, r.From)
-		if err != nil {
-			return 0, err
-		}
-		changed += n
-	}
-	return changed, nil
-}
-
 // updateAccount 在事务里改 ch 里非 nil 的项。一项都没有时只查号在不在。
 func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountChange) error {
 	sets, args := []string{}, []any{}
@@ -522,8 +421,7 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 	for _, c := range []struct {
 		col string
 		v   *string
-	}{{"note", ch.Note}, {"proxy", ch.Proxy}, {"base_url", ch.BaseURL}, {"format", ch.Format}, {"platform", ch.Platform},
-		{"options", ch.Options}} {
+	}{{"note", ch.Note}, {"proxy", ch.Proxy}, {"base_url", ch.BaseURL}, {"format", ch.Format}, {"options", ch.Options}} {
 		if c.v != nil {
 			add(c.col, *c.v)
 		}
@@ -571,11 +469,22 @@ func (d *DB) SetAccountMaxConcurrency(ctx context.Context, id string, n int) err
 
 // SetAccountEnabled 见 store.Store。
 func (d *DB) SetAccountEnabled(ctx context.Context, id string, enabled bool, reason string) error {
+	return d.setEnabled(ctx, id, 0, enabled, reason)
+}
+
+// DisableAccount 见 store.Store。
+func (d *DB) DisableAccount(ctx context.Context, id string, gen uint64, reason string) error {
+	return d.setEnabled(ctx, id, gen, false, reason)
+}
+
+// setEnabled 启用或停用账号；gen 不是 0 时只改这一代的。
+func (d *DB) setEnabled(ctx context.Context, id string, gen uint64, enabled bool, reason string) error {
 	if enabled {
 		reason = ""
 	}
 	return d.inTx(ctx, func(tx *sql.Tx) error {
-		err := mustAffect(tx.ExecContext(ctx, `UPDATE accounts SET enabled = ?, disabled_reason = ? WHERE id = ?`, boolInt(enabled), reason, id))
+		err := mustAffect(tx.ExecContext(ctx, `UPDATE accounts SET enabled = ?, disabled_reason = ? WHERE id = ? AND (? = 0 OR generation = ?)`,
+			boolInt(enabled), reason, id, gen, gen))
 		if errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
 		}

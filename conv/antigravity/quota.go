@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 )
 
 // 查额度（请求类别 llm.ClassQuotaQuery：管理员在号卡片上点“查额度”，app/probe.go）。
@@ -32,17 +32,17 @@ import (
 // “Quota Group N”（同 CPA）。
 
 // quotaRequest 组装查额度的请求。
-func quotaRequest(o *Options, project string, client plugin.Header, now time.Time) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event]) {
+func quotaRequest(o *Options, project string, client convert.Header, now time.Time) (*convert.OutRequest, convert.UpstreamReader[ir.Event]) {
 	body := append(jsonw.AppendQuoted([]byte(`{"project":`), project), '}')
-	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.Agy.QuotaPath,
+	return &convert.OutRequest{Transport: convert.TransportHTTP, Method: "POST", Path: o.Agy.QuotaPath,
 			Header: header(o, client), Body: body, TLS: o.TLS}, &ir.SideReader{Read: summaryMeters, Parse: parseError,
-			Signal: func(status int, h plugin.Header, body []byte) plugin.Signal {
+			Signal: func(status int, h convert.Header, body []byte) convert.Signal {
 				return classify(status, h, body, o, now, nil)
 			}} // 同对话请求的错误表
 }
 
 // summaryMeters 读 retrieveUserQuotaSummary 的回复体 b（见文件开头），把窗口接在 ms 后面。
-func summaryMeters(ms []plugin.Meter, b []byte) []plugin.Meter {
+func summaryMeters(ms []convert.Meter, b []byte) []convert.Meter {
 	var v struct {
 		Groups []struct {
 			DisplayName string `json:"displayName"`

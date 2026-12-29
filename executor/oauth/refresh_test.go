@@ -27,7 +27,7 @@ import (
 // okReply 是刷新成功：新的一对令牌，1 小时后过期。
 var okReply = reply(200, `{"access_token":"test-access-1","refresh_token":"test-refresh-1","expires_in":3600}`)
 
-// skew 是每家的提前量：离过期不到这么久就刷新（照官方客户端，插件选项 refresh_skew 的默认值）。
+// skew 是每家的提前量：离过期不到这么久就刷新（照官方客户端，平台选项 refresh_skew 的默认值）。
 var skew = map[string]time.Duration{"google": time.Duration(antigravity.Defaults().RefreshSkew) * time.Second,
 	"codex": time.Duration(codex.Defaults().RefreshSkew) * time.Second, "anthropic": time.Duration(convanthropic.SubDefaults().RefreshSkew) * time.Second}
 
@@ -203,8 +203,8 @@ func TestBackgroundRefreshLease(t *testing.T) {
 				okReply(w, r)
 			})
 			oldDB, newDB := openShared(t)
-			acct := account.Account{ID: "acct01", Plugin: f.name, Auth: cred.AuthOAuth, Gen: 1}
-			if err := oldDB.AddAccount(context.Background(), store.Account{ID: acct.ID, Plugin: f.name, Auth: cred.AuthOAuth, Enabled: true},
+			acct := account.Account{ID: "acct01", Platform: f.name, Auth: cred.AuthOAuth, Gen: 1}
+			if err := oldDB.AddAccount(context.Background(), store.Account{ID: acct.ID, Platform: f.name, Auth: cred.AuthOAuth, Enabled: true},
 				store.Credential{AccessToken: "test-access-0", RefreshToken: "test-refresh-0", ExpiresAt: c0.Add(5 * time.Second),
 					State: store.StateOK, AccountID: "test-account-uuid", DeviceID: strings.Repeat("ab", 32), ProjectID: "test-project"}); err != nil {
 				t.Fatal(err)

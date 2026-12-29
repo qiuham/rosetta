@@ -10,7 +10,7 @@ import (
 
 // 测试连接 POST /api/accounts/{id}/test：要登录；没有的号回 404；上游不通（假服务的回复排空了，回 500）照样回 200，
 // ok 为假，带状态码、错误原文、怎么处理；请求记录里能看到这一条、标成测试；统计照常算它。
-// 4 个插件通、不通的路径在 app 的 conntest_test.go。
+// 各平台通、不通的路径在 app 的 conntest_test.go。
 func TestTestEndpoint(t *testing.T) {
 	e := newEnv(t, nil)
 	if code, _ := e.do(http.MethodPost, "/api/accounts/cx01/test", "", ""); code != http.StatusUnauthorized {

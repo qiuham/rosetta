@@ -2,25 +2,28 @@ import * as React from "react"
 import { CheckCircle2Icon, CopyIcon, ExternalLinkIcon, FileJsonIcon, KeyRoundIcon, LogInIcon, XCircleIcon } from "lucide-react"
 import { toast } from "sonner"
 
-import { AccountForm } from "@/components/accounts/account-form"
+import { AccountField, AccountForm } from "@/components/accounts/account-form"
 import { ImportStep } from "@/components/accounts/import-step"
-import { converterOf, draftProblems, emptyDraft, settingsOf, type AccountDraft } from "@/components/accounts/draft"
+import { draftProblems, emptyDraft, settingsOf, type AccountDraft } from "@/components/accounts/draft"
+import { converterOf, defaultBaseOf, usePlatformDetail } from "@/components/accounts/platform"
 import { canProbe } from "@/components/accounts/model"
 import { checkModelKey, MapTable } from "@/components/options-form"
-import { AuthTag, PlatformIcon } from "@/components/plugin-tag"
-import { PluginID } from "@/components/plugins/plugin-id"
-import { Field, FieldLabel } from "@/components/ui/field"
+import { AuthTag, PlatformIcon } from "@/components/platform-tag"
+import { LoadError } from "@/components/states"
+import { FieldLabel } from "@/components/ui/field"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Item } from "@/components/ui/item"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
-import { api, type AuthKind, type OAuthStarted, type PlatformDoc, type Plugin, type Problem } from "@/api/client"
-import { useGuard, useLoad } from "@/hooks/use-load"
+import { api, type AuthKind, type OAuthStarted, type Problem, type TypeDetail, type TypeItem } from "@/api/client"
+import { useGuard } from "@/hooks/use-load"
 import { windowName } from "@/lib/format"
+import { allPlatforms, platformDoc } from "@/lib/vendor"
 import { cn } from "@/lib/utils"
-import { allPlatforms, platformDoc, usePlugins } from "@/lib/vendor"
 
 /** 加号的方式：网页登录、导入凭据 JSON、填 API key。 */
 type Method = "login" | "import" | "apikey"
@@ -38,88 +41,78 @@ type Done = { account: string; email: string; plan: string; updated: boolean }
 type Task = { state: "running" | "ok" | "failed" | "skipped"; text: string }
 
 /**
- * 步骤（用户 11-27 定）：选平台（平台目录里的全部平台，一个平台一张卡片；没有插件适用的灰色、标“暂无插件”、点不了）→
- * 选插件（这个平台有几个插件适用时才有）→ 选认证方式 → 基本信息和设置 → 登录 / API key / 导入 → 结果。号记下平台和插件。
+ * 步骤：选平台（平台目录里的全部平台，一个平台一张卡片）→ 认证方式和接口格式（几种格式、几种方式才选；只有一种时自动选定）→
+ * 基本信息和设置 → 登录 / API key / 导入 → 结果。
  */
-type Step = "platform" | "plugin" | "method" | "basic" | "cred" | "done"
+type Step = "platform" | "auth" | "basic" | "cred" | "done"
 
-const stepNames: Record<Step, string> = { platform: "选择平台", plugin: "选择插件", method: "添加方式", basic: "基本信息", cred: "凭证", done: "完成" }
+const stepNames: Record<Step, string> = { platform: "选择平台", auth: "认证方式", basic: "基本信息", cred: "凭证", done: "完成" }
+const stepOrder: Step[] = ["platform", "auth", "basic", "cred", "done"]
 
-/** 适用平台 name 的插件，按插件的先后。 */
-const pluginsFor = (plugins: Plugin[], name: string) => plugins.filter((p) => p.platforms.some((x) => x.name === name))
-
-/** 卡片上的认证方式：适用的插件收的认证方式的并集。 */
-function authsOf(ps: Plugin[]): AuthKind[] {
-  const set = new Set(ps.flatMap((p) => p.auths))
-  return (["oauth", "apikey"] as AuthKind[]).filter((a) => set.has(a))
-}
+/** 一个平台能用的加号方式：收 OAuth 就有网页登录和导入，收 API key 就有填 key；顺序照 methods。 */
+const methodsOf = (t: TypeItem): Method[] => (Object.keys(methods) as Method[]).filter((m) => t.auths.includes(methods[m].auth))
 
 /**
- * 添加账号对话框（设计稿第一节）：见 Step。卡片的文字、平台的图标来自平台目录和插件元数据（GET /plugins），网页不写死。
+ * 添加账号对话框（设计稿第一节）：见 Step。卡片的文字、平台的图标来自接入目录（GET /api/types），选项说明按需读平台详情
+ * （GET /api/types/platform/{name}），网页不写死。
  * relogin 给了时是重新授权这个号：跳过前面几步，直接到登录（换令牌走号的代理）。
  * 每次打开前父组件换一个 key，从第 1 步开始。
  */
-export function AddDialog({ open, onOpenChange, plugins, relogin, onChanged, onView }: {
+export function AddDialog({ open, onOpenChange, relogin, onChanged, onView }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  plugins: Plugin[]
-  relogin?: { id: string; plugin: string }
+  relogin?: { id: string; platform: string }
   /** 加了、改了号：账号页重新读。 */
   onChanged: () => void
   /** “查看这个号”。 */
   onView: (id: string) => void
 }) {
-  usePlugins()
   const guard = useGuard()
-  const { data: convs } = useLoad(api.converters)
   const [step, setStep] = React.useState<Step>(relogin ? "cred" : "platform")
-  const [platform, setPlatform] = React.useState("")
-  const [pluginID, setPluginID] = React.useState(relogin?.plugin ?? "")
+  const [platform, setPlatform] = React.useState(relogin?.platform ?? "")
   const [method, setMethod] = React.useState<Method>("login")
-  const plugin = plugins.find((p) => p.id === pluginID)
-  const [draft, setDraft] = React.useState<AccountDraft>(() => emptyDraft(plugin))
+  const [draft, setDraft] = React.useState<AccountDraft>(() => emptyDraft(""))
   const [done, setDone] = React.useState<Done[]>([])
+  const suggestedSeeded = React.useRef(false)
   const auth = methods[method].auth
-  const converter = converterOf(convs?.converters ?? [], plugin, auth, draft.format)
+  const type = platformDoc(platform)
+  const { detail, error: detailError, retry } = usePlatformDetail(platform)
+  const converter = converterOf(detail, auth, draft.format)
   const catalog = allPlatforms()
-  const candidates = platform ? pluginsFor(plugins, platform) : []
+  const ways = type ? methodsOf(type) : []
 
-  const takePlugin = (p: Plugin, pf: string) => {
-    setPluginID(p.id)
-    setDraft(emptyDraft(p, pf))
-    setStep("method")
-  }
-  const choosePlatform = (pf: PlatformDoc) => {
-    const ps = pluginsFor(plugins, pf.name)
-    if (ps.length === 0) return
-    setPlatform(pf.name)
-    if (ps.length === 1) takePlugin(ps[0], pf.name)
-    else setStep("plugin")
-  }
-  const chooseMethod = (m: Method) => {
+  const takeMethod = (t: TypeItem, m: Method) => {
     setMethod(m)
+    setDraft((d) => emptyDraft(t.formats.includes(d.format) ? d.format : t.formats[0] ?? ""))
     setStep(m === "import" ? "cred" : "basic") // 导入的号用文件里带的设置，不填基本信息
   }
+  const choosePlatform = (t: TypeItem) => {
+    suggestedSeeded.current = false
+    setPlatform(t.name)
+    setDraft((d) => ({ ...emptyDraft(t.formats[0] ?? ""), format: t.formats[0] ?? d.format }))
+    const m = methodsOf(t)
+    if (m.length === 1 && t.formats.length <= 1) takeMethod(t, m[0]) // 只有一种方式、一种格式：不用选
+    else setStep("auth")
+  }
+  const chooseFormat = (format: string) => setDraft((d) => ({ ...d, format, options: {} })) // 换了格式，上一个格式填的设置不再用
   const finish = (d: Done[]) => {
     setDone(d)
     setStep("done")
     onChanged()
   }
   const again = () => {
+    suggestedSeeded.current = false
     setStep("platform")
     setPlatform("")
-    setPluginID("")
+    setDraft(emptyDraft(""))
     setDone([])
   }
-  /** 方式这一步的“上一步”：有选插件就回选插件，否则回第 1 步。 */
-  const backFromMethod = () => setStep(candidates.length > 1 ? "plugin" : "platform")
-  // 显示的步骤：重新授权只有后两步；只有一个插件适用时没有“选择插件”；导入没有“基本信息”。
-  const steps = (Object.keys(stepNames) as Step[]).filter((s) => relogin ? s === "cred" || s === "done"
-    : !(s === "plugin" && candidates.length < 2) && !(s === "basic" && method === "import"))
-  const methodsOf = (p: Plugin | undefined): Method[] => !p ? [] : [
-    ...(p.auths.includes("oauth") ? (["login", "import"] as Method[]) : []),
-    ...(p.auths.includes("apikey") ? (["apikey"] as Method[]) : []),
-  ]
+  // 显示的步骤：重新授权只有后两步；认证方式和格式都只有一种时没有“认证方式”；导入没有“基本信息”。
+  const steps = stepOrder.filter((s) => relogin ? s === "cred" || s === "done"
+    : !(s === "auth" && ways.length === 1 && (type?.formats.length ?? 0) <= 1) && !(s === "basic" && method === "import"))
+  const before = steps.includes("auth") ? "auth" : "platform" // “上一步”：认证方式那一步跳过了就回选平台
+  /** 平台的详情还没读到：正在读时占一块，读失败时写原因（能重试）。 */
+  const waiting = detailError ? <LoadError message={detailError} onRetry={retry} /> : <Skeleton className="h-40" />
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -140,77 +133,60 @@ export function AddDialog({ open, onOpenChange, plugins, relogin, onChanged, onV
           {step === "platform" ? (
             <div className="grid gap-3 sm:grid-cols-2" role="list" aria-label="平台">
               {catalog.length === 0 ? <p className="text-sm text-muted-foreground">暂无平台</p> : null}
-              {catalog.map((pf) => {
-                const ps = pluginsFor(plugins, pf.name)
-                const none = ps.length === 0
-                return (
-                  <Item key={pf.name} variant="outline" render={<button type="button" disabled={none} />} role="listitem" onClick={() => choosePlatform(pf)}
-                    data-card={pf.name} data-disabled={none || undefined} aria-disabled={none}
-                    className={cn("grid gap-1.5 p-4 text-left", none ? "cursor-not-allowed opacity-50" : "hover:border-primary hover:bg-muted/50")}>
-                    <span className="flex items-center gap-2 font-medium">
-                      <PlatformIcon platform={pf} className={cn("size-5", none && "grayscale")} />
-                      {pf.title}
-                    </span>
-                    {none ? <span className="text-sm text-muted-foreground">暂无插件</span>
-                      : ps.length === 1 && ps[0].note ? <span className="text-sm text-muted-foreground">{ps[0].note}</span> : null}
-                    {none ? null : <span className="flex gap-1.5">{authsOf(ps).map((a) => <AuthTag key={a} auth={a} />)}</span>}
-                  </Item>
-                )
-              })}
+              {catalog.map((pf) => (
+                <Item key={pf.name} variant="outline" render={<button type="button" />} role="listitem" onClick={() => choosePlatform(pf)}
+                  data-card={pf.name} className="grid gap-1.5 p-4 text-left hover:border-primary hover:bg-muted/50">
+                  <span className="flex items-center gap-2 font-medium">
+                    <PlatformIcon platform={pf} className="size-5" />
+                    {pf.title}
+                  </span>
+                  <span className="flex gap-1.5">{pf.auths.map((a) => <AuthTag key={a} auth={a} />)}</span>
+                </Item>
+              ))}
             </div>
           ) : null}
 
-          {step === "plugin" ? (
+          {step === "auth" && type ? (
             <div className="grid gap-3">
-              <p className="text-sm text-muted-foreground">平台：{platformDoc(platform)?.title ?? platform}</p>
-              <div className="grid gap-3 sm:grid-cols-2" role="list" aria-label="插件">
-                {candidates.map((p) => (
-                  <Item key={p.id} variant="outline" render={<button type="button" />} role="listitem" onClick={() => takePlugin(p, platform)}
-                    data-plugin-card={p.id} className="grid gap-1.5 p-4 text-left hover:border-primary hover:bg-muted/50">
-                    <span className="font-medium">{p.name}</span>
-                    {p.note ? <span className="text-sm text-muted-foreground">{p.note}</span> : null}
-                    <PluginID id={p.id} copy={false} />
-                    <span className="flex gap-1.5">{p.auths.map((a) => <AuthTag key={a} auth={a} />)}</span>
-                  </Item>
-                ))}
-              </div>
-              <DialogFooter><Button variant="outline" onClick={() => setStep("platform")}>上一步</Button></DialogFooter>
-            </div>
-          ) : null}
-
-          {step === "method" && plugin ? (
-            <div className="grid gap-3">
-              <p className="text-sm text-muted-foreground">{headLine(plugin, draft.platform, candidates.length > 1)}</p>
-              {methodsOf(plugin).map((m) => (
-                <Item key={m} variant="outline" render={<button type="button" />} onClick={() => chooseMethod(m)}
+              <p className="text-sm text-muted-foreground">平台：{type.title}</p>
+              {type.formats.length > 1 ? (
+                <AccountField label="接口格式" required htmlFor="af-pick-format">
+                  <Select value={draft.format} onValueChange={(v) => chooseFormat(String(v ?? ""))} items={type.formats.map((f) => ({ value: f, label: f }))}>
+                    <SelectTrigger className="w-56" aria-label="接口格式"><SelectValue placeholder="请选择" /></SelectTrigger>
+                    <SelectContent>{type.formats.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
+                  </Select>
+                </AccountField>
+              ) : null}
+              {ways.map((m) => (
+                <Item key={m} variant="outline" render={<button type="button" />} onClick={() => takeMethod(type, m)} data-method={m}
                   className="flex-nowrap items-start gap-3 p-4 text-left hover:border-primary hover:bg-muted/50 [&_svg]:mt-0.5 [&_svg]:size-4">
                   {methods[m].icon}
                   <span className="grid gap-1"><span className="font-medium">{methods[m].title}</span><span className="text-sm text-muted-foreground">{methods[m].note}</span></span>
                 </Item>
               ))}
-              <DialogFooter><Button variant="outline" onClick={backFromMethod}>上一步</Button></DialogFooter>
+              <DialogFooter><Button variant="outline" onClick={() => setStep("platform")}>上一步</Button></DialogFooter>
             </div>
           ) : null}
 
-          {step === "basic" && plugin ? (
-            <BasicStep plugin={plugin} several={candidates.length > 1} method={method} converter={converter} draft={draft} setDraft={setDraft}
-              onBack={() => setStep("method")} onNext={() => setStep("cred")} />
-          ) : null}
+          {step === "basic" ? (type && detail ? (
+            <BasicStep type={type} detail={detail} method={method} converter={converter} draft={draft} setDraft={setDraft} suggestedSeeded={suggestedSeeded}
+              onBack={() => setStep(before)} onNext={() => setStep("cred")} />
+          ) : waiting) : null}
 
-          {step === "cred" && method === "login" && (plugin || relogin) ? (
-            <LoginStep plugin={plugin} relogin={relogin} draft={draft} onBack={relogin ? undefined : () => setStep("basic")}
+          {step === "cred" && method === "login" ? (
+            <LoginStep platform={platform} relogin={relogin} draft={draft} onBack={relogin ? undefined : () => setStep("basic")}
               onDone={(r) => finish([r])} guard={guard} />
           ) : null}
-          {step === "cred" && method === "apikey" && plugin ? (
-            <ApiKeyStep plugin={plugin} draft={draft} onBack={() => setStep("basic")} onDone={(r) => finish([r])} guard={guard} />
-          ) : null}
-          {step === "cred" && method === "import" && plugin ? (
-            <ImportStep plugin={plugin} onBack={() => setStep("method")} onChanged={onChanged} onDone={finish} guard={guard} />
+          {step === "cred" && method === "apikey" ? (type && detail ? (
+            <ApiKeyStep platform={platform} draft={draft} onBack={() => setStep("basic")} onDone={(r) => finish([r])} guard={guard} />
+          ) : waiting) : null}
+          {step === "cred" && method === "import" ? (
+            <ImportStep platform={platform} onBack={() => setStep(before)} onChanged={onChanged} onDone={finish} guard={guard} />
           ) : null}
 
           {step === "done" ? (
-            <ResultStep plugin={pluginID} done={done} relogin={!!relogin} draftMap={(draft.options.model_map ?? {}) as Record<string, string>}
-              draftOptions={draft.options} onChanged={onChanged}
+            <ResultStep platform={platform} done={done} relogin={!!relogin} draftMap={(draft.options.model_map ?? {}) as Record<string, string>}
+              onChanged={onChanged}
               onView={(id) => { onOpenChange(false); onView(id) }} onAgain={relogin ? undefined : again} />
           ) : null}
         </div>
@@ -219,16 +195,16 @@ export function AddDialog({ open, onOpenChange, plugins, relogin, onChanged, onV
   )
 }
 
-/** 第 3 步：基本信息和“高级”。名字先本地查写法；名字重名、代理、设置等点“下一步”时再问后端（不在每次输入时调接口）。
- * 有问题时不能下一步。映射表先填插件给的推荐起点表（有的话）。 */
-function BasicStep({ plugin, several, method, converter, draft, setDraft, onBack, onNext }: {
-  plugin: Plugin
-  /** 这个平台有几个插件适用（选过插件）：这一行带上插件名称。 */
-  several: boolean
+/** “基本信息”一步：名字先本地查写法；名字重名、代理、设置等点“下一步”时再问后端（不在每次输入时调接口）。
+ * 有问题时不能下一步。映射表先填平台给的推荐起点表（有的话）。 */
+function BasicStep({ type, detail, method, converter, draft, setDraft, suggestedSeeded, onBack, onNext }: {
+  type: TypeItem
+  detail: TypeDetail
   method: Method
   converter: ReturnType<typeof converterOf>
   draft: AccountDraft
   setDraft: React.Dispatch<React.SetStateAction<AccountDraft>>
+  suggestedSeeded: React.MutableRefObject<boolean>
   onBack: () => void
   onNext: () => void
 }) {
@@ -238,7 +214,7 @@ function BasicStep({ plugin, several, method, converter, draft, setDraft, onBack
   const [checking, setChecking] = React.useState(false)
   const gen = React.useRef(0) // 表单改一次加一；旧的“下一步”检查回来时发现代次变了就丢掉
   React.useEffect(() => () => { gen.current++ }, []) // 离开这一步（点“上一步”、关窗）也不让旧响应再前进
-  const local = draftProblems(draft, plugin, converter)
+  const local = draftProblems(draft, type, defaultBaseOf(detail, type, draft.format), !!converter)
   const shown: Problem[] = [...local, ...problems.filter((p) => !local.some((x) => x.field === p.field))]
   const onFormDraft = (d: AccountDraft) => {
     gen.current++
@@ -246,18 +222,23 @@ function BasicStep({ plugin, several, method, converter, draft, setDraft, onBack
     setChecking(false)
     setDraft(d)
   }
-  const seeded = React.useRef(false)
   React.useEffect(() => {
-    if (seeded.current || draft.options.model_map) return
-    seeded.current = true
-    api.suggestedMap(plugin.id).then((s) => {
+    if (suggestedSeeded.current) return
+    let live = true
+    api.suggestedMap(type.name).then((s) => {
+      if (!live) return
+      suggestedSeeded.current = true
       if (s.source === "none" || Object.keys(s.map).length === 0) return
-      setDraft((prev) => prev.options.model_map ? prev : ({ ...prev, options: { ...prev.options, model_map: s.map } }))
-    }).catch(() => undefined)
-  }, [plugin.id, draft.options.model_map, setDraft])
+      const inheritedMap = ((detail.settings.value?.model_map ?? {}) as Record<string, string>)
+      const extra = Object.fromEntries(Object.entries(s.map).filter(([k]) => !(k in inheritedMap)))
+      if (!Object.keys(extra).length) return
+      setDraft((prev) => prev.options.model_map ? prev : ({ ...prev, options: { ...prev.options, model_map: extra } }))
+    }).catch(() => { if (live) suggestedSeeded.current = true })
+    return () => { live = false }
+  }, [type.name, detail.settings.value, setDraft, suggestedSeeded])
   const next = async () => {
     if (checking) return
-    const localProblems = draftProblems(draft, plugin, converter)
+    const localProblems = draftProblems(draft, type, defaultBaseOf(detail, type, draft.format), !!converter)
     if (localProblems.length > 0) {
       setProblems(localProblems)
       return
@@ -265,7 +246,7 @@ function BasicStep({ plugin, several, method, converter, draft, setDraft, onBack
     const g = gen.current
     setChecking(true)
     try {
-      const r = await guard(() => api.checkAccount({ id: draft.id.trim(), plugin: plugin.id, auth, ...settingsOf(draft) }))
+      const r = await guard(() => api.checkAccount({ id: draft.id.trim(), platform: type.name, auth, ...settingsOf(draft) }))
       if (g !== gen.current) return
       setProblems(r.problems)
       if (r.problems.length === 0) onNext()
@@ -277,20 +258,14 @@ function BasicStep({ plugin, several, method, converter, draft, setDraft, onBack
   }
   return (
     <div className="grid gap-4">
-      <p className="text-sm text-muted-foreground">{headLine(plugin, draft.platform, several)} · {methods[method].title}</p>
-      <AccountForm mode="new" plugin={plugin} converter={converter} draft={draft} onDraft={onFormDraft} problems={shown} />
+      <p className="text-sm text-muted-foreground">平台：{type.title} · {methods[method].title}</p>
+      <AccountForm mode="new" type={type} detail={detail} converter={converter} draft={draft} onDraft={onFormDraft} problems={shown} />
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>上一步</Button>
         <Button disabled={checking} onClick={() => void next()}>{checking ? <Spinner data-icon="inline-start" /> : null}下一步</Button>
       </DialogFooter>
     </div>
   )
-}
-
-/** “平台：DeepSeek”这一行：选的平台的名字；选过插件时加上“ · 插件：名称”。 */
-function headLine(plugin: Plugin, platform: string, several: boolean) {
-  const title = platformDoc(platform)?.title ?? plugin.platforms.find((p) => p.name === platform)?.title ?? platform
-  return several ? `平台：${title} · 插件：${plugin.name}` : `平台：${title}`
 }
 
 type Guard = ReturnType<typeof useGuard>
@@ -335,12 +310,12 @@ function callbackInput(text: string): { state: string | null; query: boolean; pr
 }
 
 /**
- * 第 4 步：登录（照 CPA 的引导，只留手贴）。进来就生成登录地址；主按钮“打开登录页”，旁边“复制链接”；
+ * “凭证”一步的登录（照 CPA 的引导，只留手贴）。进来就生成登录地址；主按钮“打开登录页”，旁边“复制链接”；
  * 整段地址、只有查询串、只有 code 都认；底部状态行写等多久过期、换令牌中、失败原因和“重新开始”。
  */
-function LoginStep({ plugin, relogin, draft, onBack, onDone, guard }: {
-  plugin: Plugin | undefined
-  relogin?: { id: string; plugin: string }
+function LoginStep({ platform, relogin, draft, onBack, onDone, guard }: {
+  platform: string
+  relogin?: { id: string; platform: string }
   draft: AccountDraft
   onBack?: () => void
   onDone: (r: Done) => void
@@ -359,14 +334,14 @@ function LoginStep({ plugin, relogin, draft, onBack, onDone, guard }: {
     setCallback("")
     setStarted(null)
     try {
-      const body = relogin ? { account: relogin.id } : { plugin: plugin!.id, account: draft.id.trim(), ...settingsOf(draft) }
+      const body = relogin ? { account: relogin.id } : { platform, account: draft.id.trim(), ...settingsOf(draft) }
       setStarted(await guard(() => api.oauthStart(body)))
       setNow(Date.now())
       setStatus({ kind: "waiting" })
     } catch (err) {
       setStatus({ kind: "failed", text: errText(err) })
     }
-  }, [relogin, plugin, draft, guard])
+  }, [relogin, platform, draft, guard])
   const once = React.useRef(false)
   React.useEffect(() => {
     if (once.current) return
@@ -439,8 +414,8 @@ function LoginStep({ plugin, relogin, draft, onBack, onDone, guard }: {
   )
 }
 
-/** 第 4 步：填 API key。 */
-function ApiKeyStep({ plugin, draft, onBack, onDone, guard }: { plugin: Plugin; draft: AccountDraft; onBack: () => void; onDone: (r: Done) => void; guard: Guard }) {
+/** “凭证”一步的填 API key。 */
+function ApiKeyStep({ platform, draft, onBack, onDone, guard }: { platform: string; draft: AccountDraft; onBack: () => void; onDone: (r: Done) => void; guard: Guard }) {
   const [key, setKey] = React.useState("")
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState("")
@@ -449,7 +424,7 @@ function ApiKeyStep({ plugin, draft, onBack, onDone, guard }: { plugin: Plugin; 
     setError("")
     try {
       const id = draft.id.trim()
-      await guard(() => api.addAccount({ id, plugin: plugin.id, credentials: JSON.stringify({ api_key: key.trim() }), ...settingsOf(draft) }))
+      await guard(() => api.addAccount({ id, platform, credentials: JSON.stringify({ api_key: key.trim() }), ...settingsOf(draft) }))
       onDone({ account: id, email: "", plan: "", updated: false })
     } catch (err) {
       setError(errText(err))
@@ -459,11 +434,9 @@ function ApiKeyStep({ plugin, draft, onBack, onDone, guard }: { plugin: Plugin; 
   }
   return (
     <div className="grid gap-4">
-      <Field>
-        <FieldLabel htmlFor="ak">API key</FieldLabel>
+      <AccountField label="API key" htmlFor="ak" hint="保存后不再显示">
         <Input id="ak" type="password" autoComplete="off" spellCheck={false} className="font-mono" placeholder="sk-…" value={key} onChange={(e) => setKey(e.target.value)} />
-        <p className="text-xs text-muted-foreground">保存后不再显示</p>
-      </Field>
+      </AccountField>
       {error ? <p className="text-sm break-words text-destructive">{error}</p> : null}
       <DialogFooter>
         <Button variant="outline" onClick={onBack}>上一步</Button>
@@ -474,15 +447,14 @@ function ApiKeyStep({ plugin, draft, onBack, onDone, guard }: { plugin: Plugin; 
 }
 
 /**
- * 第 5 步：结果。每个号：名字、邮箱、套餐、新号还是更新了哪个已有的号；自动拉模型清单、探测额度（能探测的号），显示进度。
+ * “完成”一步：每个号：名字、邮箱、套餐、新号还是更新了哪个已有的号；自动拉模型清单、探测额度（能探测的号），显示进度。
  * 只加了一个新号时，按它拉到的清单给一份推荐映射（GET /suggested-map），能改能删，点“存成这个号的映射”才写进号的设置。
  */
-function ResultStep({ plugin, done, relogin, draftMap, draftOptions, onChanged, onView, onAgain }: {
-  plugin: string
+function ResultStep({ platform, done, relogin, draftMap, onChanged, onView, onAgain }: {
+  platform: string
   done: Done[]
   relogin: boolean
   draftMap: Record<string, string>
-  draftOptions: Record<string, unknown>
   onChanged: () => void
   onView: (id: string) => void
   onAgain?: () => void
@@ -502,7 +474,7 @@ function ResultStep({ plugin, done, relogin, draftMap, draftOptions, onChanged, 
         set(d.account, "models", m.error ? { state: "failed", text: `同步模型失败：${m.error}` } : { state: "ok", text: `${m.models.length} 个模型` })
         if (live) onChanged() // 账号页的卡片跟着显示清单
         if (d.account === single && !m.error) {
-          return api.suggestedMap(plugin, d.account).then((s) => {
+          return api.suggestedMap(platform, d.account).then((s) => {
             if (live && s.source === "models" && Object.keys(s.map).length) setSuggest(s.map)
           })
         }
@@ -520,10 +492,12 @@ function ResultStep({ plugin, done, relogin, draftMap, draftOptions, onChanged, 
       }).catch((err: unknown) => set(d.account, "probe", { state: "failed", text: `查询额度失败：${errText(err)}` }))
     }
     return () => { live = false }
-  }, [done, plugin, single, onChanged])
+  }, [done, platform, single, onChanged])
   const saveMap = async () => {
     try {
-      await guard(() => api.updateAccount(single, { options: JSON.stringify({ ...draftOptions, model_map: suggest }) }))
+      const l = await guard(() => api.accounts())
+      const cur = l.accounts.find((a) => a.id === single)?.settings ?? {}
+      await guard(() => api.updateAccount(single, { options: JSON.stringify({ ...cur, model_map: suggest }) }))
       setSaved(true)
       toast.success("映射已保存")
       onChanged()

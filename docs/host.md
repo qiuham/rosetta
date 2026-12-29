@@ -1,5 +1,7 @@
 # rosetta 宿主层：入口、转换、账号、发送
 
+> 当前配置和路由见第十一节、第二十五节。前期的协议分析和设计记录保留作参考，旧版命令和存储布局不适用于当前程序。
+
 写于 2026-11-20（北京时间），整合步改于同日，第二轮审查后改于同日（处理记录见 [review-step2.md](review-step2.md)）。本文是第 2 步（宿主层）的约定。内核的约定在 [kernel.md](kernel.md)，本文不重复。后面各步按本文写代码；要改约定，先改本文。
 
 设计稿是 `gateway-design/skeleton-v1.md`（不在仓库里）（下面简称“设计稿”）。设计稿和已实现的内核冲突时，以内核为准，差异记在第十二节。
@@ -867,21 +869,24 @@ func RateLimited(retryAfter string) Reply // 429 rate_limit_exceeded，带 Retry
 
 ## 十一、配置格式
 
-**11-26 改了：**上游去掉了，`upstreams` 换成 `plugin_settings`，号记用哪个插件。本节和上游有关的说法以第二十五节为准。
-
-`rosetta.yaml` 新加 5 个顶层键（第十九节去掉 `keys`、`accounts`，加 `database`）。内核的 `script_ms`、`rules`、`classify`、`stages` 照旧。
+平台选项和客户端选项分开写，直接放在各自名称下面。平台的 `base_url`、`disable_cooling`、`count_tokens` 是宿主选项；其余选项由转换器校验。
 
 ```yaml
-listen: 127.0.0.1:8080          # 只在启动时读
-database: data/rosetta.db       # 数据库文件，相对配置目录；只在启动时读（第十九节）
-plugin_settings:                 # 插件设置（第 2 层，11-26 起，第二十五节）：按插件名写
-  codex:
-    models: ["gpt-5*"]                  # 模型白名单；不写就按每个号的模型清单接
-    # base_url: http://127.0.0.1:41234   # 号没写地址时用；测试指向假服务
-    # token_url: http://127.0.0.1:41234/oauth/token   # 只在启动时读
-    # headers: [{name: Originator, value: codex_cli_rs}]   # 插件的选项，见 18.3
-session_id:                      # 不写就用格式包的默认顺序（6.3）
-  claude: [metadata.user_id.session_id, header.x-claude-code-session-id]
+listen: 127.0.0.1:8080
+database: data/rosetta.db
+platforms:
+  openai:
+    models: ["gpt-*"]
+    model_map: {"alias": "gpt-6.1-sol"}
+clients:
+  codex_cli:
+    paths: ["POST /v1/responses", "POST /responses"]
+strategy: round_robin
+rebind_on: quota
+session_affinity: true
+session_ttl: 1h
+drain: 5s
+drain_timeout: 30m
 limits:                          # 都可以不写，默认值见下
   max_attempts: 4
   max_body_bytes: 33554432       # 32 MB
@@ -896,28 +901,7 @@ transport:                       # 连上游的连接池参数：每个号（节
   idle_conn_timeout: 90s
 ```
 
-模型名映射写在规则里，不写死。例子（`examples/codex/rules/10-inbound.yaml`）：
-
-```yaml
-rules:
-  - name: map-sonnet-to-gpt
-    stage: inbound
-    when: 'glob(get("model"), "claude-sonnet-*")'
-    do:
-      - json.set: {path: model, value: gpt-5.5}
-```
-
-热加载：`plugin_settings`（`token_url` 除外）、`limits` 改了就生效。`listen`、`database`、`token_url`、`transport` 改了要重启。账号和 key 不走热加载，走数据库的修订号（第十九节）。解析失败（不认识的键、名字重复、还写着 `keys` 或 `accounts`）整个配置不生效，旧快照继续用。改坏以后又改回和当前生效的一样，`last_error` 清空，日志记一行“配置已恢复”（kernel.md 4.7）。
-
-配置的报错用 `rosetta.yaml` 的真实行号，不出现 Go 的类型名。例子：
-
-```
-rosetta.yaml 第 9 行：不再写 upstreams：上游去掉了（11-26），每个号记用哪个插件，一个号一份完整配置。改法：① 先跑 rosetta migrate <配置目录>：…
-rosetta.yaml 第 12 行：不再写 accounts：号存在数据库里，用 rosetta account add <配置目录> <名字> --plugin <插件> --credentials <JSON 文件> 加
-rosetta.yaml 第 31 行：limits 里的值 three 写法不对，要写整数
-```
-
-以前的占位 key 检查（对外监听时不许用 `change-me`）随 `keys` 一起删了：key 现在由 `rosetta key add` 随机生成，没有占位 key。
+配置加载失败保留上次生效值；账号、密钥和路由规则由 SQLite 修订号驱动更新。监听地址、数据库和传输配置只在启动时读取。启动时读不到规则直接退出；运行时读规则失败继续使用旧快照，不发布新修订号，下次请求再试。
 
 ## 十二、和设计稿的差异
 
@@ -1590,7 +1574,7 @@ func AppendJSON(dst []byte, r *Request) []byte     // 手写的追加，键名�
 
 ### 18.3 请求头的层
 
-**11-26 改了：**上游那一层的 `headers`、`replace_headers`、`pass_headers` 现在只是插件的选项（写在 `plugin_settings.<插件>` 下或号的设置里），没有上游层；拉模型清单只叠执行器的默认身份和号的 `--header`（`executor.MergeHeaders`，`HeaderLayers` 删了）。
+**11-26 改了：**上游那一层的 `headers`、`replace_headers`、`pass_headers` 现在只是平台的选项（写在 `platforms.<平台>` 下或号的设置里），没有上游层；拉模型清单只叠执行器的默认身份和号的 `--header`（`executor.MergeHeaders`，`HeaderLayers` 删了）。
 
 后写的盖前面的：
 
@@ -1626,7 +1610,7 @@ rules:
 
 ### 18.4 配置
 
-**11-26 改了：**`models` 挪到插件的选项（`plugin_settings.<插件>.models` 或号的设置），意思变成模型白名单；`auto` 去掉，不写就是按号的清单接。路由按号挑，不再按上游的书写顺序（第二十五节）。下面是 11-25 的写法，留作记录。
+**11-26 改了：**`models` 挪到平台的选项（`platforms.<平台>.models` 或号的设置），意思变成模型白名单；`auto` 去掉，不写就是按号的清单接。路由按号挑，不再按上游的书写顺序（第二十五节）。下面是 11-25 的写法，留作记录。
 
 `upstreams[]` 新增的键（`sync`、`version`、`sync_every`、`version_url` 11-25 删掉了）：
 
@@ -1702,10 +1686,10 @@ func (c *Catalog) Reports(withModels bool) []Report               // /status、/
 - 启动时先读。读不了或写坏了只写 Warn，当作没有。
 - 写数据库不会让配置重新加载（测试 `TestModelsAutoAndManualSync` 查了这一点）。
 
-**`POST /sync`**：要 key，和 `/status` 一样鉴权。`?plugin=名字` 只同步这个插件的号（11-26 前是 `?upstream=`）；名字不存在或执行器不能同步时回 404。同步完回：
+**`POST /sync`**：要 key，和 `/status` 一样鉴权。`?platform=名字` 只同步这个平台的号（11-26 前是 `?upstream=`）；名字不存在或执行器不能同步时回 404。同步完回：
 
 ```json
-{"plugins":[{"plugin":"openai","models":12,
+{"platforms":[{"platform":"openai","models":12,
   "accounts":[{"account":"cx01","count":12,"fetched_at":"2026-11-19 22:05:32",
     "models":[{"slug":"gpt-6.2-sol","visibility":"list","priority":1,"min_version":"0.166.0"}, …]}]}]}
 ```
@@ -1713,9 +1697,9 @@ func (c *Catalog) Reports(withModels bool) []Report               // /status、/
 - 11-25 去掉了 `sync`、`version`、`source`、`checked_at`、`error`（版本号的字段）。
 - 时刻都是北京时间。
 
-**`/status`**：多一个 `plugins`（11-26 前叫 `upstreams`），字段同上，但每个号不带 `models` 清单本身，只有 `count`。
+**`/status`**：多一个 `platforms`（11-26 前叫 `upstreams`），字段同上，但每个号不带 `models` 清单本身，只有 `count`。
 
-**`rosetta sync <配置目录>`**：从配置读 `listen`（主机名为空或是 `0.0.0.0` 时连 127.0.0.1），客户端 key 从环境变量 `ROSETTA_KEY` 读，调 `POST /sync`，打印每个插件、每个号的清单（模型名、visibility、priority、最低版本）。rosetta 要先在跑。
+**`rosetta sync <配置目录>`**：从配置读 `listen`（主机名为空或是 `0.0.0.0` 时连 127.0.0.1），客户端 key 从环境变量 `ROSETTA_KEY` 读，调 `POST /sync`，打印每个平台、每个号的清单（模型名、visibility、priority、最低版本）。rosetta 要先在跑。
 
 ### 18.8 限制
 
@@ -1852,19 +1836,18 @@ var ErrNotFound, ErrExists error
 都带 `<配置目录>`，放在子命令后的第一个位置，和 `serve`、`rules check` 一样。命令先编译配置目录、读 `database`，再打开数据库（没有就建）。
 
 ```
-rosetta account add <配置目录> <名字> --plugin <插件> --credentials <JSON 文件> [--header 名字=值 ...]
-        [--note 备注] [--proxy 代理] [--base-url 地址] [--format claude|responses|chat] [--priority 数] [--options 文件]
+rosetta account add <配置目录> <名字> --platform <平台> --credentials <JSON 文件> [--header 名字=值 ...]
+        [--note 备注] [--proxy 代理] [--base-url 地址] [--format claude|responses|chat] [--options 文件]
 rosetta account set <配置目录> <名字> [--enabled true|false] [--max-concurrency 数] [号的设置，同 add]
 rosetta account list <配置目录>
 rosetta account del <配置目录> <名字>
-rosetta migrate <配置目录>
 rosetta key add <配置目录> <名字>
 rosetta key list <配置目录>
 rosetta key del <配置目录> <名字>
 ```
 
-- `account add`：JSON 文件格式见第七节。插件要在程序里（11-26 起，第二十五节）；`--header` 里不能有执行器的固定头（18.3）；编号、名字要用字母或数字开头，只能有字母、数字、`_ . -`。账号加进去是启用的。
-- `account list`：名字、插件、认证方式、优先级、启用、凭据状态、过期时刻、冷却到何时（带原因）、5 小时用量、每周用量。时刻都是北京时间。不打印令牌。
+- `account add`：JSON 文件格式见第七节。平台要在程序里（11-26 起，第二十五节）；`--header` 里不能有执行器的固定头（18.3）；编号、名字要用字母或数字开头，只能有字母、数字、`_ . -`。账号加进去是启用的。
+- `account list`：名字、平台、认证方式、启用、凭据状态、过期时刻、冷却到何时（带原因）、5 小时用量、每周用量。时刻都是北京时间。不打印令牌。
 - `account del`：连同凭据、冷却、模型清单、用量一起删。
 - `key add`：生成一个随机 key（`rk-` 加 32 个随机字节的 base64url），只打印这一次；数据库只存 sha256。
 - `key list`：名字和加入时刻，不打印 sha256。
@@ -1965,18 +1948,18 @@ rosetta key set <配置目录> <名字> --user <用户>
 | `GET /api/whoami` | `{"name": 当前管理员}` |
 | `PUT /api/me/password` | 改自己的密码：`{"old_password", "password"}`。旧密码不对回 403，并和登录一样记一次失败（连续错 5 次锁 15 分钟，锁着回 429）；新密码不合格回 400。改完踢掉自己的全部会话（含这一个），回 204 和过期的 cookie（照 sub2api 改密码让全部令牌失效） |
 | `GET /api/overview` | 号数、启用数、冷却中的号数；今天（北京时间 0 点起）的请求数和失败数；最近 24 小时按小时的请求数和失败数（24 段） |
-| `GET /api/accounts` | 每个号：名字、插件（迁移前的号为空，`legacy` 是原来的上游名）、认证方式、备注、代理、地址（号自己写的）、格式、优先级、号的设置（文本）、请求头、启用、停用原因、凭据状态、邮箱、过期时刻、冷却（到何时、原因、规则）、每个窗口的用量、模型数、并发上限（11-26 起；插件列表改用 `GET /api/plugins`） |
-| `POST /api/accounts` | 导入号：`{"id", "plugin", "credentials": "<凭据 JSON 原文>", "note"?, "proxy"?, "base_url"?, "format"?, "priority"?, "options"?, "headers"?}`（api key 号写 `{"api_key": "…"}`），检查同 `rosetta account add`；成功 201 |
-| `PATCH /api/accounts/{id}` | 改号，同 `rosetta account set`：`{"enabled"?, "max_concurrency"?, "note"?, "proxy"?, "base_url"?, "format"?, "priority"?, "options"?, "headers"?}`；写 `plugin`、`auth` 回 400（建号后不能改）；`enabled: true` 一起撤冷却、清停用原因；成功 204 |
+| `GET /api/accounts` | 账号、平台、认证方式、配置、状态、模型数、额度和并发上限 |
+| `POST /api/accounts` | 导入号：`{"id", "platform", "credentials": "<凭据 JSON 原文>", "note"?, "proxy"?, "base_url"?, "format"?, "options"?, "headers"?}`（api key 号写 `{"api_key": "…"}`），检查同 `rosetta account add`；成功 201 |
+| `PATCH /api/accounts/{id}` | 改号，同 `rosetta account set`：`{"enabled"?, "max_concurrency"?, "note"?, "proxy"?, "base_url"?, "format"?, "options"?, "headers"?}`；写 `platform`、`auth` 回 400（建号后不能改）；`enabled: true` 一起撤冷却、清停用原因；成功 204 |
 | `DELETE /api/accounts/{id}` | 删号，同 `rosetta account del`；成功 204 |
 | `POST /api/accounts/batch` | 批量：`{"ids": [...], "action": "enable" \| "disable" \| "delete"}`，和 PATCH、DELETE 同一组函数；一个号一个号地做，回 200 和每个号的结果 `{"results": [{"id", "ok", "error"?}]}`，没有的号只让它自己失败；action 不对、ids 为空回 400（照 sub2api 的 BatchDelete） |
-| `POST /api/accounts/import/preview` | 批量导入的预览（11-26 v2-import，暂定）：`{"plugin"?, "sources": [{"name", "data": "<base64>"}], "names"?: {行的 key: 名字}, "skip"?: [行的 key]}`。认 rosetta 凭据（插件用 `plugin`）、CPA 认证文件（`type` claude/codex/antigravity → anthropic/openai/google）、sub2api 导出（平台 + 类型认插件；API key 号 → anthropic 或 compatible），JSON 文件、zip、贴的 JSON 都行；回每行 `{"key", "format", "plugin", "auth", "name", "email", "action": "add" \| "update" \| "skip" \| "fail", "account", "reason"?, "carried", "dropped", "renamed"}`，不写库 |
+| `POST /api/accounts/import/preview` | 批量导入的预览（11-26 v2-import，暂定）：`{"platform"?, "sources": [{"name", "data": "<base64>"}], "names"?: {行的 key: 名字}, "skip"?: [行的 key]}`。认 rosetta 凭据（平台用 `platform`）、CPA 认证文件（`type` claude/codex/antigravity → anthropic/openai/google）、sub2api 导出（平台 + 类型认平台；API key 号 → anthropic 或 compatible），JSON 文件、zip、贴的 JSON 都行；回每行 `{"key", "format", "platform", "auth", "name", "email", "action": "add" \| "update" \| "skip" \| "fail", "account", "reason"?, "carried", "dropped", "renamed"}`，不写库 |
 | `POST /api/accounts/import` | 批量导入：正文同预览，再认一遍再写库（预览看到什么就写什么）；新号同 `rosetta account add` 的检查，已有的号（同重复登录的规矩）只换令牌；回同预览的行，写库失败的行改成 `fail` |
 | `GET /api/accounts/{id}/models` | 一个号上次拉到的模型清单 `{"account", "fetched_at", "error", "models"}`：只读已存的，不去上游拉（要拉用 `POST /api/sync`）；没有这个号回 404 |
 | `POST /api/accounts/{id}/probe` | 在这个号上发一次额度探测（只有 Claude 订阅号），回状态码和读到的用量窗口（做法见“请求类别和额度探测”那一条） |
-| `GET /api/requests` | 请求记录，时间倒序。参数：`from`、`to`（RFC 3339，左闭右开）、`key`、`account`、`model`、`status`、`limit`（默认 50，最多 200）、`cursor`（上一页的 `next_cursor`）；11-26 起多一个 `plugin`，每条记录的 `upstream` 改叫 `plugin` |
-| `GET /api/plugins` | 11-26 起替换 `GET /api/upstreams`。每个插件：名字、显示名、一句说明、收哪些认证方式、号上要选的格式、默认地址、转换器、插件设置（`base_url`、`count_tokens`、选项）、可用模型数；每个号的完整模型清单 |
-| `POST /api/sync` | 马上同步，同 `POST /sync`；`?plugin=名字` 只同步一个插件的号；回同 `GET /api/plugins` |
+| `GET /api/requests` | 请求记录，时间倒序。参数：`from`、`to`（RFC 3339，左闭右开）、`key`、`account`、`model`、`status`、`limit`（默认 50，最多 200）、`cursor`（上一页的 `next_cursor`）；平台字段为 `platform`，客户端字段为 `harness` |
+| `GET /api/types` | 平台和客户端摘要；按需读取 `GET /api/types/{kind}/{name}` 获取设置、默认值、原文和表单 |
+| `POST /api/sync` | 同步模型清单；`?platform=名字` 只同步指定平台，结果同 `GET /api/types` |
 | `GET /api/users` | 用户列表：名字、管理员、启用、备注、key 数、没过期的会话数、锁到何时、改密码时刻、加入时刻 |
 | `POST /api/users` | 新建用户，同 `user add`：`{"name", "admin", "note", "password"}`（管理员才给密码）；成功 201 |
 | `PATCH /api/users/{name}` | 改用户，同 `user set`：`{"admin"?, "enabled"?, "note"?, "password"?}`，只改写了的字段；成功 204 |
@@ -2055,7 +2038,7 @@ rosetta key set <配置目录> <名字> --user <用户>
 
 ### 21.1 包和配置
 
-**11-26 改了：**执行器不再写在配置里，由插件决定（插件名和执行器名相同：anthropic、openai、google、compatible）；兼容接口的地址和格式写在号上。下面的表是 11-20 的写法，新写法见第二十五节。
+**11-26 改了：**执行器不再写在配置里，由平台决定（平台名和执行器名相同：anthropic、openai、google、compatible）；兼容接口的地址和格式写在号上。下面的表是 11-20 的写法，新写法见第二十五节。
 
 | 执行器（`upstreams[].executor`） | 包 | 吃的格式 | 接的号 | 客户端版本号 |
 |---|---|---|---|---|
@@ -2078,8 +2061,8 @@ rosetta key set <配置目录> <名字> --user <用户>
 配置新加 `upstreams[].format`：执行器能吃几种格式时必填（`compatible`），写错加载就报错，例如“upstreams：ds 的执行器 compatible 要写 format（claude 或 responses）”。上游格式等于入口格式就直接转发（5.6）。
 
 ```yaml
-# 11-26 起的写法：插件 anthropic 同时收订阅号（oauth）和官方 key（apikey）；兼容接口一个 key 一个号，地址和格式写在号上
-plugin_settings:
+# 11-26 起的写法：平台 anthropic 同时收订阅号（oauth）和官方 key（apikey）；兼容接口一个 key 一个号，地址和格式写在号上
+platforms:
   compatible:
     models: ["deepseek-*"]
 ```
@@ -2087,8 +2070,8 @@ plugin_settings:
 加号：凭据 JSON 写 `{"api_key": "…"}` 是 apikey 号，写 `access_token`、`refresh_token` 是 oauth 号（第七节）。key 不走命令行参数：
 
 ```
-rosetta account add <配置目录> ds01 --plugin compatible --format claude --base-url https://api.deepseek.com/anthropic --credentials secrets/ds01.json
-rosetta account add <配置目录> ds02 --plugin compatible --format responses --base-url https://api.deepseek.com --credentials - < secrets/ds02.json   # 从标准输入读
+rosetta account add <配置目录> ds01 --platform deepseek --format claude --base-url https://api.deepseek.com/anthropic --credentials secrets/ds01.json
+rosetta account add <配置目录> ds02 --platform deepseek --format responses --base-url https://api.deepseek.com --credentials - < secrets/ds02.json   # 从标准输入读
 ```
 
 ### 21.2 anthropic 执行器：逐项对照
@@ -2387,281 +2370,83 @@ CPA 的函数签名没变。脚本改了一处：冷缓存那项的包从 `codec
 4. Google refresh token 能不能重复用（现在照严格做法，不影响正确性，只是失败时要人工看）。
 5. 凭据还是明文存：主密钥那一批（plan-order.md 2-1）没做。
 
-## 二十四、count_tokens 和 /v1/models（2026-11-20）
+## 二十四、count_tokens 和 /v1/models
 
-**先说结论：**`POST /v1/messages/count_tokens` 默认在本地用 o200k 分词表估（外审采纳的 features#12）；上游写 `count_tokens: upstream` 时转给上游。`GET /v1/models` 两个入口共用，按请求头回 Anthropic 或 OpenAI 的写法。计划见 plan-features.md 第七节。
+`POST /v1/messages/count_tokens` 先按原名选择同一条路由。按阶段查找首个能计数的阶段，同阶段优先可用的上游计数号，否则按本地候选账号的模型映射和系统提示估算；没有号接回 400。
 
-### 24.1 count_tokens
+`GET /v1/models` 返回命中规则允许的清单、白名单和精确别名，跳过暂停和排除的账号/模型。不把通配模式列成模型名，列表为空也不代表通配无法接单。
 
-1. 路由 `POST /v1/messages/count_tokens`，入口格式 `claude`，`server.Route.Op` 是 `executor.OpCountTokens`（新）。key 鉴权同 `/v1/messages`。
-2. pipeline（`count.go`）：跑 ① `inbound`（模型名映射要生效）→ `Peek` 读模型名 → 按模型找上游。不跑 ②③⑤⑥⑦。
-3. 插件设置 `count_tokens: upstream`（11-26 前是上游的键；只有吃 claude 格式的插件能写，加载时查）：在接这个模型、吃 claude 格式的号里挑一个，执行器按 `executor.Request.Op` 发 `POST {base_url}/v1/messages/count_tokens?beta=true`（anthropic；sub2api `gateway_count_tokens.go` 第 466 到 479 行），跑 ④ `outbound`，回复原样回。失败不换号、不重试：数 token 不花额度，Claude Code 自己会回退。
-4. 不写或写 `local`：解析成中间格式，`codec/tokens.Count`（新包）数系统提示、消息文字和思考文字、工具调用的名字和参数、工具结果、工具的名字说明和 schema；图片、文件每个按 1600 个 token 算（推断）。回复体由入口格式包写（`codec.TokenCounter`，claude 实现：`{"input_tokens":N}`）。
-5. 记一行请求记录：本地估时账号为空。
+## 二十五、平台、客户端与模型路由
 
-分词库用 `github.com/tiktoken-go/tokenizer` v0.8.0（sub2api 用的同一个，词表编进程序，启动时不下载；本机模块缓存里已有，没联网）。计划写的是 `pkoukk/tiktoken-go` 加离线词表，这个库更省事，结果一样（推断）。程序变大约 8 MB（o200k 词表的源文件大小，推断编进去的大小相近）。
+内置平台：`anthropic`、`openai`、`google`、`deepseek`。账号的 `platform` 和 `auth` 在建号后不变。客户端及其入口见 [客户端接入](plan-inbound.md)。静态登记和转换器分层见 [SDK](sdk.md)。
 
-性能（本机）：60 个真实抓包约 2.1 万 token，数一次中位数约 5 毫秒、最大约 12 毫秒；第一次用时载入词表。分配次数闸门 `tokens.TestCountAllocs`：数一个小请求 40 次。
+### 接入设置
 
-和 CPA 的结果差多少（plan-features.md 7.8 第 2 条要求不超过 1%）没比：CPA 源码本机已不在。
+`GET /api/types` 返回 `types` 数组。按 `kind`（`platform` 或 `client`）和 `name` 取详情，平台的 `simulates` 是客户端 ID。`GET /api/types/{kind}/{name}` 给出 `type`、`converters`、`host_schema` 和 `settings: {value, base}`。向同一路径下的 `/settings` 发送 PUT，请求 `{settings, base, confirm}`；先用 `confirm: false` 查看 `diff`、`before` 和 `after`，确认后改成 true。文件版本不符回 409，重新获取详情后再编辑。
 
-### 24.2 /v1/models
+### 路由
 
-1. `codec.Entry` 加两个方法：`WantsModels(h)`（这个请求是不是本格式的客户端发的）、`ModelList(models)`（按本格式写清单）。新类型 `codec.ModelInfo{ID, Created}`。
-2. server 按路由表的顺序问，第一个说是的写，都不是时用最后一个。claude：带 `anthropic-version` 头或 `User-Agent` 以 `claude-cli` 开头（CPA `server_routes.go` 第 641 到 646 行）；responses：谁都收。
-3. 清单（11-26 起按号）：没写模型白名单的号取它的清单（去掉排除的），各号合在一起（含 hide 的，`catalog.Models`，新），`Created` 是最近一次拉成功的时刻；写通配列表的只列不带通配符的名字，`Created` 写零（写出来是 1970-01-01 或 0）。去重、按名字排序。
-4. Anthropic 写法 `{"data":[{"type":"model","id","display_name","created_at"}],"has_more":false,"first_id","last_id"}`，分页参数不看；OpenAI 写法 `{"object":"list","data":[{"id","object":"model","created","owned_by":"rosetta"}]}`。
-5. 要 key；不跑任何阶段，不发上游。不照 CPA 把非 `claude-` 的名字改写成骗过 Claude Code 过滤的名字（plan-features.md 7.4 最后一条）。
+`GET /api/routing/rules` 按 `position` 列出规则，POST 新增，PUT 或 DELETE `/api/routing/rules/{id}` 修改或删除。`shadowed_by` 是确定遮挡本条的首个启用规则 ID，0 表示未发现；新规则排最后；POST `/api/routing/rules/reorder` 传 `{"ids":[2,1]}`，必须包含全部规则。规则示例：
 
-### 24.3 测试
-
-- `codec/tokens`：几种块各算进去；60 个抓包都能数（打印 token 数和耗时）；分配次数闸门。
-- `codec/models_test.go`：两种写法、空清单、`WantsModels`、`{"input_tokens":N}`。
-- `config`：`count_tokens` 写错、写在不吃 claude 格式的上游上报错。
-- `app/models_test.go`：本地估（不发上游、记请求记录、找不到上游回 400）；转发（地址、请求体原样、头、上游 429 原样回且不重试）；`/v1/models` 两种写法、`auto` 清单同步前后、通配列表、没带 key 回 401。
-
-## 二十五、插件和号（11-26 概念改造）
-
-**先说结论：**上游去掉了。只有两个概念：插件（Go 写的出站转换器）和号（数据库里一个号一份完整配置，记用哪个插件）。`rosetta.yaml` 的 `upstreams` 换成 `plugin_settings`。路由照 CPA：按模型找能接的号，按优先级分层，层内轮流。设计稿见 `rosetta-experiments/（不在仓库里）ux-redesign-draft.md` 第零节（用户 11-26 定）。
-
-### 25.1 插件
-
-插件是号的类型，只指 Go 源码（转换器），不装号、不配令牌。插件列表从登记表来（`llm/reg` 的 `reg.Plugin` 元数据加上 `reg.Def` 转换器，convgen 生成 `app/registry_gen.go`）：程序里编了哪些就有哪些。
-
-| 插件 | 显示名 | 转换器 | 认证方式 | 默认地址 |
-|---|---|---|---|---|
-| `anthropic` | Anthropic | `anthropic-sub`（oauth）、`anthropic-key`（apikey） | oauth、apikey | `https://api.anthropic.com` |
-| `openai` | OpenAI | `codex` | oauth | `https://chatgpt.com/backend-api/codex` |
-| `google` | Google | `antigravity` | oauth | `https://daily-cloudcode-pa.googleapis.com` |
-| `compatible` | Compatible | `compatible-chat`、`compatible-claude`、`compatible-responses`（号上选格式） | apikey | 没有；号的平台有这个格式的默认地址时用它，否则号上必填 |
-
-**适用平台（11-26 v3-platforms，暂定名）：**每个插件在 `reg.Plugin.Platforms` 写它适用的平台（至少一个）：名称、图标（SVG）、颜色、
-各格式的默认地址（可空）。平台只管网页显示和号没写地址时的默认地址。只有一个平台的插件，号上不用写平台；几个平台的（Compatible：
-DeepSeek、Kimi、智谱、MiniMax、OpenRouter、其他），加号要选一个，号记在 `accounts.platform`（表结构第 17 版；已有的 compatible 号
-按地址认：含 deepseek 记 deepseek，含 moonshot 记 kimi，别的记 other）。地址的先后：号写的 > 插件设置的 > 平台这个格式的默认地址 >
-转换器的默认地址。批量导入按 sub2api 的平台名、地址的主机认平台，认不出记 other（`admin.GuessPlatform`）。
-
-号用哪个转换器：插件、认证方式对得上；插件有几种格式时格式也对得上。例：插件 `anthropic` 的 apikey 号用 `anthropic-key`。
-
-**插件改名（11-26 晚）：**`claude` → `anthropic`，`codex` → `openai`，`antigravity` → `google`。转换器名不变。
-数据库表结构第 13 版把号的插件、请求记录的插件一起改过来。`rosetta.yaml` 的 `plugin_settings`、插件目录的 `state.json`、
-命令行 `--plugin`、管理接口再写旧名就报错，说改成什么（旧名对照表 `config.RenamedPlugins`）。
-粘性挑选的散列分组用转换器名（`core.Node.Group`），所以改名不挪会话。
-
-### 25.2 号
-
-号存在数据库（`accounts` 表，表结构第 11 版）。字段：
-
-| 字段 | 说明 | 例子 |
-|---|---|---|
-| 名字 | 号唯一的叫法，只用字母、数字、`_ . -` | `ag01` |
-| 插件、认证方式 | 建号后不能改；要换就删号重加 | `google`、`oauth` |
-| 备注 | 只给人看 | 张三的 Max 号 |
-| 代理 | 这个号的全部请求都走它 | `socks5://127.0.0.1:1080` |
-| 地址 | 不写用插件设置的 `base_url`，再不写用插件的默认地址 | `https://api.deepseek.com/anthropic` |
-| 格式 | 只有兼容接口要写：`claude`、`responses` 或 `chat` | `claude` |
-| 优先级 | 数小的先用，默认 0 | `1` |
-| 并发上限 | 0 表示用 `limits.max_concurrency` | `3` |
-| 号的设置 | 第 3 层选项，YAML 或 JSON 文本 | `models: ["deepseek-*"]` |
-| 请求头、身份覆盖 | 同以前 | `--header X-Who=cx01` |
-
-命令：`rosetta account add <配置目录> <名字> --plugin <插件> --credentials <文件> [--note] [--proxy] [--base-url] [--format] [--priority] [--options 文件]`；`rosetta account set` 改除插件、认证方式以外的项。管理接口见 20.4（`GET /api/plugins` 给插件列表和元数据）。
-
-### 25.3 设置分 3 层（下层盖上层）
-
-1. 插件默认值：转换器的 `official.yaml`，编在程序里。
-2. 插件设置：`rosetta.yaml` 的 `plugin_settings`，按插件名写。插件的选项直接写在插件名下面；另有 3 个宿主的键：`base_url`、`token_url`（只在启动时读）、`count_tokens`。
-3. 号的设置：数据库，和插件设置同一套加载（`sdk/opt`）。
-
-错误表按行合并（`sdk/errtab`），哪一层都只写要改的行。别的选项后层盖前层：标量整个换，映射按键盖，列表整个换。
-
-插件默认值（第 1 层）不放模型名映射（用户 11-26 定，照 CPA）：不写 `model_map` 就原名发。例：以前 antigravity 默认把 `claude-*`、`gpt-*` 换成 `gemini-4-neon-high`，现在要在插件设置或号的设置里自己写。管理网页加号时按号的模型清单推荐一份映射（`GET /api/suggested-map`，见 25.7），可改可删。
-
-```yaml
-plugin_settings:
-  antigravity:
-    model_map: {"claude-opus-*": gemini-4-neon-high}   # 模型别名
-    exclude_models: ["gemini-3.5-flash-lite"]          # 排除模型
-  codex:
-    models: ["gpt-*"]                                   # 模型白名单
-  claude:
-    count_tokens: upstream
+```json
+{"pattern":"claude-*","enabled":true,"strategy":"weighted_round_robin","rebind_on":"quota","on_exhausted":"stop","stages":[{"targets":[{"type":"platform","target_id":"anthropic","weight":3},{"type":"account","target_id":"ag01","weight":1}]}],"note":""}
 ```
 
-加载配置时查写了插件设置的插件：设置或资源不对，整份配置不生效。没写插件设置的插件只按默认值读一次资源，缺了不算配置错（不用这个插件的人不用放它的资源）；有号用它而缺资源时，这个号先不用（日志里记 Warn），`rosetta check` 和加号时报出缺哪个资源。
+按客户端模型名锁定首条命中的启用规则。阶段依次尝试；账号按首次归属去重，平台内按加入顺序和 ID 排。`fill_first` 固定取第一个可用账号，`round_robin` 等权轮转，`weighted_round_robin` 按目标权重轮转，目标内部等权。`stop` 用尽即停止，`fallback_all` 只补链外账号，不再找下一条规则。无规则命中才默认使用全部账号。
 
-执行器自己发的请求（刷新令牌、拉模型清单）用的客户端版本号、TLS 档案取第 1、2 层，不看号的设置：号的设置里改 `client_version`、`tls` 只影响这个号的对话请求。
+已有有效会话绑定先于策略。`any` 换号成功就改绑；`quota` 只在限流、额度、鉴权、模型缺失或停用时改绑；`never` 等已绑账号或返回错误。账号重建、暂停、不再接模型或不在计划中时，旧绑定失效。
 
-### 25.4 路由（照 CPA）
+`POST /api/routing/simulate` 传 `model`，可另传 `client`、`reasoning_effort`。返回命中规则、`route_key`、生效策略、`candidates`、`warnings` 和 `next`。`next` 是无绑定、未占并发前的第一次选择；候选的 `stage` 从 0 开始，`target` 为空表示默认或兜底。模拟不推进轮转。
 
-1. 模型名 → 能接它的号：
-   - 号写了模型白名单 `models`（通配）：接名字匹配的；
-   - 没写：接号自己的模型清单里的名字（清单还没拉到的号不接任何模型）；
-   - 模型别名 `model_map` 的键也算，前提是换名以后的模型这个号接得住；
-   - 排除模型 `exclude_models`：客户端发的名字或换名以后的名字匹配就不接。
-2. 按号的优先级分层，数小的先用。
-3. 层内轮流（平滑加权轮转；有会话粘性时按会话挑）。这一层的号都冷却、都试过了才用下一层。
+### 旧数据离线切换
 
-例：Claude Code 发 `claude-opus-5-5`。google 的插件设置写了别名 `claude-opus-*` → `gemini-4-neon-high`，号 `ag01`、`ag02`（优先级 1）的清单都有 `gemini-4-neon-high`；号 `cc01`（插件 anthropic，优先级 0）的清单有 `claude-opus-5-5`。先用 `cc01`；`cc01` 冷却时 `ag01`、`ag02` 轮流。
-
-核心不认识号和插件：快照里只有一个池，节点带接哪些键（`Node.Keys`、`Node.Except`）和层（`Node.Tier`）。没有号接这个模型时回 400：“没有号接模型 …”，清单还没拉到的号会点名。冷却、换号、尝试的规矩照旧。
-
-### 25.5 代理
-
-号的代理用在这个号的全部请求：对话、刷新令牌、取身份、拉模型清单。网页登录换令牌时用登录表单里填的代理（重新登录不填时用号的代理）。写法：`http://`、`https://`、`socks5://`、`socks5h://` 加主机和端口；写错加号就报错。不写代理时照环境变量（`HTTPS_PROXY` 等）。
-
-### 25.6 迁移（旧配置写了 upstreams）
-
-1. 新程序加载旧配置会报错：“不再写 upstreams：上游去掉了……先跑 rosetta migrate <配置目录>”。数据库自己升到第 11 版：号原来的上游名挪进 `legacy_upstream`，插件先空着；没迁移的号先不用。
-2. 跑 `rosetta migrate <配置目录>`。它读旧的 `upstreams`，给每个号写上插件名（执行器 `anthropic` → 插件 `anthropic`，`openai` → `openai`，`google` → `google`，`compatible` → `compatible`）：
-   - 兼容接口：地址、格式写在号上；
-   - 一个插件只有一个上游用时，`base_url`、`models`、`options` 放进打出来的插件设置；
-   - 几个上游用同一个插件时，`base_url`、`models`、`options` 写进各自号的设置；`token_url`、`count_tokens` 几个上游写得不一样就报错，要人先改成一样。
-3. 把 `rosetta.yaml` 的 `upstreams` 整段换成打出来的 `plugin_settings` 段（rosetta 不改文件，里面有注释）。旧的 `headers`、`replace_headers`、`pass_headers` 迁移不了，要手动写成插件的选项。
-4. 已经迁移过的号不动，可以重复跑。请求记录的 `upstream` 列改叫 `plugin`，旧记录里还是当时的上游名。
+新程序只接受第 32 版表结构。先在第 31 版配置目录副本（含 `resources/`、旧状态文件和 SQLite）执行 `go run ./scripts/v4convert --dry-run <目录>`。旧规则不自动迁移，有规则时先导出并人工确认，只有明确放弃才用 `--discard-routing-rules`。非内置平台须先逐号核对。正式转换先停写，再去掉 `--dry-run`；工具备份 YAML、数据库和旧状态文件，原目录其他文件不动。转换后运行 `rosetta check <目录>`，网页登录需要重新开始。回滚要同时恢复备份和旧程序，不能依靠主进程交班。
 
 ### 25.7 推荐映射（11-26，暂定名）
 
-插件默认值不放模型名映射（25.3）。加号时网页按号的模型清单推荐一份，预填进“高级”里的映射表，用户可改可删。只是建议，不写进任何设置。
-接口：`GET /api/suggested-map?plugin=<插件名>[&account=<号名>]`，回 `{"plugin","account","source","models","map"}`。
+平台默认值不放模型名映射（25.3）。加号时网页按号的模型清单推荐一份，预填进“高级”里的映射表，用户可改可删。只是建议，不写进任何设置。
+接口：`GET /api/suggested-map?platform=<平台名>[&account=<号名>]`，回 `{"platform","account","source","models","map"}`。
 
 | source | 什么时候 | 怎么算 |
 |---|---|---|
 | models | 写了号、号拉到了清单 | `catalog.Suggest`：简称 → 最高档全名（例清单有 `claude-opus-5-5-high`、`claude-opus-5-5-low` → `claude-opus-5-5` → `claude-opus-5-5-high`；档位 `-high` > `-thinking` > `-medium` > `-low`）；清单里没有 `claude-haiku-` 而有 `claude-sonnet-` 时 `claude-haiku-*` → 最新、最高档的 sonnet；清单里已有的名字不给 |
-| default | 没写号，或号还没拉到清单 | 插件登记的起点表 `reg.Plugin.StartMap`；antigravity 的照 sub2api 的 DefaultAntigravityModelMapping（只取 Claude、Gemini 里真正换名的条目） |
-| none | 插件没有起点表 | 空表 |
+| default | 没写号，或号还没拉到清单 | 平台登记的起点表 `reg.Platform.StartMap`；antigravity 的照 sub2api 的 DefaultAntigravityModelMapping（只取 Claude、Gemini 里真正换名的条目） |
+| none | 平台没有起点表 | 空表 |
 
 出处：sub2api `frontend/src/composables/useModelWhitelist.ts` 第 397 到 435 行的预设映射、`backend/internal/domain/constants.go` 第 112 到 191 行。sub2api 是写死的表，这里按清单算同样的规则。
 
-## 二十六、Chat Completions 格式（11-26）
+## 二十八、平台选项一览（11-27）
 
-**先说结论：**加了第三种 OpenAI 格式 `chat`（OpenAI Chat Completions）：入口 `POST /v1/chat/completions`，兼容接口号的格式 `chat`
-（`POST {地址}/chat/completions`）。编解码在 `sdk/format/chat`（v4-devkit 从 `conv/chat` 搬进 SDK），上游转换器 compatible-chat 在 `conv/chat`：chat 的停止原因、用量、错误体只定义一次。全部只对假上游测过，没发过真实请求。
-字段对照表见 `rosetta-experiments/（不在仓库里）step4-chat-report.md` 第一、二节。
-
-### 26.1 入口
-
-- 流式：块的写法照 OpenAI 文档：第一块 `delta {"role":"assistant","content":""}`，文字 `content`，思考 `reasoning_content`（DeepSeek、Kimi 的写法），
-  工具调用先写 `id`、`name`、`arguments:""`，再写参数片段；结束块 `delta {}` 带 `finish_reason`；最后 `data: [DONE]`。
-- 用量：客户端写了 `stream_options.include_usage: true` 时，`[DONE]` 前多写一块 `{"choices":[],"usage":{…}}`；非流式回复一律带 `usage`。
-  入口把这个要求经 `core.Inspect.Reply`（11-26 新加，核心只转交）交给写者：`core.Entry.Writer` 改成收 `Inspect`。
-- 错误：没写出内容时回状态码和 OpenAI 错误体 `{"error":{"message","type","param","code"}}`（和 responses 入口同一张表）；写过内容以后在流里写一块
-  `data: {"error":{…}}`，不写 `[DONE]`。
-- 会话标识：请求头同 responses 入口（`session_id` 等），再加 `body.prompt_cache_key`。
-- 例：`curl $URL/v1/chat/completions -H "Authorization: Bearer $KEY" -d '{"model":"claude-opus-4-6","stream":true,"messages":[{"role":"user","content":"你好"}]}'`。
-
-### 26.2 兼容接口的 chat 格式（转换器 `compatible-chat`）
-
-- chat 入口来的请求两头直通（同 5.6 同格式直通），只按 `model_map` 换请求原文里的 `model`。
-- 别的入口走中间格式：请求一律 `"stream":true,"stream_options":{"include_usage":true}`（要拿用量）；工具名超过 64 字节时缩短，回复里换回原名。
-- 用量从 chat 的 `usage` 读：`prompt_tokens` − `prompt_tokens_details.cached_tokens` 是未缓存输入；DeepSeek 写了 `prompt_cache_hit_tokens`、
-  `prompt_cache_miss_tokens` 时用这两个；Kimi 的顶层 `cached_tokens` 也认（推断）。chat 没有缓存写入，记 0。
-- 结束：见过 `[DONE]` 算完整；没有 `[DONE]` 但见过 `finish_reason` 的，流读完也算完整（推断有的兼容接口不发 `[DONE]`）。
-- 错误表默认是空的：上游的错误一律回给客户端（同另两种格式）。
-
-### 26.3 兼容接口的别名（11-26 起直通也换名）
-
-以前兼容接口的号同格式直通时发的是请求原文，`model_map` 能把请求路由过来，但模型名不换。现在三种格式（claude、responses、chat）直通时都换：
-只改请求原文里 `model` 的值，别的字节不动（`llm.Common.MapBodyModel`）。例：号的设置 `model_map: {"claude-*": ds-v4}`，Claude Code 发
-`claude-opus-4-6` → 上游收到 `"model":"ds-v4"`。插件 anthropic 的 apikey 号（`anthropic-key`）直通时还是不换，见报告的“要用户定的事”。
-
-## 二十七、插件编号和名称；插件以外按平台（11-27）
-
-**先说结论：**插件有了自动生成的编号和能改的名称；插件只在插件页出现，账号、请求记录、统计、可用性都按平台分。
-
-### 27.1 三个叫法
-
-| 叫法 | 是什么 | 谁看得到 | 例子 |
-|---|---|---|---|
-| 插件编号 | 装上时生成，之后不变（`p_` 加 6 位十六进制，写法暂定）。号、`plugin_settings` 的键、请求记录、统计、接口参数、`state.json` 都用它 | 插件详情页小字 | `p_3f9a2c` |
-| 名称 | 网页显示的插件名，用户在插件详情页能改；默认取插件声明的显示名（`reg.Plugin.Title`）；只存在 `state.json` | 插件页 | `OpenAI`、改成 `我的 ChatGPT` |
-| 插件类型 | 插件代码里声明的名字（`reg.Plugin.Name`）：只用来认出是哪个包（上传同类型的新版是升级，卸载了的随程序带的插件再安装） | 网页上不出现 | `openai` |
-
-- 一个类型只装一个插件（用户 11-27 定的推荐做法）：上传同类型的包是升级（编号、名称不变），先问“已有 X，替换吗？”。
-- 名称、描述、适用平台都能改（v4-plugin-eco，用户 11-27 定），只改 `state.json` 的 `name`、`note`、`platforms`：号、插件设置、
-  请求记录都不动，不用重编（后台编译的签名只看类型、版本、卸载）。名称 1 到 32 个字，不和别的插件的名称重复（不分大小写）；
-  描述最多 200 个字，空串表示用插件声明的说明；适用平台从平台目录里选，至少一个，改成和声明的一样时记空。
-  接口：`PATCH /api/plugins/{编号}`，正文 `{"name": "…", "note": "…", "platforms": ["…"]}`（没写的不改）；去掉的平台有账号在用时回 409。
-- 平台目录（暂定名，`GET /api/platforms`）：本程序全部插件声明过的平台的并集。一个平台可以有几个插件（例：Anthropic 插件
-  也适用 DeepSeek）：添加账号选了平台，几个插件适用时多一步“选择插件”。号记平台和插件；号的默认地址按号的平台取
-  （插件自己声明了这个平台用它的，否则用目录里的）。
-- 随程序带的插件和上传的插件网页上不分：卸载随程序带的插件以后，插件页底部“可安装”列出它，`POST /api/plugins/{编号}/install`
-  装上（同上传，后台编译、换进程）。
-- 粘性挑选的散列分组仍用转换器名（`core.Node.Group`），编号、名称都不进散列，发给上游的请求不变。
-
-`state.json`（插件目录，`compile.plugins`，默认 `<配置目录>/plugins`）：
-
-```json
-{"plugins": {"p_3f9a2c": {"type": "openai", "name": "OpenAI", "note": "ChatGPT 账号", "platforms": ["openai", "deepseek"], "version": "preset", "removed": false}}}
-```
-
-本程序里的插件类型还没有编号的，加载配置时生成（`config.Wiring.IDs` → `app.bindIDs`）；源码目录里新出现的预置插件，读插件目录时生成。
-
-### 27.2 迁移（11-27 以前的数据）
-
-| 数据 | 怎么换 | 什么时候 |
-|---|---|---|
-| `state.json` | 键是插件类型的旧写法：键换成生成的编号，记下类型 | 读的时候，马上写回 |
-| 号的插件列、请求记录的插件列 | 插件类型换成编号 | 打开数据库时（`store.MigratePlugins`，每次都跑，没有要改的就不改） |
-| 号的平台 | 只有一个平台的插件（Anthropic、OpenAI、Google），号补上这个平台 | 同上 |
-| 请求记录的平台（表结构第 18 版加的列） | 号还在的照号补；号删了的，只有一个平台的插件照插件补；别的留空 | 同上 |
-| `rosetta.yaml` 的 `plugin_settings` 键 | 写成插件类型的改写成编号，只改键（注释、别处一字不动，同网页保存插件设置的写法），改前复制成 `rosetta.yaml.bak-<北京时间>` | `rosetta serve` 启动时 |
-
-插件编号在插件目录里，表结构的迁移（纯 SQL）拿不到，所以数据的换法放在打开数据库时跑，表结构第 18 版只加平台列和索引。
-
-`plugin_settings` 的键写插件类型也认（例子 `examples/*` 都这样写）：加载时对上那个类型的插件的编号；同一个插件既写类型又写编号报错。
-概念比“例子里也写编号”少：编号是装上时随机生成的，例子没法写死；写类型的配置只有一种换法（启动时改写成编号）。
-
-命令行 `--plugin` 写编号、名称（不分大小写）、插件类型都认；名称和别的插件的类型撞了算歧义，报错要写编号。
-管理接口只认编号（网页只发编号）。
-
-### 27.3 插件以外按平台（用户 11-27 定）
-
-插件只在插件页出现；别处显示平台（`reg.Platform`：名称、图标、颜色）。号总记着平台（加号时只有一个平台的插件自动写上）。
-
-| 接口 | 以前（按插件） | 现在（按平台） |
-|---|---|---|
-| `GET /api/stats` | `by=plugin`、`plugin=` 过滤 | `by=platform`、`platform=` 过滤 |
-| `GET /api/availability` | 每行 `plugin`，`?plugin=` | 每行 `platform`，`?platform=`；行只列有账号或这段时间有请求的平台 |
-| `GET /api/requests` | 每行 `plugin`，`plugin=` 过滤 | 每行 `platform`，`platform=` 过滤（请求记录另存插件编号，不给网页） |
-| `GET /api/accounts` | `plugin` 是插件名，`platform` 只有几个平台的插件才写 | `plugin` 是插件编号，`platform` 总有 |
-| 插件的接口（`/api/plugins…`、`/sync?plugin=`、`suggested-map?plugin=`、`oauth/start`、加号、导入） | 插件名 | 插件编号 |
-
-加号第 1 步“选择平台”：只有一个平台的插件一张卡，标题是平台名（Google 那张叫 Antigravity）；几个平台的插件一张卡，
-标题是插件声明的分组名（`reg.Plugin.Group`，名字暂定；Compatible 写“兼容接口”），点进去再选平台。
-
-## 二十八、插件选项一览（11-27）
-
-用户 11-27 定：插件里的每一个“值”都做成选项，默认照官方，网页能改；只有请求的结构留在代码里。
+用户 11-27 定：平台里的每一个“值”都做成选项，默认照官方，网页能改；只有请求的结构留在代码里。
 
 ### 28.1 怎么用
 
-- **层**：同以前，第 1 层默认值（转换器包的 `official.yaml`，没有 `official.yaml` 的转换器在 Go 的默认值函数里）→ 插件设置
-  （`rosetta.yaml` 的 `plugin_settings.<插件编号>`）→ 号的设置。
-- **几个转换器共用插件设置**：插件设置里的键，每个转换器只读自己声明了的（`app/snapshot.go` 的 `pluginLayer`）。例：
+- **层**：同以前，第 1 层默认值（转换器包的 `official.yaml`，没有 `official.yaml` 的转换器在 Go 的默认值函数里）→ 平台设置
+  （`rosetta.yaml` 的 `platforms.<平台名>`）→ 号的设置。
+- **几个转换器共用平台设置**：平台设置里的键，每个转换器只读自己声明了的（`app/snapshot.go` 的 `platformLayer`）。例：
   `claude_code.*`、`token_url` 只有 anthropic-sub 有，anthropic-key 不读。哪个转换器都没声明的键，加载配置时报错（`unknownKeys`）。
-- **映射按键合并不改默认值**：`opt.Load` 先把默认值里的映射复制一份再往里解（以前插件设置写一次映射，转换器的默认值就被改了）。
+- **映射按键合并不改默认值**：`opt.Load` 先把默认值里的映射复制一份再往里解（以前平台设置写一次映射，转换器的默认值就被改了）。
 - **执行器的值**（令牌地址、client_id、scope、刷新请求头、提前刷新、超时、拉清单路径和页数）是 oauth 号转换器选项里的字段
   （各包 `account.go` 的 `AccountAPI`，名字暂定）。执行器每次从“这个号合并后的选项”读（`app/settings.go` 的 `accountSettings`，
   按号缓存，配置或号的设置变了重算），不再在 `app/app.go` 里硬注入；改了不用重启。号的转换器没有这些值（anthropic 的 key 号）、
-  或还没有号（网页登录）时，用插件 oauth 号转换器的前两层。读这些值不需要资源文件。
-- **宿主的键**只剩 `base_url`、`count_tokens`；`token_url` 改成插件的选项，写法不变（`plugin_settings.<插件>.token_url`）。
+  或还没有号（网页登录）时，用平台 oauth 号转换器的前两层。读这些值不需要资源文件。
+- **宿主的键**为 `base_url`、`count_tokens`、`disable_cooling`；`token_url` 改成平台的选项，写法不变（`platforms.<平台>.token_url`）。
 - **官方原文**（jsonschema 标签 `original`，Schema 写 `x-original`）：agy 的提示词、Claude Code 订阅号补的工具和 userEmail 块。
   字段空着就用资源文件（照旧由 `scripts/agy-prompt.py`、`scripts/cc-subscriber-extras.py` 从私有样本生成；资源名字段照留，缺资源
   加载照旧报错）里的原文；写了就用写的，写法不对（占位、JSON、缺 `{email}`）加载报错。选项结构实现 `opt.Originals` 交出原文，
-  `GET /api/converters`、插件详情的 `converters[].originals` 带上，网页“载入原文”填进框里再改。
+  接入设置详情的 `converters[].originals` 带上，网页“载入原文”填进框里再改。
 - **敏感值**（标签 `secret`，Schema 写 `x-secret`）：网页只显示后 4 位，点进去才显示全文、能改。现在只有 Google 的 `client_secret`。
 - **删掉的**：执行器的 `DefaultTokenURL`、`DefaultClientID`、`DefaultSkew`、`DefaultVersion`、`DefaultProfile`、`OAuthProfile`
-  等常量（值进了 `official.yaml`）；agy 的 `os_type`、`arch`、`build`、`auth_method`（并进 `agy.headers` 的 User-Agent 模板）；
+  等常量（值进了 `official.yaml`）；agy 的 `os_type`、`arch`、`build`、`auth_method`（并进 `agy.user_agent` 的 User-Agent 模板）；
   `agy.credit_path`（和 `load_path` 同一个地址，查套餐也读 `load_path`）；`antigravity.LoadCodeAssistBody` 常量（改成按 `agy.ide_type` 拼）。
-- **没做成选项的**：租约、调度、刷新的总超时（框架行为，`executor/oauth`）；插件默认地址（插件元数据，已能用插件设置的 `base_url` 改）；
+- **没做成选项的**：租约、调度、刷新的总超时（框架行为，`executor/oauth`）；平台默认地址（平台元数据，已能用平台设置的 `base_url` 改）；
   兼容平台的地址（`reg.Platform.BaseURL`）；Codex 出错归类的兜底时长（B15，错误表的 cooldown 已能覆盖）。
 
 ### 28.2 新选项（相对 v3-ccguide `0243f82`）
 
-“转换器”列出读这个键的转换器；同一个键几个转换器都有时值各自独立（同在插件设置里写一次，几个都读）。
+“转换器”列出读这个键的转换器；同一个键几个转换器都有时值各自独立（同在平台设置里写一次，几个都读）。
 
-| 插件 | 键 | 中文名 | 转换器 | 默认值来源 |
+| 平台 | 键 | 中文名 | 转换器 | 默认值来源 |
 |---|---|---|---|---|
 | Anthropic | `messages_path` | 对话路径 | anthropic-key、anthropic-sub | official.yaml |
 | Anthropic | `count_tokens_path` | 计数路径 | anthropic-key、anthropic-sub | official.yaml |
@@ -2751,7 +2536,7 @@ plugin_settings:
 | Google | `agy.prompt_text.title` | 标题提示 | antigravity | 资源 agy.prompt（空着用原文） |
 | Google | `agy.prompt_text.workspace` | 默认工作目录 | antigravity | 资源 agy.prompt（空着用原文） |
 | Google | `agy.prompt_text.home` | 默认主目录 | antigravity | 资源 agy.prompt（空着用原文） |
-| Google | `agy.headers` | 请求头顺序 | antigravity | official.yaml |
+| Google | `agy.user_agent` | 请求头顺序 | antigravity | official.yaml |
 | Google | `agy.chat_path` | 对话路径 | antigravity | official.yaml |
 | Google | `agy.quota_path` | 额度路径 | antigravity | official.yaml |
 | Google | `agy.body_user_agent` | 请求体标识 | antigravity | official.yaml |
@@ -2793,51 +2578,8 @@ plugin_settings:
 | DeepSeek | `accept_encoding` | 压缩方式 | deepseek-claude | Go 默认值（SDK `claude.DefaultOptions`） |
 | DeepSeek | `responses_path` | Responses 路径 | deepseek-responses | Go 默认值（SDK `responses.DefaultOptions`） |
 
-## 二十九、去掉“兼容接口”，加 DeepSeek 插件；平台目录预置（11-27，v5-deepseek）
-
-**先说结论：**没有“兼容接口”（Compatible）这个插件了。插件写明适用哪几个平台，先只有一个只收 API key 的插件 `deepseek`。
-平台目录是框架预置的一张表，平台只有名称、图标、颜色，默认地址、余额查询这些行为归插件。全部只对假上游测过，没发过真实请求。
-
-### 29.1 插件 deepseek
-
-| 转换器 | 格式 | 默认地址 | 路径、鉴权 |
-|---|---|---|---|
-| `deepseek-claude` | claude | `https://api.deepseek.com/anthropic` | `POST /v1/messages`，`x-api-key` |
-| `deepseek-chat` | chat | `https://api.deepseek.com` | `POST /chat/completions`，`Authorization: Bearer` |
-| `deepseek-responses` | responses | `https://api.deepseek.com` | `POST /responses`，`Authorization: Bearer` |
-
-- 三个转换器都是 SDK 格式包里的通用上游（`claude.Upstream`、`chat.Upstream`、`responses.Upstream`），`conv/deepseek` 只写元数据和
-  选项默认值（`official.yaml`：余额查询）。以前 compatible-claude、compatible-chat、compatible-responses 的代码搬进 SDK，发出的请求
-  逐字节不变（第四关 `test/compare1b/anthropic` 的 compat-* 两组、`TestAttemptDeepSeekResponses` 照旧通过）。
-- 默认地址按格式（`reg.Def.BaseURL`，同一个插件的不同格式可以不同）；号 > 插件设置 > 插件这个格式的默认地址。
-- 余额查询是插件的选项 `balance`（`GET /user/balance`，`balance_infos.0.total_balance`，币种 `balance_infos.0.currency`）。
-- 执行器 `executor/deepseek`（以前 executor/compatible）：凭据、按格式拉模型清单、余额。
-
-### 29.2 平台目录
-
-`platform.Catalog`：Anthropic、OpenAI、Antigravity、DeepSeek、Kimi、智谱、MiniMax、OpenRouter（图标沿用）。插件的
-`reg.Plugin.Platforms` 写平台名；目录里没有的平台由上传的插件在 `reg.Plugin.NewPlatforms` 带来（和目录里重名时报错）。
-`reg.Plugin.Group`、平台的 `BaseURL`、`Balance`、“其他”平台都删了。添加账号第 1 步列目录里全部平台，没有插件适用的灰色、写“暂无插件”。
-
-### 29.3 迁移
-
-启动时（`app/pluginid.go`）：state.json 里 compatible 的条目留着（认出旧编号）。挂在它上面的号，平台是 DeepSeek 的改挂 deepseek
-（地址、格式、号的设置、请求头都在号上，照搬；请求记录跟着改）；别的平台的号停用，原因“暂无插件”。rosetta.yaml 的 compatible
-插件设置改写成 deepseek 的，改前备份（`rosetta.yaml.bak-<北京时间>`）。重复启动不改东西。sub2api 导入的 API key 号按平台找插件，
-没有就不导入（原因“暂无插件”）。
-
 ### 29.4 测试在断网的命名空间里跑
 
 `scripts/check.sh` 的 `go test`（两个模块、`-race` 和分配闸门）经 `scripts/offline.sh` 在 `unshare -rn` 建的网络命名空间里跑：
 只有本机回环，本机的真代理（例 127.0.0.1:7897）也连不到；做不到时报错退出，写明怎么装。`scripts/e2e-web.sh` 起的 rosetta
 和它的命令行也在命名空间里，浏览器（Windows 的 Edge）和假上游在外面，两边经 Unix 套接字转发（`web/e2e/relay.mjs`）。
-
-## 三十、三路合并（11-27，v5-agy1518、v5-deepseek、v5-detail 合进 v4-integ）
-
-- 插件文档的默认地址只剩 `base_urls`（格式 → 地址；只有一种格式的插件只有一个键）。`base_url` 删了。插件详情页的地址默认值：
-  `base_urls` 只有一个时用它；DeepSeek 这种几种格式的插件，插件层不填默认地址，号按自己的格式取。
-- 插件声明的说明 `reg.Plugin.Note` 删了：描述是用户自己写的一句话，默认空（11-27 用户定）。state.json 里记着的描述等于以前
-  随程序带的说明（例“Claude 账号授权或 API Key”）的，读 state.json 时清空、写回（`app/plugindir.go` 的 `clearOldNotes`）。
-- 认证方式标签写成“OAuth”“API Key”，样子同平台标签（图标加文字）。
-- 选项分组：Google 的 `agy.labels`、`agy.json_style` 放“请求体”组；SDK 格式包里通用上游的选项（`chat_path`、`messages_path` 等）、
-  DeepSeek 的 `balance` 照以前 compatible-* 的分组。

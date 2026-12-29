@@ -46,7 +46,7 @@ func newEnv(t *testing.T, version func() string) *env {
 	return &env{fa: fa, st: st, ex: ex}
 }
 
-// settings 是执行器读的插件选项：默认值（official.yaml），令牌地址换成 tokenURL，版本号取 version（nil 时用默认的）。
+// settings 是执行器读的平台选项：默认值（official.yaml），令牌地址换成 tokenURL，版本号取 version（nil 时用默认的）。
 func settings(tokenURL string, version func() string) func(cred.Account) *conv.SubOptions {
 	o := conv.SubDefaults()
 	o.TokenURL = tokenURL
@@ -67,7 +67,7 @@ func (e *env) add(t *testing.T, id string, auth cred.Auth, exp time.Time) cred.A
 		c = store.Credential{AccessToken: "test-oauth-access-0", RefreshToken: "test-oauth-refresh-0", ExpiresAt: exp, State: store.StateOK}
 		e.fa.AddOAuth(c.AccessToken, c.RefreshToken)
 	}
-	if err := e.st.AddAccount(context.Background(), store.Account{ID: id, Plugin: "anth", Auth: auth, Enabled: true}, c); err != nil {
+	if err := e.st.AddAccount(context.Background(), store.Account{ID: id, Platform: "anth", Auth: auth, Enabled: true}, c); err != nil {
 		t.Fatal(err)
 	}
 	return cred.Account{ID: id, Auth: auth}

@@ -2,6 +2,6 @@
 # listen 不写：默认 127.0.0.1:8080。
 database: data/rosetta.db
 
-# 插件设置：先不写，用插件的默认值。写法见 examples/all/rosetta.yaml。
+# 平台设置：先不写，用平台的默认值。写法见 examples/all/rosetta.yaml。
 # Claude 订阅号和 Antigravity 号要官方客户端的提示原文，放进本目录的 resources/（examples/all/README.md 第 3 步）。
-plugin_settings: {}
+platforms: {}

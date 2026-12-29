@@ -8,8 +8,8 @@ import (
 	"time"
 
 	conv "rosetta/conv/codex"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/cred"
-	"rosetta/sdk/plugin"
 )
 
 // jwtClaims 是 access_token、id_token 里本包用到的字段。
@@ -99,13 +99,13 @@ func FillCredential(c cred.Stored) cred.Stored {
 
 // planAttrs 是给转换器的套餐属性（conv/codex plan.go）：id_token 的 chatgpt_plan_type；id_token 没有时看 access_token
 // （同一个声明，sub2api pkg/openai/oauth.go 第 256–263 行 OpenAIAuthClaims 两种令牌共用）。都没有时返回 nil。例：{plan_type: pro}。
-func planAttrs(c cred.Stored) plugin.Attrs {
+func planAttrs(c cred.Stored) convert.Attrs {
 	for _, tok := range []string{c.IDToken, c.AccessToken} {
 		cl, ok := parseJWT(tok)
 		if !ok || cl.Auth.PlanType == "" {
 			continue
 		}
-		return plugin.Attrs{conv.AttrPlanType: cl.Auth.PlanType}
+		return convert.Attrs{conv.AttrPlanType: cl.Auth.PlanType}
 	}
 	return nil
 }

@@ -13,28 +13,28 @@ import (
 	"rosetta/store"
 )
 
-// login 是管理网页的网页登录用的执行器（admin.Deps.Login）：插件要收 oauth 号，执行器能网页登录
+// login 是管理网页的网页登录用的执行器（admin.Deps.Login）：平台要收 oauth 号，执行器能网页登录
 // （anthropic、openai、google）。执行器是启动时建的那一个（和刷新令牌同一个，同一套头和连接做法）。
 // proxy 是这次登录换令牌、取资料走的代理（号的代理，用户 11-26 定：号的所有请求都走它）；空表示不走代理。
-func (g *Gateway) login(plugin, proxy string) (cred.Login, *http.Client, error) {
-	if plugin == "" {
-		return nil, nil, fmt.Errorf("要写 plugin（插件编号）")
+func (g *Gateway) login(platform, proxy string) (cred.Login, *http.Client, error) {
+	if platform == "" {
+		return nil, nil, fmt.Errorf("要写 platform（平台名）")
 	}
-	e, err := converterOf(g.Loader.Current(), account.Account{Plugin: plugin, Auth: account.AuthOAuth})
+	e, err := converterOf(account.Account{Platform: platform, Auth: account.AuthOAuth})
 	if err != nil {
 		return nil, nil, err
 	}
 	if err := checkProxy(proxy); err != nil {
 		return nil, nil, err
 	}
-	l, ok := g.executors[plugin].(cred.Login)
+	l, ok := g.executors[platform].(cred.Login)
 	if !ok {
-		return nil, nil, fmt.Errorf("插件 %s 不能网页登录", plugins[g.Loader.Current().PluginTypes[plugin]].Title)
+		return nil, nil, fmt.Errorf("平台 %s 不能网页登录", platforms[platform].Title)
 	}
 	return l, g.loginClient(core.Endpoint{HTTP1Only: e.HTTP1, Proxy: proxy}), nil
 }
 
-// loginClient 是一次网页登录自己的客户端：新号还没有节点，就从发上游用的客户端（newClients，按插件的转换器要不要只走
+// loginClient 是一次网页登录自己的客户端：新号还没有节点，就从发上游用的客户端（newClients，按平台的转换器要不要只走
 // HTTP/1.1、号的代理）复制一份连接池，和核心给每个节点复制客户端的做法一样（core.Server.client），不和别的号共用连接。
 func (g *Gateway) loginClient(e core.Endpoint) *http.Client {
 	base := g.clients(e)

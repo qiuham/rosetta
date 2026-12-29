@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm/ir"
@@ -41,7 +41,7 @@ var (
 //
 // 直接读 server 解析好的树（docs/host.md 17.4）：文字引用原文（ir.StrOf），原样搬的值切原始字节（rawOf），
 // 只解码要判断的字段。
-func (Codec) DecodeRequest(body jsonv.Body, h plugin.Header) (*ir.Request, error) {
+func (Codec) DecodeRequest(body jsonv.Body, h convert.Header) (*ir.Request, error) {
 	if body.JSON == nil {
 		return nil, notJSON(body.Raw)
 	}
@@ -206,7 +206,7 @@ func decodeMessageContent(v *jsonv.Node, where *at, e *extb) ([]ir.Block, error)
 
 // sessionCands 读会话标识候选。metadata.user_id 有两种写法：
 // 新版是 JSON 字符串，取 session_id；老版是 user_<…>_account_<…>_session_<编号>，取最后一段。
-func sessionCands(meta *jsonv.Node, h plugin.Header) map[string]string {
+func sessionCands(meta *jsonv.Node, h convert.Header) map[string]string {
 	var c map[string]string
 	put := func(k, v string) {
 		if c == nil {

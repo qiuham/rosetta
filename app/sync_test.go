@@ -21,8 +21,6 @@ import (
 	"rosetta/store"
 	"rosetta/store/sqlite"
 	"rosetta/testsupport/fakecodex"
-
-	"rosetta/testsupport/pluginids"
 )
 
 // logBuf 收日志，并发安全。
@@ -43,7 +41,7 @@ func (l *logBuf) String() string {
 	return l.b.String()
 }
 
-// newSyncEnv 建环境：extra 是插件 openai 的插件设置里另加的键（流式写法的一段，地址、model_map 已写好；空串表示不加），
+// newSyncEnv 建环境：extra 是平台 openai 的平台设置里另加的键（流式写法的一段，地址、model_map 已写好；空串表示不加），
 // accounts 是要加的号；headers 是号自己的请求头（按号的名字），可以是 nil。
 func newSyncEnv(t *testing.T, extra string, accounts []string, headers map[string]map[string]string) (*env, *logBuf) {
 	t.Helper()
@@ -55,14 +53,14 @@ func newSyncEnv(t *testing.T, extra string, accounts []string, headers map[strin
 	return e, logs
 }
 
-// writeSyncConf 写 rosetta.yaml：extra 同 newSyncEnv，modelMap 是插件 openai 的 model_map。
+// writeSyncConf 写 rosetta.yaml：extra 同 newSyncEnv，modelMap 是平台 openai 的 model_map。
 func (e *env) writeSyncConf(extra, modelMap string) {
 	var b strings.Builder
 	b.WriteString("listen: 127.0.0.1:0\ndatabase: data/rosetta.db\n")
 	if extra != "" {
 		extra = ", " + extra
 	}
-	fmt.Fprintf(&b, "plugin_settings:\n  openai: {base_url: %q, token_url: %q, model_map: %s, transport: websocket%s}\n",
+	fmt.Fprintf(&b, "platforms:\n  openai: {base_url: %q, token_url: %q, model_map: %s, transport: websocket%s}\n",
 		e.fc.URL+"/backend-api/codex", e.fc.URL+"/oauth/token", modelMap, extra)
 	b.WriteString("limits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s}\n")
 	e.write("rosetta.yaml", b.String())
@@ -92,14 +90,14 @@ func TestModelsAutoAndManualSync(t *testing.T) {
 		t.Fatalf("清单没拉到时：%d %s", res.StatusCode, body)
 	}
 
-	if st, b := e.call(http.MethodPost, "/sync?plugin=nope"); st != http.StatusNotFound {
-		t.Fatalf("点名不存在的插件：%d %s", st, b)
+	if st, b := e.call(http.MethodPost, "/sync?platform=nope"); st != http.StatusNotFound {
+		t.Fatalf("点名不存在的平台：%d %s", st, b)
 	}
 	before := e.gw.Loader.Status()
 	st, b := e.call(http.MethodPost, "/sync")
 	var sync struct {
-		Plugins []struct {
-			Plugin   string
+		Platforms []struct {
+			Platform string
 			Accounts []struct {
 				Account string
 				Count   int
@@ -111,15 +109,15 @@ func TestModelsAutoAndManualSync(t *testing.T) {
 		t.Fatalf("/sync：%d %s", st, b)
 	}
 	i := -1
-	for j, p := range sync.Plugins {
-		if p.Plugin == pluginids.OpenAI {
+	for j, p := range sync.Platforms {
+		if p.Platform == "openai" {
 			i = j
 		}
 	}
 	if i < 0 {
 		t.Fatalf("/sync：%s", b)
 	}
-	u := sync.Plugins[i]
+	u := sync.Platforms[i]
 	if len(u.Accounts) != 2 ||
 		u.Accounts[0].Count != len(fakecodex.DefaultModels) || u.Accounts[1].Models[len(fakecodex.DefaultModels)-1].Visibility != "hide" {
 		t.Fatalf("/sync：%s", b)
@@ -158,7 +156,7 @@ func checkAfterSync(t *testing.T, e *env) {
 	}
 
 	_, s := e.call(http.MethodGet, "/status")
-	for _, want := range []string{`"plugin":"` + pluginids.OpenAI + `"`, `"account":"cx02"`, fmt.Sprintf(`"count":%d`, len(fakecodex.DefaultModels))} {
+	for _, want := range []string{`"platform":"` + "openai" + `"`, `"account":"cx02"`, fmt.Sprintf(`"count":%d`, len(fakecodex.DefaultModels))} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("/status 应含 %s：%s", want, s)
 		}
@@ -204,17 +202,17 @@ func TestAutoFillModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.AddAccount(context.Background(), st, e.gw.Loader.Current(), store.Account{ID: "cx02", Plugin: pluginids.OpenAI}, fakeCred("cx02")); err != nil {
+	if err := app.AddAccount(context.Background(), st, e.gw.Loader.Current(), store.Account{ID: "cx02", Platform: "openai"}, fakeCred("cx02")); err != nil {
 		t.Fatal(err)
 	}
 	_ = st.Close()
 	waitModels("cx02")
 	// 管理网页加号：服务进程自己写数据库
-	if err := app.AddAccount(context.Background(), e.gw.Store, e.gw.Loader.Current(), store.Account{ID: "cx03", Plugin: pluginids.OpenAI}, fakeCred("cx03")); err != nil {
+	if err := app.AddAccount(context.Background(), e.gw.Store, e.gw.Loader.Current(), store.Account{ID: "cx03", Platform: "openai"}, fakeCred("cx03")); err != nil {
 		t.Fatal(err)
 	}
 	waitModels("cx03")
-	if ms, _ := e.gw.Catalog.AccountModels(account.Account{ID: "cx03", Plugin: pluginids.OpenAI}); !slices.Contains(ms, "gpt-6.1-sol") {
+	if ms, _ := e.gw.Catalog.AccountModels(account.Account{ID: "cx03", Platform: "openai"}); !slices.Contains(ms, "gpt-6.1-sol") {
 		t.Fatal("号的清单应该拉到")
 	}
 }
@@ -247,11 +245,11 @@ func TestUnlistedModelWarns(t *testing.T) {
 	}
 }
 
-// 请求头的层：replace_headers 去掉身份档案；pass_headers 转客户端头；号的 headers 盖过插件设置的；固定头盖不掉。
-// 插件设置的 headers 是选项的写法（名字、值的列表，不换 {version}）；号的头是映射，值里的 {version} 换成版本号。
+// 请求头的层：replace_headers 去掉身份档案；pass_headers 转客户端头；号的 headers 盖过平台设置的；固定头盖不掉。
+// 平台设置的 headers 是选项的写法（名字、值的列表，不换 {version}）；号的头是映射，值里的 {version} 换成版本号。
 func TestHeaderLayersEndToEnd(t *testing.T) {
 	e, _ := newSyncEnv(t, `models: ["gpt-*"], replace_headers: true, pass_headers: ["x-trace-*"], `+
-		`headers: [{name: User-Agent, value: "mine/0.180.0"}, {name: X-Who, value: plugin}]`,
+		`headers: [{name: User-Agent, value: "mine/0.180.0"}, {name: X-Who, value: platform}]`,
 		[]string{"cx01"}, map[string]map[string]string{"cx01": {"X-Who": "cx01-{version}"}})
 	e.fc.Push(fakecodex.Text("resp_1", "好的。"))
 	req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/v1/messages", strings.NewReader(round1Body()))
@@ -276,13 +274,13 @@ func TestHeaderLayersEndToEnd(t *testing.T) {
 	})
 }
 
-// codexReport 是插件 openai 的模型清单报告。
+// codexReport 是平台 openai 的模型清单报告。
 func codexReport(e *env) catalog.Report {
 	for _, r := range e.gw.Catalog.Reports(false) {
-		if r.Plugin == pluginids.OpenAI {
+		if r.Platform == "openai" {
 			return r
 		}
 	}
-	e.t.Fatal("没有插件 openai 的报告")
+	e.t.Fatal("没有平台 openai 的报告")
 	return catalog.Report{}
 }

@@ -27,7 +27,7 @@ func TestSyncCmd(t *testing.T) {
 	_ = ln.Close()
 	dir := t.TempDir()
 	conf := fmt.Sprintf("listen: %s\ndatabase: data/rosetta.db\n"+
-		"plugin_settings:\n  openai: {base_url: %q, token_url: %q}\n",
+		"platforms:\n  openai: {base_url: %q, token_url: %q}\n",
 		addr, fc.URL+"/backend-api/codex", fc.URL+"/oauth/token")
 	if err := os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
@@ -52,7 +52,7 @@ func TestSyncCmd(t *testing.T) {
 	}
 	t.Setenv(keyEnv, key)
 	out := capture(t, func() error { return syncCmd([]string{dir}) })
-	for _, want := range []string{"插件 OpenAI：可用模型共 11 个", "账号 cx01：11 个模型",
+	for _, want := range []string{"平台 openai：可用模型共 11 个", "账号 cx01：11 个模型",
 		"gpt-6.1-sol", "codex-auto-review  hide", "0.98.0"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("缺 %q：\n%s", want, out)

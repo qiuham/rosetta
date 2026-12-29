@@ -4,10 +4,10 @@ import (
 	"strings"
 	"testing"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 )
 
 // Upstream：路径、默认身份照选项（默认没有 ?beta=true、补 gzip）；直通时按 model_map 换模型名。
@@ -16,7 +16,7 @@ func TestUpstreamOptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, _, err := Upstream{}.Build(plugin.NewInput[ir.Request](&plugin.Req{Body: []byte(`{}`)}, nil), &plugin.Attempt{Opts: c, ClientFormat: "claude", Op: llm.OpCountTokens})
+	out, _, err := Upstream{}.Build(convert.NewInput[ir.Request](&convert.Req{Body: []byte(`{}`)}, nil), &convert.Attempt{Opts: c, ClientFormat: "claude", Op: llm.OpCountTokens})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,9 +31,9 @@ func TestUpstreamPassThrough(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw := &plugin.Req{Body: []byte(`{"model":"claude-opus-5-5","messages":[]}`),
-		Header: plugin.Header{{Name: "Anthropic-Beta", Value: "x"}, {Name: "User-Agent", Value: "claude-cli"}}}
-	out, _, err := Upstream{}.Build(plugin.NewInput[ir.Request](raw, nil), &plugin.Attempt{Opts: o, ClientFormat: "claude"})
+	raw := &convert.Req{Body: []byte(`{"model":"claude-opus-5-5","messages":[]}`),
+		Header: convert.Header{{Name: "Anthropic-Beta", Value: "x"}, {Name: "User-Agent", Value: "claude-cli"}}}
+	out, _, err := Upstream{}.Build(convert.NewInput[ir.Request](raw, nil), &convert.Attempt{Opts: o, ClientFormat: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestClaudePassRequest(t *testing.T) {
 	if err != nil || len(drops) != 0 || len(out) != len(raw) || &out[0] != &raw[0] {
 		t.Fatalf("恒等要返回原字节、不复制：%v %v", out, err)
 	}
-	out, _, err = (Codec{}).PassRequest(raw, PassOptions{ModelMap: map[string]string{"a": "b"}})
+	out, _, err = (Codec{}).PassRequest(raw, PassOptions{Model: "b"})
 	if err != nil || string(out) != `{"model":"b","messages":[]}` {
 		t.Fatalf("model_map：%s %v", out, err)
 	}

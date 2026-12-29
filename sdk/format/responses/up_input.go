@@ -463,7 +463,7 @@ func (e *Encoder) toolResult(path Loc, b ir.Block) {
 }
 
 // ErrorPrefix 和 MarkError 是 OpenAI 格式共用的工具错误前缀写法（sdk/format/openai）。
-// 保留这里的导出名，给已有插件（例 conv/codex）用。
+// 保留这里的导出名，给已有转换器（例 conv/codex）用。
 const ErrorPrefix = openai.ErrorPrefix
 
 func MarkError(content []ir.Block) ([]ir.Block, int) { return openai.MarkError(content) }

@@ -16,6 +16,7 @@ import { api, AuthError, type Performance, type RequestFilter, type RequestPage,
 import { beijingMidnight, beijingStamp, formatCount, formatDuration, formatRate, formatShort, formatTPS, outcomeText, transportText } from "@/lib/format"
 import { useStored } from "@/hooks/use-stored"
 import { href, navigate, useLocation } from "@/lib/router"
+import { allPlatforms, useTypes } from "@/lib/vendor"
 import { useSession } from "@/lib/session"
 
 /** 时间范围的几个选项。from 在每次查询时算，所以“近 1 小时”总是相对现在。custom 是地址里带了 from、to（例如从账号卡片点进来）。 */
@@ -107,18 +108,9 @@ function FilterSelect({ label, value, options, onChange, className }: {
   )
 }
 
-/** 管理员下拉选平台时用：程序里全部插件的平台（名字、显示名），按插件的先后。 */
 function usePlatforms(admin: boolean) {
-  const [list, setList] = React.useState<{ value: string; label: string }[]>([])
-  React.useEffect(() => {
-    if (!admin) return
-    let live = true
-    api.plugins().then((p) => {
-      if (live) setList(p.plugins.flatMap((x) => x.platforms.map((pf) => ({ value: pf.name, label: pf.title }))))
-    }).catch(() => undefined)
-    return () => { live = false }
-  }, [admin])
-  return list
+  useTypes()
+  return admin ? allPlatforms().map((p) => ({ value: p.name, label: p.title })) : []
 }
 
 type Result = { key: string; filter: RequestFilter; page: RequestPage; rows: RequestRow[]; error: string }

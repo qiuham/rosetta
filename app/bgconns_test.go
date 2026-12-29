@@ -18,8 +18,6 @@ import (
 	"rosetta/store"
 	"rosetta/store/sqlite"
 	"rosetta/testsupport/fakeag"
-
-	"rosetta/testsupport/pluginids"
 )
 
 // 替号发的后台请求（刷新令牌、取账号资料、开通项目、拉模型清单）用这个号所在节点自己的客户端（core.Server.NodeClient），
@@ -91,7 +89,7 @@ func TestBackgroundOwnConns(t *testing.T) {
 	defer srv.Close()
 	g := newBGGateway(t, srv.URL)
 	ctx := context.Background()
-	for _, name := range []string{pluginids.OpenAI, pluginids.Anthropic, pluginids.Google} { // 拉清单：先刷新（Google 再开通），再拉
+	for _, name := range []string{"openai", "anthropic", "google"} { // 拉清单：先刷新（Google 再开通），再拉
 		rs, err := g.Catalog.Sync(ctx, name)
 		if err != nil {
 			t.Fatal(err)
@@ -126,7 +124,7 @@ func TestBackgroundOwnConns(t *testing.T) {
 	}
 }
 
-// newBGGateway 建网关：三个插件 openai、anthropic、google 都指向 base（版本号写死，不查版本号），每个插件两个 oauth 号。
+// newBGGateway 建网关：三个平台 openai、anthropic、google 都指向 base（版本号写死，不查版本号），每个平台两个 oauth 号。
 // 号的令牌 1 分钟后过期（不到 3 分钟就刷新），没有账号编号、项目编号：取凭据、拉清单时先刷新，再取资料、开通。
 func newBGGateway(t *testing.T, base string) *Gateway {
 	t.Helper()
@@ -136,7 +134,7 @@ func newBGGateway(t *testing.T, base string) *Gateway {
 		"resources/claude-code/2.1.358/subscriber-extras.json": `{"tools":{"cli":[{"name":"Artifact","description":"synthetic","input_schema":{"type":"object"}}]},` +
 			`"user_email":"<system-reminder>email {email}</system-reminder>"}`,
 		"resources/agy/1.5.18/prompt.json": fakeag.Prompt,
-		"rosetta.yaml": "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n" +
+		"rosetta.yaml": "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplatforms:\n" +
 			fmt.Sprintf("  openai: {models: [\"gpt-*\"], base_url: %q, token_url: %q}\n", base+"/codex", base+"/codex/token") +
 			fmt.Sprintf("  anthropic: {models: [\"claude-*\"], base_url: %q, token_url: %q}\n", base+"/claude", base+"/claude/token") +
 			fmt.Sprintf("  google: {models: [\"gemini-*\"], base_url: %q, token_url: %q}\n", base+"/ag", base+"/ag/token"),
@@ -156,15 +154,15 @@ func newBGGateway(t *testing.T, base string) *Gateway {
 		t.Fatal(err)
 	}
 	for _, id := range []string{"cx01", "cx02", "cc01", "cc02", "ag01", "ag02"} {
-		plugin := map[string]string{"cx": "openai", "cc": "anthropic", "ag": "google"}[id[:2]]
+		platform := map[string]string{"cx": "openai", "cc": "anthropic", "ag": "google"}[id[:2]]
 		c := store.Credential{AccessToken: "test-access-" + id + "-0", RefreshToken: "test-refresh-" + id,
 			ExpiresAt: time.Now().Add(5 * time.Second), State: store.StateOK} // 比三家的提前量都短（google 是 10 秒）
-		if err := st.AddAccount(ctx, store.Account{ID: id, Plugin: plugin, Auth: account.AuthOAuth, Enabled: true}, c); err != nil {
+		if err := st.AddAccount(ctx, store.Account{ID: id, Platform: platform, Auth: account.AuthOAuth, Enabled: true}, c); err != nil {
 			t.Fatal(err)
 		}
 	}
 	_ = st.Close()
-	pluginids.Seed(t, dir)
+
 	g, err := New(dir, Options{Poll: -1})
 	if err != nil {
 		t.Fatal(err)

@@ -10,7 +10,7 @@ import (
 
 // 余额查询（名字暂定，v4-billing，用户 11-27 提）：API key 号查平台账户余额的接口。
 //
-// 插件的选项 balance（例 deepseek 三种格式的转换器都有，默认值在插件的 official.yaml，照平台官方文档；v5-deepseek 起不在平台上）。
+// 转换器的选项 balance（例 deepseek 三种格式的转换器都有，默认值在转换器的 official.yaml，照平台官方文档；v5-deepseek 起不在平台上）。
 // 路径是空串时这个号没有余额查询，网页不显示“查询额度”。
 // 请求固定是 GET {地址的协议和主机}{路径}，头 Authorization: Bearer {key}、Accept: application/json（DeepSeek 官方文档的写法，
 // executor/deepseek balance.go）。
@@ -35,7 +35,7 @@ type BalanceQuery struct {
 	Every int `yaml:"every" jsonschema:"title=自动查询间隔（秒）,description=0 表示只手动查"`
 }
 
-// BalanceOptions 由带余额查询的选项结构实现（例 插件 deepseek 的三个转换器）。
+// BalanceOptions 由带余额查询的选项结构实现（例 转换器 deepseek 的三个转换器）。
 type BalanceOptions interface{ BalanceOptions() *BalanceQuery }
 
 // URL 是号地址 base 下的余额接口地址：取 base 的协议和主机，接上 Path。Path 是完整地址时直接用。

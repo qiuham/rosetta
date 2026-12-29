@@ -9,7 +9,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton"
 
 /**
- * 列表页共用的部件（账号页、插件页、API 密钥页、用户页、请求记录页）：
+ * 列表页共用的部件（账号页、接入设置页、API 密钥页、用户页、请求记录页）：
  * 工具条（左边搜索、筛选，右边列设置、卡片 / 列表切换）、卡片网格、列设置菜单、卡片 / 列表切换。
  * 列表本身用 DataTable（components/data-table.tsx）。
  */

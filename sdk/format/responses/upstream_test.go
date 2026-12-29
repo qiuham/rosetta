@@ -5,18 +5,18 @@ import (
 	"strings"
 	"testing"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 )
 
 // Upstream 的选项：路径改了，发出的请求跟着变；默认值是 /responses；不以 / 开头报错。
 func TestUpstreamOptions(t *testing.T) {
 	r := &ir.Request{Model: "m", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}}
-	build := func(o *Options) *plugin.OutRequest {
+	build := func(o *Options) *convert.OutRequest {
 		t.Helper()
-		out, _, err := Upstream{}.Build(plugin.MidInput[ir.Request](&plugin.Req{}, r), &plugin.Attempt{Opts: o})
+		out, _, err := Upstream{}.Build(convert.MidInput[ir.Request](&convert.Req{}, r), &convert.Attempt{Opts: o})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,12 +41,12 @@ func TestUpstreamOptions(t *testing.T) {
 	}
 }
 
-func noSig(int, plugin.Header, []byte) plugin.Signal { return plugin.Signal{} }
+func noSig(int, convert.Header, []byte) convert.Signal { return convert.Signal{} }
 
 // token 计量（合成样本）：直通的读者（RawReader）认流式和整包的 usage；DeepSeek 的字段（推断，没有样本）：命中算缓存读取，
 // 没写 input_tokens 时输入是命中加没命中。
 func TestRawTokenMeters(t *testing.T) {
-	newRaw := func() plugin.UpstreamReader[ir.Event] { return &RawReader{Watch: NewWatcher(), Sig: noSig} }
+	newRaw := func() convert.UpstreamReader[ir.Event] { return &RawReader{Watch: NewWatcher(), Sig: noSig} }
 	ev := func(b *strings.Builder, name, data string) { fmt.Fprintf(b, "event: %s\ndata: %s\n\n", name, data) }
 	var sb strings.Builder
 	ev(&sb, "response.created", `{"type":"response.created","response":{"id":"resp_1","model":"m","status":"in_progress"}}`)
@@ -54,23 +54,23 @@ func TestRawTokenMeters(t *testing.T) {
 	ev(&sb, "response.output_text.delta", `{"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"好"}`)
 	ev(&sb, "response.completed", `{"type":"response.completed","response":{"id":"resp_1","model":"m","status":"completed","output":[],`+
 		`"usage":{"input_tokens":100,"input_tokens_details":{"cached_tokens":90},"output_tokens":5}}}`)
-	sseHead := plugin.Header{{Name: "Content-Type", Value: "text/event-stream"}}
+	sseHead := convert.Header{{Name: "Content-Type", Value: "text/event-stream"}}
 	want := func(u ir.Usage) string { return fmt.Sprint(u.AppendMeters(nil)) }
 	streamed := want(ir.Usage{Input: 10, CacheRead: 90, Output: 5})
 	cases := []struct {
 		name string
-		rd   func() plugin.UpstreamReader[ir.Event]
-		head plugin.Header
+		rd   func() convert.UpstreamReader[ir.Event]
+		head convert.Header
 		body []byte
 		want string
 	}{
 		{"直通，流式", newRaw, sseHead, []byte(sb.String()), streamed},
-		{"直通，非流式", newRaw, plugin.Header{{Name: "Content-Type", Value: "application/json"}},
+		{"直通，非流式", newRaw, convert.Header{{Name: "Content-Type", Value: "application/json"}},
 			[]byte(`{"id":"resp_2","object":"response","status":"completed","output":[{"type":"message","content":[]}],` +
 				`"usage":{"input_tokens":100000,"input_tokens_details":{"cached_tokens":90000},"output_tokens":500}}`),
 			want(ir.Usage{Input: 10000, CacheRead: 90000, Output: 500})},
 		// DeepSeek 的字段（推断，没有样本）：命中算缓存读取；没写 input_tokens 时输入是命中加没命中
-		{"直通，非流式，DeepSeek 字段", newRaw, plugin.Header{{Name: "Content-Type", Value: "application/json"}},
+		{"直通，非流式，DeepSeek 字段", newRaw, convert.Header{{Name: "Content-Type", Value: "application/json"}},
 			[]byte(`{"id":"resp_3","object":"response","status":"completed","output":[],` +
 				`"usage":{"prompt_cache_hit_tokens":64,"prompt_cache_miss_tokens":36,"output_tokens":7}}`),
 			want(ir.Usage{Input: 36, CacheRead: 64, Output: 7})},
@@ -95,7 +95,7 @@ func TestResponsesPassRequest(t *testing.T) {
 	if err != nil || len(drops) != 0 || len(out) != len(raw) || &out[0] != &raw[0] {
 		t.Fatalf("恒等要返回原字节、不复制：%v %v", out, err)
 	}
-	out, _, err = (Codec{}).PassRequest(raw, PassOptions{ModelMap: map[string]string{"a": "b"}})
+	out, _, err = (Codec{}).PassRequest(raw, PassOptions{Model: "b"})
 	if err != nil || string(out) != `{"model":"b","input":"hi"}` {
 		t.Fatalf("model_map：%s %v", out, err)
 	}
@@ -116,8 +116,8 @@ func TestResponsesAcceptByActualStreaming(t *testing.T) {
 		{"跨格式转换", "claude", raw, false, "text/event-stream"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			in := plugin.NewInput[ir.Request](&plugin.Req{Body: c.body}, func() (*ir.Request, error) { return mid, nil })
-			out, _, err := Upstream{}.Build(in, &plugin.Attempt{ClientFormat: c.client, ClientStream: c.stream})
+			in := convert.NewInput[ir.Request](&convert.Req{Body: c.body}, func() (*ir.Request, error) { return mid, nil })
+			out, _, err := Upstream{}.Build(in, &convert.Attempt{ClientFormat: c.client, ClientStream: c.stream})
 			if err != nil {
 				t.Fatal(err)
 			}

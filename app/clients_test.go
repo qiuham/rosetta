@@ -2,38 +2,27 @@ package app
 
 import (
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
 
 	"rosetta/config"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
 )
 
-// clientCfg 是编号就是类型的配置（上游插件、客户端插件都有），settings 是 plugin_settings 的 YAML（键写插件类型）。
 func clientCfg(t *testing.T, settings string) *config.Config {
 	t.Helper()
-	c := typeCfg()
-	for typ := range clientPlugins {
-		c.PluginTypes[typ] = typ
-	}
-	c.Settings = map[string]config.PluginSettings{}
 	var m map[string]yaml.Node
 	if err := yaml.Unmarshal([]byte(settings), &m); err != nil {
 		t.Fatal(err)
 	}
-	for k, n := range m {
-		var ps config.PluginSettings
-		if err := n.Decode(&ps); err != nil {
-			t.Fatal(err)
-		}
-		c.Settings[k] = ps
-	}
-	return c
+	return &config.Config{Clients: m}
 }
 
-// 内置客户端插件的默认入口：每个地址一个入口，数 token 的入口按路径认；模型列表的地址按地址归拢，按插件的先后。
+// 内置客户端的默认入口：每个地址一个入口，数 token 的入口按路径认；模型列表的地址按地址归拢，按客户端的先后。
 func TestBuildEntries(t *testing.T) {
 	tb, err := buildEntries(clientCfg(t, "{}"))
 	if err != nil {
@@ -44,7 +33,7 @@ func TestBuildEntries(t *testing.T) {
 		got = append(got, e.Path+"="+e.Client)
 	}
 	want := "POST /v1/messages=claude_code POST /v1/messages/count_tokens=claude_code POST /v1/responses=codex_cli POST /responses=codex_cli " +
-		"POST /v1/chat/completions=openai_compatible POST /chat/completions=openai_compatible"
+		"POST /v1/chat/completions=antigravity_cli POST /chat/completions=antigravity_cli"
 	if strings.Join(got, " ") != want {
 		t.Fatalf("入口：%v\n要 %s", got, want)
 	}
@@ -59,15 +48,15 @@ func TestBuildEntries(t *testing.T) {
 	}
 }
 
-// 写错的客户端插件设置不生效：地址重复、占了网关自己的地址、写法不对、写了上游插件才有的设置、写了没声明的键。
+// 写错的客户端设置不生效：地址重复、占了网关自己的地址、写法不对、写了平台才有的设置、写了没声明的键。
 func TestCheckClients(t *testing.T) {
 	for _, c := range []struct{ name, settings, want string }{
-		{"地址重复", `openai_compatible: {paths: ["POST /v1/responses"]}`, "地址 POST /v1/responses 写了两次"},
+		{"地址重复", `antigravity_cli: {paths: ["POST /v1/responses"]}`, "地址 POST /v1/responses 写了两次"},
 		{"占了网关的地址", `codex_cli: {paths: ["GET /healthz"]}`, "地址 GET /healthz 写了两次"},
 		{"管理接口", `codex_cli: {paths: ["POST /api/x"]}`, "/api/x"},
 		{"没写方法", `codex_cli: {paths: ["/v2/responses"]}`, "要写成“方法 路径”"},
 		{"模型列表不是 GET", `codex_cli: {models_paths: ["POST /models"]}`, "只能是 GET"},
-		{"上游插件的设置", `codex_cli: {base_url: "https://x"}`, "设置里不能写 base_url"},
+		{"平台的设置", `codex_cli: {base_url: "https://x"}`, "字段 base_url 没有声明"},
 		{"没声明的键", `codex_cli: {nope: 1}`, "字段 nope 没有声明"},
 		{"密钥位置写两样", `codex_cli: {key_from: [{header: X-Api-Key, query: key}]}`, "要写请求头或查询参数之一"},
 	} {
@@ -115,17 +104,36 @@ func TestKeyOf(t *testing.T) {
 	}
 }
 
-// 发布的程序（没有构建清单）里，客户端插件和上游插件一样算“在跑”：插件页显示生效中，不是安装中。
-func TestRunningVersionsHasClients(t *testing.T) {
-	got := (&pluginDir{}).runningVersions()
-	for typ := range clientPlugins {
-		if got[typ] != presetVersion {
-			t.Errorf("客户端插件 %s 不在正在跑的程序里：%v", typ, got)
-		}
+func TestSameNamedClientAndPlatform(t *testing.T) {
+	cfg := clientCfg(t, `codex_cli: {paths: [POST /mine]}`)
+	var ps config.PlatformSettings
+	if err := yaml.Unmarshal([]byte(`models: [mine]`), &ps); err != nil {
+		t.Fatal(err)
 	}
-	for typ := range plugins {
-		if got[typ] != presetVersion {
-			t.Errorf("上游插件 %s 不在正在跑的程序里：%v", typ, got)
+	cfg.Platforms = map[string]config.PlatformSettings{"codex_cli": ps}
+	if err := checkClients(cfg); err != nil {
+		t.Fatal(err)
+	}
+	o, err := clientOptions(cfg, "codex_cli", clientConvByName["codex_cli"])
+	if err != nil || strings.Join(clientCommon(o).Paths, ",") != "POST /mine" {
+		t.Fatalf("客户端选项：%v %v", o, err)
+	}
+	layers, err := platformLayer(cfg, "codex_cli", convByName["codex"])
+	if err != nil || !strings.Contains(string(layers[0]), "mine") || strings.Contains(string(layers[0]), "paths") {
+		t.Fatalf("平台选项：%q %v", layers, err)
+	}
+}
+
+func TestModelListExplicitMatchBeatsDefault(t *testing.T) {
+	tab, err := buildEntries(clientCfg(t, "{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clients := tab.models["GET /v1/models"]
+	slices.Reverse(clients)
+	for h, want := range map[string]string{"": "antigravity_cli", "codex-cli/1": "codex_cli", "claude-cli/2": "claude_code"} {
+		if got := modelClientFor(clients, convert.Header{{Name: "User-Agent", Value: h}}).name; got != want {
+			t.Errorf("%q: %s，要 %s", h, got, want)
 		}
 	}
 }

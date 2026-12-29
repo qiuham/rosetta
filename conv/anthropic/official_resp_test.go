@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 )
 
@@ -187,7 +187,7 @@ func sendRespChain(t *testing.T, c chain) (offs, ours []*testkit.Wire, names []s
 			conv.msgs = append(conv.msgs, lastReply)
 			conv.msgs = append(conv.msgs, nodes(n.Get("messages"))...)
 		}
-		r.Cred = plugin.Header{{Name: "Authorization", Value: o.wire.Header.Get("Authorization")}}
+		r.Cred = convert.Header{{Name: "Authorization", Value: o.wire.Header.Get("Authorization")}}
 		r.Reply = o.reply
 		body := toResp(t, &conv, str(n.Get("model")), str(n.Get("output_config").Get("effort")), int(num(n.Get("max_tokens"))))
 		w, status, rep := r.Send(t, "POST /v1/responses", http.Header{}, body)

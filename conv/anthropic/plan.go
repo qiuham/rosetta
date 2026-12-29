@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"strings"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 )
 
 // Claude 订阅号的套餐（类别 llm.ClassPlanQuery，v4-plans，11-27）。
@@ -46,16 +46,16 @@ var seatTypes = map[string]string{
 
 // buildProfile 组装取账号资料的请求（见文件开头）。路径、User-Agent 用执行器取资料的同一组选项（profile_path、profile_user_agent），
 // Accept、Accept-Encoding 同查额度（claude_code.account_accept、account_accept_encoding）；headers、pass_headers 选项照对话请求改。
-func buildProfile(o *SubOptions) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+func buildProfile(o *SubOptions) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
 	cc := &o.ClaudeCode
-	h := plugin.Header{{Name: "Accept", Value: cc.AccountAccept}, {Name: "Content-Type", Value: "application/json"}}
+	h := convert.Header{{Name: "Accept", Value: cc.AccountAccept}, {Name: "Content-Type", Value: "application/json"}}
 	if !o.ReplaceHeaders {
-		h = append(h, plugin.Field{Name: "User-Agent", Value: fillVersion(o.ProfileUserAgent, o.ClientVersion)})
+		h = append(h, convert.Field{Name: "User-Agent", Value: fillVersion(o.ProfileUserAgent, o.ClientVersion)})
 	}
-	h = append(h, plugin.Field{Name: "Authorization", Slot: plugin.SlotRequired}, plugin.Field{Name: "Cache-Control", Value: "no-cache"},
-		plugin.Field{Name: "Accept-Encoding", Value: cc.AccountEncoding}, plugin.Field{Name: "Host", Slot: plugin.SlotTransport})
-	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "GET", Path: o.ProfilePath, Header: o.Apply(o.Pass(h, nil)), TLS: o.TLS},
-		sideReader(func(ms []plugin.Meter, body []byte) []plugin.Meter {
+	h = append(h, convert.Field{Name: "Authorization", Slot: convert.SlotRequired}, convert.Field{Name: "Cache-Control", Value: "no-cache"},
+		convert.Field{Name: "Accept-Encoding", Value: cc.AccountEncoding}, convert.Field{Name: "Host", Slot: convert.SlotTransport})
+	return &convert.OutRequest{Transport: convert.TransportHTTP, Method: "GET", Path: o.ProfilePath, Header: o.Apply(o.Pass(h, nil)), TLS: o.TLS},
+		sideReader(func(ms []convert.Meter, body []byte) []convert.Meter {
 			return llm.AppendPlan(ms, PlanName(o.Plans, body))
 		}), nil
 }

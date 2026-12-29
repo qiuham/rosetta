@@ -5,10 +5,10 @@ import (
 
 	"rosetta/conv/anthropic"
 	"rosetta/core/coretest"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 )
 
@@ -29,18 +29,18 @@ func sampleConns(t *testing.T) []*testkit.Conn {
 }
 
 // sendConn 经转换器和真的核心发一个 Claude 入口请求，返回这次请求走的连接。
-func sendConn(t *testing.T, up plugin.Upstream[ir.Request, ir.Event], opts any, cred plugin.Header) *testkit.Conn {
+func sendConn(t *testing.T, up convert.Upstream[ir.Request, ir.Event], opts any, cred convert.Header) *testkit.Conn {
 	t.Helper()
 	r := &coretest.Official[ir.Request, ir.Event]{
-		Entries:  map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
+		Entries:  map[string]convert.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
 		Upstream: up, Opts: opts, Host: officialHost, Cred: cred}
 	w, _, _ := r.Send(t, "POST /v1/messages", nil, claudeReq)
 	return w.Conn
 }
 
 var (
-	subCred = plugin.Header{{Name: "Authorization", Value: "Bearer test"}}
-	keyCred = plugin.Header{{Name: "X-Api-Key", Value: "test"}}
+	subCred = convert.Header{{Name: "Authorization", Value: "Bearer test"}}
+	keyCred = convert.Header{{Name: "X-Api-Key", Value: "test"}}
 )
 
 // TestOfficialConn：两个转换器的默认档案和样本里每条对上的连接（同 SNI、报 http/1.1）都 0 差异。

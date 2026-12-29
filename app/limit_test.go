@@ -153,7 +153,7 @@ func TestConcurrencyRestrictedRouteWaits(t *testing.T) {
 	e := newEnv(t, []string{"cx01", "cx02"}, conf{limits: "limits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s, " +
 		"max_concurrency: 1, max_concurrency_wait: 400ms}\n"})
 	rule := &store.RoutingRule{Pattern: "*", Enabled: true, Strategy: "round_robin",
-		Targets: []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "cx01"}}}
+		Stages: []store.RoutingStage{{Targets: []store.RoutingTarget{{Type: store.RoutingAccount, TargetID: "cx01"}}}}}
 	if err := e.gw.Store.SaveRoutingRule(context.Background(), rule); err != nil {
 		t.Fatal(err)
 	}
@@ -176,5 +176,59 @@ func TestConcurrencyRestrictedRouteWaits(t *testing.T) {
 	}
 	if n := len(e.responses()); n != 1 {
 		t.Fatalf("链外 cx02 不该收到请求：上游收到 %d 个", n)
+	}
+}
+
+func TestNeverWaitsForBoundAccount(t *testing.T) {
+	e := newEnv(t, []string{"cx01", "cx02"}, conf{limits: "rebind_on: never\nlimits: {max_concurrency: 1, max_concurrency_wait: 350ms}\n"})
+	e.fc.Push(fakecodex.Text("resp_1", "ok"), halfReply(), fakecodex.Text("resp_3", "wrong account"))
+	r := e.post(context.Background(), round1Body())
+	readAll(t, r.Body)
+	if r.StatusCode != 200 {
+		t.Fatal(r.StatusCode)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	waitFirstLine(t, e.post(ctx, round1Body()))
+	start := time.Now()
+	r = e.post(context.Background(), round1Body())
+	readAll(t, r.Body)
+	if r.StatusCode != 429 || time.Since(start) < 300*time.Millisecond || len(e.responses()) != 2 {
+		t.Fatalf("应等已绑号，不能借空闲号：%d，%v，发出 %d 次", r.StatusCode, time.Since(start), len(e.responses()))
+	}
+}
+
+// A 失败且没有冷却，B 满。B 不能以为还能回到 A；等待 B 放出名额后应该成功。
+func TestExcludedAccountIsNotFree(t *testing.T) {
+	e := newEnv(t, []string{"cx01", "cx02"}, conf{limits: "limits: {disable_cooling: true, max_concurrency: 1, max_concurrency_wait: 2s}\n"})
+	ctx := context.Background()
+	stage := func(id string) store.RoutingStage {
+		return store.RoutingStage{Targets: []store.RoutingTarget{{Type: "account", TargetID: id}}}
+	}
+	rule := &store.RoutingRule{Pattern: "*", Enabled: true, Stages: []store.RoutingStage{stage("cx02")}}
+	must(t, e.gw.Store.SaveRoutingRule(ctx, rule))
+	e.fc.Push(halfReply(), fakecodex.UsageLimit(429, time.Now().Add(time.Hour), 0), fakecodex.Text("resp_after_wait", "ok"))
+	hold, cancel := context.WithCancel(ctx)
+	defer cancel()
+	waitFirstLine(t, e.postSession(hold, "hold", round1Body()))
+	rule.Stages = []store.RoutingStage{stage("cx01"), stage("cx02")}
+	must(t, e.gw.Store.SaveRoutingRule(ctx, rule))
+	done := make(chan *http.Response, 1)
+	go func() { done <- e.postSession(ctx, "retry", round1Body()) }()
+	e.eventually("A 已失败", func() bool { return len(e.responses()) >= 2 })
+	select {
+	case r := <-done:
+		t.Fatalf("B 未放出名额就返回 %d", r.StatusCode)
+	case <-time.After(100 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case r := <-done:
+		readAll(t, r.Body)
+		if r.StatusCode != 200 || len(e.responses()) != 3 {
+			t.Fatalf("等待 B 后：%d %d", r.StatusCode, len(e.responses()))
+		}
+	case <-time.After(4 * time.Second):
+		t.Fatal("B 放出名额后仍未完成")
 	}
 }

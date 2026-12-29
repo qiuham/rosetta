@@ -46,7 +46,7 @@ func (e *Executor) Models(ctx context.Context, acct cred.Account, client *http.C
 		out[i] = cred.ModelEntry{Slug: n, Visibility: "list", Priority: i}
 	}
 	if e.opt.Usage != nil {
-		if us := modelUsage(acct.ID, e.opt.Now(), names, r.Models); len(us) > 0 {
+		if us := modelUsage(acct, e.opt.Now(), names, r.Models); len(us) > 0 {
 			e.opt.Usage(us)
 		}
 	}
@@ -62,14 +62,14 @@ type modelInfo struct {
 }
 
 // modelUsage 是每个模型的 quotaInfo 写成的用量，按模型名的顺序（names）。seen 是看到的时刻。
-func modelUsage(account string, seen time.Time, names []string, ms map[string]modelInfo) []cred.Usage {
+func modelUsage(account cred.Account, seen time.Time, names []string, ms map[string]modelInfo) []cred.Usage {
 	var out []cred.Usage
 	for _, n := range names {
 		q := ms[n].QuotaInfo
 		if q == nil || q.RemainingFraction == nil {
 			continue
 		}
-		u := cred.Usage{Account: account, SeenAt: seen, UsageWindow: cred.UsageWindow{Scope: n, UsedPercent: antigravity.UsedPercent(*q.RemainingFraction)}}
+		u := cred.Usage{Account: account.ID, Gen: account.Gen, SeenAt: seen, UsageWindow: cred.UsageWindow{Scope: n, UsedPercent: antigravity.UsedPercent(*q.RemainingFraction)}}
 		if at := antigravity.ResetUnix(q.ResetTime); at > 0 {
 			u.ResetAt = time.Unix(at, 0)
 		}

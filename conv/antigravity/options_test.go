@@ -29,31 +29,29 @@ func names(o *Options) string {
 	return strings.Join(out, ",")
 }
 
-// 改请求头的先后和 User-Agent 模板：发出的头跟着变；{version} 换成 client_version。
+// 改请求头的先后和 User-Agent 模板：发出的头跟着变，没列进先后的排在最后；{version} 换成 client_version。
+// 别的头用通用选项 headers 加、改、删。
 func TestOptionHeaders(t *testing.T) {
 	def := testOpts(t)
 	if got := names(def); got != "Host,User-Agent,Content-Length,Authorization,Content-Type,Accept-Encoding" {
 		t.Fatalf("默认头的先后：%s", got)
 	}
 	o := optsWith(t, `client_version: 9.9.9
-agy:
-  headers:
-    - {name: Host}
-    - {name: Content-Length}
-    - {name: Authorization}
-    - {name: User-Agent, value: "agy/{version} x"}
-    - {name: X-Extra, value: "1"}
+headers: [{name: accept-encoding, value: br}, {name: X-Extra, value: "1"}]
+agy: {user_agent: "agy/{version} x", header_order: [host, content-length, authorization, user-agent]}
 `)
 	h := header(o, nil)
-	if got := names(o); got != "Host,Content-Length,Authorization,User-Agent,X-Extra" {
+	if got := names(o); got != "Host,Content-Length,Authorization,User-Agent,Content-Type,Accept-Encoding,X-Extra" {
 		t.Errorf("改过的先后：%s", got)
 	}
-	if ua := h.Get("User-Agent"); ua != "agy/9.9.9 x" {
-		t.Errorf("User-Agent：%s", ua)
+	if ua, enc := h.Get("User-Agent"), h.Get("Accept-Encoding"); ua != "agy/9.9.9 x" || enc != "br" {
+		t.Errorf("User-Agent：%s，Accept-Encoding：%s", ua, enc)
 	}
-	// 没有 Authorization（凭据的位置）时加载报错
-	if _, err := opt.Load(Defaults(), []byte("agy: {headers: [{name: Host}]}")); err == nil {
-		t.Error("没有 Authorization 要报错")
+	// agy.headers 已经并进上面几项，写了要报错；User-Agent 不能清空
+	for _, bad := range []string{"agy: {headers: [{name: Host}]}", `agy: {user_agent: ""}`} {
+		if _, err := opt.Load(Defaults(), []byte(bad)); err == nil {
+			t.Errorf("%s 要报错", bad)
+		}
 	}
 }
 

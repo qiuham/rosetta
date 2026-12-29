@@ -1,13 +1,12 @@
 import * as React from "react"
-import { ChevronDownIcon, SearchIcon } from "lucide-react"
+import { ChevronDownIcon, SearchIcon, Undo2Icon } from "lucide-react"
 
 import {
   BoolInput, DurationInput, EnumInput, JsonInput, LinesInput, LongText, MapRows, NumberInput, OrderedList, ParagraphsInput, RowsTable, SecretInput, TextInput,
   type ControlProps,
 } from "@/components/options-form/controls"
-import { CompareButton } from "@/components/options-form/diff-view"
 import {
-  checkModelKey, defaultSections, diffShape, flatten, getAt, isMap, kindOf, matches, mergeValue, ordered, setAt, type Item, type JSONSchema, type Layer,
+  checkModelKey, defaultSections, flatten, getAt, isMap, kindOf, matches, ordered, prune, pruneLayer, setAt, type Item, type JSONSchema, type Layer,
 } from "@/components/options-form/schema"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -16,20 +15,18 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { cn } from "@/lib/utils"
 
 export type OptionsFormProps = {
-  /** 选项的 JSON Schema：GET /converters 里这个号（或插件）用的转换器的 schema（插件页把宿主的键和几个转换器的合在一起）。 */
+  /** 选项的 JSON Schema：接入详情里这个平台/客户端/号用的转换器的 schema（多个转换器合在一起）。 */
   schema: JSONSchema
-  /** 默认值（插件设置页：第 1 层默认值；号的设置：默认值叠上插件设置），官方原文已填进空着的长文字（fillOriginals）。 */
+  /** 上一层默认值（平台设置页：内置默认值；号的设置：默认值叠上平台设置），官方原文已填进空着的长文字（fillOriginals）。 */
   inherited: Layer
-  /** “对比官方”比的值：第 1 层默认值（填了官方原文）。不给时用 inherited。 */
-  official?: Layer
   /** 这一层写了的项（只含写了的键）。例：{model_map: {"claude-opus-*": "gemini-4-neon-high"}}。 */
   value: Layer
   onChange: (v: Layer) => void
   /** 换掉某一项的控件（键是配置键，例：号的设置把“请求头”画成号自己的请求头表）。名字、说明照 schema。 */
-  slots?: Record<string, React.ReactNode>
+  slots?: Record<string, React.ReactNode | { control: React.ReactNode; own?: unknown; reset?: () => void }>
   /** 放在某一组最前面的东西（键是组，例：号的并发数放在“连接”）。 */
   extra?: Record<string, React.ReactNode>
-  /** page：左边目录、右边设置（插件详情页）；dialog：顶上一排分组按钮（账号设置对话框）。 */
+  /** page：左边目录、右边设置（接入设置页）；dialog：顶上一排分组按钮（账号设置对话框）。 */
   layout?: "page" | "dialog"
   disabled?: boolean
 }
@@ -38,14 +35,15 @@ export type OptionsFormProps = {
 type Group = { key: string; title: string; items: Item[] }
 
 /**
- * 设置表单（插件详情页、账号设置对话框共用；插件详情页改版方案，用户 11-27 批）：按选项的 JSON Schema 自动生成，
+ * 设置表单（接入设置页、账号设置对话框共用）：按选项的 JSON Schema 自动生成，
  * 按用途分组（schema 的 x-section，组的先后照根上的 x-sections），所有组顺着往下排；目录点了跳到那一组。
  * 搜索按中文名或配置键找，只留匹配的项。每项显示中文名和一句说明，不显示英文键名。
  * 控件怎么表示默认值见 controls.tsx：框里直接放生效的值，灰色是和默认一样；只把改了的写进这一层。
  */
-export function OptionsForm({ schema, inherited, official, value, onChange, slots = {}, extra = {}, layout = "page", disabled }: OptionsFormProps) {
+export function OptionsForm({ schema, inherited, value, onChange, slots = {}, extra = {}, layout = "page", disabled }: OptionsFormProps) {
   const [q, setQ] = React.useState("")
   const items = React.useMemo(() => flatten(schema), [schema])
+  const overrides = React.useMemo(() => pruneLayer(schema, value, inherited), [schema, value, inherited])
   const sections = schema["x-sections"] ?? defaultSections
   const groups: Group[] = sections
     .map((s) => ({ ...s, items: items.filter((it) => it.section === s.key && matches(it, q)) }))
@@ -80,11 +78,14 @@ export function OptionsForm({ schema, inherited, official, value, onChange, slot
   const row = (it: Item) => {
     const parent = getAt(inherited, it.path)
     const own = getAt(value, it.path)
-    const base = official ? getAt(official, it.path) : parent
+    const slot = slots[it.key]
+    const custom = slot && typeof slot === "object" && "control" in slot ? slot : null
+    const changed = getAt(overrides, it.path) !== undefined || (custom?.own !== undefined)
+    const reset = () => custom?.reset ? custom.reset() : onChange(setAt(value, it.path, undefined))
     return (
       <Field key={it.key} name={it.key} schema={it.schema} htmlFor={`opt-${it.key}`}
-        compare={showCompare(it.schema) ? <CompareButton schema={it.schema} title={it.title} base={base} current={mergeValue(it.schema, parent, own)} /> : null}>
-        {slots[it.key] ?? <Control id={`opt-${it.key}`} schema={it.schema} own={own} parent={parent} label={it.title} onChange={(v) => set(it, v)} disabled={disabled}
+        action={changed && !disabled ? <ResetButton label={it.title} onClick={reset} /> : null}>
+        {custom ? custom.control : (slot as React.ReactNode) ?? <Control id={`opt-${it.key}`} schema={it.schema} own={own} parent={parent} label={it.title} onChange={(v) => set(it, v)} disabled={disabled}
           check={it.path[it.path.length - 1] === "model_map" ? checkModelKey : undefined} />}
       </Field>
     )
@@ -140,22 +141,27 @@ export function OptionsForm({ schema, inherited, official, value, onChange, slot
   )
 }
 
-/** 长文字、列表、表格这几种：旁边有“对比官方”按钮。 */
-function showCompare(s: JSONSchema) {
-  return !s["x-secret"] && diffShape(kindOf(s)) !== "value"
+/** 本层改过才有：清掉这一层的值，回到继承的上一层。 */
+function ResetButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button type="button" variant="ghost" size="xs" className="text-muted-foreground" aria-label={`${label} 重置`} data-reset={label} onClick={onClick}>
+      <Undo2Icon data-icon="inline-start" />重置
+    </Button>
+  )
 }
 
-/** 一项：中文名、一句说明、右上角的“对比官方”、控件。 */
-export function Field({ name, schema, children, htmlFor, compare }: { name: string; schema: JSONSchema; children: React.ReactNode; htmlFor?: string; compare?: React.ReactNode }) {
+/** 一项：中文名、一句说明、右上角的“重置”（本层改过才有）、控件。 */
+export function Field({ name, schema, children, htmlFor, action, onReset }: { name: string; schema: JSONSchema; children: React.ReactNode; htmlFor?: string; action?: React.ReactNode; onReset?: () => void }) {
+  if (onReset) action = <ResetButton label={schema.title ?? name} onClick={onReset} />
   if (kindOf(schema) === "bool") {
-    // 开关照 shadcn 的横排写法：中文名和说明在左，开关在右，开关不拉宽
+    // 开关照 shadcn 的横排写法：中文名和说明在左，开关在右，开关不拉宽；重置放在开关旁边。
     return (
       <ShadField orientation="horizontal" className="justify-between gap-4" data-option={name}>
         <FieldContent className="gap-0.5">
           <FieldLabel htmlFor={htmlFor ?? `opt-${name}`}>{schema.title ?? name}</FieldLabel>
           {schema.description ? <FieldDescription className="text-xs">{schema.description}</FieldDescription> : null}
         </FieldContent>
-        {children}
+        <div className="flex shrink-0 items-center gap-1.5">{action}{children}</div>
       </ShadField>
     )
   }
@@ -164,7 +170,7 @@ export function Field({ name, schema, children, htmlFor, compare }: { name: stri
       <div className="flex flex-wrap items-center gap-x-2">
         <FieldLabel htmlFor={htmlFor ?? `opt-${name}`}>{schema.title ?? name}</FieldLabel>
         {schema.description ? <FieldDescription className="text-xs">{schema.description}</FieldDescription> : null}
-        {compare ? <span className="ml-auto">{compare}</span> : null}
+        {action ? <span className="ml-auto">{action}</span> : null}
       </div>
       {children}
     </ShadField>
@@ -215,7 +221,8 @@ function ObjectFields({ schema, own, parent, onChange, label, disabled }: Contro
       {open ? (
         <div className="grid gap-4 border-t px-3 py-3">
           {ordered(schema).map(([k, s]) => (
-            <Field key={k} name={k} schema={s} htmlFor={`opt-${label}-${k}`}>
+            <Field key={k} name={k} schema={s} htmlFor={`opt-${label}-${k}`}
+              action={!disabled && prune(s, mine[k], theirs[k]) !== undefined ? <ResetButton label={`${label} ${s.title ?? k}`} onClick={() => set(k, undefined)} /> : null}>
               <Control id={`opt-${label}-${k}`} schema={s} own={mine[k]} parent={theirs[k]} label={`${label} ${s.title ?? k}`} onChange={(v) => set(k, v)} disabled={disabled} />
             </Field>
           ))}

@@ -15,11 +15,11 @@ import (
 
 	"rosetta/conv/anthropic"
 	"rosetta/core/coretest"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 	"rosetta/sdk/testkit/perfcap"
 )
@@ -104,7 +104,7 @@ var (
 )
 
 // localHeaders 是 rosetta 收到的请求头：去掉第一方才有的头和 beta、传输的头；名字照 Go 收到时的规范写法。
-func localHeaders(off plugin.Header) http.Header {
+func localHeaders(off convert.Header) http.Header {
 	h := http.Header{}
 	for _, f := range off {
 		l := strings.ToLower(f.Name)
@@ -431,11 +431,11 @@ func runner(now *time.Time, opts *anthropic.SubOptions) *coretest.Official[ir.Re
 	}
 	n := 0
 	return &coretest.Official[ir.Request, ir.Event]{
-		Entries: map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{},
+		Entries: map[string]convert.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{},
 			"POST /v1/messages/count_tokens": claude.Client{}, "POST /v1/responses": responses.Client{}},
 		Upstream: anthropic.Sub{}, Opts: opts, Host: "api.anthropic.com", Keep: true,
-		Attrs: plugin.Attrs{anthropic.AttrDeviceID: ownDevice, anthropic.AttrAccountUUID: ownAccount, anthropic.AttrEmail: sampleEmail},
-		Cred:  plugin.Header{{Name: "Authorization", Value: "Bearer test"}},
+		Attrs: convert.Attrs{anthropic.AttrDeviceID: ownDevice, anthropic.AttrAccountUUID: ownAccount, anthropic.AttrEmail: sampleEmail},
+		Cred:  convert.Header{{Name: "Authorization", Value: "Bearer test"}},
 		Now:   func() time.Time { return *now },
 		NewID: func() string {
 			n++
@@ -519,7 +519,7 @@ func sendChain(t *testing.T, c chain, opts *anthropic.SubOptions) (offs, ours []
 		default:
 			now = now.Add(2 * time.Second)
 		}
-		r.Cred = plugin.Header{{Name: "Authorization", Value: o.wire.Header.Get("Authorization")}}
+		r.Cred = convert.Header{{Name: "Authorization", Value: o.wire.Header.Get("Authorization")}}
 		h := localHeaders(o.wire.Header)
 		body := localBody(t, o.wire.Body, &st)
 		if c.key {
@@ -639,7 +639,7 @@ func TestLocalizeMatchesLocal(t *testing.T) {
 	if local.Body, err = os.ReadFile(ccDir("p-local", "plain", "000-local_v1_messages.req.body")); err != nil {
 		t.Fatal(err)
 	}
-	var got plugin.Header
+	var got convert.Header
 	for _, f := range off.wire.Header {
 		l := strings.ToLower(f.Name)
 		if contains(firstPartyHeaders, l) {
@@ -647,9 +647,9 @@ func TestLocalizeMatchesLocal(t *testing.T) {
 		}
 		v := f.Value
 		if l == "anthropic-beta" {
-			v = localHeaders(plugin.Header{f}).Get(f.Name)
+			v = localHeaders(convert.Header{f}).Get(f.Name)
 		}
-		got = append(got, plugin.Field{Name: f.Name, Value: v})
+		got = append(got, convert.Field{Name: f.Name, Value: v})
 	}
 	r := testkit.Rules{ShapeOnly: true, JSONStrings: []string{"body.metadata.user_id"}}
 	lw := &testkit.Wire{Line: local.Line, Header: local.Header, Body: local.Body}

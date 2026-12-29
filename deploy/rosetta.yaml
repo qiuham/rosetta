@@ -2,11 +2,6 @@
 # listen 不写：默认 127.0.0.1:8080。
 database: data/rosetta.db
 
-# 装插件、改插件时在容器里重新编译（docs/compile.md）。镜像里的源码在 /opt/rosetta/src。
-compile:
-  enabled: true
-  source: /opt/rosetta/src
-  jobs: 1   # 小机器（2 核、2 GB 内存）用 1；第一次编约 2 分钟，最高约 600 MB 内存
-
-# 插件设置：号都在管理网页上加。写法见 examples/all/rosetta.yaml。
-plugin_settings: {}
+# 账号存在数据库里；平台和客户端设置见 examples/all/rosetta.yaml。
+platforms: {}
+clients: {}

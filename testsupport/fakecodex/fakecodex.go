@@ -9,7 +9,7 @@
 //	fc := fakecodex.New(t)
 //	fc.Push(fakecodex.Text("resp_1", "你好"))            // 下一个 /responses 请求回这个
 //	fc.Push(fakecodex.UsageLimit(429, time.Unix(1763600000, 0), 0))
-//	... 把插件设置 plugin_settings.openai 的 base_url 设成 fc.URL，token_url 设成 fc.URL+"/oauth/token"
+//	... 把平台设置 platforms.openai 的 base_url 设成 fc.URL，token_url 设成 fc.URL+"/oauth/token"
 //	reqs := fc.Requests()                               // 断言收到的请求
 //
 // 路径按结尾认：

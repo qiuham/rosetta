@@ -12,12 +12,12 @@ import (
 
 	"rosetta/conv/antigravity"
 	"rosetta/core/coretest"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 	"rosetta/sdk/testkit/perfcap"
 )
@@ -125,13 +125,7 @@ agy:
   prompt: agy/1.5.16/prompt.json
   labels: {trajectory_source: ""}
   json_style: spaced
-  headers:
-    - {name: Host}
-    - {name: User-Agent, value: "antigravity/cli/{version} (aidev_client; os_type=linux; arch=amd64; cl=1028571191; auth_method=consumer)"}
-    - {name: Content-Length}
-    - {name: Authorization}
-    - {name: Content-Type, value: application/json}
-    - {name: Accept-Encoding, value: gzip}
+  user_agent: "antigravity/cli/{version} (aidev_client; os_type=linux; arch=amd64; cl=1028571191; auth_method=consumer)"
 `}
 
 // ---------- 官方原文的资源：测试从样本里反推（不和被测代码共用组装代码；运维用 scripts/agy-prompt.py 生成同样的东西） ----------
@@ -221,7 +215,7 @@ func agyPrompt(t *testing.T, s agySet) []byte {
 }
 
 // mapToAgy 是样本用的模型名映射：Claude Code 发 claude-*，agy 的样本是它的默认模型 gemini-4-neon-high。
-// 11-26 起第 1 层默认值不放映射（照 CPA），对照官方时作为第 2 层写上，同用户在插件设置里写的。
+// 11-26 起第 1 层默认值不放映射（照 CPA），对照官方时作为第 2 层写上，同用户在平台设置里写的。
 const mapToAgy = `model_map: {"claude-*": gemini-4-neon-high}`
 
 // officialOpts 是第 1 层默认值、第 2 层 mapToAgy 加从样本反推的资源（layers 是再叠的层）。
@@ -695,8 +689,8 @@ type agyResult struct {
 func runConvo(t *testing.T, s agySet, c agyConvo, o *antigravity.Options, responsesEntry bool) []agyResult {
 	t.Helper()
 	r := &coretest.Official[ir.Request, ir.Event]{
-		Entries:  map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}, "POST /v1/responses": responses.Client{}},
-		Upstream: antigravity.Converter{}, Opts: o, Host: agyHost, Attrs: plugin.Attrs{antigravity.AttrProject: agyProject}, Keep: true}
+		Entries:  map[string]convert.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}, "POST /v1/responses": responses.Client{}},
+		Upstream: antigravity.Converter{}, Opts: o, Host: agyHost, Attrs: convert.Attrs{antigravity.AttrProject: agyProject}, Keep: true}
 	defer r.Close()
 	tool := plainSystem(t, s)
 	var out []agyResult
@@ -962,13 +956,7 @@ func TestOfficialValuesOnly(t *testing.T) {
 	alt := runConvo(t, cur, cur.convos[1], officialOpts(t, `client_version: 1.6.0
 model_map: {"claude-*": gemini-4-argon-medium}
 agy:
-  headers:
-    - {name: Host}
-    - {name: User-Agent, value: "antigravity/cli/{version} (aidev_client; os_type=darwin; arch=arm64; cl=1; auth_method=consumer)"}
-    - {name: Content-Length}
-    - {name: Authorization}
-    - {name: Content-Type, value: application/json}
-    - {name: Accept-Encoding, value: gzip}
+  user_agent: "antigravity/cli/{version} (aidev_client; os_type=darwin; arch=arm64; cl=1; auth_method=consumer)"
 `), false)
 	if ua := alt[0].ours.Header.Get("User-Agent"); ua != "antigravity/cli/1.6.0 (aidev_client; os_type=darwin; arch=arm64; cl=1; auth_method=consumer)" {
 		t.Errorf("User-Agent 没跟着选项变：%s", ua)

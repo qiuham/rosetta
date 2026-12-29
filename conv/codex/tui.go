@@ -5,12 +5,12 @@ import (
 	"encoding/hex"
 	"strings"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 )
 
 // Codex 交互式形状（11-24 用户定：形状跟着客户端的实际模式走）。
@@ -36,7 +36,7 @@ import (
 //     previous_response_id；握手的 x-codex-turn-metadata 是这一轮的（官方 websocket_connection 的 needs_new：只有会话启动时预热）。
 //   - 会话什么都不记得（第一个请求、换号、网关重启、上一次失败）：新连接、预热、发完整历史（官方会话启动时的预热）。
 //
-// 网关这边：会话状态（plugin.Session，按调用方、粘性键、节点存）记 wsState，连接由核心留着（plugin.Session.Held、
+// 网关这边：会话状态（convert.Session，按调用方、粘性键、节点存）记 wsState，连接由核心留着（convert.Session.Held、
 // OutRequest.Reuse/Keep）。回复读完才记（核心的规矩：尝试成功才记，失败忘掉、连接关掉）。
 // 只有主请求（请求类别 main 或空）接着发；起标题、额度探测、下一句建议、子代理（Claude Code 自己的附带请求）都是
 // 独立的请求：交互式的头，每次新连接、预热、发完整历史，不读也不改会话状态（官方起标题也是另一个会话、另一条连接）。
@@ -51,12 +51,8 @@ const (
 )
 
 // interactive 报告客户端是交互式（见文件开头；规则在 ir.Interactive，Antigravity 也用）。r 是客户端请求的中间值（还没删 billing 块）。
-func interactive(r *ir.Request, raw *plugin.Req, entry string, o *Options) bool {
-	orig := ""
-	if raw != nil {
-		orig = raw.Header.Get("originator")
-	}
-	return ir.Interactive(r, llm.Format(entry), orig, o.TUIOriginator)
+func interactive(r *ir.Request, a *convert.Attempt, o *Options) bool {
+	return ir.Interactive(r, llm.Format(a.ClientFormat), a.Client.Originator, o.TUIOriginator)
 }
 
 // mainClass 报告这个请求是对话的主请求（只有它接着发，见文件开头）。
@@ -73,7 +69,7 @@ type wsPlan struct {
 }
 
 // planWS 定交互式主请求怎么发（规则见文件开头）。
-func planWS(s *plugin.Session, body *officialBody) wsPlan {
+func planWS(s *convert.Session, body *officialBody) wsPlan {
 	p := wsPlan{digests: body.itemDigests(), props: body.propsOf()}
 	st := decodeState(s)
 	known := s != nil && st.Resp != "" && st.Props != ""

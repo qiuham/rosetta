@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
@@ -212,7 +212,7 @@ func TestDecodeRequest(t *testing.T) {
 		`{"role":"tool","tool_call_id":"c1","content":"ok"},{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"x","format":"wav"}}]}],` +
 		`"response_format":{"type":"json_schema","json_schema":{"name":"n","schema":{"type":"object"}}},` +
 		`"reasoning_effort":"high","max_tokens":5,"max_completion_tokens":7,"stop":"END","tool_choice":{"type":"function","function":{"name":"f"}}}`
-	r, err := Codec{}.DecodeRequest(jsonv.ParseBody([]byte(body)), plugin.Header{{Name: "Session_id", Value: "s1"}})
+	r, err := Codec{}.DecodeRequest(jsonv.ParseBody([]byte(body)), convert.Header{{Name: "Session_id", Value: "s1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -252,12 +252,12 @@ func checkMessages(t *testing.T, r *ir.Request) {
 // Inspect 读出路由键、粘性键、流式、Reply；坏请求报错。
 func TestInspect(t *testing.T) {
 	body := `{"model":"m","stream":true,"stream_options":{"include_usage":true},"messages":[]}`
-	ins, err := Client{}.Inspect(&plugin.Req{Body: []byte(body), Header: plugin.Header{{Name: "Session_id", Value: "s1"}}})
+	ins, err := Client{}.Inspect(&convert.Req{Body: []byte(body), Header: convert.Header{{Name: "Session_id", Value: "s1"}}})
 	if err != nil || ins.Reply != replyUsage || !ins.ClientStream || ins.StickyKey != "s1" || ins.RouteKey != "m" {
 		t.Errorf("Inspect：%+v %v", ins, err)
 	}
 	for _, bad := range []string{`[]`, `{"messages":[]}`, `{"model":"m","messages":[{"role":"bot"}]}`, `{"model":"m","stream":"yes","messages":[]}`} {
-		if _, err := (Client{}).Inspect(&plugin.Req{Body: []byte(bad)}); err == nil {
+		if _, err := (Client{}).Inspect(&convert.Req{Body: []byte(bad)}); err == nil {
 			if _, err := (Codec{}).DecodeRequest(jsonv.ParseBody([]byte(bad)), nil); err == nil {
 				t.Errorf("%s 要报错", bad)
 			}
@@ -268,20 +268,20 @@ func TestInspect(t *testing.T) {
 // out 收写者写出的东西。
 type out struct {
 	status int
-	h      plugin.Header
+	h      convert.Header
 	b      strings.Builder
 }
 
-func (o *out) Head(status int, h plugin.Header) { o.status, o.h = status, h }
-func (o *out) Write(p []byte) error             { o.b.Write(p); return nil }
+func (o *out) Head(status int, h convert.Header) { o.status, o.h = status, h }
+func (o *out) Write(p []byte) error              { o.b.Write(p); return nil }
 
 // 写过内容以后出错：流里写一块 {"error":…}，不写 [DONE]；没写过内容时回状态码和错误体。
 func TestReplyErrors(t *testing.T) {
 	o := &out{}
-	w := Client{}.Writer(plugin.Inspect{ClientStream: true})
+	w := Client{}.Writer(convert.Inspect{ClientStream: true})
 	_ = w.Write(o, []ir.Event{{Kind: ir.EvMessageStart, Message: &ir.MessageInfo{ID: "x", Model: "m", Created: 1}},
 		{Kind: ir.EvBlockStart, Block: &ir.Block{Kind: ir.KindText}}, {Kind: ir.EvBlockDelta, Delta: ir.Delta{Text: "半"}}})
-	_ = w.StreamError(o, plugin.Failure{Status: 502, Code: plugin.CodeAPI, Message: "断了"})
+	_ = w.StreamError(o, convert.Failure{Status: 502, Code: convert.CodeAPI, Message: "断了"})
 	got := o.b.String()
 	if o.status != 200 || !strings.Contains(got, `"delta":{"content":"半"}`) ||
 		!strings.HasSuffix(got, "data: {\"error\":{\"message\":\"断了\",\"type\":\"server_error\",\"param\":null,\"code\":null}}\n\n") ||
@@ -289,24 +289,11 @@ func TestReplyErrors(t *testing.T) {
 		t.Fatalf("%d\n%s", o.status, got)
 	}
 	o = &out{}
-	w = Client{}.Writer(plugin.Inspect{ClientStream: true})
+	w = Client{}.Writer(convert.Inspect{ClientStream: true})
 	_ = w.Write(o, []ir.Event{{Kind: ir.EvMessageStart, Message: &ir.MessageInfo{ID: "x"}}})
-	_ = w.Fail(o, plugin.Failure{Status: 503, Code: string(ir.ErrOverloaded), Message: "忙"})
+	_ = w.Fail(o, convert.Failure{Status: 503, Code: string(ir.ErrOverloaded), Message: "忙"})
 	if o.status != 503 || o.b.String() != `{"error":{"message":"忙","type":"server_error","param":null,"code":"server_is_overloaded"}}` {
 		t.Fatalf("%d %s", o.status, o.b.String())
-	}
-}
-
-// 换模型名的选项：model_map 写了就只改请求原文的 model。
-func TestMapBodyModel(t *testing.T) {
-	c := llm.Common{ModelMap: map[string]string{"claude-*": "k2"}}
-	in := []byte(`{"model":"claude-x", "messages":[ {"role":"user","content":"a"} ]}`)
-	if got := string(c.MapBodyModel(in)); got != `{"model":"k2", "messages":[ {"role":"user","content":"a"} ]}` {
-		t.Errorf("%s", got)
-	}
-	same := []byte(`{"model":"other"}`)
-	if got := c.MapBodyModel(same); &got[0] != &same[0] {
-		t.Error("不换名时原样返回")
 	}
 }
 

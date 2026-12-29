@@ -4,16 +4,16 @@
 
 结论先说：内置上游里只有 `anthropic-sub`、`codex`、`antigravity` 做了官方 harness 形状组装；`anthropic-key` 是半官方接入；通用 SDK 上游（`claude` / `chat` / `responses`）没有原生 harness 补全，通用 Responses/Chat 还带着 Codex 假设和待核实的兼容策略。`testdata/private` 不在本机，依赖私有样本的第四关对照测试会跳过，本轮不等于官方形状已复核。
 
-## 现有插件和入口
+## 当前入口
 
-- 客户端插件：`claude_code`（Claude Messages，入口还带 `Classify`、`count_tokens` 识别）；`codex_cli`（Responses，入口拒收 `previous_response_id`）；`openai_compatible`（Chat，适用 cursor/opencode/pi）。三个插件的 `official.yaml` 还定义路径、`key_from`、`models_paths`。
-- `app/harness.go` 的 `detectHarness` 只把识别出的客户端名写进请求记录，不选择上游形状；而且 `cursor`/`pi`/`agy` 没配 User-Agent 前缀，实际认不全。
+- `claude_code`（Messages）、`codex_cli`（Responses）、`antigravity_cli`（Chat）。三个客户端的 `official.yaml` 定义入口、密钥位置和模型列表路径。
+- 客户端 ID 由入口决定，不再根据 User-Agent 猜测。
 - 各转换器各自判断客户端模式：`anthropic-sub` 用 billing 块和头认 Claude Code（认不出才 cloak），`codex`/`antigravity` 用 `originator`、billing 等字段判交互式/一次性。
-- `LLM 格式名` 的 `antigravity` 是 SDK 格式名，`google` 是插件名；`deepseek` 是 DeepSeek 平台插件（注册了 DeepSeek 执行器/地址/余额），只是复用 SDK 的三种通用格式上游，不是“任意平台通用插件”。
+- `google` 是平台，`antigravity` 是该平台的上游转换器；`deepseek` 是独立平台，复用三种通用格式。
 
 ## 逐转换器盘点
 
-| 插件 / 转换器 | 协议格式 | 目标 harness / 账号 | 请求输入 → 出网组装 | 原生形状补全 | 回复 | 缺口 / 推断 |
+| 转换器 / 转换器 | 协议格式 | 目标 harness / 账号 | 请求输入 → 出网组装 | 原生形状补全 | 回复 | 缺口 / 推断 |
 |---|---|---|---|---|---|---|
 | `anthropic` / `anthropic-sub` | Claude Messages | Claude Code 订阅 OAuth 直连 Anthropic 2.1.358 | 主请求、辅助请求、下一句建议：同格式从 Raw.Body 取，跨格式先 IR 编码，再走 `assemble`；`count_tokens` 请求体原样发、只补头；额度/套餐/用卡走独立构建 | 有，按请求条件补：7 个第一方计算头（不是 6 个）、第一方 beta、billing 项和 cch、system 拆分、工具 `eager_input_streaming`/advisor、thread/diagnostics、fallbacks、辅助请求模型、订阅附加工具/邮箱块；无 billing 且请求头不像 CC 时先 cloak 成 `claude -p` | Claude 入口 `RawReply:true`：回复直通，只过滤 `ReplyHeaders` 并跟踪会话；跨格式回复经解码 | 同格式和 `count_tokens` 当前不执行 `model_map`（与路由/日志假定不一致，已知 bug）；同格式也不跑 `system_prompt`；`strip_thinking` 是重试标记（`count_tokens` 是 Once 不重试），同格式路径也不处理；推断/未核实：子代理无样本、其他 turn origin、第一方 beta 规则、工具耗时头 `x-claude-code-prev-tool-durations` 用轮次间隔估算、工具使用统计头 `x-claude-code-sandy-plover` 的排序/mcp 推断、thread 重试状态码、OAuth 用量查询/用卡无抓包（额度探测有样本）、部分 `claude_code` 选项值 |
 | `anthropic` / `anthropic-key` | Claude Messages | Anthropic 官方 API key | 走 SDK `claude.Upstream`：Claude 入口请求体原样发，只 `MapBodyModel`；跨格式 IR 编码 | 无请求体官方形状组装；但继承订阅号 TLS 档案、路径 `?beta=true`、默认上限、Relay 转发客户端指纹头/回复头白名单、错误表 | Claude 入口回复直通 | 没有“CC 用 API key 直连官方 api.anthropic.com”的私有样本对照；混合号池里 OAuth 客户端可能带订阅专属 beta 透传给 key 上游（风险）；同格式不执行 `system_prompt`/`strip_thinking`；现有 `official_key_test.go` 测的是 key 登录客户端 → OAuth 订阅上游，不是 `anthropic-key` 上游 |
@@ -47,13 +47,13 @@
 ## 统一设计建议（两维）
 
 1. **协议格式**：`claude` / `chat` / `responses` / `antigravity` 等，格式包负责结构转换。
-2. **目标 harness profile**：如 `claude-code-sub`、`claude-api-key`、`codex-sub`、`agy`、`generic-compatible`。profile 决定同格式是原样透传还是形状补全、头/身份/billing/thread/缓存/工具标记、字段删补改、版本与私有样本期望；共享 TLS 档案以及 `count_tokens`、刷新、模型清单、额度/套餐/用卡等控制面/旁路请求的策略和版本，避免对话层与连接/控制面形状分裂。刷新、额度等业务实现仍留在执行器/插件，不搬进协议格式包或报文改写层。
-3. **入口来源 harness 与上游目标 harness 分开**：`detectHarness` 只作入口识别/记录；目标 profile 由上游插件/账号配置选。不要把“入口格式 == 上游格式”当原样直通的条件。
-4. **接口卡点要先解决**：当前 `core/attempt.go` 在解码、取凭据、建 `Attempt` 之前调用 `Upstream.Mode(op, entryFormat, clientStream)`；此时能拿到 `n.Opts`、`n.Endpoint.BaseURL`、`c.ins.*`、`c.caller.Harness`，但没有 `cred.Attrs`；另外 `plugin.Attempt.Caller` 是字符串，没有 `Caller.Harness`（客户端身份在业务层 `plugin.Caller` 上）。优先方案：
+2. **目标 harness profile**：如 `claude-code-sub`、`claude-api-key`、`codex-sub`、`agy`、`generic-compatible`。profile 决定同格式是原样透传还是形状补全、头/身份/billing/thread/缓存/工具标记、字段删补改、版本与私有样本期望；共享 TLS 档案以及 `count_tokens`、刷新、模型清单、额度/套餐/用卡等控制面/旁路请求的策略和版本，避免对话层与连接/控制面形状分裂。刷新、额度等业务实现仍留在执行器/转换器，不搬进协议格式包或报文改写层。
+3. **入口来源 harness 与上游目标 harness 分开**：`detectHarness` 只作入口识别/记录；目标 profile 由上游转换器/账号配置选。不要把“入口格式 == 上游格式”当原样直通的条件。
+4. **接口卡点要先解决**：当前 `core/attempt.go` 在解码、取凭据、建 `Attempt` 之前调用 `Upstream.Mode(op, entryFormat, clientStream)`；此时能拿到 `n.Opts`、`n.Endpoint.BaseURL`、`c.ins.*`、`c.caller.Harness`，但没有 `cred.Attrs`；另外 `convert.Attempt.Caller` 是字符串，没有 `Caller.Harness`（客户端身份在业务层 `convert.Caller` 上）。优先方案：
    - 固定 profile 复用现有 converter 注册和账号选择机制；如果同一 converter 确实需要按账号动态选模式，再给 `Mode` 传解码前可取得的只读上下文（Opts、BaseURL 等）；客户端 Harness 如确有业务需要再单独传，不作为目标 profile 的默认选择依据。
    - 把 `RawRequest` 始终设为 false 只能让 Build 同时拿 Raw 和 IR，不能解决按账号动态选择 `RawReply`；还会让原本无需解码的请求提前 Decode，可能改变兼容行为，不只是性能问题。只在允许提前解码、回复模式可预先确定的场景用。
    注意 `RawRequest` 只表示“核心不解码 IR”，不等于出网报文不改：`anthropic-sub` 就是 Raw 输入再组装的反例。
-5. **通用兼容 profile 不冒充官方**：把 Responses/Chat 里的 Codex 假设迁到 Codex profile/插件选项；通用上游默认按协议和 provider 能力映射，必要字段（如 `max_output_tokens`）明确写出，不支持的字段进丢弃或明确报错，不悄悄删；Chat 的 WebSearch 拒绝/固定流式等策略也逐项定性质。
+5. **通用兼容 profile 不冒充官方**：把 Responses/Chat 里的 Codex 假设迁到 Codex profile/转换器选项；通用上游默认按协议和 provider 能力映射，必要字段（如 `max_output_tokens`）明确写出，不支持的字段进丢弃或明确报错，不悄悄删；Chat 的 WebSearch 拒绝/固定流式等策略也逐项定性质。
 6. **统一报文改写层边界**：只做明确、局部、可验证的兼容差异（JSON 路径 set/add/remove/rename/copy）。不能改鉴权、传输头、身份/会话/签名/协议转换结果；涉及 `cch`、thread 摘要、Codex 增量摘要等派生字段时，必须规定在组装前改，或禁止改受保护路径并重算；每次尝试基于原始输入重建，不能污染重试。同格式直通时只有配置了改写才解析 JSON，保留无改写时的原文性能。
 
 ## 优先事项与验收标准

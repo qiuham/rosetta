@@ -20,7 +20,7 @@ type Login interface {
 	Redeem(ctx context.Context, client *http.Client, code, verifier, state string) (Redeemed, error)
 }
 
-// Redeemed 是换到的凭据和号的订阅套餐（显示名，按插件选项 plans 认，例 Plus、Max 20x；认不出为空）。凭据的 State 是 ok。
+// Redeemed 是换到的凭据和号的订阅套餐（显示名，按平台选项 plans 认，例 Plus、Max 20x；认不出为空）。凭据的 State 是 ok。
 // 框架把套餐记进库（和“查询额度”时认出的同一处）。
 type Redeemed struct {
 	Credential Stored

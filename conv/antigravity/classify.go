@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/errtab"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
-	"rosetta/sdk/plugin"
 )
 
 // reasonBare429 是没有说明的 429 的信号原因（以前示例配置的规则名 ag.429-bare）。
@@ -24,10 +24,10 @@ const reasonBare429 = "ag.429-bare"
 //     （照 CPA helps/json_retry_helpers.go 70-123），交给预设定冷却时长或同号等多久。
 //
 // status、h、body：非 2xx 时是上游的回复；流里失败时是推断的状态码、2xx 回复的头和包好的 {"error":{...}}。
-func classify(status int, h plugin.Header, body []byte, o *Options, now time.Time, marks []string) plugin.Signal {
+func classify(status int, h convert.Header, body []byte, o *Options, now time.Time, marks []string) convert.Signal {
 	e := errFields(body)
 	if status == 429 && !e.details {
-		return plugin.Signal{Then: plugin.Return, Reason: reasonBare429}
+		return convert.Signal{Then: convert.Return, Reason: reasonBare429}
 	}
 	f := errtab.Facts{Now: now, Wait: e.wait(h, now), Marks: marks}
 	r := o.Lookup(status, e.codes...)
@@ -39,7 +39,7 @@ func classify(status int, h plugin.Header, body []byte, o *Options, now time.Tim
 	if s, ok := o.Signal(r, f); ok {
 		return s
 	}
-	return plugin.Signal{Then: plugin.Return}
+	return convert.Signal{Then: convert.Return}
 }
 
 // errField 是错误规则用到的字段。
@@ -53,10 +53,10 @@ type errField struct {
 
 // wait 是上游叫等多久：retryDelay → quotaResetDelay → Retry-After 头；都没有是 -1（预设用自己的默认值）。
 // 显式的 0 是马上（CPA conductor_cooldown.go 116-121）。
-func (e errField) wait(h plugin.Header, now time.Time) time.Duration {
+func (e errField) wait(h convert.Header, now time.Time) time.Duration {
 	for _, v := range []string{e.retryDelay, e.quotaReset} {
 		if d, err := time.ParseDuration(strings.ToLower(strings.TrimSpace(v))); err == nil && d >= 0 {
-			return min(d, plugin.MaxEject)
+			return min(d, convert.MaxEject)
 		}
 	}
 	return llm.Wait(h.Get("Retry-After"), now)

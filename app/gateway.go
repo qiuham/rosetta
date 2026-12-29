@@ -44,18 +44,19 @@ type Gateway struct {
 	Handler http.Handler
 	Listen  string
 
-	log       *slog.Logger
-	now       func() time.Time
-	poll      time.Duration                                     // 配置热加载的兜底轮询间隔
-	compile   *builder                                          // 后台编译（rosetta serve 的工作进程里才跑）
-	stuck     atomic.Pointer[func(req string, d time.Duration)] // 转换器卡死时报主进程（工作进程里才有）
-	update    *selfupdate.Updater                               // 查新版本、换程序（管理网页的版本号和更新）
-	restart   chan built                                        // 网页上点重启：工作进程的循环交给主进程换（serve.go）
-	worker    atomic.Bool                                       // 是主进程起的工作进程、已报就绪：能在网页上重启
-	executors map[string]cred.Executor                          // 插件名 → 执行器（凭据、模型清单、版本号）；启动时建
-	recorder  *store.Recorder
-	creds     *auth.Credentials
-	version   atomic.Uint64 // 快照版本
+	log  *slog.Logger
+	now  func() time.Time
+	poll time.Duration // 配置热加载的兜底轮询间隔
+
+	stuck      atomic.Pointer[func(req string, d time.Duration)] // 转换器卡死时报主进程（工作进程里才有）
+	update     *selfupdate.Updater                               // 查新版本、换程序（管理网页的版本号和更新）
+	restart    chan restartRequest                               // 网页上点重启：工作进程的循环交给主进程换（serve.go）
+	restarting atomic.Bool
+	worker     atomic.Bool              // 是主进程起的工作进程、已报就绪：能在网页上重启
+	executors  map[string]cred.Executor // 平台名 → 执行器（凭据、模型清单、版本号）；启动时建
+	recorder   *store.Recorder
+	creds      *auth.Credentials
+	version    atomic.Uint64 // 快照版本
 
 	refreshMu sync.Mutex
 	inputs    atomic.Pointer[inputs] // 拼上一份快照时的输入版本
@@ -74,8 +75,8 @@ type inputs struct {
 	catalog        uint64
 }
 
-// New 加载配置目录，打开数据库，一个插件建一个执行器，连好 catalog、冷却记录、凭据、新核心和应用路由。
-// 执行器只在这里建：插件设置的 base_url（执行器自己发的请求的默认地址）改了要重启；令牌地址等插件选项不用；database 也只在这里读。
+// New 加载配置目录，打开数据库，一个平台建一个执行器，连好 catalog、冷却记录、凭据、新核心和应用路由。
+// 执行器只在这里建：平台设置的 base_url（执行器自己发的请求的默认地址）改了要重启；令牌地址等平台选项不用；database 也只在这里读。
 // 不发请求：后台同步在 Run 里起。
 func New(dir string, o Options) (*Gateway, error) {
 	if o.Log == nil {
@@ -90,9 +91,6 @@ func New(dir string, o Options) (*Gateway, error) {
 	g := &Gateway{log: o.Log, now: o.Now, poll: o.Poll}
 	l, err := config.NewLoader(dir, Wiring, checkOptions, loadLogger(o.Log))
 	if err != nil {
-		return nil, err
-	}
-	if err := migrateSettings(l, o.Log); err != nil {
 		return nil, err
 	}
 	cfg := l.Current()
@@ -113,12 +111,12 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 	if err != nil {
 		return fmt.Errorf("读数据库里的账号和 key：%w", err)
 	}
-	cat := catalog.New(st, func() []account.Account { return migrated(l.Current(), rosters.Current(ctx)) }, g.accountClient, o.Log, o.Now)
+	cat := catalog.New(st, func() []account.Account { return catalogAccounts(l.Current(), rosters.Current(ctx)) }, g.accountClient, o.Log, o.Now)
 	exs, err := newExecutors(cfg, l.Current, g.accountByID, st, o, func(us []store.Usage) { g.recorder.RecordUsage(us) })
 	if err != nil {
 		return err
 	}
-	for _, name := range pluginIDs(cfg) {
+	for _, name := range platformNames() {
 		if s, ok := exs[name].(cred.ModelLister); ok {
 			cat.Add(ctx, name, s)
 		}
@@ -146,19 +144,19 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 		Now:           o.Now,
 		Stuck:         g.converterStuck,
 		BeforeAttempt: g.beforeAttempt,
-		RouteKeys:     g.routeKeys,
 	})
 	if err := g.Refresh(); err != nil {
+		g.recorder.Close()
 		return err
 	}
-	pd := g.newCompile(l, o)
-	g.update, g.restart = selfupdate.New(buildinfo.Version(), selfupdate.Options{}), make(chan built)
+	g.update, g.restart = selfupdate.New(buildinfo.Version(), selfupdate.Options{}), make(chan restartRequest)
 	docs, err := converterDocs(cfg)
 	if err != nil {
+		g.recorder.Close()
 		return err
 	}
-	adm := admin.New(admin.Deps{Converters: docs, ClientPaths: g.ClientPaths, Harnesses: harnessDocs(l.Current), Plugins: gatewayDocs(l, pd, o.Log), Platforms: platformDocs, Loader: l, Store: st, Catalog: cat, Now: o.Now, Log: o.Log,
-		Files: o.AdminFiles, Updater: g.update, Restart: g.Restart, Compile: func() any { return g.compile.Status() }, Manage: pd, Probe: g.Probe, BalanceQuery: g.BalanceQuery, UseCard: g.UseCard, Login: g.login, Relogin: g.Relogin,
+	adm := admin.New(admin.Deps{Converters: docs, Types: g.typeDocs, Loader: l, Store: st, Catalog: cat, Now: o.Now, Log: o.Log,
+		Files: o.AdminFiles, Updater: g.update, Restart: g.Restart, Probe: g.Probe, BalanceQuery: g.BalanceQuery, UseCard: g.UseCard, Login: g.login, Relogin: g.Relogin,
 		AddAccount: func(ctx context.Context, a store.Account, c store.Credential) error {
 			return AddAccount(ctx, st, l.Current(), a, c)
 		},
@@ -176,7 +174,7 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 			return cat.SyncAccount(ctx, id)
 		},
 		SuggestMap: g.SuggestMap, Test: g.TestAccount, Refresh: g.RefreshToken, NextRefresh: g.creds.NextRefresh,
-		SimulateRouting: g.SimulateRouting, Updates: updateDeps(l.Current, o.Now)})
+		SimulateRouting: g.SimulateRouting})
 	mux, ah := http.NewServeMux(), adm.Handler()
 	mux.Handle("/api/", ah)
 	mux.Handle("/", g.fresh(g.site(ah)))
@@ -185,26 +183,23 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 }
 
 // site 分开模型入口和管理网页（照 sub2api 的 shouldBypassEmbeddedFrontend，internal/web/embed_on.go 第 355 行），按这个先后：
-//  1. 当前快照的入口（客户端插件设置的地址）：交给核心；数 token 的入口先看能不能本地估（count）；
-//  2. 模型列表的地址（客户端插件设置的 models_paths）：models；
+//  1. 当前快照的入口（客户端设置的地址）：交给核心，按阶段决定转发或本地处理；
+//  2. 模型列表的地址（客户端设置的 models_paths）：models；
 //  3. 网关自己的地址（healthz、status、sync）；
 //  4. 别的不是 GET、HEAD 的请求，和 /v1/ 开头的地址：回 404；
 //  5. 其余的 GET 是网页，交给 page（admin.Handler 里没有对应文件的地址给 index.html）。
 //
 // 例：POST /responses 是 Codex 的入口，GET /models 是模型列表，GET /accounts 是网页。
 func (g *Gateway) site(page http.Handler) http.Handler {
-	coreH, own := g.Core.Handler(), g.routes()
+	own := g.routes()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if e, ok := g.Core.Entry(r); ok {
-			if t := g.entries.Load(); t != nil && t.ops[e.Path] == llm.OpCountTokens {
-				g.count(w, r, e, coreH)
-				return
-			}
-			coreH.ServeHTTP(w, r)
+		t := g.entries.Load()
+		if _, ok := t.view.Entry(r); ok {
+			t.view.ServeHTTP(w, r)
 			return
 		}
-		if mcs := g.modelsAt(r); mcs != nil {
-			g.models(w, r, mcs)
+		if mcs := t.modelsAt(r); mcs != nil {
+			g.models(w, r, mcs, t)
 			return
 		}
 		if _, pattern := own.Handler(r); pattern != "" || strings.HasPrefix(r.URL.Path, "/v1/") || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
@@ -213,24 +208,6 @@ func (g *Gateway) site(page http.Handler) http.Handler {
 		}
 		page.ServeHTTP(w, r)
 	})
-}
-
-// newCompile 起后台编译（g.compile）和插件目录：编完的结果记进插件目录的操作日志。
-func (g *Gateway) newCompile(l *config.Loader, o Options) *pluginDir {
-	g.compile = newBuilder(l.Current, l.Dir(), o.Log)
-	now := o.Now
-	if now == nil {
-		now = time.Now
-	}
-	pd := &pluginDir{cfg: l.Current, builder: g.compile, now: now, changed: func() { _ = g.Refresh() }}
-	g.compile.onBuilt = func(tag string, err error) {
-		e := logEntry{Action: "build", By: "后台编译", Version: tag[:16], OK: err == nil, Result: "编好了，自检通过，换工作进程"}
-		if err != nil {
-			e.Result = "没编成，旧程序照跑：" + err.Error()
-		}
-		pd.log(e)
-	}
-	return pd
 }
 
 // Restart 请主进程用程序文件（网页上更新、退回换上的）起新工作进程，新的就绪后旧的交班（core/master），连接不断。
@@ -243,16 +220,17 @@ func (g *Gateway) Restart() error {
 	if err != nil {
 		return fmt.Errorf("找不到程序文件：%w", err)
 	}
+	if !g.restarting.CompareAndSwap(false, true) {
+		return errors.New("正在换工作进程，稍后再试")
+	}
 	select {
-	case g.restart <- built{bin: bin, tag: "restart-" + strconv.FormatInt(g.now().UnixMilli(), 10), restart: true}:
+	case g.restart <- restartRequest{bin: bin, tag: "restart-" + strconv.FormatInt(g.now().UnixMilli(), 10)}:
 		return nil
 	case <-time.After(5 * time.Second):
+		g.restarting.Store(false)
 		return errors.New("正在换工作进程，稍后再试")
 	}
 }
-
-// CompileStatus 是后台编译的状态。
-func (g *Gateway) CompileStatus() CompileStatus { return g.compile.Status() }
 
 // converterStuck 是核心的转换器看门狗报的：一个请求卡在转换器里超过 5 秒（设计稿 5.8 的“工作进程卡死”）。
 // 工作进程里报给主进程（主进程强杀这个进程、退回上一份程序）；不是工作进程时只记日志。
@@ -379,13 +357,11 @@ func (g *Gateway) accountByID(id string) (account.Account, bool) {
 	return n.acct, ok
 }
 
-// migrated 给 catalog：当前启用和暂停的、已迁移的号，地址补成生效的（暂停的号也拉清单）。
-func migrated(cfg *config.Config, ros *store.Roster) []account.Account {
+// catalogAccounts 给 catalog：当前启用和暂停的号，地址补成生效的（暂停的号也拉清单）。
+func catalogAccounts(cfg *config.Config, ros *store.Roster) []account.Account {
 	var out []account.Account
 	for _, a := range ros.Accounts() {
-		if a.Plugin != "" {
-			out = append(out, resolved(cfg, a))
-		}
+		out = append(out, resolved(cfg, a))
 	}
 	return out
 }
@@ -397,9 +373,10 @@ func (g *Gateway) accountClient(a account.Account) (*http.Client, bool) {
 
 // nodeInfo 是快照里一个节点在业务里的东西：号（地址是生效的）、它的凭据来源、交给核心的节点。
 type nodeInfo struct {
-	acct account.Account
-	prov auth.Provider
-	node core.Node
+	scope *llm.ModelScope
+	acct  account.Account
+	prov  auth.Provider
+	node  core.Node
 }
 
 // Close 写完还没写的请求记录和用量，关掉数据库。
@@ -432,7 +409,7 @@ func (g *Gateway) Run(ctx context.Context) {
 	}
 }
 
-// CheckCredentials 不发请求，查数据库里每个启用的号：插件和设置对不对、凭据在不在、状态是不是正常。
+// CheckCredentials 不发请求，查数据库里每个启用的号：平台和设置对不对、凭据在不在、状态是不是正常。
 func (g *Gateway) CheckCredentials() []error {
 	return checkCredentials(g.Store, g.Loader.Current(), g.executors)
 }

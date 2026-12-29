@@ -9,7 +9,7 @@ import (
 
 	"rosetta/account"
 	"rosetta/core"
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // 每个号的并发上限（limits.max_concurrency，号自己的 max_concurrency 盖过它；0 表示不限）。只在业务层做，核心不动：
@@ -176,40 +176,50 @@ func busy(err error) *core.CredError {
 	if err == nil {
 		err = errBusy
 	}
-	return &core.CredError{Kind: core.Later, Err: err, SignalKind: plugin.KindCapacity, Reason: "concurrency",
+	return &core.CredError{Kind: core.Later, Err: err, SignalKind: convert.KindCapacity, Reason: "concurrency",
 		Failure: core.Failure{Status: http.StatusTooManyRequests, Code: core.CodeRateLimit, Message: "账号都忙（并发满了），稍后再试"}}
 }
 
 // othersFree 报告当前路由能接这次请求的其他号里，有没有还有并发空位的（不在冷却、没到上限、接这次的模型，
-// 并且是当前路由规则允许的节点）。不按插件过滤：同一个模型可以由多个插件/provider 的号提供。核心把路由键和路由放进了 ctx
-// （core.RouteKeyFrom、core.RouteFrom）；没有路由键时（单测、手发）不按模型过滤。
+// 并且是当前路由规则允许的节点）。不按平台过滤：同一个模型可以由多个平台/provider 的号提供。核心把路由键和路由放进了 ctx
+// （core.RouteKeyFrom、core.Server.Remaining）；没有路由键时（单测、手发）不按模型过滤。
 func (g *Gateway) othersFree(ctx context.Context, self account.Account) bool {
-	cooling := map[string]bool{}
+	if core.PinnedFrom(ctx) {
+		return false
+	}
+	cooling := map[slotKey]bool{}
 	now := g.now()
 	model := core.RouteKeyFrom(ctx)
 	for _, c := range g.Pool.Active() {
 		if c.Until.After(now) && (c.Model == "" || c.Model == model) {
-			cooling[c.Account] = true
+			cooling[slotKey{c.Account, c.Gen}] = true
 		}
 	}
-	var serves map[string]bool
-	if model != "" {
-		serves = map[string]bool{}
-		rt, hasRoute := core.RouteFrom(ctx)
-		for _, n := range g.candidatesFor(model, core.HarnessFrom(ctx)) {
-			if hasRoute && rt.Tiers != nil {
-				if _, ok := rt.Tiers[n.acct.ID]; !ok {
-					continue
+	blocked := func(id string, gen uint64) bool {
+		return id == self.ID || cooling[slotKey{id, gen}] || cooling[slotKey{id, 0}]
+	}
+	if candidates, ok := g.Core.Remaining(ctx); ok {
+		m := g.nodes.Load()
+		if m == nil {
+			return false
+		}
+		for _, c := range candidates {
+			if c.Skip == core.SkipNeed { // 该阶段还有不需要并发名额的本地备选
+				return true
+			}
+			if blocked(c.Node, c.Gen) {
+				continue
+			}
+			if n, ok := (*m)[c.Node]; ok && n.acct.Gen == c.Gen {
+				if limit := g.maxConcurrency(n.acct); limit <= 0 || g.slots.inUse(slotKey{c.Node, c.Gen}) < limit {
+					return true
 				}
 			}
-			serves[n.acct.ID] = true
 		}
+		return false
 	}
 	for _, a := range g.roster(ctx).Accounts() {
-		if a.ID == self.ID || a.Paused || cooling[a.ID] {
-			continue
-		}
-		if serves != nil && !serves[a.ID] {
+		if a.Paused || blocked(a.ID, a.Gen) {
 			continue
 		}
 		if limit := g.maxConcurrency(a); limit <= 0 || g.slots.inUse(slotKey{a.ID, a.Gen}) < limit {

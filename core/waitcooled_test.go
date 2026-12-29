@@ -14,7 +14,7 @@ func TestWaitAllCooled(t *testing.T) {
 
 	until := time.Now().Add(150 * time.Millisecond)
 	ts := nodeServer(t, nodeUp{}, &ejectLog{}, Pool{Retry: RetryPolicy{MaxAttempts: 1, MaxWaitTotal: time.Second}},
-		Node{ID: "a", Endpoint: Endpoint{BaseURL: up.URL}, EjectedUntil: until})
+		Node{ID: "a", Endpoint: Endpoint{BaseURL: up.URL}, Ejections: []Ejection{{Until: until}}})
 	start := time.Now()
 	if st, body := postX(t, ts.URL); st != 200 || body != "1\n" {
 		t.Fatalf("等冷却结束后应成功：%d %q", st, body)
@@ -24,7 +24,7 @@ func TestWaitAllCooled(t *testing.T) {
 	}
 
 	ts2 := nodeServer(t, nodeUp{}, &ejectLog{}, Pool{Retry: RetryPolicy{MaxAttempts: 1, MaxWaitTotal: 50 * time.Millisecond}},
-		Node{ID: "a", Endpoint: Endpoint{BaseURL: up.URL}, EjectedUntil: time.Now().Add(time.Hour)})
+		Node{ID: "a", Endpoint: Endpoint{BaseURL: up.URL}, Ejections: []Ejection{{Until: time.Now().Add(time.Hour)}}})
 	start = time.Now()
 	if st, _ := postX(t, ts2.URL); st != http.StatusTooManyRequests {
 		t.Fatalf("要等的超过上限应直接回 429：%d", st)

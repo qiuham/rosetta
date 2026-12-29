@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 )
 
 // 重置卡和点数（v3-credits，11-27）。
@@ -45,7 +45,7 @@ import (
 const consumeSuffix = "/consume"
 
 // sideRequest 组装业务包自己发的请求：查额度（quota.go）、查卡、用卡。别的类别 ok 为假。
-func sideRequest(o *Options, a *plugin.Attempt, raw *plugin.Req) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], bool, error) {
+func sideRequest(o *Options, a *convert.Attempt, raw *convert.Req) (*convert.OutRequest, convert.UpstreamReader[ir.Event], bool, error) {
 	switch a.Class {
 	case llm.ClassQuotaQuery:
 		out, rd, err := quotaRequest(o, a, raw)
@@ -58,8 +58,8 @@ func sideRequest(o *Options, a *plugin.Attempt, raw *plugin.Req) (*plugin.OutReq
 }
 
 // creditRequest 组装查卡（use 为假）或用卡的请求。节点地址不是 …/codex 结尾时发不了。
-func creditRequest(o *Options, a *plugin.Attempt, raw *plugin.Req, use bool) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
-	var client plugin.Header
+func creditRequest(o *Options, a *convert.Attempt, raw *convert.Req, use bool) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
+	var client convert.Header
 	if raw != nil {
 		client = raw.Header
 	}
@@ -67,12 +67,12 @@ func creditRequest(o *Options, a *plugin.Attempt, raw *plugin.Req, use bool) (*p
 	if !ok {
 		return nil, nil, fmt.Errorf("号 %s 的地址不是 …/backend-api/codex，查不了重置卡", a.Node)
 	}
-	h := make(plugin.Header, 0, 8)
+	h := make(convert.Header, 0, 8)
 	if !o.ReplaceHeaders {
 		h = append(h, field("user-agent", headers{o: o, orig: o.TUIOriginator}.userAgent()))
 	}
-	h = append(h, plugin.Field{Name: "authorization", Slot: plugin.SlotRequired}, plugin.Field{Name: "chatgpt-account-id", Slot: plugin.SlotOptional})
-	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "GET", Base: base, Path: o.CreditsPath, TLS: o.TLS}
+	h = append(h, convert.Field{Name: "authorization", Slot: convert.SlotRequired}, convert.Field{Name: "chatgpt-account-id", Slot: convert.SlotOptional})
+	out := &convert.OutRequest{Transport: convert.TransportHTTP, Method: "GET", Base: base, Path: o.CreditsPath, TLS: o.TLS}
 	rd := sideReader(cardsMeters)
 	if use {
 		card, id := a.RouteAttrs[llm.AttrCardID], a.RouteAttrs[llm.AttrUseID]
@@ -96,12 +96,12 @@ func creditRequest(o *Options, a *plugin.Attempt, raw *plugin.Req, use bool) (*p
 }
 
 // sideReader 是查卡、用卡的读者（ir.SideReader）：read 读回复体成计量；出错时照原状态码，文字取错误体，不给信号。
-func sideReader(read func([]plugin.Meter, []byte) []plugin.Meter) *ir.SideReader {
+func sideReader(read func([]convert.Meter, []byte) []convert.Meter) *ir.SideReader {
 	return &ir.SideReader{Read: read, Parse: responses.ParseError}
 }
 
 // cardsMeters 读查卡的回复：卡交成计量。回复写不成 JSON 时什么都不交（不改存的卡）。
-func cardsMeters(ms []plugin.Meter, body []byte) []plugin.Meter {
+func cardsMeters(ms []convert.Meter, body []byte) []convert.Meter {
 	var v struct {
 		Credits []struct {
 			ID        string `json:"id"`
@@ -139,7 +139,7 @@ func cardsMeters(ms []plugin.Meter, body []byte) []plugin.Meter {
 }
 
 // consumeMeters 读用卡的回复：code 对成 6 种结果之一交成计量。回复读不懂时什么都不交（业务包当结果不明）。
-func consumeMeters(ms []plugin.Meter, body []byte) []plugin.Meter {
+func consumeMeters(ms []convert.Meter, body []byte) []convert.Meter {
 	var v struct {
 		Code *string `json:"code"`
 	}

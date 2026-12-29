@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 )
 
 // 默认错误表（official.yaml）：封号停用、额度用完按 RetryInfo 冷却、限流按 RetryInfo 等、容量满、401 刷新过再失效冷却 30 分钟；
@@ -25,23 +25,23 @@ func TestDefaultErrors(t *testing.T) {
 		status int
 		body   []byte
 		marks  []string
-		then   plugin.Then
+		then   convert.Then
 		eject  time.Duration // 0 表示不摘除
 		wait   time.Duration
 		reason string
 	}{
-		{"TOS_VIOLATION", 403, body(403, "PERMISSION_DENIED", info("TOS_VIOLATION")), nil, plugin.RetryOther, plugin.MaxEject, 0, "disable: TOS_VIOLATION"},
-		{"VALIDATION_REQUIRED", 403, body(403, "PERMISSION_DENIED", info("VALIDATION_REQUIRED")), nil, plugin.RetryOther, plugin.MaxEject, 0, "disable: VALIDATION_REQUIRED"},
-		{"UNSUPPORTED_CLIENT", 400, body(400, "FAILED_PRECONDITION", info("UNSUPPORTED_CLIENT")), nil, plugin.RetryOther, plugin.MaxEject, 0, "disable: UNSUPPORTED_CLIENT"},
-		{"额度用完按 RetryInfo", 429, body(429, "RESOURCE_EXHAUSTED", info("QUOTA_EXHAUSTED")+","+retry), nil, plugin.RetryOther, 42500 * time.Millisecond, 0, llm.PresetUsageLimit},
+		{"TOS_VIOLATION", 403, body(403, "PERMISSION_DENIED", info("TOS_VIOLATION")), nil, convert.RetryOther, convert.MaxEject, 0, "disable: TOS_VIOLATION"},
+		{"VALIDATION_REQUIRED", 403, body(403, "PERMISSION_DENIED", info("VALIDATION_REQUIRED")), nil, convert.RetryOther, convert.MaxEject, 0, "disable: VALIDATION_REQUIRED"},
+		{"UNSUPPORTED_CLIENT", 400, body(400, "FAILED_PRECONDITION", info("UNSUPPORTED_CLIENT")), nil, convert.RetryOther, convert.MaxEject, 0, "disable: UNSUPPORTED_CLIENT"},
+		{"额度用完按 RetryInfo", 429, body(429, "RESOURCE_EXHAUSTED", info("QUOTA_EXHAUSTED")+","+retry), nil, convert.RetryOther, 42500 * time.Millisecond, 0, llm.PresetUsageLimit},
 		{"额度用完按 quotaResetDelay", 429, body(429, "RESOURCE_EXHAUSTED",
 			`{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","metadata":{"quotaResetDelay":"2h3m"}}`),
-			nil, plugin.RetryOther, 2*time.Hour + 3*time.Minute, 0, llm.PresetUsageLimit},
-		{"额度用完没给时长", 429, body(429, "RESOURCE_EXHAUSTED", info("QUOTA_EXHAUSTED")), nil, plugin.RetryOther, time.Hour, 0, llm.PresetUsageLimit},
-		{"限流按 RetryInfo 等", 429, body(429, "RESOURCE_EXHAUSTED", info("RATE_LIMIT_EXCEEDED")+","+retry), nil, plugin.RetrySame, 0, 42500 * time.Millisecond, llm.PresetRetryAfter},
-		{"容量满", 503, body(503, "UNAVAILABLE", info("MODEL_CAPACITY_EXHAUSTED")), nil, plugin.RetrySame, 0, time.Second, llm.PresetRetryAfter},
-		{"没有 details 的 429", 429, []byte(`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}`), nil, plugin.Return, 0, 0, reasonBare429},
-		{"401 刷新过还失效", 401, []byte(`{"error":{"code":401,"status":"UNAUTHENTICATED"}}`), []string{llm.MarkRefreshed}, plugin.RetryOther, 30 * time.Minute, 0, llm.PresetCredentialInvalid},
+			nil, convert.RetryOther, 2*time.Hour + 3*time.Minute, 0, llm.PresetUsageLimit},
+		{"额度用完没给时长", 429, body(429, "RESOURCE_EXHAUSTED", info("QUOTA_EXHAUSTED")), nil, convert.RetryOther, time.Hour, 0, llm.PresetUsageLimit},
+		{"限流按 RetryInfo 等", 429, body(429, "RESOURCE_EXHAUSTED", info("RATE_LIMIT_EXCEEDED")+","+retry), nil, convert.RetrySame, 0, 42500 * time.Millisecond, llm.PresetRetryAfter},
+		{"容量满", 503, body(503, "UNAVAILABLE", info("MODEL_CAPACITY_EXHAUSTED")), nil, convert.RetrySame, 0, time.Second, llm.PresetRetryAfter},
+		{"没有 details 的 429", 429, []byte(`{"error":{"code":429,"status":"RESOURCE_EXHAUSTED"}}`), nil, convert.Return, 0, 0, reasonBare429},
+		{"401 刷新过还失效", 401, []byte(`{"error":{"code":401,"status":"UNAUTHENTICATED"}}`), []string{llm.MarkRefreshed}, convert.RetryOther, 30 * time.Minute, 0, llm.PresetCredentialInvalid},
 	}
 	for _, c := range cases {
 		s := classify(c.status, nil, c.body, testOpts(t), now, c.marks)
@@ -54,7 +54,7 @@ func TestDefaultErrors(t *testing.T) {
 		}
 	}
 	// Retry-After 头（没有 RetryInfo 时）
-	h := plugin.Header{{Name: "Retry-After", Value: "7"}}
+	h := convert.Header{{Name: "Retry-After", Value: "7"}}
 	if s := classify(429, h, body(429, "RESOURCE_EXHAUSTED", info("RATE_LIMIT_EXCEEDED")), testOpts(t), now, nil); s.Wait != 7*time.Second {
 		t.Errorf("Retry-After：%+v", s)
 	}
@@ -70,7 +70,7 @@ func TestValidationRequiredConfigurable(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := []byte(`{"error":{"code":403,"status":"PERMISSION_DENIED","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"VALIDATION_REQUIRED"}]}}`)
-	if s := classify(403, nil, b, o, now, nil); s.Then != plugin.RetryOther || !s.EjectUntil.Equal(now.Add(30*time.Minute)) || s.Reason != llm.PresetCooldown {
+	if s := classify(403, nil, b, o, now, nil); s.Then != convert.RetryOther || !s.EjectUntil.Equal(now.Add(30*time.Minute)) || s.Reason != llm.PresetCooldown {
 		t.Errorf("%+v", s)
 	}
 }

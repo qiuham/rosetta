@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"strings"
@@ -13,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // maxErrorBody 是读上游错误回复体的上限：1 MB。
@@ -39,15 +40,19 @@ func (c *call[M, E]) attempt(n *Node) *failure {
 	in := c.input()
 	cred, f := c.credential(n)
 	if f != nil {
-		if once {
+		// 并发准入失败没有发出请求，不消耗 Once 的机会。真正的凭据错误仍然原样返回。
+		if once && f.sig.Kind != convert.KindCapacity {
 			f.sig = Signal{Then: Return, Reason: f.sig.Reason}
 		}
 		return f
 	}
 	c.sentVersion = cred.Version
 	a := &Attempt{Node: n.ID, NodeAttrs: mergeAttrs(n.Attrs, cred.Attrs), RouteAttrs: c.route.Attrs, Opts: n.Opts, Op: c.ins.Op, Class: c.ins.Class,
-		ClientStream: c.ins.ClientStream, ClientFormat: c.client.Format(), Harness: c.caller.Harness, Caller: c.caller.Name, StickyKey: c.ins.StickyKey, N: c.attempts,
+		ClientStream: c.ins.ClientStream, ClientFormat: c.client.Format(), Harness: c.caller.Harness, Caller: c.caller.Name, StickyKey: c.ins.StickyKey, Client: c.ins.Client, N: c.attempts,
 		RequestID: c.id, Start: c.start, Now: c.s.cfg.Now(), BaseURL: n.Endpoint.BaseURL}
+	if r, ok := n.Scope.(convert.KeyResolver); ok && c.ins.RouteKey != "" {
+		a.Model, _ = r.Resolve(c.ins.RouteKey)
+	}
 	if !c.side && c.s.cfg.BeforeAttempt != nil {
 		c.s.cfg.BeforeAttempt(c.ctx, a)
 	}
@@ -69,6 +74,9 @@ func (c *call[M, E]) attempt(n *Node) *failure {
 		return &failure{fatal: true, f: Failure{Status: http.StatusBadRequest, Code: CodeInvalidRequest, Message: err.Error()}}
 	}
 	c.model = or.Model
+	if c.model == "" {
+		c.model = a.Model
+	}
 	actx, cancel := context.WithCancel(c.ctx)
 	defer cancel()
 	to := c.pool.pool.Timeouts
@@ -83,7 +91,7 @@ func (c *call[M, E]) attempt(n *Node) *failure {
 	}
 	res := c.send(actx, n, or, pkey, rd, cred, wd, &held)
 	if res != nil && !res.canceled && !res.fatal && res.sig.Session == nil {
-		if fs, ok := rd.(plugin.FailureState); ok {
+		if fs, ok := rd.(convert.FailureState); ok {
 			c.enter()
 			if b := fs.FailureSession(); b != nil {
 				res.sig.Session = b
@@ -160,7 +168,7 @@ func (c *call[M, E]) sessionFor(n *Node, a *Attempt) (string, *heldWS) {
 	if c.side {
 		return "", nil
 	}
-	skey := sessionKey(c.caller.Name, c.ins.StickyKey, n.ID)
+	skey := sessionKey(c.caller.Name, c.ins.StickyKey, n.ID, n.Gen)
 	a.Session = c.s.sessions.get(skey, a.Now)
 	h := c.s.sessions.takeHeld(skey)
 	if h != nil {
@@ -432,13 +440,13 @@ func clip(s string, n int) string {
 	return s[:n]
 }
 
-// input 是这次尝试 Build 的输入。中间值按需懒解析：插件调 Request 时才解码，一个客户端请求最多一次，失败也是客户端的错。
+// input 是这次尝试 Build 的输入。中间值按需懒解析：转换器调 Request 时才解码，一个客户端请求最多一次，失败也是客户端的错。
 func (c *call[M, E]) input() Input[M] {
 	if c.side {
-		return plugin.MidInput(c.req, c.mid)
+		return convert.MidInput(c.req, c.mid)
 	}
 	if !c.inputReady {
-		c.lazyIn = plugin.NewInput(c.req, func() (*M, error) {
+		c.lazyIn = convert.NewInput(c.req, func() (*M, error) {
 			if c.mid != nil {
 				return c.mid, nil
 			}
@@ -475,7 +483,14 @@ func (c *call[M, E]) credential(n *Node) (Credential, *failure) {
 		cr := *c.cred
 		return cr, nil
 	}
-	cr, err := c.s.cfg.Credentials.Get(c.ctx, n.ID, n.Gen)
+	ctx := c.ctx
+	if len(c.exclude) > 0 {
+		ctx = context.WithValue(ctx, excludeKey{}, maps.Clone(c.exclude))
+	}
+	if c.pinned {
+		ctx = context.WithValue(ctx, pinnedKey{}, true)
+	}
+	cr, err := c.s.cfg.Credentials.Get(ctx, n.ID, n.Gen)
 	if err == nil {
 		return cr, nil
 	}
@@ -493,12 +508,12 @@ func (c *call[M, E]) credential(n *Node) (Credential, *failure) {
 func (c *call[M, E]) credFailure(n *Node, ce *CredError) *failure {
 	kind, reason := ce.SignalKind, ce.Reason
 	if kind == "" {
-		kind = plugin.KindAuth
+		kind = convert.KindAuth
 	}
 	if reason == "" {
 		reason = "credential"
 	}
-	if kind == plugin.KindAuth {
+	if kind == convert.KindAuth {
 		c.s.log(LevelWarn, "取不到凭据", "req", c.id, "node", n.ID, "err", errString(ce.Err))
 	} else {
 		c.s.log(LevelInfo, "这一次尝试没发出去", "req", c.id, "node", n.ID, "reason", reason, "err", errString(ce.Err))

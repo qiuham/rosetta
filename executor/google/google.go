@@ -22,7 +22,7 @@ import (
 	"rosetta/sdk/cred"
 )
 
-// DefaultBaseURL 是号和插件设置都没写地址时的地址（单独用执行器时，例如测试）。网关里地址是号的生效地址。
+// DefaultBaseURL 是号和平台设置都没写地址时的地址（单独用执行器时，例如测试）。网关里地址是号的生效地址。
 // daily：CPA 全部号默认用它（antigravity_executor_request.go 第 649 到 656 行），sub2api 付费号用它。
 // 免费号要写 prod（https://cloudcode-pa.googleapis.com）：sub2api 说免费号的令牌发到 daily 会回 401（plan-antigravity.md 2.1）。
 const DefaultBaseURL = "https://daily-cloudcode-pa.googleapis.com"
@@ -34,7 +34,7 @@ type Options struct {
 	NewTokens cred.NewTokens   // 建令牌管家（框架给）；必须给
 	Fetch     cred.Fetcher     // 按 TLS 档案发刷新请求（框架的核心给）；必须给
 	Now       func() time.Time // nil 时用 time.Now
-	// Settings 是号 acct 合并后的插件选项（antigravity 的选项：版本号 client_version、令牌地址、client_id、TLS 档案……，
+	// Settings 是号 acct 合并后的平台选项（antigravity 的选项：版本号 client_version、令牌地址、client_id、TLS 档案……，
 	// conv/antigravity 的 AccountAPI），框架给。登录时还没有号，acct 是空的。nil 时用默认值（official.yaml）。
 	// 刷新令牌照选项 tls 的档案建连接（和主请求同一份）；档案为空时用 Go 标准库。
 	Settings func(acct cred.Account) *conv.Options
@@ -59,8 +59,9 @@ type Executor struct {
 }
 
 var (
-	_ cred.Executor    = (*Executor)(nil)
-	_ cred.ModelLister = (*Executor)(nil)
+	_ cred.Executor       = (*Executor)(nil)
+	_ cred.ModelLister    = (*Executor)(nil)
+	_ cred.AccountOptions = (*conv.Options)(nil)
 )
 
 // New 建一个执行器。opt.Creds、opt.NewTokens、opt.Fetch 必须给。
@@ -103,10 +104,10 @@ func (e *Executor) headers(acct cred.Account, c cred.Stored) http.Header {
 	return h
 }
 
-// api 是号 acct 合并后的插件选项里替号发请求用的值（AccountAPI）。
+// api 是号 acct 合并后的平台选项里替号发请求用的值（AccountAPI）。
 func (e *Executor) api(acct cred.Account) *conv.AccountAPI { return e.opt.Settings(acct).API() }
 
-// version 是号 acct 生效的版本号（插件选项 client_version）。
+// version 是号 acct 生效的版本号（平台选项 client_version）。
 func (e *Executor) version(acct cred.Account) string { return e.opt.Settings(acct).ClientVersion }
 
 // seconds 把选项里的秒数换成时长。

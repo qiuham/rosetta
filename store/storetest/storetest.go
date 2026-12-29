@@ -39,6 +39,7 @@ func Run(t *testing.T, open Open) {
 		{"修订号", revision},
 		{"冷却", cooldowns},
 		{"清掉账号全部冷却", clearCooldowns},
+		{"删了又加的号不收旧世代的写", staleGeneration},
 		{"版本号和模型清单", catalog},
 		{"用量", usage},
 		{"重置卡和点数", credits},
@@ -47,7 +48,6 @@ func Run(t *testing.T, open Open) {
 		{"请求记录翻页和筛选", requestPages},
 		{"请求的结局和分组计数", requestCounts},
 		{"请求的性能统计", requestMetrics},
-		{"插件换成编号、补平台", migratePlugins},
 		{"用户", users},
 		{"改用户踢掉会话", userKicks},
 		{"删用户", userDelete},
@@ -81,19 +81,23 @@ func must(t *testing.T, err error) {
 	}
 }
 
-func add(t *testing.T, s store.Store, id, plugin string) {
+func add(t *testing.T, s store.Store, id, platform string) {
 	t.Helper()
-	must(t, s.AddAccount(ctx, store.Account{ID: id, Plugin: plugin, Enabled: true}, cred(id)))
+	must(t, s.AddAccount(ctx, store.Account{ID: id, Platform: platform, Enabled: true}, cred(id)))
 }
 
-// accountSettings：号的完整配置原样存、原样读；UpdateAccount 只改写了的项，修订号加一；插件和认证方式不在可改的项里。
+// accountSettings：号的完整配置原样存、原样读；UpdateAccount 只改写了的项，修订号加一；平台和认证方式不在可改的项里。
 func accountSettings(t *testing.T, s store.Store) {
-	want := store.Account{ID: "ds01", Plugin: "deepseek", Auth: account.AuthAPIKey, Note: "张三的 key", Proxy: "socks5://127.0.0.1:1080",
-		BaseURL: "https://api.deepseek.com/anthropic", Format: "claude", Platform: "deepseek", Options: "models: [\"deepseek-*\"]\n", Enabled: true,
+	want := store.Account{ID: "ds01", Platform: "deepseek", Auth: account.AuthAPIKey, Note: "张三的 key", Proxy: "socks5://127.0.0.1:1080",
+		BaseURL: "https://api.deepseek.com/anthropic", Format: "claude", Options: "models: [\"deepseek-*\"]\n", Enabled: true,
 		CreatedAt: at, MaxConcurrency: 3}
 	must(t, s.AddAccount(ctx, want, cred("1")))
 	as, err := s.Accounts(ctx)
 	must(t, err)
+	if len(as) != 1 || as[0].Gen == 0 {
+		t.Fatalf("新号没有世代：%v", as)
+	}
+	want.Gen = as[0].Gen
 	as[0].CreatedAt = as[0].CreatedAt.UTC()
 	if len(as) != 1 || fmt.Sprintf("%+v", as[0]) != fmt.Sprintf("%+v", want) {
 		t.Fatalf("读回：\n得 %+v\n要 %+v", as, want)
@@ -118,16 +122,23 @@ func accountSettings(t *testing.T, s store.Store) {
 	if err := s.UpdateAccount(ctx, "nope", store.AccountChange{}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("没有的号（一项都不改）：%v", err)
 	}
-	if err := s.MigrateAccount(ctx, "ds01", "claude", store.AccountChange{}); err == nil {
-		t.Fatal("已有插件的号不能再迁移（插件建号后不能改）")
+	if err := s.AddAccount(ctx, store.Account{ID: "np01"}, cred("2")); err == nil {
+		t.Fatal("没写平台的号应报错")
+	}
+	must(t, s.DeleteAccount(ctx, want.ID))
+	must(t, s.AddAccount(ctx, want, cred("2")))
+	as, err = s.Accounts(ctx)
+	must(t, err)
+	if len(as) != 1 || as[0].Gen == want.Gen {
+		t.Fatalf("即便创建时间相同，删号重建也要换世代：%+v", as)
 	}
 }
 
 func accounts(t *testing.T, s store.Store) {
-	must(t, s.AddAccount(ctx, store.Account{ID: "cx02", Plugin: "up-a", Headers: map[string]string{"X-Who": "cx02", "Version": ""},
+	must(t, s.AddAccount(ctx, store.Account{ID: "cx02", Platform: "up-a", Headers: map[string]string{"X-Who": "cx02", "Version": ""},
 		Enabled: true, CreatedAt: at}, cred("2")))
-	must(t, s.AddAccount(ctx, store.Account{ID: "cx01", Plugin: "up-a", Auth: account.AuthAPIKey, CreatedAt: at.Add(time.Second)}, cred("1")))
-	if err := s.AddAccount(ctx, store.Account{ID: "cx01", Plugin: "up-a"}, cred("1")); !errors.Is(err, store.ErrExists) {
+	must(t, s.AddAccount(ctx, store.Account{ID: "cx01", Platform: "up-a", Auth: account.AuthAPIKey, CreatedAt: at.Add(time.Second)}, cred("1")))
+	if err := s.AddAccount(ctx, store.Account{ID: "cx01", Platform: "up-a"}, cred("1")); !errors.Is(err, store.ErrExists) {
 		t.Fatalf("重复的编号应返回 ErrExists：%v", err)
 	}
 	as, err := s.Accounts(ctx)
@@ -136,7 +147,7 @@ func accounts(t *testing.T, s store.Store) {
 		t.Fatalf("应按加入的先后：%+v", as)
 	}
 	a := as[0]
-	if a.Plugin != "up-a" || !a.Enabled || a.Headers["X-Who"] != "cx02" || a.Headers["Version"] != "" || len(a.Headers) != 2 ||
+	if a.Platform != "up-a" || !a.Enabled || a.Headers["X-Who"] != "cx02" || a.Headers["Version"] != "" || len(a.Headers) != 2 ||
 		!a.CreatedAt.Equal(at) {
 		t.Fatalf("读回不对：%+v", a)
 	}
@@ -221,7 +232,7 @@ func credentials(t *testing.T, s store.Store) {
 	// 加号时带的订阅到期（导入 sub2api 账号）也存下。
 	c := cred("sub")
 	c.SubscriptionUntil = time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
-	must(t, s.AddAccount(ctx, store.Account{ID: "cx03", Plugin: "up-a", Enabled: true}, c))
+	must(t, s.AddAccount(ctx, store.Account{ID: "cx03", Platform: "up-a", Enabled: true}, c))
 	if got, err := s.Credential(ctx, "cx03"); err != nil || !got.SubscriptionUntil.Equal(c.SubscriptionUntil) {
 		t.Fatalf("加号时的订阅到期没存下：%v %v", got.SubscriptionUntil, err)
 	}
@@ -238,7 +249,7 @@ func credentials(t *testing.T, s store.Store) {
 func projectAndTokens(t *testing.T, s store.Store) {
 	c := cred("1")
 	c.Email = "a@example.com"
-	must(t, s.AddAccount(ctx, store.Account{ID: "ag01", Plugin: "up-a", Auth: account.AuthOAuth, Enabled: true}, c))
+	must(t, s.AddAccount(ctx, store.Account{ID: "ag01", Platform: "up-a", Auth: account.AuthOAuth, Enabled: true}, c))
 	stale, err := s.Credential(ctx, "ag01")
 	must(t, err)
 	must(t, s.SaveProjectID(ctx, "ag01", "proj-abc123"))
@@ -263,7 +274,7 @@ func clientIdentity(t *testing.T, s store.Store) {
 	c := cred("1")
 	c.DeviceID = strings.Repeat("a1", 32)
 	c.OrganizationUUID, c.OrganizationName = "o0", "org0" // 网页登录加号时随凭据一起存
-	must(t, s.AddAccount(ctx, store.Account{ID: "cc01", Plugin: "up-a", Auth: account.AuthOAuth, Enabled: true}, c))
+	must(t, s.AddAccount(ctx, store.Account{ID: "cc01", Platform: "up-a", Auth: account.AuthOAuth, Enabled: true}, c))
 	before, err := s.Credential(ctx, "cc01")
 	must(t, err)
 	if before.DeviceID != c.DeviceID || before.OrganizationUUID != "o0" || before.OrganizationName != "org0" {
@@ -501,16 +512,16 @@ func revision(t *testing.T, s store.Store) {
 	step("改用户", func() error { return s.UpdateUser(ctx, "bob", store.UserChange{Note: new("说明")}) }, 1)
 	step("改密码", func() error { return s.SetPassword(ctx, "bob", "h", at) }, 0)
 	step("加号", func() error {
-		return s.AddAccount(ctx, store.Account{ID: "cx01", Plugin: "up-a", Enabled: true}, cred("1"))
+		return s.AddAccount(ctx, store.Account{ID: "cx01", Platform: "up-a", Enabled: true}, cred("1"))
 	}, 1)
 	step("加 key", func() error { return s.AddKey(ctx, store.Key{Name: "k", SHA256: sum, User: "bob"}) }, 1)
 	step("改凭据", func() error { return s.SaveTokens(ctx, "cx01", cred("2")) }, 0) // 新加的号 Version 是 0
 	step("冷却", func() error { return s.SaveCooldown(ctx, store.Cooldown{Account: "cx01", Until: at, Reason: "manual"}) }, 0)
 	step("删 key", func() error { return s.DeleteKey(ctx, "k") }, 1)
 	step("删号", func() error { return s.DeleteAccount(ctx, "cx01") }, 1)
-	step("再加一个号", func() error { return s.AddAccount(ctx, store.Account{ID: "cx02", Plugin: "up-a"}, cred("1")) }, 1)
+	step("再加一个号", func() error { return s.AddAccount(ctx, store.Account{ID: "cx02", Platform: "up-a"}, cred("1")) }, 1)
 	step("加重复的号（失败）", func() error {
-		if err := s.AddAccount(ctx, store.Account{ID: "cx02", Plugin: "up-a"}, cred("1")); !errors.Is(err, store.ErrExists) {
+		if err := s.AddAccount(ctx, store.Account{ID: "cx02", Platform: "up-a"}, cred("1")); !errors.Is(err, store.ErrExists) {
 			return err
 		}
 		return nil
@@ -788,9 +799,9 @@ func requestPages(t *testing.T, s store.Store) {
 
 // requestCounts：每种结局按口径算对；按时间分段、按列分组计数，范围外的不算；按序号取一行。
 func requestCounts(t *testing.T, s store.Store) {
-	r := func(minute, status, attempts int, plugin string, broken bool) store.RequestRecord {
+	r := func(minute, status, attempts int, platform string, broken bool) store.RequestRecord {
 		return store.RequestRecord{At: at.Add(time.Duration(minute) * time.Minute), RequestID: fmt.Sprint("m", minute), Key: "laptop", User: "bob",
-			Model: "m1", Plugin: plugin, Platform: plugin, Account: "cx01", Attempts: attempts, Status: status, StreamFailed: broken, Millis: 100}
+			Model: "m1", Platform: platform, Account: "cx01", Attempts: attempts, Status: status, StreamFailed: broken, Millis: 100}
 	}
 	must(t, s.AddRequests(ctx, []store.RequestRecord{
 		r(-1, 200, 1, "codex", false),  // 范围外
@@ -821,7 +832,7 @@ func requestCounts(t *testing.T, s store.Store) {
 		"m1=upstream_error m0=ok m-1=ok t-2=ok"; g != w {
 		t.Fatalf("结局：\n得 %s\n要 %s", g, w)
 	}
-	if x := all[8]; fmt.Sprint(x.StreamFailed, x.User, x.Plugin, x.Platform) != "truebobcodexcodex" {
+	if x := all[8]; fmt.Sprint(x.StreamFailed, x.User, x.Platform) != "truebobcodex" {
 		t.Fatalf("读回不对：%+v", x)
 	}
 	one, err := s.Requests(ctx, store.RequestQuery{Seq: all[0].Seq})
@@ -1047,62 +1058,14 @@ func sessions(t *testing.T, s store.Store) {
 	}
 }
 
-// migratePlugins：号和请求记录里的插件类型换成编号；只有一个平台的插件的号、请求记录补上平台；号还在的请求记录照号补平台；
-// 改了号修订号加一；再跑一遍什么都不改。
-func migratePlugins(t *testing.T, s store.Store) {
-	must(t, s.AddAccount(ctx, store.Account{ID: "cx01", Plugin: "openai", Enabled: true}, cred("1")))
-	must(t, s.AddAccount(ctx, store.Account{ID: "ds01", Plugin: "deepseek", Platform: "deepseek", Auth: account.AuthAPIKey}, cred("2")))
-	must(t, s.AddAccount(ctx, store.Account{ID: "ok01", Plugin: "p_aaaaaa", Platform: "openai"}, cred("3")))
-	must(t, s.AddRequests(ctx, []store.RequestRecord{
-		{At: at, RequestID: "r1", Plugin: "openai", Account: "cx01", Status: 200},
-		{At: at, RequestID: "r2", Plugin: "deepseek", Account: "ds01", Status: 200},
-		{At: at, RequestID: "r3", Plugin: "openai", Account: "删了的号", Status: 200},
-		{At: at, RequestID: "r4", Plugin: "deepseek", Account: "删了的兼容号", Status: 200},
-		{At: at, RequestID: "r5", Status: 503},
-	}))
-	rev, err := s.Revision(ctx)
-	must(t, err)
-	m := store.PluginMigration{Rename: map[string]string{"openai": "p_aaaaaa", "deepseek": "p_bbbbbb"},
-		Platforms: map[string]string{"p_aaaaaa": "openai"}}
-	must(t, s.MigratePlugins(ctx, m))
-	accts, err := s.Accounts(ctx)
-	must(t, err)
-	var got []string
-	for _, a := range accts {
-		got = append(got, a.ID+"="+a.Plugin+"/"+a.Platform)
-	}
-	if g, w := strings.Join(got, " "), "cx01=p_aaaaaa/openai ds01=p_bbbbbb/deepseek ok01=p_aaaaaa/openai"; g != w {
-		t.Fatalf("号：\n得 %s\n要 %s", g, w)
-	}
-	rs, err := s.Requests(ctx, store.RequestQuery{Limit: 10})
-	must(t, err)
-	got = nil
-	for _, r := range rs {
-		got = append(got, r.RequestID+"="+r.Plugin+"/"+r.Platform)
-	}
-	slices.Sort(got)
-	if g, w := strings.Join(got, " "), "r1=p_aaaaaa/openai r2=p_bbbbbb/deepseek r3=p_aaaaaa/openai r4=p_bbbbbb/ r5=/"; g != w {
-		t.Fatalf("请求记录：\n得 %s\n要 %s", g, w)
-	}
-	rev2, err := s.Revision(ctx)
-	must(t, err)
-	if rev2 != rev+1 {
-		t.Fatalf("改了号，修订号要加一：%d → %d", rev, rev2)
-	}
-	must(t, s.MigratePlugins(ctx, m))
-	if rev3, _ := s.Revision(ctx); rev3 != rev2 {
-		t.Fatalf("再跑一遍不该改东西：修订号 %d → %d", rev2, rev3)
-	}
-}
-
 // oauthLogins：网页登录状态存进库、按 state 一次性取出；别的管理员来取不删；过期、重复取都拿不到；刚过期清掉。
 func oauthLogins(t *testing.T, s store.Store) {
-	l := store.OAuthLogin{State: "st-1", Plugin: "p-a", Account: "ag01", Relogin: true, Verifier: "v1", User: "boss",
+	l := store.OAuthLogin{State: "st-1", Platform: "p-a", Account: "ag01", Relogin: true, Verifier: "v1", User: "boss",
 		Settings: `{"note":"n"}`, Proxy: "http://proxy", CreatedAt: at, ExpiresAt: at.Add(10 * time.Minute)}
 	must(t, s.SaveOAuthLogin(ctx, l, at))
 	got, forbidden, err := s.TakeOAuthLogin(ctx, "st-1", "other", at.Add(time.Second))
 	must(t, err)
-	if got == nil || !forbidden || got.State != "st-1" || got.Plugin != "p-a" || !got.Relogin || got.Verifier != "v1" ||
+	if got == nil || !forbidden || got.State != "st-1" || got.Platform != "p-a" || !got.Relogin || got.Verifier != "v1" ||
 		got.User != "boss" || got.Settings != l.Settings || got.Proxy != l.Proxy || !got.ExpiresAt.Equal(l.ExpiresAt) {
 		t.Fatalf("别的管理员来取：%+v %v", got, forbidden)
 	}
@@ -1156,61 +1119,140 @@ func oauthLogins(t *testing.T, s store.Store) {
 	}
 }
 
-// 路由规则：增改带目标、列表按 sort_order 排、模式不能重复、改不存在的规则、删规则、重排；改动都加修订号。
+// 路由规则：阶段、目标原样存取，按 Position 排；默认值补上；写错的、模式重复的、不存在的报错且不加修订号；删、重排加修订号。
 func routingRules(t *testing.T, s store.Store) {
+	rules := func() []store.RoutingRule {
+		t.Helper()
+		rs, err := s.RoutingRules(ctx)
+		must(t, err)
+		return rs
+	}
+	if rs := rules(); rs == nil || len(rs) != 0 {
+		t.Fatalf("没有规则时是空列表：%#v", rs)
+	}
 	rev, _ := s.Revision(ctx)
-	r1 := &store.RoutingRule{Pattern: "deepseek-*", Enabled: true, Strategy: "round_robin", SortOrder: 0, Note: "百炼优先",
-		Targets: []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingPlatform, TargetID: "bailian"},
-			{Tier: 1, Seq: 0, Type: store.RoutingAccount, TargetID: "ds01"}}}
+	r1 := &store.RoutingRule{Pattern: " deepseek-* ", Enabled: true, Position: 1, Note: "百炼优先",
+		Strategy: store.RoutingWeightedRoundRobin, RebindOn: store.RoutingRebindNever, OnExhausted: store.RoutingFallbackAll,
+		Stages: []store.RoutingStage{
+			{Targets: []store.RoutingTarget{{Type: store.RoutingPlatform, TargetID: "bailian", Weight: 3}, {Type: store.RoutingAccount, TargetID: "mm01"}}},
+			{Targets: []store.RoutingTarget{{Type: store.RoutingAccount, TargetID: "ds01"}}}}}
 	must(t, s.SaveRoutingRule(ctx, r1))
-	if r1.ID == 0 {
-		t.Fatal("新增规则没写回编号")
-	}
-	r2 := &store.RoutingRule{Pattern: "*", Enabled: false, Strategy: "round_robin", SortOrder: 1,
-		Targets: []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "ds02", Weight: 2}}}
+	one := []store.RoutingStage{{Targets: []store.RoutingTarget{{Type: store.RoutingAccount, TargetID: "ds02", Weight: 1}}}}
+	r2 := &store.RoutingRule{Pattern: "*", Position: 0, Stages: one}
 	must(t, s.SaveRoutingRule(ctx, r2))
-	got, err := s.RoutingRules(ctx)
-	if err != nil || len(got) != 2 || got[0].Pattern != "deepseek-*" || got[1].Pattern != "*" ||
-		!got[0].Enabled || got[1].Enabled || len(got[0].Targets) != 2 || got[0].Targets[0].TargetID != "bailian" ||
-		got[1].Targets[0].Weight != 2 {
-		t.Fatalf("路由规则：%+v %v", got, err)
+	if r1.ID == 0 || r2.ID == 0 || r1.UpdatedAt.IsZero() {
+		t.Fatalf("新增规则要写回编号和时刻：%+v %+v", r1, r2)
 	}
-	if rev2, _ := s.Revision(ctx); rev2 != rev+2 {
-		t.Fatalf("存两条规则后修订号 %d，要 %d", rev2, rev+2)
+	if r1.Pattern != "deepseek-*" || r1.Stages[0].Targets[1].Weight != 1 || r2.OnExhausted != store.RoutingStop || r2.Strategy != "" || r2.RebindOn != "" {
+		t.Fatalf("补默认值：%+v %+v", r1, r2)
 	}
-	r1.Enabled = false
-	r1.Targets = []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "ds01"}}
+	if got, want := fmt.Sprintf("%+v", rules()), fmt.Sprintf("%+v", []store.RoutingRule{*r2, *r1}); got != want {
+		t.Fatalf("读回：\n得 %s\n要 %s", got, want)
+	}
+	r1.Enabled, r1.Stages = false, one
 	must(t, s.SaveRoutingRule(ctx, r1))
-	got, _ = s.RoutingRules(ctx)
-	if got[0].Enabled || len(got[0].Targets) != 1 || got[0].Targets[0].TargetID != "ds01" {
-		t.Fatalf("改写规则和替换目标：%+v", got[0])
+	if got := rules()[1]; got.Enabled || len(got.Stages) != 1 || got.Stages[0].Targets[0].TargetID != "ds02" {
+		t.Fatalf("改写规则：%+v", got)
 	}
-	if err := s.SaveRoutingRule(ctx, &store.RoutingRule{Pattern: "*"}); err == nil {
-		t.Fatal("模式重复应报错")
+	must(t, s.ReorderRoutingRules(ctx, []int64{r1.ID, r2.ID}))
+	if got := rules(); got[0].ID != r1.ID || got[0].Position != 0 || got[1].ID != r2.ID || got[1].Position != 1 {
+		t.Fatalf("重排后：%+v", got)
 	}
-	if err := s.SaveRoutingRule(ctx, &store.RoutingRule{ID: 999, Pattern: "x"}); !errors.Is(err, store.ErrNotFound) {
+	if now, _ := s.Revision(ctx); now != rev+4 {
+		t.Fatalf("新增两条、改写、重排，修订号 %d，要 %d", now, rev+4)
+	}
+	rev += 4
+
+	dup := &store.RoutingRule{Pattern: "*", Stages: one}
+	if err := s.SaveRoutingRule(ctx, dup); !errors.Is(err, store.ErrExists) || dup.ID != 0 {
+		t.Fatalf("模式重复：%v %+v", err, dup)
+	}
+	if err := s.SaveRoutingRule(ctx, &store.RoutingRule{ID: 999, Pattern: "x", Stages: one}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("改不存在的规则：%v", err)
 	}
-	if err := s.ReorderRoutingRules(ctx, []int64{r2.ID, r1.ID}); err != nil {
-		t.Fatal(err)
+	if err := s.SaveRoutingRule(ctx, &store.RoutingRule{Pattern: "y"}); err == nil {
+		t.Fatal("没有阶段的规则应报错")
 	}
-	got, _ = s.RoutingRules(ctx)
-	if got[0].ID != r2.ID || got[1].ID != r1.ID {
-		t.Fatalf("重排后顺序：%+v", got)
+	for _, ids := range [][]int64{{r1.ID}, {r1.ID, r1.ID}, {r1.ID, 999}} {
+		if err := s.ReorderRoutingRules(ctx, ids); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("重排的编号不对 %v：%v", ids, err)
+		}
 	}
-	if err := s.ReorderRoutingRules(ctx, []int64{r1.ID}); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("少给编号应报错：%v", err)
+	if got := rules(); got[0].ID != r1.ID || got[0].Position != 0 {
+		t.Fatalf("重排失败不能留下改了一半的：%+v", got)
 	}
-	if err := s.ReorderRoutingRules(ctx, []int64{r1.ID, r1.ID}); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("重复编号应报错：%v", err)
+	if now, _ := s.Revision(ctx); now != rev {
+		t.Fatalf("失败的不加修订号：%d → %d", rev, now)
 	}
 	must(t, s.DeleteRoutingRule(ctx, r2.ID))
 	if err := s.DeleteRoutingRule(ctx, r2.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("删不存在的规则：%v", err)
 	}
-	got, _ = s.RoutingRules(ctx)
-	if len(got) != 1 || got[0].ID != r1.ID {
+	if got := rules(); len(got) != 1 || got[0].ID != r1.ID {
 		t.Fatalf("删后剩：%+v", got)
+	}
+	if now, _ := s.Revision(ctx); now != rev+1 {
+		t.Fatalf("删规则修订号加一：%d → %d", rev, now)
+	}
+}
+
+// staleGeneration：号删了又加以后，带旧世代的停用、冷却、重置卡、套餐都不写到新号上；带新世代的照写，冷却读回带世代。
+func staleGeneration(t *testing.T, s store.Store) {
+	genOf := func() uint64 {
+		as, err := s.Accounts(ctx)
+		must(t, err)
+		return as[0].Gen
+	}
+	add(t, s, "cx01", "up-a")
+	old := genOf()
+	must(t, s.DeleteAccount(ctx, "cx01"))
+	add(t, s, "cx01", "up-a")
+	cur := genOf()
+	rev, err := s.Revision(ctx)
+	must(t, err)
+
+	write := func(gen uint64) (disable, cool error) {
+		must(t, s.SaveUsage(ctx, []store.Usage{{Account: "cx01", Gen: gen, SeenAt: at, UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 25}}}))
+		must(t, s.SaveCredits(ctx, []store.Credits{{Account: "cx01", Gen: gen, Balance: 5, HasBalance: true, BalanceAt: at}}))
+		must(t, s.SavePlans(ctx, []store.Plan{{Account: "cx01", Gen: gen, Name: "Plus", SeenAt: at}}))
+		cool = s.SaveCooldown(ctx, store.Cooldown{Account: "cx01", Gen: gen, Until: at.Add(time.Hour), Reason: "disabled"})
+		return s.DisableAccount(ctx, "cx01", gen, "disable: TOS_VIOLATION"), cool
+	}
+	read := func() string {
+		as, err := s.Accounts(ctx)
+		must(t, err)
+		cs, err := s.Cooldowns(ctx, at)
+		must(t, err)
+		cr, err := s.Credits(ctx)
+		must(t, err)
+		ps, err := s.Plans(ctx)
+		must(t, err)
+		us, err := s.Usage(ctx)
+		must(t, err)
+		return fmt.Sprintf("启用 %v 原因 %q 冷却 %d 余额 %d 套餐 %d 用量 %d", as[0].Enabled, as[0].DisabledReason, len(cs), len(cr), len(ps), len(us))
+	}
+	disable, cool := write(old)
+	if !errors.Is(disable, store.ErrNotFound) || !errors.Is(cool, store.ErrNotFound) {
+		t.Fatalf("旧世代要回 ErrNotFound：停用 %v，冷却 %v", disable, cool)
+	}
+	if got, want := read(), `启用 true 原因 "" 冷却 0 余额 0 套餐 0 用量 0`; got != want {
+		t.Fatalf("旧世代不能改新号：%s", got)
+	}
+	if r, _ := s.Revision(ctx); r != rev {
+		t.Fatal("没停用时修订号不变")
+	}
+	disable, cool = write(cur)
+	must(t, s.ClearCooldowns(ctx, "cx01", old))
+	must(t, disable)
+	must(t, cool)
+	if got, want := read(), `启用 false 原因 "disable: TOS_VIOLATION" 冷却 1 余额 1 套餐 1 用量 1`; got != want {
+		t.Fatalf("新世代照写：%s", got)
+	}
+	if cs, _ := s.Cooldowns(ctx, at); cs[0].Gen != cur {
+		t.Fatalf("冷却读回要带世代 %d：%+v", cur, cs[0])
+	}
+	if r, _ := s.Revision(ctx); r != rev+1 {
+		t.Fatal("停用修订号加一")
 	}
 }
 
@@ -1221,10 +1263,10 @@ func clearCooldowns(t *testing.T, s store.Store) {
 	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "cx01", Until: at.Add(time.Hour), Reason: "manual"}))
 	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "cx01", Model: "m1", Until: at.Add(time.Hour), Reason: "model_missing"}))
 	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "cx02", Until: at.Add(time.Hour), Reason: "manual"}))
-	must(t, s.ClearCooldowns(ctx, "cx01"))
+	must(t, s.ClearCooldowns(ctx, "cx01", 0))
 	cs, err := s.Cooldowns(ctx, at)
 	if err != nil || len(cs) != 1 || cs[0].Account != "cx02" {
 		t.Fatalf("清掉 cx01 的全部冷却后：%+v %v", cs, err)
 	}
-	must(t, s.ClearCooldowns(ctx, "not-there"))
+	must(t, s.ClearCooldowns(ctx, "not-there", 0))
 }

@@ -50,25 +50,6 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   return data as T
 }
 
-/** multipart 上传（字段 file，另加 fields）。浏览器自己写 Content-Type 和边界。 */
-async function upload<T>(path: string, file: File, fields: Record<string, string> = {}): Promise<T> {
-  const form = new FormData()
-  for (const [k, v] of Object.entries(fields)) form.set(k, v)
-  form.set("file", file)
-  const res = await fetch(base + path, { method: "POST", credentials: "same-origin", body: form })
-  const text = await res.text()
-  let data: unknown = null
-  try {
-    data = text ? JSON.parse(text) : null
-  } catch {
-    data = null
-  }
-  const message = (data as C.ErrorBody | null)?.error ?? `${res.status} ${res.statusText}`
-  if (res.status === 401) throw new AuthError(res.status, message)
-  if (!res.ok) throw new ApiError(res.status, message, data)
-  return data as T
-}
-
 const seg = encodeURIComponent
 
 /** 把对象写成查询串，空值不写。 */
@@ -117,7 +98,7 @@ export const api = {
   checkAccount: (b: C.AccountCheck) => call<C.CheckResult>("POST", "/accounts/check", b),
   previewImport: (b: C.ImportBody) => call<C.ImportRows>("POST", "/accounts/import/preview", b),
   importAccounts: (b: C.ImportBody) => call<C.ImportRows>("POST", "/accounts/import", b),
-  suggestedMap: (plugin: string, account?: string) => call<C.SuggestedMap>("GET", `/suggested-map${query({ plugin, account })}`),
+  suggestedMap: (platform: string, account?: string) => call<C.SuggestedMap>("GET", `/suggested-map${query({ platform, account })}`),
   probeAccount: (id: string) => call<C.ProbeResult>("POST", `/accounts/${seg(id)}/probe`),
   useCard: (id: string) => call<C.CardResult>("POST", `/accounts/${seg(id)}/use-card`),
   testAccount: (id: string, model?: string) => call<C.TestResult>("POST", `/accounts/${seg(id)}/test`, { model: model ?? "" } satisfies C.TestRequest),
@@ -130,27 +111,16 @@ export const api = {
   updateRoutingRule: (id: number, b: C.RoutingRuleInput) => call<C.RoutingRules>("PUT", `/routing/rules/${id}`, b),
   deleteRoutingRule: (id: number) => call<C.RoutingRules>("DELETE", `/routing/rules/${id}`),
   reorderRoutingRules: (ids: number[]) => call<C.RoutingRules>("POST", "/routing/rules/reorder", { ids }),
-  simulateRouting: (model: string) => call<C.RoutingSimulation>("POST", "/routing/simulate", { model }),
+  simulateRouting: (input: C.RoutingInput) => call<C.RoutingSimulation>("POST", "/routing/simulate", input),
 
   requests: (filter: C.RequestFilter, cursor?: string, limit = 50, summary = true) =>
     call<C.RequestPage>("GET", `/requests${query({ ...filter, cursor, limit, summary: summary ? undefined : 0 })}`),
   request: (seq: number) => call<C.RequestDetail>("GET", `/requests/${seq}`),
 
-  plugins: () => call<C.Plugins>("GET", "/plugins"),
-  sync: (plugin?: string) => call<C.Plugins>("POST", `/sync${query({ plugin })}`),
-  plugin: (name: string) => call<C.PluginDetail>("GET", `/plugins/${seg(name)}`),
-  /** replace 为真：插件名已有时替换（先不带它传，回 409 {exists, title} 时问用户）。 */
-  uploadPlugin: (file: File, replace: boolean) => upload<C.PluginVersion>("/plugins", file, replace ? { replace: "true" } : {}),
-  removePlugin: (name: string) => call<void>("DELETE", `/plugins/${seg(name)}`),
-  installPlugin: (id: string) => call<void>("POST", `/plugins/${seg(id)}/install`),
-  updatePlugin: (id: string, ch: C.PluginChange) => call<C.Plugin>("PATCH", `/plugins/${seg(id)}`, ch),
-  platforms: () => call<C.Platforms>("GET", "/platforms"),
-  harnesses: () => call<C.Harnesses>("GET", "/harnesses"),
-  saveSettings: (name: string, b: C.SettingsSave) => call<C.SettingsSaved>("PUT", `/plugins/${seg(name)}/settings`, b),
-  clientUpdates: () => call<C.ClientUpdates>("GET", "/client-updates"),
-  saveClientUpdates: (value: C.UpdateSource[] | null, base: string) => call<{ base: string }>("PUT", "/client-updates", { value, base }),
-  checkUpdates: () => call<{ rows: C.UpdateRow[] }>("POST", "/client-updates/check"),
-  pluginLog: () => call<{ entries: C.PluginLogEntry[] }>("GET", "/plugins/log"),
+  types: () => call<C.Types>("GET", "/types"),
+  typeDetail: (kind: C.TypeKind, name: string) => call<C.TypeDetail>("GET", `/types/${seg(kind)}/${seg(name)}`),
+  saveSettings: (kind: C.TypeKind, name: string, b: C.SettingsSave) => call<C.SettingsSaved>("PUT", `/types/${seg(kind)}/${seg(name)}/settings`, b),
+  sync: (platform?: string) => call<C.Types>("POST", `/sync${query({ platform })}`),
 
   users: () => call<C.Users>("GET", "/users"),
   addUser: (u: C.NewUser) => call<{ name: string }>("POST", "/users", u),
@@ -164,8 +134,6 @@ export const api = {
   deleteKey: (name: string) => call<void>("DELETE", `/keys/${seg(name)}`),
 
   config: () => call<C.ConfigStatus>("GET", "/config"),
-  converters: () => call<C.Converters>("GET", "/converters"),
-  compile: () => call<C.CompileStatus>("GET", "/compile"),
 
   version: () => call<C.SystemVersion>("GET", "/system/version"),
   checkVersion: (force = false) => call<C.VersionCheck>("GET", `/system/check-updates${force ? "?force=true" : ""}`),

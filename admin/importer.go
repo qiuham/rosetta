@@ -26,14 +26,14 @@ type importSource struct {
 }
 
 // importBody 是预览和导入两个接口的正文。
-// plugin 是加号对话框里选的插件：只给 rosetta 自己的凭据用（它不写插件），CPA、sub2api 的号按内容认插件。
+// platform 是加号对话框里选的平台：只给 rosetta 自己的凭据用（它不写平台），CPA、sub2api 的号按内容认平台。
 // names 是用户在预览表里改的名字（键是预览的 key）；skip 是用户去掉的号（预览的 key）。
-// 例：{"plugin":"openai","sources":[{"name":"auths.zip","data":"UEsDB…"}],"names":{"auths.zip/claude-a.json":"cc01"},"skip":[]}。
+// 例：{"platform":"openai","sources":[{"name":"auths.zip","data":"UEsDB…"}],"names":{"auths.zip/claude-a.json":"cc01"},"skip":[]}。
 type importBody struct {
-	Plugin  string            `json:"plugin"`
-	Sources []importSource    `json:"sources"`
-	Names   map[string]string `json:"names"`
-	Skip    []string          `json:"skip"`
+	Platform string            `json:"platform"`
+	Sources  []importSource    `json:"sources"`
+	Names    map[string]string `json:"names"`
+	Skip     []string          `json:"skip"`
 }
 
 // 每个号的结果。预览里是“会怎么做”，导入后是“做了什么”（写库失败的改成 fail）。
@@ -41,29 +41,27 @@ const (
 	actionAdd    = "add"    // 新号
 	actionUpdate = "update" // 认出是已有的号（照重复登录的规矩），只换令牌
 	actionSkip   = "skip"   // 跳过：用户去掉的、这次上传里重复的、已有同一个 key 的、zip 里不是 .json 的
-	actionFail   = "fail"   // 失败：认不出、缺令牌、没有对应的插件、名字不合规矩、设置查不过
+	actionFail   = "fail"   // 失败：认不出、缺令牌、没有对应的平台、名字不合规矩、设置查不过
 )
 
 // importRow 是预览表、结果表的一行。不含令牌。
-// 例：{"key":"auths.zip/claude-a.json","format":"cpa","plugin":"anthropic","auth":"oauth","name":"claude-a",
+// 例：{"key":"auths.zip/claude-a.json","format":"cpa","platform":"anthropic","auth":"oauth","name":"claude-a",
 // "email":"a@example.com","action":"add","account":"claude-a","carried":[{"from":"proxy_url","to":"proxy"}],
 // "dropped":[{"field":"prefix","reason":"rosetta 不按模型名前缀挑号"}]}。
 type importRow struct {
-	Key     string    `json:"key"`
-	Format  string    `json:"format"` // rosetta、cpa、sub2api；认不出时为空
-	Plugin  string    `json:"plugin"`
-	Auth    string    `json:"auth"`
-	Name    string    `json:"name"` // 新号的名字（能改）；更新时是已有的号
-	Email   string    `json:"email"`
-	Action  string    `json:"action"`
-	Account string    `json:"account"` // 新号的名字或被更新的号
-	Reason  string    `json:"reason,omitempty"`
-	Carried []carried `json:"carried"`
-	Dropped []dropped `json:"dropped"`
+	Key      string    `json:"key"`
+	Format   string    `json:"format"`   // rosetta、cpa、sub2api；认不出时为空
+	Platform string    `json:"platform"` // 认不出时为空
+	Auth     string    `json:"auth"`
+	Name     string    `json:"name"` // 新号的名字（能改）；更新时是已有的号
+	Email    string    `json:"email"`
+	Action   string    `json:"action"`
+	Account  string    `json:"account"` // 新号的名字或被更新的号
+	Reason   string    `json:"reason,omitempty"`
+	Carried  []carried `json:"carried"`
+	Dropped  []dropped `json:"dropped"`
 	// Renamed 为真表示名字不是原名：原名不合规矩换了字，或重名加了后缀。
 	Renamed bool `json:"renamed"`
-	// Platform 是认出的平台（例 sub2api 的 deepseek 号记 deepseek，认不出记 other）；插件只有一个平台时为空。
-	Platform string `json:"platform"`
 }
 
 type importReply struct {
@@ -76,7 +74,7 @@ const maxImport = 16 << 20
 func (a *Admin) readImport(w http.ResponseWriter, r *http.Request) (importBody, bool) {
 	var b importBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxImport)).Decode(&b); err != nil {
-		writeError(w, http.StatusBadRequest, `正文要是 JSON：{"plugin", "sources": [{"name", "data"}], "names", "skip"}（最大 16 MB）`)
+		writeError(w, http.StatusBadRequest, `正文要是 JSON：{"platform", "sources": [{"name", "data"}], "names", "skip"}（最大 16 MB）`)
 		return b, false
 	}
 	if len(b.Sources) == 0 {
@@ -137,8 +135,8 @@ func (a *Admin) importAccounts(w http.ResponseWriter, r *http.Request) {
 
 // plan 认出上传的每个号，定每个号怎么做（rows 和 items 一一对应）：
 //  1. 用户去掉的、zip 里不是 .json 的：跳过；认不出、缺令牌的：失败。
-//  2. 登录号先按身份找已有的号（同一个插件，邮箱相同、账号编号和组织不冲突，sameAccount，同网页重新登录）：找到就更新；
-//     和这次上传里前面的号是同一个号的跳过。API key 号：同一个插件里已有同一个 key 的跳过。
+//  2. 登录号先按身份找已有的号（同一个平台，邮箱相同、账号编号和组织不冲突，sameAccount，同网页重新登录）：找到就更新；
+//     和这次上传里前面的号是同一个号的跳过。API key 号：同一个平台里已有同一个 key 的跳过。
 //  3. 新号起名：用户改过的用用户的；否则原名换掉不许的字，和已有的号、前面的新号重名时加 -2、-3……
 //  4. 新号和加号同一套检查（Deps.CheckNew）。带过来的设置查不过的，不带它（列进“没带过来的字段”）再查；别的问题算失败。
 func (a *Admin) plan(ctx context.Context, b importBody) ([]importItem, []importRow, error) {
@@ -148,7 +146,7 @@ func (a *Admin) plan(ctx context.Context, b importBody) ([]importItem, []importR
 		if name == "" {
 			name = "粘贴"
 		}
-		items = append(items, parseSource(name, s.Data, b.Plugin)...)
+		items = append(items, parseSource(name, s.Data, b.Platform)...)
 	}
 	uniqueKeys(items)
 	p := planner{a: a, b: b, creds: map[string]store.Credential{}, taken: map[string]bool{}}
@@ -183,30 +181,10 @@ type planner struct {
 // decide 定第 i 个号怎么做，写进 rows[i]。
 func (p *planner) decide(ctx context.Context, items []importItem, rows []importRow, i int) error {
 	it, row := &items[i], &rows[i]
-	// 插件：CPA、sub2api 的号认出的是插件类型（例 openai），对话框选的是插件编号：都换成本程序里那个插件的编号；
-	// 平台按插件的平台认（GuessPlatform；sub2api 号先记了它的平台名）。只认出平台的号（sub2api 的 API Key 号，例 deepseek）
-	// 挂适用这个平台的第一个插件；没有插件适用时不导入，原因“暂无插件”。
-	plugins := p.a.d.Plugins()
-	if it.Acct.Plugin == "" && it.Fail == "" {
-		j := slices.IndexFunc(plugins, func(d PluginDoc) bool {
-			return slices.ContainsFunc(d.Platforms, func(pf PlatformDoc) bool { return pf.Name == it.Acct.Platform })
-		})
-		if j < 0 {
-			it.Fail = NoPlugin
-		} else {
-			it.Acct.Plugin = plugins[j].ID
-			if fs := plugins[j].Formats; len(fs) == 0 {
-				it.Acct.Format = ""
-			} else if !slices.Contains(fs, it.Acct.Format) {
-				it.Acct.Format = fs[0]
-			}
-		}
+	if it.Skip == "" && it.Fail == "" {
+		it.Fail = p.a.fitPlatform(it)
 	}
-	if j := slices.IndexFunc(plugins, func(d PluginDoc) bool { return d.ID == it.Acct.Plugin || d.Type == it.Acct.Plugin }); j >= 0 {
-		d := plugins[j]
-		it.Acct.Plugin, it.Acct.Platform = d.ID, GuessPlatform(d, it.Acct.Platform)
-	}
-	*row = importRow{Key: it.Key, Format: it.Format, Plugin: it.Acct.Plugin, Auth: string(it.Acct.Auth), Email: it.Cred.Email,
+	*row = importRow{Key: it.Key, Format: it.Format, Platform: it.Acct.Platform, Auth: string(it.Acct.Auth), Email: it.Cred.Email,
 		Carried: []carried{}, Dropped: []dropped{}}
 	switch {
 	case it.Skip != "":
@@ -219,7 +197,6 @@ func (p *planner) decide(ctx context.Context, items []importItem, rows []importR
 		row.Action, row.Reason = actionSkip, "未选择"
 		return nil
 	}
-	row.Platform = it.Acct.Platform
 	if who, why := existing(it, p.accts, p.creds); who != "" {
 		row.Name, row.Account = who, who
 		if why == actionUpdate {
@@ -237,6 +214,23 @@ func (p *planner) decide(ctx context.Context, items []importItem, rows []importR
 	return p.addNew(ctx, it, row)
 }
 
+// fitPlatform 查认出的平台在本程序里、收这种认证方式，返回不能导入的原因（能导入是空串）；再按平台补格式：
+// 只有一种格式的平台不写；sub2api 的格式平台没有时用平台的第一种。
+func (a *Admin) fitPlatform(it *importItem) string {
+	d, ok := a.typeDoc(KindPlatform, it.Acct.Platform)
+	switch {
+	case !ok:
+		return "暂不支持平台 " + it.Acct.Platform
+	case !slices.Contains(d.Auths, it.Acct.Auth):
+		return fmt.Sprintf("平台 %s 不支持 %s 账号", d.Title, it.Acct.Auth)
+	case len(d.Formats) == 1:
+		it.Acct.Format = ""
+	case it.Format == formatSub2api && len(d.Formats) > 1 && !slices.Contains(d.Formats, it.Acct.Format):
+		it.Acct.Format = d.Formats[0]
+	}
+	return ""
+}
+
 // addNew 给新号起名、查一遍（checkImport），过了记成 add。
 func (p *planner) addNew(ctx context.Context, it *importItem, row *importRow) error {
 	if n, ok := p.b.Names[it.Key]; ok {
@@ -246,7 +240,7 @@ func (p *planner) addNew(ctx context.Context, it *importItem, row *importRow) er
 			return nil
 		}
 	} else {
-		row.Name = freeName(cleanName(it.Name), it.Acct.Plugin, p.taken)
+		row.Name = freeName(cleanName(it.Name), it.Acct.Platform, p.taken)
 		row.Renamed = row.Name != it.Name
 	}
 	problems, err := p.a.checkImport(ctx, row.Name, it)
@@ -265,10 +259,10 @@ func (p *planner) addNew(ctx context.Context, it *importItem, row *importRow) er
 }
 
 // existing 找这个号在库里是不是已经有了。登录号按身份认（sameAccount），回号名和 actionUpdate；
-// API key 号同一个插件里已有同一个 key，回号名和跳过的原因。都不是回空串。
+// API key 号同一个平台里已有同一个 key，回号名和跳过的原因。都不是回空串。
 func existing(it *importItem, accts []store.Account, creds map[string]store.Credential) (string, string) {
 	for _, x := range accts {
-		if x.Plugin != it.Acct.Plugin || (x.Auth == account.AuthAPIKey) != (it.Acct.Auth == account.AuthAPIKey) {
+		if x.Platform != it.Acct.Platform || (x.Auth == account.AuthAPIKey) != (it.Acct.Auth == account.AuthAPIKey) {
 			continue
 		}
 		c, ok := creds[x.ID]
@@ -283,10 +277,10 @@ func existing(it *importItem, accts []store.Account, creds map[string]store.Cred
 	return "", ""
 }
 
-// sameInBatch 找这次上传里前面要新加的号有没有和 it 是同一个号（同一个插件；登录号身份相同，API key 号 key 相同），回它的名字。
+// sameInBatch 找这次上传里前面要新加的号有没有和 it 是同一个号（同一个平台；登录号身份相同，API key 号 key 相同），回它的名字。
 func sameInBatch(prev []importItem, rows []importRow, it *importItem) string {
 	for i, p := range prev {
-		if rows[i].Action != actionAdd || p.Acct.Plugin != it.Acct.Plugin || p.Acct.Auth != it.Acct.Auth {
+		if rows[i].Action != actionAdd || p.Acct.Platform != it.Acct.Platform || p.Acct.Auth != it.Acct.Auth {
 			continue
 		}
 		if it.Acct.Auth == account.AuthAPIKey && p.Cred.AccessToken == it.Cred.AccessToken ||
@@ -362,10 +356,10 @@ func settingsOf(it *importItem, why string) []dropped {
 	return append(out, it.Dropped...)
 }
 
-// freeName 起一个没人用的名字：base 空时用插件名；重名时加 -2、-3……
-func freeName(base, plugin string, taken map[string]bool) string {
+// freeName 起一个没人用的名字：base 空时用平台名；重名时加 -2、-3……
+func freeName(base, platform string, taken map[string]bool) string {
 	if base == "" {
-		base = plugin
+		base = platform
 	}
 	if !taken[base] {
 		return base

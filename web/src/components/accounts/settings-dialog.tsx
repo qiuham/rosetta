@@ -3,8 +3,7 @@ import { LogInIcon, RefreshCwIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { LoadError } from "@/components/states"
-import { AuthTag, PlatformTag } from "@/components/plugin-tag"
-import { PluginID } from "@/components/plugins/plugin-id"
+import { AuthTag, PlatformTag } from "@/components/platform-tag"
 import { TableFrame } from "@/components/data-table"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
@@ -15,35 +14,52 @@ import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AccountForm } from "@/components/accounts/account-form"
 import { ChangeList, changedItems, fillOriginals, inheritedOf, pruneLayer, type JSONSchema, type Layer } from "@/components/options-form"
-import { changesOf, converterOf, draftOf, type AccountDraft, type Change } from "@/components/accounts/draft"
-import { api, type Account, type AccountSettings, type Plugin, type Problem } from "@/api/client"
+import { changesOf, draftOf, type AccountDraft, type Change } from "@/components/accounts/draft"
+import { api, type Account, type AccountSettings, type Problem } from "@/api/client"
+import { converterOf, usePlatformDetail } from "@/components/accounts/platform"
+import { platformDoc, platformLabel } from "@/lib/vendor"
+import { href } from "@/lib/router"
 import { useGuard, useLoad } from "@/hooks/use-load"
 import { credentialText, formatShort, formatTime } from "@/lib/format"
 
 export type SettingsTab = "basic" | "models" | "credential"
 
 /**
- * “设置”标签：和加号第 3 步同一套表单（AccountForm），插件和认证方式只读；空着的项用上一层（插件设置、默认值）的值。
+ * “平台默认设置”：到接入设置页的这个平台（第 2 层），号的设置里空着的项用它的值。
+ * 账号页标签栏选中一个平台时、号的设置对话框里各一个；在对话框里点它先把对话框关掉再走。
+ */
+export function PlatformSettingsLink({ platform, className, onLeave }: { platform: string; className?: string; onLeave?: () => void }) {
+  return (
+    <Button variant="link" size="xs" className={className} nativeButton={false} onClick={onLeave}
+      render={<a href={href("/settings", { kind: "platform", type: platform })} />}>平台默认设置</Button>
+  )
+}
+
+/**
+ * “设置”标签：和加号第 3 步同一套表单（AccountForm），平台和认证方式只读（建号后不能改），旁边一个链接去改平台的默认设置；
+ * 空着的项用上一层（平台设置、默认值）的值。选项说明按需读平台详情（usePlatformDetail）。
  * 保存：先查（POST /accounts/check，和 PATCH 同一套检查），不过就不写；过了显示改了哪几项（改前、改后），确认后才 PATCH，
  * 只发改了的项。
  */
-function SettingsTab({ account: a, plugin, onSaved }: { account: Account; plugin: Plugin | undefined; onSaved: () => void }) {
+function SettingsTab({ account: a, onSaved, onLeave }: { account: Account; onSaved: () => void; onLeave: () => void }) {
   const guard = useGuard()
-  const { data: convs } = useLoad(api.converters)
+  const { detail, error: detailError, retry } = usePlatformDetail(a.platform)
   const [draft, setDraft] = React.useState<AccountDraft>(() => draftOf(a))
   const [problems, setProblems] = React.useState<Problem[]>([])
-  const [confirm, setConfirm] = React.useState<{ patch: AccountSettings; changes: Change[] } | null>(null)
+  const [confirm, setConfirm] = React.useState<{ patch: AccountSettings; changes: Change[]; removed: string[] } | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState("")
-  if (!plugin) return <p className="text-sm text-muted-foreground">平台 {a.platform || "-"} 不可用</p>
-  const converter = converterOf(convs?.converters ?? [], plugin, a.auth, draft.format)
+  const type = platformDoc(a.platform)
+  if (!type) return <p className="text-sm text-muted-foreground">平台 {platformLabel(a.platform) || "-"} 不可用</p>
+  if (!detail) return detailError ? <LoadError message={detailError} onRetry={retry} /> : <Skeleton className="h-40 w-full" />
+  const converter = converterOf(detail, a.auth, draft.format)
   const schema = converter?.schema as JSONSchema | undefined
-  const inherited: Layer = fillOriginals(inheritedOf(schema, converter?.defaults, plugin.settings.options), converter?.originals)
-  // 设置项（options）改了哪几项：每项一个 diff，和插件详情页的保存确认框同一种样子。
+  const inherited: Layer = fillOriginals(inheritedOf(schema, converter?.defaults, detail.settings.value), converter?.originals)
+  // 设置项（options）改了哪几项：每项一个 diff，和平台设置页的保存确认框同一种样子。
   const optionChanges = confirm && schema ? changedItems(schema, inherited, a.settings ?? {}, draft.options) : []
   const review = async () => {
     setError("")
-    // 表单里改的：只留和上一层（插件设置、默认值）不一样的
+    // 表单里改的：只留和上一层（平台设置、默认值）不一样的
     const clean = schema ? { ...draft, options: pruneLayer(schema, draft.options, inherited) } : draft
     const d = changesOf(a, clean)
     if (d.changes.length === 0) {
@@ -54,7 +70,11 @@ function SettingsTab({ account: a, plugin, onSaved }: { account: Account; plugin
     try {
       const r = await guard(() => api.checkAccount({ id: a.id, ...d.patch }))
       setProblems(r.problems)
-      if (r.ok) setConfirm(d)
+      if (r.ok) {
+        const newProps = (converter?.schema as JSONSchema | undefined)?.properties ?? {}
+        const removed = Object.keys(a.settings ?? {}).filter((k) => !(k in newProps))
+        setConfirm({ ...d, removed })
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -98,6 +118,7 @@ function SettingsTab({ account: a, plugin, onSaved }: { account: Account; plugin
           </Table>
         </TableFrame> : null}
         {optionChanges.length ? <ChangeList changes={optionChanges} /> : null}
+        {confirm.removed.length ? <p className="text-sm text-amber-700 dark:text-amber-400" data-removed-options={confirm.removed.join(",")}>新格式不支持、将移除的设置：{confirm.removed.join("、")}</p> : null}
         {error ? <p className="text-sm break-words text-destructive">{error}</p> : null}
         <div className="flex gap-2">
           <Button variant="outline" onClick={() => setConfirm(null)}>返回</Button>
@@ -109,14 +130,11 @@ function SettingsTab({ account: a, plugin, onSaved }: { account: Account; plugin
   return (
     <div className="flex flex-col gap-4">
       <dl className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-2 text-sm">
-        <dt className="text-muted-foreground">平台</dt><dd className="flex items-center gap-2"><PlatformTag platform={a.platform} /><span className="text-xs text-muted-foreground">不可修改</span></dd>
-        <dt className="text-muted-foreground">插件</dt>
-        <dd className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1" data-account-plugin={a.plugin}>
-          <span className="font-medium">{plugin.name}</span><PluginID id={a.plugin} />
-        </dd>
-        <dt className="text-muted-foreground">认证方式</dt><dd><AuthTag auth={a.auth} /></dd>
+        <dt className="text-muted-foreground">平台</dt>
+        <dd className="flex flex-wrap items-center gap-2"><PlatformTag platform={a.platform} /><PlatformSettingsLink platform={a.platform} onLeave={onLeave} /></dd>
+        <dt className="text-muted-foreground">认证方式</dt><dd className="flex items-center gap-2"><AuthTag auth={a.auth} />{a.format ? <span className="text-xs text-muted-foreground">{a.format}</span> : null}</dd>
       </dl>
-      <AccountForm mode="edit" plugin={plugin} converter={converter} draft={draft} onDraft={(d) => { setDraft(d); setProblems([]) }}
+      <AccountForm mode="edit" type={type} detail={detail} converter={converter} draft={draft} onDraft={(d) => { setDraft(d); setProblems([]) }}
         problems={problems} />
       {error ? <p className="text-sm break-words text-destructive">{error}</p> : null}
       <div className="flex gap-2">
@@ -204,9 +222,8 @@ function CredentialTab({ account: a, onRelogin }: { account: Account; onRelogin:
 }
 
 /** 一个号的设置弹窗：设置（同加号的表单）、模型、凭据三个标签。 */
-export function SettingsDialog({ account, plugins, tab, onTab, onOpenChange, onSaved, onRelogin }: {
+export function SettingsDialog({ account, tab, onTab, onOpenChange, onSaved, onRelogin }: {
   account: Account | null
-  plugins: Plugin[]
   tab: SettingsTab
   onTab: (t: SettingsTab) => void
   onOpenChange: (open: boolean) => void
@@ -231,8 +248,7 @@ export function SettingsDialog({ account, plugins, tab, onTab, onOpenChange, onS
                 <TabsTrigger value="credential">凭证</TabsTrigger>
               </TabsList></div>
               <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                <TabsContent value="basic"><SettingsTab key={`${account.id}-${account.options}-${account.proxy}-${account.disable_cooling}`} account={account}
-                  plugin={plugins.find((p) => p.id === account.plugin)} onSaved={onSaved} /></TabsContent>
+                <TabsContent value="basic"><SettingsTab key={`${account.id}-${account.options}-${account.proxy}-${account.disable_cooling}`} account={account} onSaved={onSaved} onLeave={() => onOpenChange(false)} /></TabsContent>
                 <TabsContent value="models"><ModelsTab account={account} /></TabsContent>
                 <TabsContent value="credential"><CredentialTab account={account} onRelogin={() => onRelogin(account)} /></TabsContent>
               </div>

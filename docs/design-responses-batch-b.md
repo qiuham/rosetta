@@ -64,7 +64,7 @@ Codex 官方组装的现有行为不变，不再依赖通用 Responses 默认：
 ### SDK 破坏性变化（与 Batch A 一起记升级说明）
 
 - 删除导出：`responses.NormalizeSchema`、`responses.Encoder.DropUnsent`、`responses.Encoder.Effort`（收回私有）。仓内只有 `conv/codex` 调用，全部迁移；不保留转发入口。
-- 不新建 profile 框架，不给每个字段加开关；后续有真实兼容端点差异再扩插件选项。`EncodeOptions` 仍为空。
+- 不新建 profile 框架，不给每个字段加开关；后续有真实兼容端点差异再扩转换器选项。`EncodeOptions` 仍为空。
 
 ## 三、通用 Responses 边界确认
 

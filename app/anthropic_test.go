@@ -21,18 +21,17 @@ import (
 	"rosetta/store"
 	"rosetta/store/sqlite"
 	"rosetta/testsupport/fakeapi"
-	"rosetta/testsupport/pluginids"
 )
 
 // 经 app 组装的端到端测试：Claude Code 格式的请求发给假 Anthropic（apikey 号、oauth 号）和假 DeepSeek（两种地址）。
 // 令牌和 key 全是假值。
 
-// errOpts 是插件设置里另加的选项：上游回 401 时凭据算失效，刷新后同一个号再发一次（以前的 401 规则；api key 号刷新回“不刷新”，
+// errOpts 是平台设置里另加的选项：上游回 401 时凭据算失效，刷新后同一个号再发一次（以前的 401 规则；api key 号刷新回“不刷新”，
 // 核心摘除这个号、换号）。客户端的 anthropic-version、anthropic-beta 由转换器从原件转、oauth 号再补 oauth 值，
-// 所以 oauth 号和 apikey 号能用同一个插件设置。
+// 所以 oauth 号和 apikey 号能用同一个平台设置。
 const errOpts = `{errors: [{status: 401, signal: credential_invalid}]}`
 
-// apiEnv 是一套端到端环境：一个假上游（fakeapi）、一个插件的插件设置、数据库里的号。
+// apiEnv 是一套端到端环境：一个假上游（fakeapi）、一个平台的平台设置、数据库里的号。
 type apiEnv struct {
 	t   *testing.T
 	fa  *fakeapi.Server
@@ -52,13 +51,13 @@ type apiAccount struct {
 	key string
 }
 
-// newAPIEnv 建环境。settings 是 plugin_settings 里的一项（插件名: {...} 的流式写法，{base} 换成假服务的地址），
-// 插件要是 anthropic 或 deepseek，号都用这个插件；
+// newAPIEnv 建环境。settings 是 platforms 里的一项（平台名: {...} 的流式写法，{base} 换成假服务的地址），
+// 平台要是 anthropic 或 deepseek，号都用这个平台；
 // syntheticExtras 是合成的 subscriber_extras 资源（anthropic-sub 第 1 层默认的资源名；真的原文是官方提示，不进仓库）。
 const syntheticExtras = `{"tools":{"cli":[{"name":"Artifact","description":"synthetic","input_schema":{"type":"object"}}]},` +
 	`"user_email":"<system-reminder>email {email}</system-reminder>"}`
 
-// opts 不空时是另加的选项（流式写法 {...}），并进这个插件的插件设置。
+// opts 不空时是另加的选项（流式写法 {...}），并进这个平台的平台设置。
 func newAPIEnv(t *testing.T, settings, opts string, accts ...apiAccount) *apiEnv {
 	t.Helper()
 	keys := []string{"test-api-key"}
@@ -73,9 +72,9 @@ func newAPIEnv(t *testing.T, settings, opts string, accts ...apiAccount) *apiEnv
 	if opts != "" {
 		settings = strings.TrimSuffix(settings, "}") + ", " + strings.TrimSuffix(strings.TrimPrefix(opts, "{"), "}") + "}"
 	}
-	plugin, _, _ := strings.Cut(settings, ":")
+	platform, _, _ := strings.Cut(settings, ":")
 	w.write("resources/claude-code/2.1.358/subscriber-extras.json", syntheticExtras)
-	w.write("rosetta.yaml", "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n  "+settings+
+	w.write("rosetta.yaml", "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplatforms:\n  "+settings+
 		"\nlimits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s}\n")
 	ctx := context.Background()
 	st, err := sqlite.Open(ctx, filepath.Join(w.dir, "data", "rosetta.db"))
@@ -94,10 +93,10 @@ func newAPIEnv(t *testing.T, settings, opts string, accts ...apiAccount) *apiEnv
 			c = store.Credential{AccessToken: "test-oauth-access-0", RefreshToken: "test-oauth-refresh-0", ExpiresAt: time.Now().Add(time.Hour), State: store.StateOK}
 			e.fa.AddOAuth(c.AccessToken, c.RefreshToken)
 		}
-		must(t, st.AddAccount(ctx, store.Account{ID: a.id, Plugin: plugin, Auth: a.auth, Format: a.format, Platform: a.platform, Enabled: true}, c))
+		must(t, st.AddAccount(ctx, store.Account{ID: a.id, Platform: platform, Auth: a.auth, Format: a.format, Enabled: true}, c))
 	}
 	_ = st.Close()
-	pluginids.Seed(t, w.dir)
+
 	gw, err := app.New(w.dir, app.Options{Poll: -1})
 	if err != nil {
 		t.Fatal(err)
@@ -489,14 +488,14 @@ func TestClaudeToResponsesThinkingFields(t *testing.T) {
 	}
 }
 
-// 模型清单：插件 anthropic 拉清单时 oauth 号默认身份的 User-Agent 用转换器照的版本号（official.yaml 的 2.1.358）。
+// 模型清单：平台 anthropic 拉清单时 oauth 号默认身份的 User-Agent 用转换器照的版本号（official.yaml 的 2.1.358）。
 func TestAnthropicSync(t *testing.T) {
 	e := newAPIEnv(t, `anthropic: {base_url: "{base}", token_url: "{base}/v1/oauth/token"}`,
 		errOpts, apiAccount{id: "cc01", auth: account.AuthOAuth})
-	if _, err := e.gw.Catalog.Sync(context.Background(), pluginids.Anthropic); err != nil {
+	if _, err := e.gw.Catalog.Sync(context.Background(), "anthropic"); err != nil {
 		t.Fatal(err)
 	}
-	if ms, _ := e.gw.Catalog.AccountModels(account.Account{ID: "cc01", Plugin: pluginids.Anthropic}); !slices.Contains(ms, "claude-opus-4-6") {
+	if ms, _ := e.gw.Catalog.AccountModels(account.Account{ID: "cc01", Platform: "anthropic"}); !slices.Contains(ms, "claude-opus-4-6") {
 		t.Fatal("模型清单没拉到")
 	}
 	if status, _, got := e.post(claudeCodeBody("claude-opus-4-6", false)); status != 200 {
@@ -518,15 +517,15 @@ func TestAnthropicSync(t *testing.T) {
 func TestCompatibleSync(t *testing.T) {
 	ds := newAPIEnv(t, `deepseek: {base_url: "{base}"}`, "",
 		apiAccount{id: "ds01", auth: account.AuthAPIKey, format: "responses"})
-	if _, err := ds.gw.Catalog.Sync(context.Background(), pluginids.DeepSeek); err != nil {
+	if _, err := ds.gw.Catalog.Sync(context.Background(), "deepseek"); err != nil {
 		t.Fatal(err)
 	}
-	if ms, _ := ds.gw.Catalog.AccountModels(account.Account{ID: "ds01", Plugin: pluginids.DeepSeek}); !slices.Contains(ms, "claude-haiku-4-5") {
+	if ms, _ := ds.gw.Catalog.AccountModels(account.Account{ID: "ds01", Platform: "deepseek"}); !slices.Contains(ms, "claude-haiku-4-5") {
 		t.Error("compatible 的模型清单没拉到")
 	}
 }
 
-// oauth 号和 apikey 号用同一个插件：两个号都挑得到，各自的鉴权头和 anthropic-beta 都对。
+// oauth 号和 apikey 号用同一个平台：两个号都挑得到，各自的鉴权头和 anthropic-beta 都对。
 // 同一个会话粘在同一个号上，所以换着会话发，直到两种号都用过（最多 16 个会话）。
 func TestAnthropicMixedAccounts(t *testing.T) {
 	e := newAPIEnv(t, `anthropic: {base_url: "{base}", token_url: "{base}/v1/oauth/token", models: ["claude-*"]}`, errOpts,

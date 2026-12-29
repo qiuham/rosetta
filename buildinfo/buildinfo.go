@@ -9,8 +9,7 @@ import (
 )
 
 // versionText 是版本号（例 v0.1.0）。仓库里是 dev；发布（.github/workflows/release.yml）和构建镜像（Dockerfile）时
-// 先把版本号写进 version.txt 再编译。写在源码里而不是 -ldflags：容器里装插件后重新编译（docs/compile.md）用的是同一份源码，
-// 编出来的程序版本号不丢。
+// 先把版本号写进 version.txt 再编译。
 //
 //go:embed version.txt
 var versionText string

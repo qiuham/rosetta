@@ -3,24 +3,25 @@ package app
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"rosetta/account"
+	"rosetta/admin"
 	"rosetta/pool"
 	"rosetta/sdk/llm"
 	"rosetta/store"
 	"rosetta/store/sqlite"
 	"rosetta/testsupport/fakeapi"
-
-	"rosetta/testsupport/pluginids"
 )
 
 // routeEnv 是路由测试的环境：兼容接口的几个号，各自的地址是假上游下面不同的路径（从路径看出挑中了哪个号）。
@@ -42,7 +43,7 @@ func newRouteEnv(t *testing.T, settings string, accts ...routeAccount) *routeEnv
 	t.Helper()
 	e := &routeEnv{t: t, fa: fakeapi.New(t, "test-api-key")}
 	dir := t.TempDir()
-	conf := "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n  compatible: " + settings + "\n" +
+	conf := "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplatforms:\n  deepseek: " + settings + "\n" +
 		"limits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s}\n"
 	if err := os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
@@ -61,35 +62,25 @@ func newRouteEnv(t *testing.T, settings string, accts ...routeAccount) *routeEnv
 	must(st.AddUser(ctx, store.User{Name: "tester", Enabled: true}))
 	must(st.AddKey(ctx, store.Key{Name: "tester", SHA256: sha256.Sum256([]byte("test-client-key")), User: "tester"}))
 	for i, a := range accts {
-		must(st.AddAccount(ctx, store.Account{ID: a.id, Plugin: "deepseek", Auth: account.AuthAPIKey, Format: "responses",
+		must(st.AddAccount(ctx, store.Account{ID: a.id, Platform: "deepseek", Auth: account.AuthAPIKey, Format: "responses",
 			BaseURL: e.fa.URL + "/" + a.id, Options: a.options, Enabled: true,
 			CreatedAt: time.Now().Add(time.Duration(i) * time.Millisecond)},
 			store.Credential{AccessToken: "test-api-key", State: store.StateOK}))
 	}
 	rule := &store.RoutingRule{Pattern: "*", Enabled: true, Strategy: "round_robin"}
-	byTier := map[int][]string{}
 	for _, a := range accts {
-		byTier[a.tier] = append(byTier[a.tier], a.id)
-	}
-	for tier := range 2 {
-		for seq, id := range byTier[tier] {
-			rule.Targets = append(rule.Targets, store.RoutingTarget{Tier: tier, Seq: seq, Type: store.RoutingAccount, TargetID: id, Weight: 1})
+		for len(rule.Stages) <= a.tier {
+			rule.Stages = append(rule.Stages, store.RoutingStage{})
 		}
+		st := &rule.Stages[a.tier]
+		st.Targets = append(st.Targets, store.RoutingTarget{Type: store.RoutingAccount, TargetID: a.id, Weight: 1})
 	}
-	// 超过 1 的旧测试层（cat 的 5）归到最后一层之后：按最小层用，只有它能接时才用。
-	for tier, ids := range byTier {
-		if tier < 2 {
-			continue
-		}
-		for seq, id := range ids {
-			rule.Targets = append(rule.Targets, store.RoutingTarget{Tier: 2, Seq: seq, Type: store.RoutingAccount, TargetID: id, Weight: 1})
-		}
-	}
+	rule.Stages = slices.DeleteFunc(rule.Stages, func(s store.RoutingStage) bool { return len(s.Targets) == 0 })
 	if len(accts) > 0 {
 		must(st.SaveRoutingRule(ctx, rule))
 	}
 	_ = st.Close()
-	pluginids.Seed(t, dir)
+
 	e.g, err = New(dir, Options{Poll: -1})
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +144,7 @@ func TestRouting(t *testing.T) {
 		{"deep-x", "p0a p0b p0a p0b"}, // 白名单；第 0 层两个号轮流，第 1 层的 p1 不用
 		{"deep-banned", "p0b p0b"},    // p0a 排除了它
 		{"other-1", "p1 p1"},          // 只有第 1 层的 p1 接
-		{"alias-foo", "p0a p0b"},      // 插件设置的别名：换成 deep-x，第 0 层接
+		{"alias-foo", "p0a p0b"},      // 平台设置的别名：换成 deep-x，第 0 层接
 		{"deep-x", "p0a p0b"},         // 轮流接着上一轮
 	} {
 		if got := e.seq(c.model, len(strings.Fields(c.want))); got != c.want {
@@ -170,7 +161,7 @@ func TestRouting(t *testing.T) {
 		t.Errorf("清单没拉到：%d %s", status, body)
 	}
 	// 拉到清单以后按清单接；排除的不接。
-	if _, err := e.g.Catalog.Sync(context.Background(), pluginids.DeepSeek); err != nil {
+	if _, err := e.g.Catalog.Sync(context.Background(), "deepseek"); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.seq("claude-haiku-4-5", 1); got != "cat" {
@@ -191,7 +182,7 @@ func TestRouting(t *testing.T) {
 	}
 }
 
-// TestRoutingRules：路由规则的表和目标层覆盖账号旧优先级；FallbackRest 把链外账号放到最后；显式规则目标都不接模型时不掉到链外。
+// TestRoutingRules：路由规则的表和目标层覆盖账号旧优先级；fallback_all 把链外账号放到最后；显式规则目标都不接模型时不掉到链外。
 func TestRoutingRules(t *testing.T) {
 	e := newRouteEnv(t, `{}`,
 		routeAccount{"a", 0, `models: ["deep-*"]`},
@@ -199,9 +190,14 @@ func TestRoutingRules(t *testing.T) {
 		routeAccount{"c", 1, `models: ["deep-*", "other-*"]`},
 	)
 	ctx := context.Background()
-	rule := &store.RoutingRule{Pattern: "deep-*", Enabled: true, Strategy: "round_robin", SortOrder: 0,
-		Targets: []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "c"},
-			{Tier: 1, Seq: 0, Type: store.RoutingAccount, TargetID: "a"}}}
+	old, err := e.g.Store.RoutingRules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.g.Store.DeleteRoutingRule(ctx, old[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	rule := &store.RoutingRule{Pattern: "deep-*", Enabled: true, Strategy: "round_robin", Stages: []store.RoutingStage{accountStage("c"), accountStage("a")}}
 	if err := e.g.Store.SaveRoutingRule(ctx, rule); err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +208,7 @@ func TestRoutingRules(t *testing.T) {
 	if got := e.seq("deep-x", 2); got != "c c" {
 		t.Fatalf("规则优先：挑中 %s，要 c c", got)
 	}
-	rule.FallbackRest = true
+	rule.OnExhausted = store.RoutingFallbackAll
 	if err := e.g.Store.SaveRoutingRule(ctx, rule); err != nil {
 		t.Fatal(err)
 	}
@@ -223,11 +219,10 @@ func TestRoutingRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := e.seq("deep-x", 2); got != "b b" {
-		t.Fatalf("FallbackRest 用链外 b：挑中 %s", got)
+		t.Fatalf("fallback_all 用链外 b：挑中 %s", got)
 	}
-	// other-* 规则只点 a；a 不接 other-*，带 Restrict 不能掉到 catchall 的 c。
-	if err := e.g.Store.SaveRoutingRule(ctx, &store.RoutingRule{Pattern: "other-*", Enabled: true, Strategy: "round_robin", SortOrder: 1,
-		Targets: []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "a"}}}); err != nil {
+	// other-* 规则只点 a；a 不接 other-*，stop 不能掉到 catchall 的 c。
+	if err := e.g.Store.SaveRoutingRule(ctx, &store.RoutingRule{Pattern: "other-*", Enabled: true, Strategy: "round_robin", Stages: []store.RoutingStage{accountStage("a")}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.g.Refresh(); err != nil {
@@ -242,13 +237,13 @@ func TestRoutingRules(t *testing.T) {
 	}
 }
 
-// 设置分 3 层（设计稿第零节）：插件默认值（第 1 层）→ 插件设置（第 2 层）→ 号的设置（第 3 层）。映射按键盖，标量整个换，
+// 设置分 3 层（设计稿第零节）：平台默认值（第 1 层）→ 平台设置（第 2 层）→ 号的设置（第 3 层）。映射按键盖，标量整个换，
 // 错误表按行合并（哪一层都只写要改的行）。号的设置写成 JSON 也行。写错的键报出是哪个号。
 func TestThreeLayers(t *testing.T) {
 	dir := t.TempDir()
-	writeConf(t, dir, "plugin_settings:\n  openai:\n    client_version: 0.180.0\n    model_map: {a: b, c: d}\n"+
+	writeConf(t, dir, "platforms:\n  openai:\n    client_version: 0.180.0\n    model_map: {a: b, c: d}\n"+
 		"    errors:\n      - {status: 500, signal: cooldown, cooldown: 60}\n      - {status: 529, signal: return}\n")
-	pluginids.Seed(t, dir)
+
 	cfg, err := LoadConfig(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -269,7 +264,7 @@ func TestThreeLayers(t *testing.T) {
 		"model_map: {c: x}\nerrors:\n  - {status: 500, signal: return}\n  - {status: 418, signal: return}\n",
 		`{"model_map": {"c": "x"}, "errors": [{"status": 500, "signal": "return"}, {"status": 418, "signal": "return"}]}`,
 	} {
-		o, err := options(cfg, e, account.Account{ID: "cx01", Plugin: pluginids.OpenAI, Auth: account.AuthOAuth, Options: opts}, resourcesOf(cfg))
+		o, err := options(cfg, e, account.Account{ID: "cx01", Platform: "openai", Auth: account.AuthOAuth, Options: opts}, resourcesOf(cfg))
 		if err != nil {
 			t.Fatalf("%s：%v", opts, err)
 		}
@@ -282,28 +277,115 @@ func TestThreeLayers(t *testing.T) {
 			t.Errorf("%s：得 %s", opts, got)
 		}
 	}
-	if _, err := options(cfg, e, account.Account{ID: "cx09", Plugin: pluginids.OpenAI, Auth: account.AuthOAuth, Options: "model_mapp: {}\n"},
+	if _, err := options(cfg, e, account.Account{ID: "cx09", Platform: "openai", Auth: account.AuthOAuth, Options: "model_mapp: {}\n"},
 		resourcesOf(cfg)); err == nil || !strings.Contains(err.Error(), "号 cx09 的设置") || !strings.Contains(err.Error(), "model_mapp") {
 		t.Errorf("号的设置写错要报出号和键：%v", err)
 	}
-	if err := checkAccount(cfg, resolved(cfg, account.Account{ID: "cx09", Plugin: pluginids.OpenAI, Auth: account.AuthOAuth,
+	if err := checkAccount(cfg, resolved(cfg, account.Account{ID: "cx09", Platform: "openai", Auth: account.AuthOAuth,
 		Options: "errors: [{status: 500, signal: nope}]"})); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("号的错误表写了不认识的信号：%v", err)
 	}
 }
 
-// 规则目标权重传到路由：同层账号的权重也按目标给出来（不是一律 1）。
-func TestRuleTiersWeights(t *testing.T) {
-	nodes := map[string]nodeInfo{
-		"a": {acct: account.Account{ID: "a", Platform: "p"}},
-		"b": {acct: account.Account{ID: "b", Platform: "p"}},
+// 一个号只能归属于第一个命中的目标；平台权重不能乘上账号数。
+func TestRuleStages(t *testing.T) {
+	accts := []account.Account{{ID: "a", Platform: "p"}, {ID: "b", Platform: "p"}, {ID: "c", Platform: "p"}, {ID: "d", Platform: "q"}}
+	r := store.RoutingRule{OnExhausted: store.RoutingFallbackAll, Stages: []store.RoutingStage{{Targets: []store.RoutingTarget{{Type: "account", TargetID: "a", Weight: 5}, {Type: "platform", TargetID: "p", Weight: 2}}}, {Targets: []store.RoutingTarget{{Type: "account", TargetID: "b"}}}}}
+	stages := ruleStages(r, accts)
+	if len(stages) != 3 || len(stages[0].Targets) != 2 || stages[0].Targets[0].Weight != 5 || stages[0].Targets[1].Weight != 2 || !slices.Equal(stages[0].Targets[1].Nodes, []string{"b", "c"}) || len(stages[1].Targets[0].Nodes) != 0 || !slices.Equal(stages[2].Targets[0].Nodes, []string{"d"}) {
+		t.Fatalf("展开后：%+v", stages)
 	}
-	rule := store.RoutingRule{Targets: []store.RoutingTarget{
-		{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "a", Weight: 5},
-		{Tier: 0, Seq: 1, Type: store.RoutingAccount, TargetID: "b", Weight: 1},
-	}}
-	tiers, weights := ruleTiers(rule, nodes)
-	if tiers["a"] != 0 || tiers["b"] != 0 || weights["a"] != 5 || weights["b"] != 1 {
-		t.Fatalf("展开后的层和权重：%v %v", tiers, weights)
+}
+
+func accountStage(id string) store.RoutingStage {
+	return store.RoutingStage{Targets: []store.RoutingTarget{{Type: store.RoutingAccount, TargetID: id}}}
+}
+
+// 宽规则先于精确规则；模拟和真实调度都不能绕过它，也不能推进彼此的轮转。
+func TestRoutingFirstMatchSimulationAndReorder(t *testing.T) {
+	e := newRouteEnv(t, `{}`, routeAccount{"a", 0, `models: [m]`}, routeAccount{"b", 0, `models: [m]`})
+	ctx := context.Background()
+	rules, err := e.g.Store.RoutingRules(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exact := store.RoutingRule{Pattern: "m", Enabled: true, Position: 1, Strategy: store.RoutingFillFirst, RebindOn: store.RoutingRebindNever, Stages: []store.RoutingStage{accountStage("b")}}
+	if err := e.g.Store.SaveRoutingRule(ctx, &exact); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		p, err := e.g.SimulateRouting(ctx, admin.RoutingInput{Model: "m"})
+		if err != nil || p.RuleID != rules[0].ID || p.Next != "a" || p.RouteKey != "m" || len(p.Candidates) != 2 {
+			t.Fatalf("模拟：%+v %v", p, err)
+		}
+	}
+	if got := e.seq("m", 2); got != "a b" {
+		t.Fatalf("模拟改变了轮转：%s", got)
+	}
+	if err := e.g.Store.ReorderRoutingRules(ctx, []int64{exact.ID, rules[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.seq("m", 2); got != "b b" {
+		t.Fatal(got)
+	}
+	if err := e.g.Store.SetAccountEnabled(ctx, "b", false, store.ReasonManualDisable); err != nil {
+		t.Fatal(err)
+	}
+	p, err := e.g.SimulateRouting(ctx, admin.RoutingInput{Model: "m"})
+	if err != nil || p.RuleID != exact.ID || p.Next != "" || p.Strategy != exact.Strategy || p.RebindOn != exact.RebindOn || len(p.Candidates) != 1 || p.Candidates[0].Available || p.Candidates[0].Reason == "" {
+		t.Fatalf("暂停：%+v %v", p, err)
+	}
+	if code, _, id := e.ask("m"); code != 400 || id != "" {
+		t.Fatalf("不应改走后面的宽规则：%d %s", code, id)
+	}
+}
+
+func TestRuleReadFailClosed(t *testing.T) {
+	e := newRouteEnv(t, `{}`, routeAccount{"a", 0, `models: [m]`})
+	dir := e.g.Loader.Dir()
+	db, err := sql.Open("sqlite", e.g.Loader.Current().Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(q string) {
+		t.Helper()
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := e.g.inputs.Load()
+	exec(`UPDATE routing_rules SET stages='bad'; UPDATE revision SET n=n+1`)
+	if err := e.g.Refresh(); err == nil || e.g.inputs.Load() != before {
+		t.Fatalf("失败不应发布输入版本：%v", err)
+	}
+	if got := e.seq("m", 1); got != "a" {
+		t.Fatal(got)
+	}
+	if g, err := New(dir, Options{}); err == nil {
+		g.Close()
+		t.Fatal("首读失败不能启动")
+	}
+	exec(`UPDATE routing_rules SET stages='[{"targets":[{"type":"account","target_id":"gone","weight":1}]}]'`)
+	if code, _, id := e.ask("m"); code != 400 || id != "" || e.g.inputs.Load() == before {
+		t.Fatalf("同一版本恢复后必须重试：%d %s", code, id)
+	}
+}
+
+func TestSimulationSkipsUnsupportedAndWarnsBusy(t *testing.T) {
+	e := newRouteEnv(t, `{}`, routeAccount{"a", 0, `models: [m]`}, routeAccount{"b", 0, `models: [other]`})
+	ctx := context.Background()
+	if err := e.g.Store.SetAccountMaxConcurrency(ctx, "a", 1); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := e.g.accountByID("a")
+	key := slotKey{a.ID, a.Gen}
+	if ok, _ := e.g.slots.tryTake(key, 1); !ok {
+		t.Fatal("占用失败")
+	}
+	defer e.g.slots.release(key)
+	p, err := e.g.SimulateRouting(ctx, admin.RoutingInput{Model: "m"})
+	if err != nil || len(p.Candidates) != 2 || p.Candidates[1].UpstreamModel != "" || p.Next != "a" || p.Candidates[0].Available || len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "并发已满") {
+		t.Fatalf("模拟：%+v %v", p, err)
 	}
 }

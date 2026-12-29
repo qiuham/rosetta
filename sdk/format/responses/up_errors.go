@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/openai"
-	"rosetta/sdk/plugin"
 
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
@@ -209,7 +209,7 @@ func ParseErrorNoContext(status int, body []byte) ir.ErrorInfo {
 		typ = statusType(status)
 	}
 	if msg == "" {
-		msg = "上游回 " + itoa(status) + " " + plugin.StatusText(status)
+		msg = "上游回 " + itoa(status) + " " + convert.StatusText(status)
 	}
 	return ir.ErrorInfo{Status: status, Type: typ, Message: msg}
 }

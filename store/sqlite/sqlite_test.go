@@ -82,7 +82,7 @@ func TestTwoHandlesSameFile(t *testing.T) {
 			errs <- a.AddRequests(ctx, []store.RequestRecord{{RequestID: fmt.Sprint("a", i)}})
 		})
 		wg.Go(func() {
-			errs <- b.AddAccount(ctx, store.Account{ID: fmt.Sprint("cx", i), Plugin: "openai", Enabled: true},
+			errs <- b.AddAccount(ctx, store.Account{ID: fmt.Sprint("cx", i), Platform: "openai", Enabled: true},
 				store.Credential{AccessToken: "test-access", RefreshToken: "test-refresh", State: store.StateOK})
 		})
 	}

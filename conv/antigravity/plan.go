@@ -3,10 +3,10 @@ package antigravity
 import (
 	"encoding/json"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 )
 
 // 订阅套餐（v4-plans，11-27）：查额度时先发 loadCodeAssist（类别 llm.ClassPlanQuery），从回复里认。
@@ -72,9 +72,9 @@ func (o *Options) LoadCodeAssistBody() []byte {
 }
 
 // planRequest 组装查套餐的请求：POST {load_path}（和开通项目的 loadCodeAssist 同一个路径）。
-func planRequest(o *Options, client plugin.Header) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event]) {
-	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.LoadPath,
-			Header: header(o, client), Body: o.LoadCodeAssistBody(), TLS: o.TLS}, &ir.SideReader{Read: func(ms []plugin.Meter, body []byte) []plugin.Meter {
+func planRequest(o *Options, client convert.Header) (*convert.OutRequest, convert.UpstreamReader[ir.Event]) {
+	return &convert.OutRequest{Transport: convert.TransportHTTP, Method: "POST", Path: o.LoadPath,
+			Header: header(o, client), Body: o.LoadCodeAssistBody(), TLS: o.TLS}, &ir.SideReader{Read: func(ms []convert.Meter, body []byte) []convert.Meter {
 			return llm.AppendPlan(ms, PlanName(o.Plans, body))
 		},
 			Parse: parseError} // 只回错误，不摘除

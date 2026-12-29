@@ -23,7 +23,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // Resourced 是选项结构可选实现的：选项里写了资源名（私有的长文本，例：官方客户端的提示原文；设计稿 6.2、6.4）。
@@ -65,10 +65,10 @@ type Base struct {
 	ReplaceHeaders bool `yaml:"replace_headers" jsonschema:"title=不发送官方头,description=仅发送上方的请求头,section=header,order=12"`
 	// PassHeaders 是客户端请求里要原样转给上游的头：名字通配（path.Match 的写法），不分大小写。例：["x-trace-*"]。
 	PassHeaders []string `yaml:"pass_headers" jsonschema:"title=透传请求头,description=原样转发客户端的这些头,section=header,order=14"`
-	// TLS 是 TLS 档案（plugin.TLSProfile）：照官方客户端写 ClientHello。转换器把它放进 OutRequest.TLS。
-	// 没写（或写 tls: null）时用 Go 标准库的 TLS。分层合并时按字段盖（字段里的列表整个换），合完整份查一次（plugin.TLSProfile.Check）。
+	// TLS 是 TLS 档案（convert.TLSProfile）：照官方客户端写 ClientHello。转换器把它放进 OutRequest.TLS。
+	// 没写（或写 tls: null）时用 Go 标准库的 TLS。分层合并时按字段盖（字段里的列表整个换），合完整份查一次（convert.TLSProfile.Check）。
 	// 例：Codex 的第 1 层默认值（official.yaml）写了 Codex 0.180.0 的档案；上游层写 tls: {cipher_suites: [...]} 只换套件。
-	TLS *plugin.TLSProfile `yaml:"tls,omitempty" jsonschema:"title=TLS 档案,description=按官方客户端握手,section=connection,order=80"`
+	TLS *convert.TLSProfile `yaml:"tls,omitempty" jsonschema:"title=TLS 档案,description=按官方客户端握手,section=connection,order=80"`
 }
 
 // CheckFixed 查 headers、pass_headers 有没有碰转换器自己写的固定头 fixed（以前配置检查的 checkFixed）：写了就报错。
@@ -93,15 +93,15 @@ func (c *Base) CheckFixed(fixed []string) error {
 func (c *Base) BaseOptions() *Base { return c }
 
 // Profile 返回默认身份头的副本；ReplaceHeaders 时返回空。
-func (c *Base) Profile(p plugin.Header) plugin.Header {
+func (c *Base) Profile(p convert.Header) convert.Header {
 	if c.ReplaceHeaders {
-		return plugin.Header{}
+		return convert.Header{}
 	}
-	return append(make(plugin.Header, 0, len(p)+8), p...)
+	return append(make(convert.Header, 0, len(p)+8), p...)
 }
 
 // Pass 把客户端头里名字匹配 PassHeaders 的转进 h：同名的整个换成客户端的值（客户端有几个就几个）。
-func (c *Base) Pass(h plugin.Header, client plugin.Header) plugin.Header {
+func (c *Base) Pass(h convert.Header, client convert.Header) convert.Header {
 	if len(c.PassHeaders) == 0 {
 		return h
 	}
@@ -113,7 +113,7 @@ func (c *Base) Pass(h plugin.Header, client plugin.Header) plugin.Header {
 		h = Without(h, name)
 		for _, f := range client[i:] {
 			if strings.EqualFold(f.Name, name) {
-				h = append(h, plugin.Field{Name: f.Name, Value: f.Value})
+				h = append(h, convert.Field{Name: f.Name, Value: f.Value})
 			}
 		}
 	}
@@ -131,10 +131,10 @@ func (c *Base) passes(name string) bool {
 }
 
 // Without 去掉 h 里同名（不分大小写）的普通头，凭据槽不动。
-func Without(h plugin.Header, name string) plugin.Header {
+func Without(h convert.Header, name string) convert.Header {
 	out := h[:0]
 	for _, f := range h {
-		if f.Slot == plugin.NoSlot && strings.EqualFold(f.Name, name) {
+		if f.Slot == convert.NoSlot && strings.EqualFold(f.Name, name) {
 			continue
 		}
 		out = append(out, f)
@@ -143,15 +143,15 @@ func Without(h plugin.Header, name string) plugin.Header {
 }
 
 // Set 把同名（不分大小写）的普通头换成一个值：写在第一个同名项的位置，别的同名项删掉；没有就加在最后。
-func Set(h plugin.Header, name, value string) plugin.Header {
+func Set(h convert.Header, name, value string) convert.Header {
 	for i, f := range h {
-		if f.Slot == plugin.NoSlot && strings.EqualFold(f.Name, name) {
+		if f.Slot == convert.NoSlot && strings.EqualFold(f.Name, name) {
 			h[i].Value = value
 			rest := Without(h[i+1:], name)
 			return h[:i+1+len(rest)]
 		}
 	}
-	return append(h, plugin.Field{Name: name, Value: value})
+	return append(h, convert.Field{Name: name, Value: value})
 }
 
 // Validate 查 headers：不许写传输管的头；名字不能为空。凭据槽的名字由转换器另外查（它知道哪些是槽）。
@@ -161,7 +161,7 @@ func (c *Base) Validate() error {
 		switch {
 		case strings.TrimSpace(h.Name) == "":
 			errs = append(errs, fmt.Errorf("headers[%d]：name 不能为空", i))
-		case plugin.IsTransportHeader(h.Name):
+		case convert.IsTransportHeader(h.Name):
 			errs = append(errs, fmt.Errorf("headers[%d]：%s 由传输写，不能配置", i, h.Name))
 		case h.Delete && h.Value != "":
 			errs = append(errs, fmt.Errorf("headers[%d]：%s 写了 delete 就不能写 value", i, h.Name))
@@ -182,7 +182,7 @@ func (c *Base) Validate() error {
 
 // Apply 把 headers 选项用到官方头上：同名（不分大小写）的换成一个值或删掉，没有的按顺序加在后面。
 // 凭据槽不改（选项不能碰凭据）。
-func (c *Base) Apply(h plugin.Header) plugin.Header {
+func (c *Base) Apply(h convert.Header) convert.Header {
 	for _, o := range c.Headers {
 		if o.Delete {
 			h = Without(h, o.Name)
@@ -225,7 +225,7 @@ func Load[T any](defaults T, layers ...[]byte) (*T, error) {
 }
 
 // cloneMaps 把 v 里（结构的字段、里层的结构）的映射换成新的一份。YAML 解映射时往已有的映射里加键，不换成新的：
-// 不先换，插件设置写一次 model_map 就把转换器的默认值改了。切片整个换、指针（TLS 档案）另外拷，不用管。
+// 不先换，平台设置写一次 model_map 就把转换器的默认值改了。切片整个换、指针（TLS 档案）另外拷，不用管。
 func cloneMaps(v reflect.Value) {
 	switch v.Kind() {
 	case reflect.Map:
@@ -311,7 +311,7 @@ func validate(v any) error {
 }
 
 // Of 取出这次尝试的选项。节点没给选项时返回 nil。
-func Of[T any](a *plugin.Attempt) *T {
+func Of[T any](a *convert.Attempt) *T {
 	t, _ := a.Opts.(*T)
 	return t
 }

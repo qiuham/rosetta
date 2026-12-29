@@ -39,7 +39,7 @@ func TestCheck(t *testing.T) {
 		t.Fatalf("没给目录应回用法错误：%v", err)
 	}
 	dir := t.TempDir()
-	conf := "plugin_settings:\n  openai: {models: [\"gpt-*\"], nope: 1}\n"
+	conf := "platforms:\n  openai: {models: [\"gpt-*\"], nope: 1}\n"
 	if err := os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}

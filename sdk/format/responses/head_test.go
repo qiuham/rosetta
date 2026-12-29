@@ -3,13 +3,13 @@ package responses
 import (
 	"testing"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
-type headOut struct{ h plugin.Header }
+type headOut struct{ h convert.Header }
 
-func (o *headOut) Head(_ int, h plugin.Header) { o.h = h }
-func (o *headOut) Write([]byte) error          { return nil }
+func (o *headOut) Head(_ int, h convert.Header) { o.h = h }
+func (o *headOut) Write([]byte) error           { return nil }
 
 // 回复直通、客户端要流式：上游把 SSE 标成 text/plain（Codex 的 Responses Lite 实测如此）时，给客户端写 text/event-stream；
 // 上游标对了、或客户端要非流式时照原样。
@@ -24,8 +24,8 @@ func TestRawHeadContentType(t *testing.T) {
 		{false, "application/json", "application/json"},
 	} {
 		o := &headOut{}
-		w := Client{}.Writer(plugin.Inspect{ClientStream: c.stream})
-		if err := w.Head(o, 200, plugin.Header{{Name: "Content-Type", Value: c.up}, {Name: "X-Request-Id", Value: "r1"}}); err != nil {
+		w := Client{}.Writer(convert.Inspect{ClientStream: c.stream})
+		if err := w.Head(o, 200, convert.Header{{Name: "Content-Type", Value: c.up}, {Name: "X-Request-Id", Value: "r1"}}); err != nil {
 			t.Fatal(err)
 		}
 		if got := o.h.Get("Content-Type"); got != c.want || o.h.Get("X-Request-Id") != "r1" {

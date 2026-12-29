@@ -16,20 +16,20 @@ import (
 	"rosetta/sdk/llm/ir"
 	"rosetta/store"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // 测试连接（暂定名；管理接口 POST /api/accounts/{id}/test，admin/conntest.go）：在指定的号上发一条最小的请求，
 // 当场看通不通。照 sub2api 的 TestAccountConnection（backend/internal/service/account_test_service.go:361）和
 // CPA 网页的连通性测试（useConnectivityTest.ts:229-298：发 "Hi"、max_tokens 5）。
 //
-// 怎么发：和额度探测（probe.go）一样，应用层造一个中间格式的请求，用 core.Server.Send 在这个号上发——同一个插件组装、
+// 怎么发：和额度探测（probe.go）一样，应用层造一个中间格式的请求，用 core.Server.Send 在这个号上发——同一个平台组装、
 // 同一个号的令牌、代理、TLS 档案、连接，不走路由挑号。请求是一条用户消息 "Hi"、max_tokens 5、流式，类别是主请求；
-// 没带任何客户端的请求头，所以 Anthropic 插件照 claude -p 组装（和别的非 Claude Code 客户端发来的请求同一条路），
-// OpenAI、Google、Compatible 插件按各自的官方写法组装。
+// 没带任何客户端的请求头，所以 Anthropic 平台照 claude -p 组装（和别的非 Claude Code 客户端发来的请求同一条路），
+// OpenAI、Google、Compatible 平台按各自的官方写法组装。
 //
 // 错误怎么处理这个号：照 sub2api，测试的失败也改号的状态（account_test_service.go:613-619 Claude 403 标错误；
-// 976-985 OpenAI 429 记限流、401 标错误）。这里不另写规则：Send 按插件的信号处理（冷却、停用），和真实请求一样，
+// 976-985 OpenAI 429 记限流、401 标错误）。这里不另写规则：Send 按平台的信号处理（冷却、停用），和真实请求一样，
 // 结果里写一句发生了什么。成功不撤冷却（sub2api 的 Claude、OpenAI 测试成功也不清状态）。
 //
 // 记录：测试请求记进请求记录，标成测试（store.RequestRecord.Test）；统计照常算（用户 11-27 定）。
@@ -92,11 +92,8 @@ func (g *Gateway) TestAccount(ctx context.Context, id, model string) (admin.Test
 		}
 		out.Action = testAction(res.Signal, info.acct.Auth == account.AuthAPIKey, g.now())
 	}
-	mapped := model
-	if c, ok := info.node.Opts.(interface{ CommonOptions() *llm.Common }); ok {
-		mapped = c.CommonOptions().MapModel(model)
-	}
-	g.recorder.Record(store.RequestRecord{At: start, RequestID: res.RequestID, Model: mapped, Plugin: info.acct.Plugin, Platform: info.acct.Platform, Account: id,
+	mapped, _ := info.scope.Resolve(model)
+	g.recorder.Record(store.RequestRecord{At: start, RequestID: res.RequestID, Model: mapped, Platform: info.acct.Platform, Account: id,
 		Attempts: 1, Status: res.Status, StreamFailed: sendErr != nil && !w.first.IsZero(), Millis: out.TotalMS, Tokens: out.Usage, Test: true})
 	return out, nil
 }
@@ -115,21 +112,17 @@ func (g *Gateway) testModel(info nodeInfo) string {
 			return m
 		}
 	}
-	if c, ok := info.node.Opts.(interface{ CommonOptions() *llm.Common }); ok {
-		for _, p := range c.CommonOptions().Models {
-			if !strings.ContainsAny(p, "*?[") {
-				return p
-			}
-		}
+	if ms := info.scope.List(); len(ms) > 0 {
+		return ms[0].ID
 	}
 	return ""
 }
 
-// testAction 说这个错误怎么处理这个号。冷却、停用 Send 已经按插件的信号做了；凭据被拒（credential_invalid）Send 只试一次、
+// testAction 说这个错误怎么处理这个号。冷却、停用 Send 已经按平台的信号做了；凭据被拒（credential_invalid）Send 只试一次、
 // 不刷新，写真实请求会怎么做：订阅号先刷新令牌再试；API key 不能刷新，冷却 8 天（auth.BrokenFor，auth/auth.go:170-171）。
 // 例：“冷却中 · 11-26 14:20 恢复，约 30 分钟”“账号被封禁：已停用，需人工处理”。
 func testAction(sig core.Signal, apikey bool, now time.Time) string {
-	if sig.Kind == plugin.KindDisabled {
+	if sig.Kind == convert.KindDisabled {
 		return "账号被封禁：已停用，需人工处理"
 	}
 	if !sig.EjectUntil.IsZero() {

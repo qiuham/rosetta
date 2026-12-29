@@ -12,7 +12,7 @@
 //     解析这一步就失败（“测试不准查外网域名”）。直接写外网 IP 又不经 Dial 的拨号拦不住，所以正式代码一律经 Dial、NewTransport
 //     （scripts/check-netguard.sh 查）。
 //
-// 每个包的测试程序都要链接本包：sdk/plugin（所有插件都导入它）和核心、框架包导入本包，其余包在测试文件里导入，
+// 每个包的测试程序都要链接本包：sdk/convert（所有转换器都导入它）和核心、框架包导入本包，其余包在测试文件里导入，
 // scripts/check-netguard.sh 逐个查。本包只用标准库。
 package netguard
 

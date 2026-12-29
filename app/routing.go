@@ -1,113 +1,97 @@
 package app
 
 import (
-	"sort"
+	"cmp"
+	"slices"
+	"strconv"
 	"strings"
 
 	"rosetta/account"
+	"rosetta/config"
 	"rosetta/core"
+	"rosetta/sdk/llm"
 	"rosetta/store"
 )
 
-// routeKeyMatch 把路由规则的模型匹配模式换成核心的 KeyMatch：没有通配符的是精确匹配，否则用 path.Match 式通配。
-func routeKeyMatch(pattern string) core.KeyMatch {
-	if strings.ContainsAny(pattern, "*?[\\") {
-		return core.KeyMatch{Glob: pattern}
-	}
-	return core.KeyMatch{Exact: pattern}
-}
+// 规则只编译一次。各入口共用同一条规则的候选和策略；数 token 额外要求节点支持转发。
+func routesOf(cfg *config.Config, t *entryTable, rules []store.RoutingRule, nodes map[string]nodeInfo, accounts []account.Account) []core.Route {
+	slices.SortStableFunc(rules, func(a, b store.RoutingRule) int { return cmp.Compare(a.Position, b.Position) })
+	t.rules = map[string]store.RoutingRule{}
 
-// routingRulesOrder 按匹配的具体程度排规则：精确模型名在前，通配按字面字符多的在前，* 最后；一样的按 SortOrder、ID。
-func routingRulesOrder(rules []store.RoutingRule) []store.RoutingRule {
-	out := append([]store.RoutingRule(nil), rules...)
-	sort.SliceStable(out, func(i, j int) bool {
-		a, b := out[i], out[j]
-		ai, bi := isExactPattern(a.Pattern), isExactPattern(b.Pattern)
-		if ai != bi {
-			return ai
+	var routes []core.Route
+	for _, r := range append(rules, store.RoutingRule{Enabled: true, OnExhausted: store.RoutingFallbackAll}) {
+		if !r.Enabled {
+			continue
 		}
-		al, bl := literalLen(a.Pattern), literalLen(b.Pattern)
-		if al != bl {
-			return al > bl
+		rt := core.Route{
+			ID: strconv.FormatInt(r.ID, 10), Pool: poolName, Stages: ruleStages(r, accounts),
+			Strategy: cmp.Or(r.Strategy, cfg.Strategy),
+			Session:  core.SessionPolicy{RebindOn: cmp.Or(r.RebindOn, cfg.RebindOn), Affinity: cfg.SessionAffinity, TTL: cfg.SessionTTL},
 		}
-		if len(a.Pattern) != len(b.Pattern) {
-			return len(a.Pattern) > len(b.Pattern)
-		}
-		if a.SortOrder != b.SortOrder {
-			return a.SortOrder < b.SortOrder
-		}
-		return a.ID < b.ID
-	})
-	return out
-}
-
-func isExactPattern(p string) bool { return !strings.ContainsAny(p, "*?[\\") }
-
-func literalLen(p string) int {
-	n := 0
-	for _, r := range p {
-		if r != '*' && r != '?' && r != '[' && r != ']' && r != '\\' {
-			n++
-		}
-	}
-	return n
-}
-
-// ruleTiers 把规则展开成节点编号 → 层（和同层权重）：目标里的平台/账号找到对应节点，Tier 小的先。
-// FallbackRest 为真时，把规则没点到的节点放在最后（最大层 + 1）。
-func ruleTiers(r store.RoutingRule, nodes map[string]nodeInfo) (map[string]int, map[string]uint32) {
-	tiers := map[string]int{}
-	weights := map[string]uint32{}
-	maxTier := -1
-	targets := append([]store.RoutingTarget(nil), r.Targets...)
-	sort.SliceStable(targets, func(i, j int) bool {
-		if targets[i].Tier != targets[j].Tier {
-			return targets[i].Tier < targets[j].Tier
-		}
-		return targets[i].Seq < targets[j].Seq
-	})
-	for _, t := range targets {
-		if t.Tier > maxTier {
-			maxTier = t.Tier
-		}
-		for id, n := range nodes {
-			if n.acct.Paused || !matchesTarget(t, n.acct) {
-				continue
-			}
-			if old, ok := tiers[id]; !ok || t.Tier < old {
-				tiers[id] = t.Tier
-				w := t.Weight
-				if w <= 0 {
-					w = 1
+		t.rules[rt.ID] = r
+		var expanders []llm.RouteKeyExpander
+		for _, stage := range rt.Stages {
+			for _, target := range stage.Targets {
+				for _, id := range target.Nodes {
+					n := nodes[id]
+					if x, ok := n.node.Opts.(llm.RouteKeyExpander); ok && !n.acct.Paused {
+						expanders = append(expanders, x)
+					}
 				}
-				weights[id] = uint32(w)
 			}
+		}
+		if len(expanders) > 0 {
+			rt.Expand = routeKeys(expanders, nodes)
+		}
+		if strings.ContainsAny(r.Pattern, "*?[\\") {
+			rt.Key.Glob = r.Pattern
+		} else {
+			rt.Key.Exact = r.Pattern
+		}
+		for _, e := range t.entries {
+			entry := rt
+			entry.EntryPath = e.Path
+			if t.ops[e.Path] == llm.OpCountTokens {
+				entry.Need = core.Attrs{"count": config.CountUpstream}
+				entry.Attrs = entry.Need
+				entry.Local = localCount(clientConvByName[e.Client].Client, nodes)
+			}
+			routes = append(routes, entry)
 		}
 	}
-	if r.FallbackRest {
-		restTier := maxTier + 1
-		if maxTier < 0 {
-			restTier = 0
-		}
-		for id, n := range nodes {
-			if n.acct.Paused {
-				continue
-			}
-			if _, ok := tiers[id]; !ok {
-				tiers[id] = restTier
-				weights[id] = 1
-			}
-		}
-	}
-	return tiers, weights
+	return routes
 }
 
-func matchesTarget(t store.RoutingTarget, a account.Account) bool {
-	switch t.Type {
-	case store.RoutingPlatform:
-		return a.Platform == t.TargetID
-	case store.RoutingAccount:
-		return a.ID == t.TargetID
+// 先划归属再看可用性。暂停、冷却不改变目标权重或后续目标的成员。
+func ruleStages(r store.RoutingRule, accounts []account.Account) []core.Stage {
+	seen := map[string]bool{}
+	stages := make([]core.Stage, 0, len(r.Stages)+1)
+	for _, s := range r.Stages {
+		var stage core.Stage
+		for _, t := range s.Targets {
+			target := core.StageTarget{Weight: uint32(max(1, t.Weight))}
+			for _, a := range accounts {
+				if seen[a.ID] {
+					continue
+				}
+				if (t.Type == store.RoutingAccount && a.ID == t.TargetID) || (t.Type == store.RoutingPlatform && a.Platform == t.TargetID) {
+					target.Nodes = append(target.Nodes, a.ID)
+					seen[a.ID] = true
+				}
+			}
+			stage.Targets = append(stage.Targets, target)
+		}
+		stages = append(stages, stage)
 	}
-	return false
+	if r.OnExhausted == store.RoutingFallbackAll {
+		var rest core.StageTarget
+		rest.Weight = 1
+		for _, a := range accounts {
+			if !seen[a.ID] {
+				rest.Nodes = append(rest.Nodes, a.ID)
+			}
+		}
+		stages = append(stages, core.Stage{Fallback: r.ID != 0, Targets: []core.StageTarget{rest}})
+	}
+	return stages
 }

@@ -1,8 +1,10 @@
-package admin_test
+package admin
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,155 +12,154 @@ import (
 	"rosetta/store"
 )
 
-// TestRoutingRulesAPI：路由规则的增删改、校验、重排。
-func TestRoutingRulesAPI(t *testing.T) {
-	e := newEnv(t, nil)
-	var list struct {
-		Rules []struct {
-			ID           int64  `json:"id"`
-			Pattern      string `json:"pattern"`
-			Enabled      bool   `json:"enabled"`
-			FallbackRest bool   `json:"fallback_rest"`
-			SortOrder    int    `json:"sort_order"`
-			Targets      []struct {
-				Tier     int    `json:"tier"`
-				Seq      int    `json:"seq"`
-				Type     string `json:"type"`
-				TargetID string `json:"target_id"`
-				Weight   int    `json:"weight"`
-			} `json:"targets"`
-		} `json:"rules"`
+// ruleJSON 是一条规则的正文；stages 是 stages 的 JSON，extra 是另加的字段（以逗号开头）。
+func ruleJSON(pattern string, enabled bool, stages, extra string) string {
+	return fmt.Sprintf(`{"pattern":%q,"enabled":%v,"stages":%s%s}`, pattern, enabled, stages, extra)
+}
+
+// order 是规则的“编号:模式”，按先后。
+func order(b routingRulesBody) string {
+	var out []string
+	for i, r := range b.Rules {
+		if i > 0 && r.Position <= b.Rules[i-1].Position {
+			out = append(out, "!")
+		}
+		out = append(out, fmt.Sprintf("%d:%s", r.ID, r.Pattern))
 	}
-	e.get("/api/routing/rules", &list)
-	if len(list.Rules) != 0 {
-		t.Fatalf("新库不该有路由规则：%+v", list.Rules)
+	return strings.Join(out, " ")
+}
+
+// 增删改、重排：新规则排最后；改规则不动先后；没写的权重是 1、on_exhausted 是 stop；策略留空表示用全局默认。
+func TestRoutingRules(t *testing.T) {
+	u := newUnit(t, unitYAML, nil)
+	const path = "/api/routing/rules"
+	var b routingRulesBody
+	if raw := u.do(http.MethodGet, path, "", http.StatusOK, nil); strings.TrimSpace(raw) != `{"rules":[]}` {
+		t.Fatalf("新库：%s", raw)
 	}
-	body := `{"pattern":"gpt-*","enabled":true,"strategy":"round_robin","fallback_rest":false,"sort_order":0,"note":"先官方",
-		"targets":[{"tier":0,"type":"account","target_id":"cx01","weight":2},{"tier":1,"type":"account","target_id":"cx02"}]}`
-	code, b := e.do(http.MethodPost, "/api/routing/rules", e.admin, body)
-	if code != http.StatusOK {
-		t.Fatalf("新增规则：%d %s", code, b)
+	one := `[{"targets":[{"type":"platform","target_id":"p1","weight":3},{"type":"account","target_id":"a1"}]},{"targets":[{"type":"platform","target_id":"p2"}]}]`
+	u.do(http.MethodPost, path, ruleJSON("gpt-*", true, one, `,"strategy":"weighted_round_robin","rebind_on":"never","on_exhausted":"fallback_all","note":" 备注 "`), http.StatusOK, &b)
+	r := b.Rules[0]
+	if got := fmt.Sprintf("%v %s %s %s %s %v", r.Stages, r.Strategy, r.RebindOn, r.OnExhausted, r.Note, r.UpdatedAt != nil); got !=
+		"[{[{platform p1 3} {account a1 1}]} {[{platform p2 1}]}] weighted_round_robin never fallback_all 备注 true" {
+		t.Fatalf("存下的规则：%s", got)
 	}
-	if err := json.Unmarshal([]byte(b), &list); err != nil || len(list.Rules) != 1 || list.Rules[0].Pattern != "gpt-*" ||
-		len(list.Rules[0].Targets) != 2 || list.Rules[0].Targets[0].Weight != 2 || list.Rules[0].Targets[1].Weight != 1 {
-		t.Fatalf("新增后的规则：%v %s", err, b)
+	any1 := `[{"targets":[{"type":"platform","target_id":"p1"}]}]`
+	u.do(http.MethodPost, path, ruleJSON("*", true, any1, ""), http.StatusOK, &b)
+	u.do(http.MethodPost, path, ruleJSON("gpt-*", true, any1, ""), http.StatusConflict, nil)
+	if x := b.Rules[1]; x.Strategy != "" || x.RebindOn != "" || x.OnExhausted != store.RoutingStop {
+		t.Fatalf("默认值：%+v", x)
 	}
-	id := list.Rules[0].ID
-	if code, _ := e.do(http.MethodPost, "/api/routing/rules", e.admin, body); code != http.StatusConflict {
-		t.Fatalf("模式重复应 409：%d", code)
+	i1, i2 := b.Rules[0].ID, b.Rules[1].ID
+	want := func(what, w string) {
+		t.Helper()
+		if got := order(b); got != w {
+			t.Fatalf("%s：%s，要 %s", what, got, w)
+		}
 	}
-	for name, bad := range map[string]string{
-		"没有目标":     `{"pattern":"x","enabled":true,"targets":[]}`,
-		"账号不存在":    `{"pattern":"x","enabled":true,"targets":[{"tier":0,"type":"account","target_id":"nope"}]}`,
-		"层号跳了":     `{"pattern":"x","enabled":true,"targets":[{"tier":0,"type":"account","target_id":"cx01"},{"tier":2,"type":"account","target_id":"cx02"}]}`,
-		"策略不认识":    `{"pattern":"x","enabled":true,"strategy":"fill_first","targets":[{"tier":0,"type":"account","target_id":"cx01"}]}`,
-		"同一个号两层":   `{"pattern":"x","enabled":true,"targets":[{"tier":0,"type":"account","target_id":"cx01"},{"tier":1,"type":"account","target_id":"cx01"}]}`,
-		"同层平台账号重复": `{"pattern":"x","enabled":true,"targets":[{"tier":0,"type":"account","target_id":"cx01"},{"tier":0,"type":"platform","target_id":"openai"}]}`,
+	want("新增以后", fmt.Sprintf("%d:gpt-* %d:*", i1, i2))
+	u.do(http.MethodPost, path+"/reorder", fmt.Sprintf(`{"ids":[%d,%d]}`, i2, i1), http.StatusOK, &b)
+	want("重排以后", fmt.Sprintf("%d:* %d:gpt-*", i2, i1))
+	if b.Rules[1].ShadowedBy != i2 {
+		t.Fatal("重排后宽规则应遮挡 gpt-*", b)
+	}
+	u.do(http.MethodPut, fmt.Sprint(path, "/", i2), ruleJSON("claude-*", true, any1, ""), http.StatusOK, &b)
+	want("改了不动先后", fmt.Sprintf("%d:claude-* %d:gpt-*", i2, i1))
+	if b.Rules[1].ShadowedBy != 0 {
+		t.Fatal("不相交的模式不遮挡", b)
+	}
+	for _, ids := range []string{`[]`, fmt.Sprintf(`[%d]`, i1), fmt.Sprintf(`[%d,%d]`, i1, i1), fmt.Sprintf(`[%d,999]`, i1)} {
+		u.do(http.MethodPost, path+"/reorder", `{"ids":`+ids+`}`, http.StatusConflict, nil)
+	}
+	u.do(http.MethodGet, path, "", http.StatusOK, &b)
+	want("重排不对时不变", fmt.Sprintf("%d:claude-* %d:gpt-*", i2, i1))
+	u.do(http.MethodDelete, fmt.Sprint(path, "/", i2), "", http.StatusOK, &b)
+	want("删了以后", fmt.Sprintf("%d:gpt-*", i1))
+	u.do(http.MethodDelete, fmt.Sprint(path, "/", i2), "", http.StatusNotFound, nil)
+	u.do(http.MethodPut, fmt.Sprint(path, "/", i2), ruleJSON("x", true, any1, ""), http.StatusNotFound, nil)
+	u.do(http.MethodDelete, path+"/0", "", http.StatusBadRequest, nil)
+}
+
+// 写法检查：不对的回 400，不写库；同一个目标跨阶段出现不算错。
+func TestRoutingRuleCheck(t *testing.T) {
+	u := newUnit(t, unitYAML, nil)
+	st := func(target string) string { return `[{"targets":[` + target + `]}]` }
+	const a1 = `{"type":"account","target_id":"a1"}`
+	for name, c := range map[string]struct{ body, want string }{
+		"没有模式":     {ruleJSON(" ", true, st(a1), ""), "模式"},
+		"通配写错":     {ruleJSON("a[", true, st(a1), ""), "a["},
+		"没有阶段":     {ruleJSON("x", true, `[]`, ""), "阶段"},
+		"空阶段":      {ruleJSON("x", true, `[{"targets":[]}]`, ""), "第 1 阶段"},
+		"目标类型":     {ruleJSON("x", true, st(`{"type":"group","target_id":"a1"}`), ""), "group"},
+		"没写目标":     {ruleJSON("x", true, st(`{"type":"account","target_id":""}`), ""), "目标"},
+		"权重溢出":     {ruleJSON("x", true, st(`{"type":"account","target_id":"a1","weight":4294967296}`), ""), "权重"},
+		"权重 0":     {ruleJSON("x", true, st(`{"type":"account","target_id":"a1","weight":0}`), ""), "正整数"},
+		"权重负数":     {ruleJSON("x", true, st(`{"type":"account","target_id":"a1","weight":-1}`), ""), "正整数"},
+		"同一阶段重复":   {ruleJSON("x", true, st(a1+","+a1), ""), "重复"},
+		"账号不存在":    {ruleJSON("x", true, st(`{"type":"account","target_id":"nope"}`), ""), "账号 nope 不存在"},
+		"平台不存在":    {ruleJSON("x", true, st(`{"type":"platform","target_id":"c1"}`), ""), "平台 c1 不存在"},
+		"策略":       {ruleJSON("x", true, st(a1), `,"strategy":"random"`), "random"},
+		"改绑":       {ruleJSON("x", true, st(a1), `,"rebind_on":"x"`), "改绑"},
+		"候选用完后的做法": {ruleJSON("x", true, st(a1), `,"on_exhausted":"x"`), "候选用完"},
 	} {
-		if code, resp := e.do(http.MethodPost, "/api/routing/rules", e.admin, bad); code != http.StatusBadRequest {
-			t.Errorf("%s 应 400：%d %s", name, code, resp)
+		if b := u.do(http.MethodPost, "/api/routing/rules", c.body, http.StatusBadRequest, nil); !strings.Contains(b, c.want) {
+			t.Errorf("%s：%s，要含 %q", name, b, c.want)
 		}
 	}
-	// 前一层显式账号、后一层它所在平台（兜底其余号）是常见配置，应允许。
-	code, b = e.do(http.MethodPost, "/api/routing/rules", e.admin,
-		`{"pattern":"claude-*","enabled":true,"strategy":"round_robin","sort_order":2,"targets":[{"tier":0,"type":"account","target_id":"cx01"},{"tier":1,"type":"platform","target_id":"openai"}]}`)
-	if code != http.StatusOK {
-		t.Fatalf("显式账号+后层平台：%d %s", code, b)
+	if rs, _ := u.st.RoutingRules(context.Background()); len(rs) != 0 {
+		t.Fatalf("不对的不该写库：%+v", rs)
 	}
-	if err := json.Unmarshal([]byte(b), &list); err != nil || len(list.Rules) != 2 {
-		t.Fatalf("两条规则（含显式+平台）：%s", b)
-	}
-	extraID := list.Rules[1].ID
-	// 删掉这条，继续原测试的两条规则。
-	if code, b := e.do(http.MethodDelete, "/api/routing/rules/"+itoa(extraID), e.admin, ""); code != http.StatusOK {
-		t.Fatalf("删显式+平台规则：%d %s", code, b)
-	}
-	// 再加一条默认规则，重排。
-	code, b = e.do(http.MethodPost, "/api/routing/rules", e.admin,
-		`{"pattern":"*","enabled":true,"strategy":"round_robin","sort_order":1,"targets":[{"tier":0,"type":"platform","target_id":"openai"}]}`)
-	if code != http.StatusOK {
-		t.Fatalf("新增默认规则：%d %s", code, b)
-	}
-	if err := json.Unmarshal([]byte(b), &list); err != nil || len(list.Rules) != 2 {
-		t.Fatalf("两条规则：%s", b)
-	}
-	other := list.Rules[1].ID
-	if code, b := e.do(http.MethodPost, "/api/routing/rules/reorder", e.admin, `{"ids":[`+itoa(other)+`,`+itoa(id)+`]}`); code != http.StatusOK {
-		t.Fatalf("重排：%d %s", code, b)
-	}
-	e.get("/api/routing/rules", &list)
-	if list.Rules[0].ID != other || list.Rules[1].ID != id {
-		t.Fatalf("重排后的顺序：%+v", list.Rules)
-	}
-	// 改一条：关掉并改目标。
-	if code, b := e.do(http.MethodPut, "/api/routing/rules/"+itoa(id), e.admin,
-		`{"pattern":"gpt-*","enabled":false,"strategy":"round_robin","fallback_rest":true,"sort_order":1,"targets":[{"tier":0,"type":"account","target_id":"cx02"}]}`); code != http.StatusOK {
-		t.Fatalf("改规则：%d %s", code, b)
-	}
-	e.get("/api/routing/rules", &list)
-	var got struct {
-		Enabled      bool
-		FallbackRest bool
-		Targets      []struct{ TargetID string }
-	}
-	for _, x := range list.Rules {
-		if x.ID == id {
-			got.Enabled, got.FallbackRest = x.Enabled, x.FallbackRest
-			for _, tg := range x.Targets {
-				got.Targets = append(got.Targets, struct{ TargetID string }{tg.TargetID})
-			}
-		}
-	}
-	if got.Enabled || !got.FallbackRest || len(got.Targets) != 1 || got.Targets[0].TargetID != "cx02" {
-		t.Fatalf("改后的规则：%+v", got)
-	}
-	// 模拟：按层列出候选和跳过原因（cx02 在种子里冷却中）。
-	code, b = e.do(http.MethodPost, "/api/routing/simulate", e.admin, `{"model":"gpt-6.1-sol"}`)
-	if code != http.StatusOK {
-		t.Fatalf("路由模拟：%d %s", code, b)
-	}
-	var sim struct {
-		RuleID      int64  `json:"rule_id"`
-		RulePattern string `json:"rule_pattern"`
-		Candidates  []struct {
-			Account   string `json:"account"`
-			Available bool   `json:"available"`
-			Reason    string `json:"reason"`
-		} `json:"candidates"`
-		Warnings []string `json:"warnings"`
-	}
-	if err := json.Unmarshal([]byte(b), &sim); err != nil || sim.RuleID != other || sim.RulePattern != "*" || len(sim.Candidates) != 2 ||
-		sim.Candidates[0].Account != "cx01" || !sim.Candidates[0].Available ||
-		sim.Candidates[1].Account != "cx02" || sim.Candidates[1].Available || !strings.Contains(sim.Candidates[1].Reason, "冷却") {
-		t.Fatalf("模拟结果：%v %s", err, b)
-	}
-	if code, _ := e.do(http.MethodDelete, "/api/routing/rules/"+itoa(other), e.admin, ""); code != http.StatusOK {
-		t.Fatalf("删规则：%d", code)
-	}
-	if code, _ := e.do(http.MethodDelete, "/api/routing/rules/"+itoa(other), e.admin, ""); code != http.StatusNotFound {
-		t.Fatalf("再删 404：%d", code)
-	}
+	u.do(http.MethodPost, "/api/routing/rules", ruleJSON("x", true, `[{"targets":[`+a1+`]},{"targets":[{"type":"platform","target_id":"p1"},`+a1+`]}]`, ""), http.StatusOK, nil)
 }
 
-func itoa(n int64) string {
-	b, _ := json.Marshal(n)
-	return string(b)
-}
-
-// 规则里有已删账号的悬空目标时，停用规则不应因全量校验失败；重新启用才报错。
-func TestRoutingRuleDisableWithDanglingAccount(t *testing.T) {
-	e := newEnv(t, nil)
-	rule := &store.RoutingRule{Pattern: "ghost-*", Enabled: true, Strategy: "round_robin",
-		Targets: []store.RoutingTarget{{Tier: 0, Seq: 0, Type: store.RoutingAccount, TargetID: "ghost", Weight: 1}}}
-	if err := e.st.SaveRoutingRule(context.Background(), rule); err != nil {
+// 目标的号删了：规则还能停用、停用着能改，重新启用时才报错。
+func TestRoutingRuleDangling(t *testing.T) {
+	u := newUnit(t, unitYAML, nil)
+	rule := &store.RoutingRule{Pattern: "ghost-*", Enabled: true, Stages: []store.RoutingStage{{Targets: []store.RoutingTarget{{Type: store.RoutingAccount, TargetID: "ghost"}}}}}
+	if err := u.st.SaveRoutingRule(context.Background(), rule); err != nil {
 		t.Fatal(err)
 	}
-	bodyOff := `{"pattern":"ghost-*","enabled":false,"strategy":"round_robin","fallback_rest":false,"sort_order":0,"targets":[{"tier":0,"type":"account","target_id":"ghost","weight":1}]}`
-	if code, b := e.do(http.MethodPut, "/api/routing/rules/"+itoa(rule.ID), e.admin, bodyOff); code != http.StatusOK {
-		t.Fatalf("停用带悬空目标的规则：%d %s", code, b)
+	path, stages := fmt.Sprint("/api/routing/rules/", rule.ID), `[{"targets":[{"type":"account","target_id":"ghost"}]}]`
+	u.do(http.MethodPut, path, ruleJSON("ghost-*", false, stages, ""), http.StatusOK, nil)
+	u.do(http.MethodPut, path, ruleJSON("ghost-*", true, stages, ""), http.StatusBadRequest, nil)
+}
+
+// 模拟：模型名去空白后交给组装根；没有候选时写空列表；没有目标的候选 target 是 null。
+func TestSimulateRouting(t *testing.T) {
+	var asked string
+	var res RoutingSimulation
+	var fail error
+	u := newUnit(t, unitYAML, func(d *Deps) {
+		d.SimulateRouting = func(_ context.Context, input RoutingInput) (RoutingSimulation, error) {
+			asked = input.Model
+			return res, fail
+		}
+	})
+	const path = "/api/routing/simulate"
+	if b := u.do(http.MethodPost, path, `{"model":" m1 "}`, http.StatusOK, nil); asked != "m1" || !strings.Contains(b, `"candidates":[],"warnings":[]`) {
+		t.Fatalf("空结果：%q %s", asked, b)
 	}
-	bodyOn := strings.Replace(bodyOff, `"enabled":false`, `"enabled":true`, 1)
-	if code, _ := e.do(http.MethodPut, "/api/routing/rules/"+itoa(rule.ID), e.admin, bodyOn); code != http.StatusBadRequest {
-		t.Fatalf("重新启用悬空目标规则应 400：%d", code)
+	res = RoutingSimulation{Model: "m1", RuleID: 7, Strategy: store.RoutingFillFirst, Candidates: []RoutingCandidate{
+		{Account: "a1", Platform: "p1", Target: &store.RoutingTarget{Type: store.RoutingPlatform, TargetID: "p1", Weight: 2}, Available: true},
+		{Account: "a2", Platform: "p1", Stage: 1, Reason: "已停用"}}}
+	var got struct{ Candidates []json.RawMessage }
+	u.do(http.MethodPost, path, `{"model":"m1"}`, http.StatusOK, &got)
+	if len(got.Candidates) != 2 || string(got.Candidates[0]) != `{"account":"a1","platform":"p1","stage":0,"target":{"type":"platform","target_id":"p1","weight":2},"available":true,"reason":""}` ||
+		string(got.Candidates[1]) != `{"account":"a2","platform":"p1","stage":1,"target":null,"available":false,"reason":"已停用"}` {
+		t.Fatalf("候选：%s", got.Candidates)
+	}
+	u.do(http.MethodPost, path, `{"model":" "}`, http.StatusBadRequest, nil)
+	u.do(http.MethodPost, path, `{"model":"m1","client":"unknown"}`, http.StatusBadRequest, nil)
+	fail = errors.New("test")
+	u.do(http.MethodPost, path, `{"model":"m1"}`, http.StatusInternalServerError, nil)
+	newUnit(t, unitYAML, nil).do(http.MethodPost, path, `{"model":"m1"}`, http.StatusNotFound, nil)
+}
+
+func TestShadowedBy(t *testing.T) {
+	rules := []store.RoutingRule{{ID: 1, Pattern: "*"}, {ID: 2, Pattern: "gpt-?", Enabled: true}, {ID: 3, Pattern: "gpt-*", Enabled: true}}
+	for pattern, want := range map[string]int64{"gpt-x": 2, "gpt-xx": 3, "gpt-4*": 3, "gpt-*/*": 0, "other": 0, "gpt-?*": 3} {
+		if got := shadowedBy(rules, pattern); got != want {
+			t.Errorf("%s: %d，要 %d", pattern, got, want)
+		}
 	}
 }

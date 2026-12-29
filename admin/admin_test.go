@@ -18,17 +18,12 @@ import (
 	"testing/fstest"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"rosetta/admin"
 	"rosetta/app"
 	"rosetta/store"
 	"rosetta/store/sqlite"
 	"rosetta/testsupport/fakecodex"
-	"rosetta/testsupport/pluginids"
 )
-
-func init() { store.PasswordCost = bcrypt.MinCost } // 测试里不花 cost 12 的时间
 
 // 测试用的管理员 boss 的密码，和客户端 key（用户 tester）。
 const (
@@ -92,14 +87,13 @@ func newEnvConf(t *testing.T, files fstest.MapFS, withAdmin bool, extra string) 
 	fc := fakecodex.New(t)
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "rosetta.yaml"), fmt.Sprintf("listen: 127.0.0.1:0\ndatabase: data/rosetta.db\n"+
-		"plugin_settings:\n  openai: {models: [\"gpt-*\"], base_url: %q, token_url: %q}\n",
+		"platforms:\n  openai: {models: [\"gpt-*\"], base_url: %q, token_url: %q}\n",
 		fc.URL+"/backend-api/codex", fc.URL+"/oauth/token")+extra)
 	seed(t, filepath.Join(dir, "data", "rosetta.db"), withAdmin)
 	if files == nil {
 		files = fstest.MapFS{}
 	}
 	c := &clock{now: start}
-	pluginids.Seed(t, dir)
 	gw, err := app.New(dir, app.Options{Poll: -1, Now: c.Now, AdminFiles: files})
 	if err != nil {
 		t.Fatal(err)
@@ -134,7 +128,7 @@ func seed(t *testing.T, path string, withAdmin bool) {
 	must(t, store.CreateUser(ctx, st, "tester", false, "", ""))
 	must(t, st.AddKey(ctx, store.Key{Name: "tester", SHA256: sha256.Sum256([]byte(clientKey)), User: "tester"}))
 	for _, id := range []string{"cx01", "cx02"} {
-		must(t, st.AddAccount(ctx, store.Account{ID: id, Plugin: "openai", Enabled: true}, store.Credential{
+		must(t, st.AddAccount(ctx, store.Account{ID: id, Platform: "openai", Enabled: true}, store.Credential{
 			AccessToken: "test-access-" + id, RefreshToken: "test-refresh-" + id, IDToken: "test-id-" + id,
 			ExpiresAt: now.Add(time.Hour), State: store.StateOK, Email: id + "@example.invalid"}))
 	}
@@ -142,10 +136,10 @@ func seed(t *testing.T, path string, withAdmin bool) {
 	must(t, st.SaveUsage(ctx, []store.Usage{{Account: "cx01", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 12,
 		ResetAt: now.Add(2 * time.Hour)}, SeenAt: now}}))
 	must(t, st.AddRequests(ctx, []store.RequestRecord{
-		{At: now.Add(-26 * time.Hour), RequestID: "old", Key: "tester", Model: "gpt-6.1-sol", Account: "cx01", Status: 200},
-		{At: now.Add(-2 * time.Hour), RequestID: "a", Key: "tester", Model: "gpt-6.1-sol", Account: "cx01", Status: 200},
-		{At: now.Add(-time.Hour), RequestID: "b", Key: "tester", Model: "gpt-6.1-sol", Account: "cx02", Status: 429},
-		{At: now.Add(-time.Minute), RequestID: "c", Key: "tester", Model: "gpt-6.1-mini", Account: "cx01", Status: 200},
+		{At: now.Add(-26 * time.Hour), RequestID: "old", Key: "tester", Model: "gpt-6.1-sol", Platform: "openai", Account: "cx01", Status: 200},
+		{At: now.Add(-2 * time.Hour), RequestID: "a", Key: "tester", Model: "gpt-6.1-sol", Platform: "openai", Account: "cx01", Status: 200},
+		{At: now.Add(-time.Hour), RequestID: "b", Key: "tester", Model: "gpt-6.1-sol", Platform: "openai", Account: "cx02", Status: 429},
+		{At: now.Add(-time.Minute), RequestID: "c", Key: "tester", Model: "gpt-6.1-mini", Platform: "openai", Account: "cx01", Status: 200},
 	}))
 }
 
@@ -219,7 +213,7 @@ func (e *env) get(path string, v any) string {
 }
 
 var getPaths = []string{"/api/whoami", "/api/overview", "/api/accounts", "/api/requests",
-	"/api/plugins", "/api/users", "/api/keys", "/api/converters"}
+	"/api/types", "/api/users", "/api/keys"}
 
 // 转换器：按名字排序列出编进程序的每个上游转换器，带选项的 JSON Schema 和第 1 层默认值；不含凭据。
 func TestConverters(t *testing.T) {
@@ -236,34 +230,38 @@ func TestConverters(t *testing.T) {
 			Defaults map[string]any `json:"defaults"`
 		} `json:"converters"`
 	}
-	raw := e.get("/api/converters", &body)
 	var names []string
-	for _, c := range body.Converters {
-		names = append(names, c.Name)
-		if c.Name == "codex" {
-			if c.Defaults["client_version"] != "0.180.0" || c.Schema.Properties["client_version"].Default != "0.180.0" {
-				t.Errorf("codex 的默认值：%v；Schema 的 client_version：%+v", c.Defaults, c.Schema.Properties["client_version"])
-			}
-			// TLS 档案（通用选项 tls）：Schema 里有，默认值是 Codex 0.180.0 的档案（套件第一个 0x1302 = 4866）。
-			tls, _ := c.Defaults["tls"].(map[string]any)
-			if cs, _ := tls["cipher_suites"].([]any); len(cs) != 10 || cs[0] != 4866.0 || tls["shuffle_extensions"] != true {
-				t.Errorf("codex 默认的 tls：%v", c.Defaults["tls"])
-			}
+	for _, path := range []string{"platform/anthropic", "platform/google", "platform/openai", "platform/deepseek", "client/antigravity_cli", "client/claude_code", "client/codex_cli"} {
+		body.Converters = nil
+		raw := e.get("/api/types/"+path, &body)
+		if strings.Contains(raw, "test-access") || strings.Contains(raw, "test-refresh") {
+			t.Error("正文里有凭据")
 		}
-		if c.Auth == "" {
-			continue // 客户端转换器（客户端插件的）：没有 tls 这些上游的选项
-		}
-		// Schema 都有 tls（通用选项）；照官方客户端的转换器默认写了档案，deepseek 的三个不写（Go 默认握手）。
-		wantTLS := !strings.HasPrefix(c.Name, "deepseek-")
-		if _, ok := c.Schema.Properties["tls"]; !ok || (c.Defaults["tls"] != nil) != wantTLS {
-			t.Errorf("%s：Schema 要有 tls；默认值写没写档案 %v（要 %v）", c.Name, c.Defaults["tls"] != nil, wantTLS)
+
+		for _, c := range body.Converters {
+			names = append(names, c.Name)
+			if c.Name == "codex" {
+				if c.Defaults["client_version"] != "0.180.0" || c.Schema.Properties["client_version"].Default != "0.180.0" {
+					t.Errorf("codex 的默认值：%v；Schema 的 client_version：%+v", c.Defaults, c.Schema.Properties["client_version"])
+				}
+				// TLS 档案（通用选项 tls）：Schema 里有，默认值是 Codex 0.180.0 的档案（套件第一个 0x1302 = 4866）。
+				tls, _ := c.Defaults["tls"].(map[string]any)
+				if cs, _ := tls["cipher_suites"].([]any); len(cs) != 10 || cs[0] != 4866.0 || tls["shuffle_extensions"] != true {
+					t.Errorf("codex 默认的 tls：%v", c.Defaults["tls"])
+				}
+			}
+			if c.Auth == "" {
+				continue // 客户端转换器：没有 tls 这些上游的选项
+			}
+			// Schema 都有 tls（通用选项）；照官方客户端的转换器默认写了档案，deepseek 的三个不写（Go 默认握手）。
+			wantTLS := !strings.HasPrefix(c.Name, "deepseek-")
+			if _, ok := c.Schema.Properties["tls"]; !ok || (c.Defaults["tls"] != nil) != wantTLS {
+				t.Errorf("%s：Schema 要有 tls；默认值写没写档案 %v（要 %v）", c.Name, c.Defaults["tls"] != nil, wantTLS)
+			}
 		}
 	}
-	if got := strings.Join(names, " "); got != "anthropic-key anthropic-sub antigravity codex deepseek-chat deepseek-claude deepseek-responses claude_code codex_cli openai_compatible" {
+	if got := strings.Join(names, " "); got != "anthropic-key anthropic-sub antigravity codex deepseek-chat deepseek-claude deepseek-responses antigravity_cli claude_code codex_cli" {
 		t.Errorf("转换器：%s", got)
-	}
-	if strings.Contains(raw, "test-access") || strings.Contains(raw, "test-refresh") {
-		t.Error("正文里有凭据")
 	}
 }
 
@@ -322,7 +320,7 @@ func TestOverview(t *testing.T) {
 }
 
 type accountItem struct {
-	ID, Plugin      string
+	ID, Platform    string
 	Auth            string
 	Note, Proxy     string
 	BaseURL         string `json:"base_url"`
@@ -355,7 +353,7 @@ func TestAccounts(t *testing.T) {
 	if strings.Contains(raw, "test-") {
 		t.Fatalf("正文里有令牌：%s", raw)
 	}
-	if len(b.Accounts) != 2 || b.Accounts[0].Plugin != pluginids.OpenAI || b.Accounts[0].Auth != "oauth" || b.Accounts[0].Headers == nil {
+	if len(b.Accounts) != 2 || b.Accounts[0].Platform != "openai" || b.Accounts[0].Auth != "oauth" || b.Accounts[0].Headers == nil {
 		t.Fatalf("账号：%s", raw)
 	}
 	checkAccounts(t, b.Accounts[0], b.Accounts[1])
@@ -372,7 +370,7 @@ func checkUsage(t *testing.T, u usageJSON) {
 // checkAccounts：cx01 有 5 小时用量、没冷却；cx02 在冷却、没用量。
 func checkAccounts(t *testing.T, a1, a2 accountItem) {
 	t.Helper()
-	if a1.ID != "cx01" || a1.Plugin != pluginids.OpenAI || a1.CredentialState != "ok" || a1.Email != "cx01@example.invalid" || a1.ExpiresAt != "2026-11-20T11:30:00+08:00" || a1.Cooldown != nil ||
+	if a1.ID != "cx01" || a1.Platform != "openai" || a1.CredentialState != "ok" || a1.Email != "cx01@example.invalid" || a1.ExpiresAt != "2026-11-20T11:30:00+08:00" || a1.Cooldown != nil ||
 		len(a1.Usage) != 1 {
 		t.Fatalf("cx01：%+v", a1)
 	}
@@ -425,7 +423,7 @@ func TestUpdateAccount(t *testing.T) {
 	}
 }
 
-// 改号的设置（PATCH）：和加号同一套检查，过了才写，不过就一项都不改；插件、认证方式建号后不能改。
+// 改号的设置（PATCH）：和加号同一套检查，过了才写，不过就一项都不改；平台、认证方式建号后不能改。
 func TestUpdateAccountSettings(t *testing.T) {
 	e := newEnv(t, nil)
 	if code, b := e.do(http.MethodPatch, "/api/accounts/cx02", e.admin,
@@ -439,19 +437,19 @@ func TestUpdateAccountSettings(t *testing.T) {
 		t.Fatalf("改设置以后：%+v", a)
 	}
 	for body, want := range map[string]string{
-		`{"plugin":"p_a00001"}`:             "插件和认证方式创建后不可修改",
-		`{"auth":"apikey"}`:                 "插件和认证方式创建后不可修改",
+		`{"platform":"anthropic"}`:          "平台和认证方式创建后不可修改",
+		`{"auth":"apikey"}`:                 "平台和认证方式创建后不可修改",
 		`{"options":"nope: 1"}`:             "nope",
 		`{"proxy":"127.0.0.1:1"}`:           "代理",
-		`{"format":"claude"}`:               "插件 OpenAI 只支持格式",
-		`{"headers":{"authorization":"x"}}`: "由插件设置",
+		`{"format":"claude"}`:               "平台 OpenAI 只支持格式",
+		`{"headers":{"authorization":"x"}}`: "由平台设置",
 	} {
 		if code, got := e.do(http.MethodPatch, "/api/accounts/cx02", e.admin, body); code != http.StatusBadRequest || !strings.Contains(got, want) {
 			t.Errorf("%s：%d %s，要 400 含 %q", body, code, got, want)
 		}
 	}
 	e.get("/api/accounts", &b)
-	if a := b.Accounts[1]; a.Plugin != pluginids.OpenAI || a.Proxy != "socks5://127.0.0.1:1080" {
+	if a := b.Accounts[1]; a.Platform != "openai" || a.Proxy != "socks5://127.0.0.1:1080" {
 		t.Fatalf("改不过的一项都不该写进去：%+v", a)
 	}
 }
@@ -459,14 +457,14 @@ func TestUpdateAccountSettings(t *testing.T) {
 // 导入账号和删号：和 rosetta account add/del 同一组检查；错误里不带凭据内容。
 func TestImportAndDeleteAccount(t *testing.T) {
 	e := newEnv(t, nil)
-	good := `{"id":"cx03","plugin":"p_a00002","note":"张三的号","credentials":"{\"access_token\":\"test-access-x\",\"refresh_token\":\"test-refresh-x\"}"}`
+	good := `{"id":"cx03","platform":"openai","note":"张三的号","credentials":"{\"access_token\":\"test-access-x\",\"refresh_token\":\"test-refresh-x\"}"}`
 	if code, b := e.do(http.MethodPost, "/api/accounts", e.admin, good); code != http.StatusCreated {
 		t.Fatalf("导入：%d %s", code, b)
 	}
 	if c, err := e.st.Credential(context.Background(), "cx03"); err != nil || c.RefreshToken != "test-refresh-x" {
 		t.Fatalf("凭据没进数据库：%v", err)
 	}
-	if as, _ := e.st.Accounts(context.Background()); as[2].Note != "张三的号" || as[2].Plugin != pluginids.OpenAI {
+	if as, _ := e.st.Accounts(context.Background()); as[2].Note != "张三的号" || as[2].Platform != "openai" {
 		t.Fatalf("号的设置没存：%+v", as[2])
 	}
 	cases := map[string]struct {
@@ -474,18 +472,18 @@ func TestImportAndDeleteAccount(t *testing.T) {
 		code int
 		want string
 	}{
-		"重号":      {good, 409, "已存在"},
-		"插件不对":    {addBody("cx04", "nope", `{"access_token":"test-access-x","refresh_token":"y"}`), 400, "不在本程序里（有 p_a00001、p_a00002、p_a00003、p_a00004）"},
-		"认证方式不收":  {addBody("cx04", "p_a00002", `{"api_key":"test-access-x"}`), 400, "插件 OpenAI 不支持 apikey 账号"},
-		"兼容接口缺格式": {addBody("ds01", "p_a00004", `{"api_key":"test-access-x"}`), 400, "插件 DeepSeek 的接口格式须为"},
-		"缺字段":     {addBody("cx04", "p_a00002", `{"access_token":"test-access-x"}`), 400, "缺 refresh_token"},
-		"凭据坏了":    {addBody("cx04", "p_a00002", "{\n\"access_token\": \"test-access-x\"\n\"refresh_token\": \"y\"}"), 400, "第 3 行不是合法的 JSON"},
-		"凭据不是对象":  {addBody("cx04", "p_a00002", `["test-access-x"]`), 400, "不是合法的 JSON 对象"},
-		"编号写法":    {addBody("cx 4", "p_a00002", `{"access_token":"test-access-x","refresh_token":"y"}`), 400, "字母或数字开头"},
-		"缺凭据":     {addBody("cx04", "p_a00002", ""), 400, "请填写 plugin 和 credentials"},
-		"代理写错":    {`{"id":"cx04","plugin":"p_a00002","proxy":"ftp://x","credentials":"{\"access_token\":\"test-access-x\",\"refresh_token\":\"y\"}"}`, 400, "代理"},
-		"号的设置写错":  {`{"id":"cx04","plugin":"p_a00002","options":"model_mapp: {}","credentials":"{\"access_token\":\"test-access-x\",\"refresh_token\":\"y\"}"}`, 400, "model_mapp"},
-		"正文坏了":    {`{"id":`, 400, "正文要是 JSON"},
+		"重号":     {good, 409, "已存在"},
+		"平台不对":   {addBody("cx04", "nope", `{"access_token":"test-access-x","refresh_token":"y"}`), 400, "平台 nope 不在本程序里（有 anthropic、openai、google、deepseek）"},
+		"认证方式不收": {addBody("cx04", "openai", `{"api_key":"test-access-x"}`), 400, "平台 OpenAI 不支持 apikey 账号"},
+		"几种格式没写": {addBody("ds01", "deepseek", `{"api_key":"test-access-x"}`), 400, "平台 DeepSeek 的接口格式须为"},
+		"缺字段":    {addBody("cx04", "openai", `{"access_token":"test-access-x"}`), 400, "缺 refresh_token"},
+		"凭据坏了":   {addBody("cx04", "openai", "{\n\"access_token\": \"test-access-x\"\n\"refresh_token\": \"y\"}"), 400, "第 3 行不是合法的 JSON"},
+		"凭据不是对象": {addBody("cx04", "openai", `["test-access-x"]`), 400, "不是合法的 JSON 对象"},
+		"编号写法":   {addBody("cx 4", "openai", `{"access_token":"test-access-x","refresh_token":"y"}`), 400, "字母或数字开头"},
+		"缺凭据":    {addBody("cx04", "openai", ""), 400, "请填写 platform 和 credentials"},
+		"代理写错":   {`{"id":"cx04","platform":"openai","proxy":"ftp://x","credentials":"{\"access_token\":\"test-access-x\",\"refresh_token\":\"y\"}"}`, 400, "代理"},
+		"号的设置写错": {`{"id":"cx04","platform":"openai","options":"model_mapp: {}","credentials":"{\"access_token\":\"test-access-x\",\"refresh_token\":\"y\"}"}`, 400, "model_mapp"},
+		"正文坏了":   {`{"id":`, 400, "正文要是 JSON"},
 	}
 	for name, c := range cases {
 		code, b := e.do(http.MethodPost, "/api/accounts", e.admin, c.body)
@@ -502,8 +500,8 @@ func TestImportAndDeleteAccount(t *testing.T) {
 }
 
 // addBody 是导入账号的正文：凭据 JSON 的原文放在 credentials 字符串里。
-func addBody(id, plugin, cred string) string {
-	b, _ := json.Marshal(map[string]string{"id": id, "plugin": plugin, "credentials": cred})
+func addBody(id, platform, cred string) string {
+	b, _ := json.Marshal(map[string]string{"id": id, "platform": platform, "credentials": cred})
 	return string(b)
 }
 
@@ -556,56 +554,59 @@ func TestRequests(t *testing.T) {
 	}
 }
 
-// 插件和模型：列出本程序的全部插件（元数据、插件设置）；同步前没有清单；立即同步以后每个号都有清单，
-// 带 slug、visibility、priority、最低版本。
-func TestPluginsAndSync(t *testing.T) {
+// 平台、客户端和模型：列出本程序的全部类型；同步前没有清单，立即同步以后平台有模型数；详情带设置。
+func TestTypesAndSync(t *testing.T) {
 	e := newEnv(t, nil)
-	type body struct {
-		Plugins []struct {
-			ID, Name, Note string
-			Auths          []string
-			Settings       struct {
-				BaseURL string `json:"base_url"`
-				Options map[string]any
-			}
-			Models   int
-			Accounts []struct {
-				Account   string
-				FetchedAt *string `json:"fetched_at"`
-				Models    []struct {
-					Slug, Visibility string
-					Priority         int
-					MinVersion       string `json:"min_version"`
-				}
-			}
+	type item struct {
+		Kind, Name, Title string
+		Auths, Formats    []string
+		Paths, Converters []string
+		ClientVersion     string `json:"client_version"`
+		Accounts, Models  int
+	}
+	type body struct{ Types []item }
+	byName := func(b body) map[string]item {
+		out := map[string]item{}
+		for _, x := range b.Types {
+			out[x.Name] = x
 		}
+		return out
 	}
 	var before, after body
-	raw := e.get("/api/plugins", &before)
+	e.get("/api/types", &before)
 	var names []string
-	for _, p := range before.Plugins {
-		names = append(names, p.ID+"="+p.Name)
+	for _, x := range before.Types {
+		names = append(names, x.Kind+"/"+x.Name+"="+x.Title)
 	}
-	if strings.Join(names, ",") != "p_a00001=Anthropic,p_a00002=OpenAI,p_a00003=Google,p_a00004=DeepSeek" { // 照插件的 Order
-		t.Fatalf("插件：%s", raw)
+	if strings.Join(names, ",") != "platform/anthropic=Anthropic,platform/openai=OpenAI,platform/google=Google,platform/deepseek=DeepSeek,"+
+		"client/claude_code=Claude Code,client/codex_cli=Codex,client/antigravity_cli=Antigravity CLI" {
+		t.Fatalf("类型：%v", names)
 	}
-	cx := before.Plugins[1]
-	got := fmt.Sprint(cx.Name != "" && cx.Note == "", cx.Auths, strings.HasSuffix(cx.Settings.BaseURL, "/backend-api/codex"),
-		cx.Settings.Options["models"], len(cx.Accounts), len(cx.Accounts[0].Models), len(before.Plugins[0].Accounts))
-	if got != "true [oauth] true [gpt-*] 2 0 0" {
-		t.Fatalf("同步前：%s\n%s", got, raw)
+	ts := byName(before)
+	cx := ts["openai"]
+	if got := fmt.Sprintf("%v %v %v %s %d %d", cx.Auths, cx.Formats, cx.Converters, cx.ClientVersion, cx.Accounts, cx.Models); got != "[oauth] [responses] [codex] 0.180.0 2 0" {
+		t.Fatalf("同步前的 openai：%s", got)
+	}
+	if cl := ts["codex_cli"]; !strings.Contains(strings.Join(cl.Paths, ","), "POST /v1/responses") || cl.Accounts != 0 {
+		t.Fatalf("客户端 codex_cli：%+v", cl)
+	}
+	var d struct {
+		Settings struct{ Value map[string]any }
+	}
+	e.get("/api/types/platform/openai", &d)
+	if u, _ := d.Settings.Value["base_url"].(string); !strings.HasSuffix(u, "/backend-api/codex") || fmt.Sprint(d.Settings.Value["models"]) != "[gpt-*]" {
+		t.Fatalf("openai 的设置：%v", d.Settings.Value)
 	}
 	code, b := e.do(http.MethodPost, "/api/sync", e.admin, "")
 	if code != http.StatusOK {
 		t.Fatalf("同步：%d %s", code, b)
 	}
 	must(t, json.Unmarshal([]byte(b), &after))
-	u := after.Plugins[1]
-	if u.Models == 0 || u.Accounts[0].FetchedAt == nil || len(u.Accounts[0].Models) == 0 || u.Accounts[0].Models[0].Slug == "" {
-		t.Fatalf("同步后：%s", b)
+	if byName(after)["openai"].Models == 0 {
+		t.Fatalf("同步后：%+v", byName(after)["openai"])
 	}
-	if code, _ := e.do(http.MethodPost, "/api/sync?plugin=nope", e.admin, ""); code != http.StatusNotFound {
-		t.Fatalf("没有的插件：%d", code)
+	if code, _ := e.do(http.MethodPost, "/api/sync?platform=nope", e.admin, ""); code != http.StatusNotFound {
+		t.Fatalf("没有的平台：%d", code)
 	}
 }
 

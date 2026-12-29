@@ -13,14 +13,14 @@ import (
 )
 
 // requestItem 是 GET /api/requests 的一行，也是 GET /api/requests/{seq} 的正文。不含对话内容和令牌。
-// 普通用户看时 account、platform 置空（不暴露号池）。插件只在插件页出现，这里给平台（用户 11-27 定）。
+// 普通用户看时 account、platform 置空（不暴露号池）。
 type requestItem struct {
 	Seq          int64         `json:"seq"` // 序号：详情接口用它
 	At           *string       `json:"at"`
 	RequestID    string        `json:"request_id"`
 	Key          string        `json:"key"`
 	User         string        `json:"user"`    // 请求当时 key 的主人
-	Harness      string        `json:"harness"` // 发请求的客户端（客户端目录里的名字，例 claude_code）；认不出是空串
+	Harness      string        `json:"harness"` // 发请求的客户端（客户端名，例 claude_code）；认不出是空串
 	Model        string        `json:"model"`
 	Platform     string        `json:"platform"` // 最后一次尝试的号的平台（例 deepseek）；没尝试时为空
 	Account      string        `json:"account"`

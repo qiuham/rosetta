@@ -56,7 +56,7 @@ func newSide(t testing.TB) side {
 		Pools: []core.Pool{{Name: "antigravity", Retry: core.RetryPolicy{MaxAttempts: 4, MaxWait: time.Second},
 			Timeouts: core.Timeouts{FirstByte: 5 * time.Second, Idle: 5 * time.Second}}},
 		Nodes: []core.Node{{ID: "ag01", Gen: 1, Pool: "antigravity", Endpoint: core.Endpoint{BaseURL: e.fa.URL, HTTP1Only: true},
-			Converter: antigravity.Name, Opts: o, Weight: 1}},
+			Converter: antigravity.Name, Opts: o}},
 		Entries: coretest.EntriesFor("POST /v1/messages", "POST /v1/responses"),
 		Routes:  []core.Route{{EntryPath: "POST /v1/messages", Pool: "antigravity"}, {EntryPath: "POST /v1/responses", Pool: "antigravity"}},
 	}

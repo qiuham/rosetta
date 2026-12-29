@@ -9,8 +9,8 @@ import (
 	"net/url"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/cred"
-	"rosetta/sdk/plugin"
 )
 
 // tokenReply 是 Google 刷新接口的回复里用到的键。样本的回复有 access_token、expires_in、scope、token_type、id_token，
@@ -24,15 +24,15 @@ type tokenReply struct {
 // refreshHeader 是刷新请求的头：选项 refresh_headers，按先后写；Host、Content-Length 的值由核心的传输写。
 // 默认值照样本（Host、User-Agent、Content-Length、Content-Type、Accept-Encoding；推断：agy 用 Go 的 net/http 发，
 // 这是它走 HTTP/1.1 时的默认头），见 conv/antigravity/official.yaml。
-func (e *Executor) refreshHeader(acct cred.Account) plugin.Header {
+func (e *Executor) refreshHeader(acct cred.Account) convert.Header {
 	hs := e.api(acct).RefreshHeaders
-	out := make(plugin.Header, 0, len(hs))
+	out := make(convert.Header, 0, len(hs))
 	for _, h := range hs {
-		if plugin.IsTransportHeader(h.Name) {
-			out = append(out, plugin.Field{Name: h.Name, Slot: plugin.SlotTransport})
+		if convert.IsTransportHeader(h.Name) {
+			out = append(out, convert.Field{Name: h.Name, Slot: convert.SlotTransport})
 			continue
 		}
-		out = append(out, plugin.Field{Name: h.Name, Value: cred.FillVersion(h.Value, e.version(acct))})
+		out = append(out, convert.Field{Name: h.Name, Value: cred.FillVersion(h.Value, e.version(acct))})
 	}
 	return out
 }

@@ -3,8 +3,8 @@ package anthropic
 import (
 	"strconv"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
-	"rosetta/sdk/plugin"
 )
 
 // 订阅号的用量窗口（回复头 anthropic-ratelimit-unified-*，样本 tui-unset/two-turn/009 等）：5 小时、7 天两个窗口，
@@ -24,8 +24,8 @@ var usageHeaders = [...]struct {
 }
 
 // usageMeters 读两个窗口。utilization 缺或写不成数的窗口跳过；reset 缺了当作不知道。
-func usageMeters(h plugin.Header) []plugin.Meter {
-	var out []plugin.Meter
+func usageMeters(h convert.Header) []convert.Meter {
+	var out []convert.Meter
 	for i, w := range usageHeaders {
 		u, err := strconv.ParseFloat(h.Get(w.util), 64)
 		if h.Get(w.util) == "" || err != nil {

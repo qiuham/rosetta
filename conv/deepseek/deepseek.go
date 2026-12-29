@@ -1,5 +1,5 @@
-// Package deepseek 是插件 deepseek（v5-deepseek，用户 11-27 定：插件写明适用哪个平台，不再有“兼容接口”）：
-// 只有 API key 的 DeepSeek 号，号上选格式。三个转换器都是 SDK 格式包里的通用上游，本包只写元数据和选项默认值：
+// Package deepseek 是平台 deepseek 的登记：
+// 只有 API key 的 DeepSeek 号，号上选格式。三个转换器都是 SDK 格式包里的通用上游，本包只写平台登记和选项默认值：
 //
 //	deepseek-claude     claude.Upstream     默认地址 https://api.deepseek.com/anthropic（POST /v1/messages）
 //	deepseek-chat       chat.Upstream       默认地址 https://api.deepseek.com（POST /chat/completions）
@@ -19,11 +19,12 @@ import (
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/reg"
+	"rosetta/sdk/llm/reg/icon"
 	"rosetta/sdk/opt"
 )
 
-// Plugin 是插件名。
-const Plugin = "deepseek"
+// PlatformName 是平台名。
+const PlatformName = "deepseek"
 
 // 三个转换器的实现名（快照里节点的 Converter）。
 const (
@@ -38,9 +39,8 @@ const (
 	openaiURL    = "https://api.deepseek.com"
 )
 
-// DeepSeekPlugin 是插件的元数据（约定见 rosetta/sdk/llm/reg）：适用平台 DeepSeek（平台目录里的）。
-var DeepSeekPlugin = reg.Plugin{Name: Plugin, Title: "DeepSeek", Version: "1.0.0", Order: 10,
-	Platforms: []string{"deepseek"}}
+// Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。
+var Platform = reg.Platform{Name: PlatformName, Title: "DeepSeek", Order: 10, Icon: icon.DeepSeek, Color: "#4d6bfe"}
 
 // ClaudeOptions 是 deepseek-claude 的选项：claude 格式的通用上游的选项，加余额查询。
 type ClaudeOptions struct {
@@ -95,10 +95,10 @@ func ResponsesDefaults() ResponsesOptions {
 
 // 三个转换器的登记（约定见 rosetta/sdk/llm/reg）。
 var (
-	Claude = reg.Upstream[ClaudeOptions]{Name: NameClaude, Converter: claude.Upstream{}, Defaults: ClaudeDefaults, Plugin: Plugin,
-		Executor: Plugin, Auth: reg.APIKey, Fixed: claude.Fixed, BaseURL: anthropicURL}
-	Chat = reg.Upstream[ChatOptions]{Name: NameChat, Converter: chat.Upstream{}, Defaults: ChatDefaults, Plugin: Plugin,
-		Executor: Plugin, Auth: reg.APIKey, Fixed: chat.Fixed, BaseURL: openaiURL}
-	Responses = reg.Upstream[ResponsesOptions]{Name: NameResponses, Converter: responses.Upstream{}, Defaults: ResponsesDefaults, Plugin: Plugin,
-		Executor: Plugin, Auth: reg.APIKey, Fixed: responses.Fixed, BaseURL: openaiURL}
+	Claude = reg.Upstream[ClaudeOptions]{Name: NameClaude, Converter: claude.Upstream{}, Defaults: ClaudeDefaults, Platform: PlatformName,
+		Executor: PlatformName, Auth: reg.APIKey, Fixed: claude.Fixed, BaseURL: anthropicURL}
+	Chat = reg.Upstream[ChatOptions]{Name: NameChat, Converter: chat.Upstream{}, Defaults: ChatDefaults, Platform: PlatformName,
+		Executor: PlatformName, Auth: reg.APIKey, Fixed: chat.Fixed, BaseURL: openaiURL}
+	Responses = reg.Upstream[ResponsesOptions]{Name: NameResponses, Converter: responses.Upstream{}, Defaults: ResponsesDefaults, Platform: PlatformName,
+		Executor: PlatformName, Auth: reg.APIKey, Fixed: responses.Fixed, BaseURL: openaiURL}
 )

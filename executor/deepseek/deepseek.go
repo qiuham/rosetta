@@ -1,4 +1,4 @@
-// Package deepseek 是插件 deepseek 的执行器（v5-deepseek，用户 11-27 定：插件写明适用哪个平台，不再有“兼容接口”）：
+// Package deepseek 是平台 deepseek 的执行器：
 // 只有 API key 的 DeepSeek 号，号上选格式（claude、responses 或 chat）：一个 key 一个号。以前的 executor/compatible 挪来。
 //
 //	format: claude     POST {base_url}/v1/messages，鉴权头 x-api-key，默认身份 anthropic-version: 2023-06-01；
@@ -7,10 +7,8 @@
 //	format: responses  POST {base_url}/responses，鉴权头 Authorization: Bearer；模型清单 GET {base_url}/models
 //	format: chat       POST {base_url}/chat/completions，鉴权头 Authorization: Bearer；模型清单 GET {base_url}/models
 //
-// 默认地址归插件（conv/deepseek）：claude 格式 https://api.deepseek.com/anthropic，另两种 https://api.deepseek.com。
+// 默认地址归平台登记（conv/deepseek）：claude 格式 https://api.deepseek.com/anthropic，另两种 https://api.deepseek.com。
 // 路径拼法和 OpenAI、Anthropic 官方 SDK 一致（11-25 核实）。余额查询见 balance.go。本包从不打印 key。
-//
-// 上传的插件现在还不能带自己的执行器：只有 API key 的号用这个执行器（reg.Upstream.Executor 写 "deepseek"，docs/plugin-dev.md）。
 package deepseek
 
 import (
@@ -31,8 +29,9 @@ type Options struct {
 type Executor struct{ opt Options }
 
 var (
-	_ cred.Executor    = (*Executor)(nil)
-	_ cred.ModelLister = (*Executor)(nil)
+	_ cred.Executor      = (*Executor)(nil)
+	_ cred.ModelLister   = (*Executor)(nil)
+	_ cred.BalanceReader = (*Executor)(nil)
 )
 
 // New 建一个执行器。

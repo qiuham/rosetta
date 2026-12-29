@@ -61,7 +61,7 @@ func guardServer(t *testing.T, up Upstream[int, int], stuck func(string, time.Du
 		Upstreams: map[string]Upstream[int, int]{"conv": up}, Callers: anyCaller{}, Credentials: emptyCreds{},
 		Stuck: stuck, ConverterLimit: 300 * time.Millisecond})
 	if err := s.Apply(&Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}},
-		Nodes:   []Node{{ID: "a", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: "http://127.0.0.1:1"}}},
+		Nodes:   []Node{{ID: "a", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: "http://127.0.0.1:1"}}},
 		Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestGuardCoversLazyDecode(t *testing.T) {
 		Upstreams: map[string]Upstream[int, int]{"conv": &contractUp{callRequest: true, emitEvents: true}}, Callers: anyCaller{},
 		Credentials: emptyCreds{}, Stuck: func(string, time.Duration) { n.Add(1) }, ConverterLimit: 200 * time.Millisecond})
 	if err := s.Apply(&Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}},
-		Nodes:   []Node{{ID: "a", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: "http://127.0.0.1:1"}}},
+		Nodes:   []Node{{ID: "a", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: "http://127.0.0.1:1"}}},
 		Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}); err != nil {
 		t.Fatal(err)
 	}

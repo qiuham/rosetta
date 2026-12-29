@@ -11,7 +11,7 @@ import (
 	utls "github.com/refraction-networking/utls"
 )
 
-// 按 TLS 档案（plugin.TLSProfile）写 ClientHello。档案的类型、Check 在 sdk/plugin（tls.go）；这里是写法。
+// 按 TLS 档案（convert.TLSProfile）写 ClientHello。档案的类型、Check 在 sdk/convert（tls.go）；这里是写法。
 // alpn 是这种连接报的 ALPN（ws 为真时是 WebSocket 连接）。
 func alpnOf(t *TLSProfile, ws bool) []string {
 	if ws {

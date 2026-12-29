@@ -1,18 +1,10 @@
 import * as React from "react"
 
-import type { PlatformDoc } from "@/api/client"
+import type { TypeItem } from "@/api/client"
 
-/**
- * 插件和平台目录（GET /api/plugins 的 plugins、platforms）。插件是动态的（能上传、能卸载、能改适用平台），网页不写死：
- *   - setPlugins 记下（进管理页时读一次 /plugins，账号页、插件页每次读 /plugins 时也更新）；还没读到时显示平台名本身、没有图标。
- *   - 别处一律按平台显示：标签是“平台图标 + 平台名”，颜色是平台的颜色。平台的样子取平台目录（不跟着插件的适用平台变）。
- *   - 一个平台可以有几个插件（11-27）：添加账号选了平台，几个插件适用时再选插件。
- */
-type PluginMeta = { name: string; platforms: PlatformDoc[] }
-
-let plugins = new Map<string, PluginMeta>()
-/** 平台名 → 平台，按插件的先后、插件里平台的先后。 */
-let platforms = new Map<string, PlatformDoc>()
+// 接入目录按种类分开，同名平台和客户端互不覆盖。
+let platforms = new Map<string, TypeItem>()
+let clients: TypeItem[] = []
 /** 号名 → 号的平台（请求记录、统计按号显示图标用；号删了就没有）。 */
 let accounts = new Map<string, string>()
 let version = 0
@@ -22,22 +14,18 @@ const notify = () => {
   for (const l of listeners) l()
 }
 
-/** 记下插件的名称、适用平台（GET /api/plugins 的 plugins）和平台目录（同一个回复的 platforms）。 */
-export function setPlugins(list: Array<{ id: string; name: string; platforms?: PlatformDoc[] }>, catalog: PlatformDoc[]) {
-  const next = new Map(list.map((p) => [p.id, { name: p.name, platforms: p.platforms ?? [] }]))
-  const nextPlatforms = new Map(catalog.map((pf) => [pf.name, pf]))
-  for (const p of next.values()) for (const pf of p.platforms) if (!nextPlatforms.has(pf.name)) nextPlatforms.set(pf.name, pf)
-  const same = next.size === plugins.size && [...next].every(([k, v]) => JSON.stringify(plugins.get(k)) === JSON.stringify(v))
-    && JSON.stringify([...nextPlatforms.keys()]) === JSON.stringify([...platforms.keys()])
-  if (same) return
-  plugins = next
-  platforms = nextPlatforms
+export function setTypes(list: TypeItem[]) {
+  const next = list.filter((t) => t.kind === "platform")
+  const nextClients = list.filter((t) => t.kind === "client")
+  if (JSON.stringify(next) === JSON.stringify([...platforms.values()]) && JSON.stringify(nextClients) === JSON.stringify(clients)) return
+  platforms = new Map(next.map((t) => [t.name, t]))
+  clients = nextClients
   notify()
 }
 
-/** 插件 id 的名称；没读到时是 id 本身。 */
-export function pluginName(id: string) {
-  return plugins.get(id)?.name ?? id
+export function useClients() {
+  useTypes()
+  return clients
 }
 
 /** 记下每个号的平台（GET /api/accounts）。 */
@@ -48,8 +36,8 @@ export function setAccounts(list: Array<{ id: string; platform: string }>) {
   notify()
 }
 
-/** 插件、平台、号的平台变了时让组件重画。 */
-export function usePlugins() {
+/** 接入目录或账号归属变了时让组件重画。 */
+export function useTypes() {
   return React.useSyncExternalStore((cb) => {
     listeners.add(cb)
     return () => { listeners.delete(cb) }
@@ -57,7 +45,7 @@ export function usePlugins() {
 }
 
 /** 平台目录里的平台 name；没读到、没有这个平台时 undefined。 */
-export function platformDoc(name: string | undefined): PlatformDoc | undefined {
+export function platformDoc(name: string | undefined): TypeItem | undefined {
   return name ? platforms.get(name) : undefined
 }
 
@@ -67,8 +55,8 @@ export function platformLabel(name: string | undefined) {
   return platforms.get(name)?.title || name
 }
 
-/** 平台目录：全部平台，按插件的先后、插件里平台的先后。 */
-export function allPlatforms(): PlatformDoc[] {
+/** 平台目录：全部平台，按登记顺序。 */
+export function allPlatforms(): TypeItem[] {
   return [...platforms.values()]
 }
 

@@ -22,37 +22,33 @@
 
 rosetta 是一个 AI API 网关，把 Claude、Codex、Antigravity 的订阅账号和 DeepSeek 等 API Key 统一成一个接口，供 Claude Code、Codex 等客户端使用。客户端用 rosetta 发的 API Key 调用，rosetta 负责账号调度、协议转换和请求转发。
 
-上游以 Go 源码插件的形式接入，可在管理后台在线安装、更新和卸载。部署只需要一个程序和一个 SQLite 数据库，不依赖 PostgreSQL 和 Redis。
+平台转换器和客户端入口随程序发布。部署只需要一个程序和一个 SQLite 数据库，不依赖 PostgreSQL 和 Redis。
 
 ## 核心功能
 
-- **多账号调度** - 按优先级分层，层内轮询；账号出错自动冷却并换号重试
+- **模型路由** - 按顺序匹配模型规则，分阶段选择平台或账号，支持固定顺序、轮转和加权轮转
 - **OAuth 登录** - 在管理后台登录 Claude、ChatGPT、Google 账号；API Key 账号直接填写
 - **令牌自动刷新** - 过期前自动刷新，进程切换时不会互相覆盖
 - **协议转换** - 支持 Claude Messages、OpenAI Responses、Chat Completions 三种入口，含工具调用和思考内容
-- **官方客户端指纹** - 请求头、TLS 指纹、系统提示词与 Claude Code、Codex、Antigravity 官方客户端一致，可检测官方新版本
+- **官方客户端适配** - 请求头、TLS 和系统提示按官方样本测试
 - **额度与用量** - 每个账号的 5 小时、7 天额度；请求日志、仪表盘、按平台和模型统计可用性
 - **API Key 分发** - 为每个用户生成 API Key，按 Key、用户、账号统计用量
 - **账号导入** - 支持导入 CPA 认证文件和 sub2api 账号导出
-- **插件热更新** - 插件改动后后台重新编译，平滑切换进程，进行中的请求不中断
-- **全部配置可在线修改** - 默认值与官方客户端一致，修改后可与官方值对比
+- **平滑重启** - 新工作进程就绪后，旧进程等待进行中的请求结束
+- **分层设置** - 平台默认值可由账号覆盖，客户端单独设置入口和密钥位置
 
 ## 支持的平台
 
-| 平台 | 插件 | 账号类型 | 模型 |
+| 平台 | 配置键 | 账号类型 | 模型 |
 |---|---|---|---|
 | Anthropic | `anthropic` | OAuth（Claude Pro / Max）、API Key | `claude-*` |
 | OpenAI | `openai` | OAuth（ChatGPT，Codex） | `gpt-*` |
-| Antigravity | `google` | OAuth（Google 账号） | `gemini-*` |
+| Google | `google` | OAuth（Google 账号） | `gemini-*` |
 | DeepSeek | `deepseek` | API Key | `deepseek-*` |
 
-Kimi、智谱、MiniMax、OpenRouter 已预置平台，暂无插件，可参考 [插件开发](docs/plugin-dev.md) 自行编写。
 
 ## 截图
 
-| 账号管理 | 插件管理 |
-|---|---|
-| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/accounts-dark.png"><img src="docs/images/accounts-light.png" alt="账号管理" /></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/plugins-dark.png"><img src="docs/images/plugins-light.png" alt="插件管理" /></picture> |
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/requests-dark.png">
@@ -128,7 +124,6 @@ rosetta.example.com {
 ./rosetta serve examples/minimal                    # 启动服务
 ```
 
-> 二进制文件不含 Go 工具链，无法在线安装插件。需要插件管理请使用 Docker 部署或源码编译。
 
 ---
 
@@ -170,11 +165,11 @@ export ANTHROPIC_DEFAULT_SONNET_MODEL="gpt-6.1-sol"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="gpt-6.1-mini"
 ```
 
-### OpenAI 兼容客户端
+### Codex 和 Antigravity CLI
 
-Base URL 填 `https://rosetta.example.com/v1`，API Key 填 rosetta 生成的 Key。
+Codex 使用 `POST /v1/responses`，Antigravity CLI 使用 `POST /v1/chat/completions`；都填 rosetta 生成的 Key。
 
-可用模型见管理后台插件页中各账号的模型列表。
+可用模型见 `GET /v1/models`。
 
 > **注意**：Claude 订阅账号和 Antigravity 账号需要官方客户端的系统提示词，仓库中不包含，需自行抓取官方请求生成并放入配置目录的 `resources/`。见 [examples/all/README.md](examples/all/README.md)。
 
@@ -186,9 +181,7 @@ Base URL 填 `https://rosetta.example.com/v1`，API Key 填 rosetta 生成的 Ke
 |---|---|
 | [docs/docker.md](docs/docker.md) | Docker 部署、升级、发布 |
 | [examples/all/README.md](examples/all/README.md) | 完整配置示例 |
-| [docs/plugin-dev.md](docs/plugin-dev.md) | 插件开发 |
-| [docs/sdk.md](docs/sdk.md) | 插件 SDK |
-| [docs/compile.md](docs/compile.md) | 后台编译与平滑重启 |
+| [docs/sdk.md](docs/sdk.md) | 转换器 SDK |
 | [docs/host.md](docs/host.md) | 配置项与管理 API |
 
 ## 开发

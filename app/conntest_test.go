@@ -14,12 +14,10 @@ import (
 	"rosetta/testsupport/fakeag"
 	"rosetta/testsupport/fakeapi"
 	"rosetta/testsupport/fakecodex"
-
-	"rosetta/testsupport/pluginids"
 )
 
-// 测试连接（Gateway.TestAccount，管理接口 POST /api/accounts/{id}/test 调它）：4 个插件各测一次通、一次不通（假上游）。
-// 通：回复的文字、首字耗时、token 数都有；不通：状态码、错误原文、这个错误怎么处理这个号（和真实请求一样按插件的信号）。
+// 测试连接（Gateway.TestAccount，管理接口 POST /api/accounts/{id}/test 调它）：4 个平台各测一次通、一次不通（假上游）。
+// 通：回复的文字、首字耗时、token 数都有；不通：状态码、错误原文、这个错误怎么处理这个号（和真实请求一样按平台的信号）。
 // 测试请求记进请求记录、标成测试，统计照常算。
 
 // testOK 查通的结果：回复是 want，有首字耗时、token 数、请求编号。
@@ -84,7 +82,7 @@ func TestConnTestAnthropic(t *testing.T) {
 		t.Fatalf("没有清单又没写模型：%v", err)
 	}
 	e.fa.SetModels(10, "claude-t1", "claude-t2")
-	if _, err := e.gw.Catalog.Sync(ctx, pluginids.Anthropic); err != nil {
+	if _, err := e.gw.Catalog.Sync(ctx, "anthropic"); err != nil {
 		t.Fatal(err)
 	}
 	res, err := e.gw.TestAccount(ctx, "ak01", "")

@@ -14,7 +14,7 @@ import (
 	"rosetta/sdk/opt"
 )
 
-// 插件选项（11-27）：改了刷新的 client_id、scope、头，登录的地址、回调、scope，刷新请求、登录地址跟着变。
+// 平台选项（11-27）：改了刷新的 client_id、scope、头，登录的地址、回调、scope，刷新请求、登录地址跟着变。
 func TestOptionsChangeRequests(t *testing.T) {
 	e := newEnv(t, nil)
 	o := conv.SubDefaults()

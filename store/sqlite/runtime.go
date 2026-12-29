@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -15,21 +16,26 @@ import (
 
 // SaveCooldown 见 store.Store。
 func (d *DB) SaveCooldown(ctx context.Context, c store.Cooldown) error {
-	_, err := d.db.ExecContext(ctx, `INSERT INTO cooldowns (account, model, until_at, reason, rule, level) VALUES (?, ?, ?, ?, ?, ?)
+	err := mustAffect(d.db.ExecContext(ctx, `INSERT INTO cooldowns (account, model, until_at, reason, rule, level)
+	SELECT id, ?, ?, ?, ?, ? FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)
 	ON CONFLICT (account, model) DO UPDATE SET until_at = excluded.until_at, reason = excluded.reason, rule = excluded.rule, level = excluded.level`,
-		c.Account, c.Model, millis(c.Until), c.Reason, c.Rule, c.Level)
+		c.Model, millis(c.Until), c.Reason, c.Rule, c.Level, c.Account, c.Gen, c.Gen))
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("账号 %s（世代 %d）：%w", c.Account, c.Gen, store.ErrNotFound)
+	}
 	return err
 }
 
 // ClearCooldowns 见 store.Store。
-func (d *DB) ClearCooldowns(ctx context.Context, account string) error {
-	_, err := d.db.ExecContext(ctx, `DELETE FROM cooldowns WHERE account = ?`, account)
+func (d *DB) ClearCooldowns(ctx context.Context, account string, gen uint64) error {
+	_, err := d.db.ExecContext(ctx, `DELETE FROM cooldowns WHERE account = ? AND (? = 0 OR EXISTS (SELECT 1 FROM accounts WHERE id = ? AND generation = ?))`, account, gen, account, gen)
 	return err
 }
 
 // Cooldowns 见 store.Store。
 func (d *DB) Cooldowns(ctx context.Context, now time.Time) ([]store.Cooldown, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT account, model, until_at, reason, rule, level FROM cooldowns WHERE until_at > ? ORDER BY account, model`,
+	rows, err := d.db.QueryContext(ctx, `SELECT c.account, a.generation, c.model, c.until_at, c.reason, c.rule, c.level
+	FROM cooldowns c JOIN accounts a ON a.id = c.account WHERE c.until_at > ? ORDER BY c.account, c.model`,
 		now.UnixMilli())
 	if err != nil {
 		return nil, err
@@ -39,7 +45,7 @@ func (d *DB) Cooldowns(ctx context.Context, now time.Time) ([]store.Cooldown, er
 	for rows.Next() {
 		var c store.Cooldown
 		var until int64
-		if err := rows.Scan(&c.Account, &c.Model, &until, &c.Reason, &c.Rule, &c.Level); err != nil {
+		if err := rows.Scan(&c.Account, &c.Gen, &c.Model, &until, &c.Reason, &c.Rule, &c.Level); err != nil {
 			return nil, err
 		}
 		c.Until = fromMillis(until)
@@ -54,9 +60,9 @@ func (d *DB) SaveAccountModels(ctx context.Context, m store.AccountModels) error
 	if models == "" {
 		models = "null"
 	}
-	_, err := d.db.ExecContext(ctx, `INSERT INTO account_models (account, models, fetched_at, error) VALUES (?, ?, ?, ?)
+	_, err := d.db.ExecContext(ctx, `INSERT INTO account_models (account, models, fetched_at, error) SELECT id, ?, ?, ? FROM accounts WHERE id=? AND (?=0 OR generation=?)
 	ON CONFLICT (account) DO UPDATE SET models = excluded.models, fetched_at = excluded.fetched_at, error = excluded.error`,
-		m.Account, models, millis(m.FetchedAt), m.Error)
+		models, millis(m.FetchedAt), m.Error, m.Account, m.Gen, m.Gen)
 	return err
 }
 
@@ -85,7 +91,7 @@ func (d *DB) AccountModels(ctx context.Context) ([]store.AccountModels, error) {
 func (d *DB) SaveUsage(ctx context.Context, us []store.Usage) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `INSERT INTO usage (account, scope, window_minutes, used_percent, reset_at, seen_at)
-	SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?)
+	SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?))
 	ON CONFLICT (account, scope, window_minutes) DO UPDATE SET used_percent = excluded.used_percent,
 		reset_at = excluded.reset_at, seen_at = excluded.seen_at
 	WHERE excluded.seen_at >= usage.seen_at`)
@@ -94,7 +100,7 @@ func (d *DB) SaveUsage(ctx context.Context, us []store.Usage) error {
 		}
 		defer func() { _ = st.Close() }()
 		for _, u := range us {
-			if _, err := st.ExecContext(ctx, u.Account, u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt), u.Account); err != nil {
+			if _, err := st.ExecContext(ctx, u.Account, u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt), u.Account, u.Gen, u.Gen); err != nil {
 				return err
 			}
 		}
@@ -127,10 +133,10 @@ func (d *DB) Usage(ctx context.Context) ([]store.Usage, error) {
 func (d *DB) AddRequests(ctx context.Context, rs []store.RequestRecord) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `INSERT INTO requests
-	(at, request_id, key_name, user_name, model, plugin, platform, account, attempts, status, stream_failed, duration_ms,
+	(at, request_id, key_name, user_name, model, platform, account, attempts, status, stream_failed, duration_ms,
 	input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, test, transport, upstream_transport, fail, events, harness,
 	first_token_ms)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return err
 		}
@@ -145,7 +151,7 @@ func (d *DB) AddRequests(ctx context.Context, rs []store.RequestRecord) error {
 			if r.FirstTokenMS != nil {
 				first = sql.NullInt64{Int64: *r.FirstTokenMS, Valid: true}
 			}
-			if _, err := st.ExecContext(ctx, millis(r.At), r.RequestID, r.Key, r.User, r.Model, r.Plugin, r.Platform, r.Account, r.Attempts, r.Status,
+			if _, err := st.ExecContext(ctx, millis(r.At), r.RequestID, r.Key, r.User, r.Model, r.Platform, r.Account, r.Attempts, r.Status,
 				boolInt(r.StreamFailed), r.Millis, in, cr, cw, out, boolInt(r.Test), r.Transport, r.UpstreamTransport, r.Fail, r.Events, r.Harness,
 				first); err != nil {
 				return err
@@ -177,7 +183,7 @@ func (d *DB) Requests(ctx context.Context, q store.RequestQuery) ([]store.Reques
 	if q.Limit <= 0 {
 		q.Limit = 50
 	}
-	rows, err := d.db.QueryContext(ctx, `SELECT rowid, at, request_id, key_name, user_name, model, plugin, platform, account, attempts, status,
+	rows, err := d.db.QueryContext(ctx, `SELECT rowid, at, request_id, key_name, user_name, model, platform, account, attempts, status,
 	stream_failed, duration_ms, `+outcomeSQL+`, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, test, transport, upstream_transport, fail, events, harness,
 	first_token_ms
 	FROM requests`+where(conds)+` ORDER BY at DESC, rowid DESC LIMIT ?`, append(args, q.Limit)...)
@@ -191,7 +197,7 @@ func (d *DB) Requests(ctx context.Context, q store.RequestQuery) ([]store.Reques
 		var at int64
 		var failed, test int
 		var in, cr, cw, ot, first sql.NullInt64
-		if err := rows.Scan(&r.Seq, &at, &r.RequestID, &r.Key, &r.User, &r.Model, &r.Plugin, &r.Platform, &r.Account, &r.Attempts, &r.Status,
+		if err := rows.Scan(&r.Seq, &at, &r.RequestID, &r.Key, &r.User, &r.Model, &r.Platform, &r.Account, &r.Attempts, &r.Status,
 			&failed, &r.Millis, &r.Outcome, &in, &cr, &cw, &ot, &test, &r.Transport, &r.UpstreamTransport, &r.Fail, &r.Events, &r.Harness,
 			&first); err != nil {
 			return nil, err

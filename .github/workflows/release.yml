@@ -1,6 +1,6 @@
 # 发版本：推 v* 标签（例 v0.1.0）时，编出 Linux、macOS（amd64、arm64）的程序，建 GitHub Release，附上程序包和校验和。
 # 镜像由 image.yml 同时构建（标签 0.1.0、latest）。标签由 scripts/publish.sh 打，说明（这一版改了什么）写在标签里，原样当 Release 的说明。
-# 程序包里的程序带管理网页；装插件、改插件要在运行的机器上重新编译，要用 Docker 镜像或从源码跑（docs/compile.md）。
+# 程序包内含管理网页和静态登记的转换器。
 name: release
 
 on:

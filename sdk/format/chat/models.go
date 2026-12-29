@@ -1,14 +1,14 @@
 package chat
 
 import (
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/openai"
-	"rosetta/sdk/plugin"
 )
 
-var _ plugin.ModelLister = Client{}
+var _ convert.ModelLister = Client{}
 
-// ModelList 见 plugin.ModelLister：OpenAI 的写法（openai.ModelList）。
-func (Client) ModelList(models []plugin.Model) []byte { return openai.ModelList(models) }
+// ModelList 见 convert.ModelLister：OpenAI 的写法（openai.ModelList）。
+func (Client) ModelList(models []convert.Model) []byte { return openai.ModelList(models) }
 
-// Match 见 plugin.ModelLister：chat 是 OpenAI 兼容的通用写法，谁发的都认（排在认得出客户端的插件后面）。
-func (Client) Match(plugin.Header) bool { return true }
+// Chat 协议本身没有识别客户端的依据，不能抢在其他客户端的明确匹配前面。
+func (Client) Match(convert.Header) bool { return false }

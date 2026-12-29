@@ -40,7 +40,7 @@ type Loader struct {
 	mu       sync.Mutex // 同一时间只有一次加载
 	stat     atomic.Pointer[Status]
 	failHash string // 上次失败的内容的 sha256；内容没变就不再重试
-	// Check 是加载时额外的检查（组装根给：例如每个插件的插件设置能不能按它的转换器加载）。返回错误时这份配置不生效。
+	// Check 是加载时额外的检查（组装根给：例如每个平台、客户端的选项能不能按它自己的选项声明加载）。返回错误时这份配置不生效。
 	Check func(*Config) error
 }
 
@@ -62,6 +62,9 @@ func Load(dir string, w Wiring) (*Config, error) {
 	}
 	return parseFile(dir, b, w)
 }
+
+// LoadText 同 Load，内容用 text，不读目录里的 rosetta.yaml：离线转换在换上新文件以前查它用。
+func LoadText(dir string, text []byte, w Wiring) (*Config, error) { return parseFile(dir, text, w) }
 
 // Dir 是配置目录。
 func (l *Loader) Dir() string { return l.dir }
@@ -147,7 +150,7 @@ func (l *Loader) notify(st Status) {
 	}
 }
 
-// parseFile 解析 rosetta.yaml：顶层只许 Keys 里的键；以前规则引擎的键和目录一律报错（规则引擎已退役）。
+// parseFile 解析 rosetta.yaml：顶层只许 Keys 里的键；去掉的键（moved）、以前规则引擎的键和目录一律报错，写清改成什么。
 func parseFile(dir string, b []byte, w Wiring) (*Config, error) {
 	if err := noRules(dir); err != nil {
 		return nil, err
@@ -168,6 +171,8 @@ func parseFile(dir string, b []byte, w Wiring) (*Config, error) {
 			switch {
 			case retired[k.Value] != "":
 				errs = append(errs, fmt.Errorf("%s %s不再写 %s：%s", File, lineText(k.Line), k.Value, retired[k.Value]))
+			case moved[k.Value] != "":
+				errs = append(errs, fmt.Errorf("%s %s不再写 %s：%s", File, lineText(k.Line), k.Value, moved[k.Value]))
 			case !isKey(k.Value):
 				errs = append(errs, fmt.Errorf("%s %s不认识的顶层键 %s", File, lineText(k.Line), k.Value))
 			case nodes[k.Value] != nil:
@@ -190,8 +195,8 @@ func parseFile(dir string, b []byte, w Wiring) (*Config, error) {
 
 // retired 是规则引擎退役后不再认的顶层键。
 var retired = map[string]string{
-	"rules":      "规则引擎已退役，改写成 plugin_settings 里插件的选项（模型名映射、删系统提示、请求头、错误表）",
-	"classify":   "规则引擎已退役，删系统提示的写法见 plugin_settings 里的 system_prompt.remove",
+	"rules":      "规则引擎已退役，改写成 platforms 里平台的选项（模型名映射、删系统提示、请求头、错误表）",
+	"classify":   "规则引擎已退役，删系统提示的写法见 platforms 里的 system_prompt.remove",
 	"stages":     "规则引擎已退役",
 	"script_ms":  "规则引擎已退役，没有脚本了",
 	"session_id": "会话标识的候选顺序现在由入口转换器在 Go 里定（Claude 入口：X-Claude-Code-Session-Id 等），不能配置",
@@ -215,7 +220,7 @@ func noRules(dir string) error {
 		}
 		for _, e := range es {
 			if !e.IsDir() {
-				return fmt.Errorf("配置目录里还有 %s/%s：规则引擎已退役，规则改写成 plugin_settings 里插件的选项后删掉这个目录", sub, e.Name())
+				return fmt.Errorf("配置目录里还有 %s/%s：规则引擎已退役，规则改写成 platforms 里平台的选项后删掉这个目录", sub, e.Name())
 			}
 		}
 	}

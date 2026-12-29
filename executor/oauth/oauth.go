@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/cred"
-	"rosetta/sdk/plugin"
 
 	"rosetta/store"
 )
@@ -340,7 +340,7 @@ func Why(err error) string {
 	if err == nil {
 		return ""
 	}
-	if errors.Is(err, plugin.ErrNotSent) {
+	if errors.Is(err, convert.ErrNotSent) {
 		return "连接刷新地址失败"
 	}
 	if he, ok := errors.AsType[*cred.HTTPError](err); ok {

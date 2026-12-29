@@ -4,9 +4,8 @@
 // 官方升级以后要重录样本、跑第四关、改 official.yaml（docs/host.md 第十八节）。这个包告诉人什么时候该做这件事：
 // 每家查公开发布渠道的最新版，再读本机装的版本，和 rosetta 照的版本比。
 //
-// 去哪查是框架配置里的一张表（Source，rosetta.yaml 的 client_updates；没写用 Defaults）。命令行 rosetta official check
-// 和管理网页插件页的“检查更新”用同一套（Check）；结果存进配置目录的 .official-check.json（Save），插件卡片读它显示“最新 x.y.z”。
-// 不带任何号的令牌。只在人点的时候查，后台不查（11-25 用户定：后台不再定时同步版本号）。只提示，不自动升级。
+// 去哪查是框架的一张表（Source，Defaults；用户 11-27 定：框架统一查，平台不另声明），命令行 rosetta official check 用它（Check）。
+// 不带任何号的令牌。只在人跑的时候查，后台不查（11-25 用户定：后台不再定时同步版本号）。只提示，不自动升级。
 package official
 
 import (
@@ -24,18 +23,17 @@ import (
 	"rosetta/sdk/cred"
 )
 
-// Source 是一个官方客户端去哪查最新版（框架配置 rosetta.yaml 的 client_updates 的一行，名字暂定；用户 11-27 定：框架统一查，
-// 插件不另声明）。Client 对上插件声明的模拟客户端名（reg.Plugin.Client），插件卡片按它显示“最新 x.y.z”。
-// 例：{client: Codex, kind: github, url: https://api.github.com/repos/openai/codex/releases, prefix: rust-v, command: codex}。
+// Source 是一个官方客户端去哪查最新版（Defaults 的一行，名字暂定；用户 11-27 定：框架统一查，平台不另声明）。Client 是客户端名，对上平台声明的模拟客户端（reg.Platform.Client），例 claude_code。
+// 例：{client: codex_cli, kind: github, url: https://api.github.com/repos/openai/codex/releases, prefix: rust-v, command: codex}。
 type Source struct {
-	Client string `yaml:"client" json:"client" jsonschema:"title=客户端"`
-	// Kind：json 是 GET url、读回复的 version（npm 的 /latest、agy 自动更新的 manifest 都是这样）；
+	Client string `json:"client"` // 客户端名，例 claude_code
+	// Kind：json 是 GET url、读回复的 version（npm 的 /latest、Antigravity CLI 自动更新的 manifest 都是这样）；
 	// github 是 GitHub releases 接口（url 是 releases 地址，prefix 是 tag 前缀；照 sub2api）。
-	Kind   string `yaml:"kind" json:"kind" jsonschema:"title=方式,enum=json:JSON 地址,enum=github:GitHub 发布"`
-	URL    string `yaml:"url" json:"url" jsonschema:"title=地址"`
-	Prefix string `yaml:"prefix" json:"prefix" jsonschema:"title=版本前缀"`
-	// Command 是本机命令（rosetta official check 读本机装的版本用：<命令> --version）；网页的检查更新不用。
-	Command string `yaml:"command" json:"command" jsonschema:"title=本机命令"`
+	Kind   string // 方式：KindJSON 或 KindGitHub
+	URL    string
+	Prefix string // KindGitHub 时 tag 的前缀
+	// Command 是本机命令（rosetta official check 读本机装的版本用：<命令> --version）。
+	Command string
 }
 
 // 查最新版的方式（Source.Kind）。
@@ -44,39 +42,16 @@ const (
 	KindGitHub = "github"
 )
 
-// Defaults 是 rosetta.yaml 没写 client_updates 时用的表：
+// Defaults 是命令行查询官方客户端版本时用的发布渠道：
 //   - Claude Code：npm 上 @anthropic-ai/claude-code 的 latest（官方 npm 安装方式装的就是它）。
 //   - Codex：GitHub openai/codex 的 release，tag 前缀 rust-v（照 sub2api，以前执行器同步版本号也这样查）。
-//   - agy：它自己自动更新查的 manifest。地址在 agy 程序字符串里（https://antigravity-cli-auto-updater-…run.app），
+//   - Antigravity CLI（agy）：它自己自动更新查的 manifest。地址在 agy 程序字符串里（https://antigravity-cli-auto-updater-…run.app），
 //     路径和回复照本机抓到的 agy 1.5.16 实际请求：GET /manifests/linux_amd64.json，回 {"version":"1.5.16","url":…,"sha512":…}
 //     （testdata/private/official/agy/1.5.16/p-unset/plain/side/003-manifests_linux_amd64.json.*）。
 var Defaults = []Source{
-	{Client: "Claude Code", Kind: KindJSON, URL: "https://registry.npmjs.org/@anthropic-ai/claude-code/latest", Command: "claude"},
-	{Client: "Codex", Kind: KindGitHub, URL: "https://api.github.com/repos/openai/codex/releases", Prefix: "rust-v", Command: "codex"},
-	{Client: "agy", Kind: KindJSON, URL: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json", Command: "agy"},
-}
-
-// Validate 查表的写法：客户端名不空、不重复；方式是 json 或 github；地址是 http(s)。
-func Validate(sources []Source) error {
-	seen := map[string]bool{}
-	var errs []error
-	for i, s := range sources {
-		at := fmt.Sprintf("client_updates 第 %d 行", i+1)
-		switch {
-		case strings.TrimSpace(s.Client) == "":
-			errs = append(errs, fmt.Errorf("%s：客户端不能为空", at))
-		case seen[s.Client]:
-			errs = append(errs, fmt.Errorf("%s：客户端 %s 重复", at, s.Client))
-		}
-		seen[s.Client] = true
-		if s.Kind != KindJSON && s.Kind != KindGitHub {
-			errs = append(errs, fmt.Errorf("%s：方式要是 %s 或 %s，不能是 %q", at, KindJSON, KindGitHub, s.Kind))
-		}
-		if !strings.HasPrefix(s.URL, "https://") && !strings.HasPrefix(s.URL, "http://") {
-			errs = append(errs, fmt.Errorf("%s：地址要以 http:// 或 https:// 开头", at))
-		}
-	}
-	return errors.Join(errs...)
+	{Client: "claude_code", Kind: KindJSON, URL: "https://registry.npmjs.org/@anthropic-ai/claude-code/latest", Command: "claude"},
+	{Client: "codex_cli", Kind: KindGitHub, URL: "https://api.github.com/repos/openai/codex/releases", Prefix: "rust-v", Command: "codex"},
+	{Client: "antigravity_cli", Kind: KindJSON, URL: "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json", Command: "agy"},
 }
 
 // Latest 按 s 查官方最新正式版，写成 x.y.z。
@@ -87,7 +62,7 @@ func (s Source) Latest(ctx context.Context, client *http.Client) (string, error)
 	return LatestJSON(ctx, client, s.URL)
 }
 
-// LatestJSON 查一个回 JSON 的地址，读 version。不是 x.y.z 就报错。例：npm 的 {仓库}/{包名}/latest、agy 的 manifest。
+// LatestJSON 查一个回 JSON 的地址，读 version。不是 x.y.z 就报错。例：npm 的 {仓库}/{包名}/latest、Antigravity CLI 的 manifest。
 func LatestJSON(ctx context.Context, client *http.Client, u string) (string, error) {
 	var body struct {
 		Version string `json:"version"`
@@ -131,7 +106,7 @@ func LocalVersion(ctx context.Context, command string) (string, error) {
 
 // Row 是表里的一行。
 type Row struct {
-	Name      string // 客户端名（Source.Client）
+	Client    string // 客户端名（Source.Client），例 claude_code
 	Ours      string // rosetta 照的版本（official.yaml 的 client_version）
 	Latest    string // 官方最新版；查不到时为空
 	LatestErr string // 没有来源、或查失败的原因
@@ -152,7 +127,7 @@ const (
 type Deps struct {
 	HTTP *http.Client               // 查发布渠道用；不带任何令牌
 	Ours func(client string) string // rosetta 照的这个客户端的版本
-	// Local 读本机版本（例 LocalVersion）；nil 时不读（管理网页的检查更新）。
+	// Local 读本机版本（例 LocalVersion）；nil 时不读。
 	Local func(ctx context.Context, command string) (string, error)
 }
 
@@ -160,7 +135,7 @@ type Deps struct {
 func Check(ctx context.Context, sources []Source, d Deps) []Row {
 	rows := make([]Row, 0, len(sources))
 	for _, s := range sources {
-		r := Row{Name: s.Client, Ours: d.Ours(s.Client)}
+		r := Row{Client: s.Client, Ours: d.Ours(s.Client)}
 		if v, err := s.Latest(ctx, d.HTTP); err != nil {
 			r.LatestErr = err.Error()
 		} else {
@@ -206,17 +181,17 @@ func status(r Row) string {
 // Print 打印表，查失败的原因列在表下面。
 func Print(w io.Writer, rows []Row) {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(tw, "上游\trosetta 照的\t官方最新\t本机装的\t状态")
+	_, _ = fmt.Fprintln(tw, "客户端\trosetta 照的\t官方最新\t本机装的\t状态")
 	for _, r := range rows {
-		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Name, r.Ours, cell(r.Latest, r.LatestErr), cell(r.Local, r.LocalErr), r.Status)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", r.Client, r.Ours, cell(r.Latest, r.LatestErr), cell(r.Local, r.LocalErr), r.Status)
 	}
 	_ = tw.Flush()
 	for _, r := range rows {
 		if r.LatestErr != "" {
-			_, _ = fmt.Fprintf(w, "%s 查官方最新版失败：%s\n", r.Name, r.LatestErr)
+			_, _ = fmt.Fprintf(w, "%s 查官方最新版失败：%s\n", r.Client, r.LatestErr)
 		}
 		if r.LocalErr != "" && r.LocalErr != ErrNotInstalled.Error() {
-			_, _ = fmt.Fprintf(w, "%s 读本机版本失败：%s\n", r.Name, r.LocalErr)
+			_, _ = fmt.Fprintf(w, "%s 读本机版本失败：%s\n", r.Client, r.LocalErr)
 		}
 	}
 }

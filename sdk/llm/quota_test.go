@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // 额度窗口写成计量再认回来：名字照约定（<窗口>.minutes 等，Scope 接在 @ 后面），不知道的重置时刻不交；别的计量不管。
@@ -12,11 +12,11 @@ func TestQuotaMeters(t *testing.T) {
 	ws := []QuotaWindow{{Minutes: 300, UsedPercent: 12.5, ResetAt: 1795003600},
 		{Scope: "Gemini Models", Minutes: 10080, UsedPercent: 0.131, ResetAt: 1795600000},
 		{Scope: "gemini-4-neon-high", UsedPercent: 0.005}}
-	var ms []plugin.Meter
+	var ms []convert.Meter
 	for i, w := range ws {
 		ms = AppendQuota(ms, []string{"codex.primary", "google.gemini-weekly", "google.m"}[i], w)
 	}
-	ms = append(ms, plugin.Meter{Name: "input_tokens", Value: 7})
+	ms = append(ms, convert.Meter{Name: "input_tokens", Value: 7})
 	names := []string{}
 	for _, m := range ms[:3] {
 		names = append(names, m.Name)
@@ -32,7 +32,7 @@ func TestQuotaMeters(t *testing.T) {
 	if got := Quotas(ms); !slices.Equal(got, want) {
 		t.Fatalf("认回来：%+v", got)
 	}
-	if got := Quotas([]plugin.Meter{{Name: "input_tokens", Value: 1}}); got != nil {
+	if got := Quotas([]convert.Meter{{Name: "input_tokens", Value: 1}}); got != nil {
 		t.Fatalf("没有窗口：%+v", got)
 	}
 }

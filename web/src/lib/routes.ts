@@ -3,7 +3,7 @@ import {
   ChartColumnIcon,
   KeyRoundIcon,
   LayoutDashboardIcon,
-  PuzzleIcon,
+  Settings2Icon,
   RouteIcon,
   ServerIcon,
   UsersIcon,
@@ -24,7 +24,7 @@ export const adminNav: NavGroup[] = [
     pages: [
       { id: "accounts", title: "账号", icon: ServerIcon },
       { id: "routing", title: "路由", icon: RouteIcon },
-      { id: "plugins", title: "插件", icon: PuzzleIcon },
+      { id: "settings", title: "接入设置", icon: Settings2Icon },
     ],
   },
   { label: "观测", pages: [{ id: "requests", title: "请求记录", icon: ActivityIcon }] },

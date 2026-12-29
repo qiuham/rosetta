@@ -3,18 +3,18 @@
 #   sdk/...    SDK 是单独的 Go 模块 rosetta/sdk（sdk/go.mod），只许标准库、SDK 自己，和第三方白名单
 #              go.yaml.in/yaml/v3、santhosh-tekuri/jsonschema（连它用的 x/text）、klauspost/compress（sdk/zstd）。
 #              不许导入主模块 rosetta 的任何包（模块之间也不许：sdk/go.mod 里不 require rosetta）。
-#   sdk/plugin 插件和核心之间的协议：只许标准库，和 sdk/netguard（测试只准连本机的保护，也只用标准库；所有插件的测试程序靠它链接保护）。
-#   core       只许标准库、sdk/plugin、sdk/netguard（拨号的唯一入口），和第三方白名单 golang.org/x/net、go.yaml.in/yaml/v3、github.com/refraction-networking/utls
+#   sdk/convert 转换器和核心之间的协议：只许标准库，和 sdk/netguard（测试只准连本机的保护，也只用标准库；所有转换器的测试程序靠它链接保护）。
+#   core       只许标准库、sdk/convert、sdk/netguard（拨号的唯一入口），和第三方白名单 golang.org/x/net、go.yaml.in/yaml/v3、github.com/refraction-networking/utls
 #              （TLS 档案按官方客户端写 ClientHello，设计稿第十一节“以后再做”的 T 系列，11-24 做；连它自己用的
 #              andybalholm/brotli、klauspost/compress（证书压缩）、golang.org/x/crypto、x/sys、x/text（x/net/idna 用））。
 #              核心也直接用 andybalholm/brotli 解 br 回复体（11-24 用户批：utls 本来就依赖它，不多引依赖；照官方 Claude Code 报 br）。
-#   插件       conv/{anthropic,codex,antigravity,deepseek}、executor/{anthropic,openai,google,deepseek}：直接导入的 rosetta 包
+#   转换器       conv/{anthropic,codex,antigravity,deepseek}、executor/{anthropic,openai,google,deepseek}：直接导入的 rosetta 包
 #              只许 SDK（rosetta/sdk/...）。不许 store、account、auth、config、app、core 和别的框架包。
-#              暂时允许同一个插件的执行器导入自己的转换器（plugin_pairs；合成一个插件包以后删）。
+#              暂时允许同一个转换器的执行器导入自己的转换器（converter_pairs；合成一个转换器包以后删）。
 #   转换器     conv/... 另有标准库白名单（9.2）：只许下面 std_ok 里的；别的（os、net、net/http、sync、unsafe、reflect、runtime 等）一律拦。
 # 比设计稿 9.2 多两个：encoding/json（中间格式的工具参数是 json.RawMessage，转换器要用它的类型和 Valid、Unmarshal，不做 IO）；
 # embed（第 1 层默认值 official.yaml 用 go:embed 编进程序，设计稿 6.4；编译时读，运行时不做 IO）。
-# 要状态码文字、HTTP 日期用 plugin.StatusText、plugin.ParseTime；schema 缓存用 sdk/llm/schema.Cache；零复制写字符串用 sdk/jsonw。
+# 要状态码文字、HTTP 日期用 convert.StatusText、convert.ParseTime；schema 缓存用 sdk/llm/schema.Cache；零复制写字符串用 sdk/jsonw。
 # 用法：scripts/check-layers.sh；check.sh 调它。
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -35,8 +35,8 @@ check() { # check <层名> <目录> <包模式> <允许的正则>
 }
 
 core_tp='golang.org/x/net(/.*)?|go.yaml.in/yaml/v3|github.com/refraction-networking/utls(/.*)?|github.com/andybalholm/brotli(/.*)?|github.com/klauspost/compress(/.*)?|golang.org/x/crypto(/.*)?|golang.org/x/sys(/.*)?|golang.org/x/text(/.*)?'
-check core . ./core "^(rosetta/core|rosetta/sdk/plugin|rosetta/sdk/netguard|$core_tp)$"
-check sdk/plugin sdk ./plugin "^rosetta/sdk/(plugin|netguard)$"
+check core . ./core "^(rosetta/core|rosetta/sdk/convert|rosetta/sdk/netguard|$core_tp)$"
+check sdk/convert sdk ./convert "^rosetta/sdk/(convert|netguard)$"
 # santhosh-tekuri/jsonschema 自己用 golang.org/x/text（错误文字的本地化），跟着它进白名单。
 check sdk sdk ./... "^(rosetta/sdk(/.*)?|go.yaml.in/yaml/v3|github.com/santhosh-tekuri/jsonschema(/.*)?|golang.org/x/text(/.*)?|github.com/klauspost/compress(/.*)?)$"
 if grep -n 'rosetta ' sdk/go.mod | grep -v '^1:module'; then
@@ -44,17 +44,17 @@ if grep -n 'rosetta ' sdk/go.mod | grep -v '^1:module'; then
   fail=1
 fi
 
-# 插件：只看每个插件包自己的直接导入（不含测试文件）。
-plugins='./conv/anthropic ./conv/codex ./conv/antigravity ./conv/deepseek ./conv/claudecode ./conv/codexcli ./conv/openaicompat ./executor/anthropic ./executor/openai ./executor/google ./executor/deepseek'
-# 暂时允许的“插件 → 同一插件的另一半”（执行器和转换器还没合成一个包；deepseek 的 Claude 格式拉模型清单用 anthropic 执行器的翻页）。
-plugin_pairs=' rosetta/executor/anthropic>rosetta/conv/anthropic rosetta/executor/google>rosetta/conv/antigravity rosetta/executor/openai>rosetta/conv/codex '
-for p in $(go list $plugins); do
+# 转换器：只看每个转换器包自己的直接导入（不含测试文件）。
+converters='./conv/anthropic ./conv/codex ./conv/antigravity ./conv/deepseek ./conv/claudecode ./conv/codexcli ./conv/antigravitycli ./executor/anthropic ./executor/openai ./executor/google ./executor/deepseek'
+# 暂时允许的“转换器 → 同一转换器的另一半”（执行器和转换器还没合成一个包；deepseek 的 Claude 格式拉模型清单用 anthropic 执行器的翻页）。
+converter_pairs=' rosetta/executor/anthropic>rosetta/conv/anthropic rosetta/executor/google>rosetta/conv/antigravity rosetta/executor/openai>rosetta/conv/codex '
+for p in $(go list $converters); do
   for imp in $(go list -f '{{join .Imports "\n"}}' "$p"); do
     case "$imp" in
       rosetta/sdk/*) ;;
       rosetta/*)
-        if [[ "$plugin_pairs" != *" $p>$imp "* ]]; then
-          echo "插件 $p 导入了 $imp（插件只许导入 SDK：rosetta/sdk/...）"
+        if [[ "$converter_pairs" != *" $p>$imp "* ]]; then
+          echo "转换器 $p 导入了 $imp（转换器只许导入 SDK：rosetta/sdk/...）"
           fail=1
         fi ;;
     esac
@@ -79,8 +79,8 @@ for p in $(go list ./conv/... 2>/dev/null); do
   done
 done
 for p in $(go list ./conv/... 2>/dev/null); do
-  case " $plugins " in *" ./${p#rosetta/} "*) continue ;; esac
-  echo "conv 下多了包 $p：插件包要加进本脚本的 plugins"
+  case " $converters " in *" ./${p#rosetta/} "*) continue ;; esac
+  echo "conv 下多了包 $p：转换器包要加进本脚本的 converters"
   fail=1
 done
 

@@ -3,10 +3,11 @@ package core
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // call 是一个请求从头到尾的状态。只在处理它的协程里用。
@@ -37,7 +38,8 @@ type call[M, E any] struct {
 	sameCount     map[string]int // RetrySame 按 Reason 数
 	fallbackAllow bool           // RetrySame 耗尽改走 Exhausted 时允许这一回合超出 MaxAttempts
 	fallbackUsed  bool           // Exhausted 是否已经用过（只一次）
-	keepBinding   bool           // 这次请求里绑定的节点临时失败（5xx 等），成功换到别的号也不改绑
+	keepBinding   bool           // 绑定的节点只是这次用不了（5xx 等，见 rebinds）：成功换到别的节点也不改绑
+	pinned        bool           // 当前节点是绑定的、不许换（RebindNever）；凭据那一步看得到（PinnedFrom）
 	waited        bool           // 全冷却时已经等过一次
 	skey          string         // 当前尝试的会话键（Exhausted 带 Session 时写入）
 	last          *failure       // 最近一次失败
@@ -74,13 +76,7 @@ func (c *call[M, E]) serve() {
 		return
 	}
 	c.ins = ins
-	keys := []string{ins.RouteKey}
-	if c.s.cfg.RouteKeys != nil {
-		if ks := c.s.cfg.RouteKeys(c.caller, c.req, ins.RouteKey); len(ks) > 0 {
-			keys = ks
-		}
-	}
-	rt, key, ok := c.snap.matchKeys(c.path, keys, c.caller.Harness)
+	rt, key, ok := c.snap.match(c.path, c.caller, ins)
 	if ok {
 		c.ins.RouteKey = key
 	}
@@ -91,7 +87,7 @@ func (c *call[M, E]) serve() {
 		return
 	}
 	c.route, c.pool = rt, c.snap.pools[rt.Pool]
-	c.ctx = context.WithValue(c.ctx, routeKeyKey{}, routeInfo{key: c.ins.RouteKey, harness: c.caller.Harness, route: c.route})
+	c.ctx = context.WithValue(c.ctx, routeKeyKey{}, routeInfo{key: c.ins.RouteKey, route: c.route, snap: c.snap})
 	c.s.budget.active.Add(1)
 	defer c.s.budget.active.Add(-1)
 	c.loop()
@@ -151,57 +147,102 @@ func (c *call[M, E]) loop() {
 	}
 }
 
-// bindingKey 是这条会话的粘性绑定键（调用方 + 粘性键）；没有粘性键、业务包的 Side 请求是空串。
+// bindingKey 是这条会话的粘性绑定键（调用方 + 粘性键 + 路由键）；没有粘性键、路由没开粘性、业务包的 Side 请求是空串。
 func (c *call[M, E]) bindingKey() string {
-	if c.side || c.ins.StickyKey == "" {
+	if c.side || c.ins.StickyKey == "" || !c.route.Session.Affinity {
 		return ""
 	}
 	return c.caller.Name + "\x00" + c.ins.StickyKey + "\x00" + c.ins.RouteKey
 }
 
-// bindAfterSuccess：成功后把这条会话绑到用的节点。绑定的节点这次只是因为 5xx 等临时问题换到别的号时，不改绑。
+// boundNode 是这条会话绑定的节点。没绑定、绑定作废（节点删了或重建、暂停、不在路由的候选里、不再接这个键）时是 nil。
+func (c *call[M, E]) boundNode(now time.Time) *Node {
+	key := c.bindingKey()
+	if key == "" {
+		return nil
+	}
+	k, ok := c.s.sessions.bound(key, now, c.route.Session.TTL)
+	if !ok {
+		return nil
+	}
+	n := c.snap.nodes[k.id]
+	if n == nil || n.Gen != k.gen || n.Paused || !c.route.Contains(n.ID) || !c.route.accepts(n, c.ins.RouteKey) {
+		return nil
+	}
+	return n
+}
+
+// bindAfterSuccess：成功后把这条会话绑到用的节点。已经绑着别的节点、这次只是借用（keepBinding）或不许改绑时不动。
 func (c *call[M, E]) bindAfterSuccess(n *Node) {
 	key := c.bindingKey()
 	if key == "" {
 		return
 	}
 	now := c.s.cfg.Now()
-	if cur := c.s.sessions.bound(key, now); cur == "" || cur == n.ID || !c.keepBinding {
-		c.s.sessions.bindSticky(key, n.ID, now)
+	if b := c.boundNode(now); b != nil && b.ID != n.ID && (c.keepBinding || c.route.Session.RebindOn == RebindNever) {
+		return
+	}
+	c.s.sessions.bind(key, keyOf(n), now)
+}
+
+// leaveNode：这个请求不再用节点 n。它是会话绑定的节点时，按失败的大类定换节点成功以后改不改绑。
+func (c *call[M, E]) leaveNode(n *Node, kind convert.Kind) {
+	c.exclude[keyOf(n)] = true
+	c.cred = nil // 刷新得到的凭据是这个节点的，换节点不能带过去
+	if b := c.boundNode(c.s.cfg.Now()); b != nil && b.ID == n.ID {
+		c.keepBinding = !rebinds(c.route.Session.RebindOn, kind)
 	}
 }
 
-// noteBindFailure：按失败信号的通用语义决定粘性绑定改不改。限流、额度、鉴权、模型缺失、停用要改绑；
-// 5xx 等容量问题只是本次临时换号，绑定留着。
-func (c *call[M, E]) noteBindFailure(n *Node, sig Signal) {
-	key := c.bindingKey()
-	if key == "" {
-		return
+// choose 挑节点：绑定的节点能用就用它（哪怕它在后面的阶段），否则按路由的策略挑。RebindNever 时绑定的节点用不了也不换。
+func (c *call[M, E]) choose(now time.Time) pickResult {
+	c.pinned = false
+	if b := c.boundNode(now); b != nil {
+		never := c.route.Session.RebindOn == RebindNever
+		switch {
+		case !b.has(c.route.Need): // 会话的绑定还有效，只是这一种请求它做不了（例：数 token 要转给上游）
+			c.keepBinding = true
+		case c.exclude[keyOf(b)]:
+			if never {
+				return pickResult{why: ExplainNoAvailable}
+			}
+		default:
+			es := c.s.picker.blocked(b, c.ins.RouteKey, now)
+			if len(es) == 0 {
+				c.pinned = never
+				return pickResult{node: b}
+			}
+			if never {
+				return pickResult{why: ExplainAllEjected, earliest: latest(es).Until}
+			}
+			c.keepBinding = !slices.ContainsFunc(es, func(e Ejection) bool { return rebinds(c.route.Session.RebindOn, e.Kind) })
+		}
 	}
-	now := c.s.cfg.Now()
-	if c.s.sessions.bound(key, now) != n.ID {
-		return
-	}
-	switch sig.Kind {
-	case plugin.KindRateLimit, plugin.KindQuota, plugin.KindAuth, plugin.KindModelMissing, plugin.KindDisabled:
-		c.s.sessions.unbindSticky(key)
-	default:
-		c.keepBinding = true
-	}
+	return c.s.picker.pick(c.snap, &c.route, c.ins.RouteKey, c.exclude, now)
 }
 
 // pick 挑节点；挑不到时回错误，返回 nil。所有候选都在冷却、最早恢复不超过 max_wait_total 且请求还有时间时，等一次再挑。
 func (c *call[M, E]) pick() *Node {
-	sticky := c.bindingKey()
 	for {
 		now := c.s.cfg.Now()
-		preferred := ""
-		if sticky != "" {
-			preferred = c.s.sessions.bound(sticky, now)
-		}
-		r := c.s.picker.pickBound(c.pool, &c.route, c.ins.RouteKey, c.exclude, sticky, now, c.caller.Harness, preferred)
+		r := c.choose(now)
 		if r.node != nil {
 			return r.node
+		}
+		if r.local != nil {
+			// 前一次可能只试过并发准入，不能把本地回复记在那个节点上。
+			c.node, c.last = nil, nil
+			var f *Failure
+			c.model, f = c.route.Local(c.req, c.ins.RouteKey, r.local.ID, c.out)
+			switch {
+			case f != nil:
+				c.failNow(*f)
+			case c.out.err != nil:
+				c.outcome = Disconnected
+			default:
+				c.outcome = Completed
+			}
+			return nil
 		}
 		if r.why == ExplainAllEjected && !c.waited {
 			if d, ok := c.waitCooled(r.earliest, now); ok {
@@ -216,12 +257,9 @@ func (c *call[M, E]) pick() *Node {
 		}
 		x := ExplainInfo{RequestID: c.id, Pool: c.pool.pool.Name, RouteKey: c.ins.RouteKey, Until: r.earliest}
 		switch {
-		case r.why == ExplainNoNode && c.route.Restrict:
-			c.giveUp(&failure{f: c.s.explain(ExplainNoNode,
-				explainFailure(http.StatusBadRequest, CodeInvalidRequest, "没有号接模型 "+c.ins.RouteKey), x)})
 		case r.why == ExplainNoNode:
 			c.giveUp(&failure{f: c.s.explain(ExplainNoNode,
-				explainFailure(http.StatusServiceUnavailable, CodeAPI, "池 "+c.pool.pool.Name+" 没有节点"), x)})
+				explainFailure(http.StatusBadRequest, CodeInvalidRequest, "没有节点接 "+c.ins.RouteKey), x)})
 		case r.why == ExplainAllEjected && c.lastReal == nil:
 			c.giveUp(&failure{f: c.s.explain(ExplainAllEjected,
 				explainFailure(http.StatusTooManyRequests, CodeRateLimit, "节点都在摘除，最早 "+r.earliest.Format(time.RFC3339)+" 恢复"), x)})
@@ -300,23 +338,16 @@ func (c *call[M, E]) handle(n *Node, f *failure) (*Node, bool) {
 		c.ejectNode(n, sig)
 	}
 	if c.out.committed() {
-		c.noteBindFailure(n, sig)
 		c.reply(f)
 		return nil, true
 	}
 	c.marks, c.markConv = nil, ""
 	switch sig.Then {
 	case RetryOther:
-		c.noteBindFailure(n, sig)
-		c.exclude[nodeKey{n.ID, n.Gen}] = true
-		c.cred = nil // 刷新得到的凭据是这个节点的，换节点不能带过去
+		c.leaveNode(n, sig.Kind)
 		return nil, false
 	case RetrySame:
-		next, done := c.retrySame(n, f)
-		if !done && next == nil { // 等太久/刷新失败确定改换号时才改绑
-			c.noteBindFailure(n, sig)
-		}
-		return next, done
+		return c.retrySame(n, f)
 	}
 	c.reply(f)
 	return nil, true
@@ -326,7 +357,7 @@ func (c *call[M, E]) ejectNode(n *Node, sig Signal) {
 	if sig.EjectUntil.IsZero() {
 		return
 	}
-	if n.NoCooldown && sig.Kind != plugin.KindDisabled {
+	if n.NoCooldown && sig.Kind != convert.KindDisabled {
 		c.s.log(LevelInfo, "冷却已关，没冷却", "req", c.id, "node", n.ID, "reason", sig.Reason)
 		return
 	}
@@ -341,7 +372,7 @@ func (c *call[M, E]) ejectNode(n *Node, sig Signal) {
 			return
 		}
 	}
-	until := c.s.picker.eject(n, key, sig.EjectUntil, c.s.cfg.Now())
+	until := c.s.picker.eject(n, Ejection{Key: key, Until: sig.EjectUntil, Kind: sig.Kind, Reason: sig.Reason}, c.s.cfg.Now())
 	r := c.s.cfg.Reporter
 	if r == nil {
 		return
@@ -364,8 +395,7 @@ func (c *call[M, E]) retrySame(n *Node, f *failure) (*Node, bool) {
 		es := sig
 		es.EjectUntil = c.s.cfg.Now().Add(sig.Wait)
 		c.ejectNode(n, es)
-		c.exclude[nodeKey{n.ID, n.Gen}] = true
-		c.cred = nil
+		c.leaveNode(n, sig.Kind)
 		return nil, false
 	}
 	c.sameCount[sig.Reason]++
@@ -421,10 +451,9 @@ func (c *call[M, E]) refresh(n *Node) (*Node, bool) {
 		c.cred = &cr
 		return n, false
 	}
-	c.exclude[nodeKey{n.ID, n.Gen}] = true
-	c.cred = nil
+	c.leaveNode(n, convert.KindAuth)
 	if !timedOut && !res.RetryAfter.IsZero() {
-		c.ejectNode(n, Signal{Then: RetryOther, EjectUntil: res.RetryAfter, Reason: res.Reason, Kind: plugin.KindAuth})
+		c.ejectNode(n, Signal{Then: RetryOther, EjectUntil: res.RetryAfter, Reason: res.Reason, Kind: convert.KindAuth})
 	}
 	c.last = &failure{f: c.s.explain(ExplainCredential, explainFailure(http.StatusServiceUnavailable, CodeAPI, "节点 "+n.ID+" 的凭据不可用"),
 		ExplainInfo{RequestID: c.id, Pool: c.pool.pool.Name, RouteKey: c.ins.RouteKey, Cred: res.Kind}), sig: Signal{Then: RetryOther, Reason: res.Reason}}
@@ -480,7 +509,7 @@ func (c *call[M, E]) record() {
 		rec.Status = 0
 	}
 	if c.node != nil {
-		rec.Node, rec.Opts = c.node.ID, c.node.Opts
+		rec.Node, rec.Gen, rec.Opts = c.node.ID, c.node.Gen, c.node.Opts
 	}
 	rec.Transport, rec.UpstreamTransport = "http", c.transport
 	if c.ins.ClientStream {
@@ -507,13 +536,15 @@ func (c *call[M, E]) finishWriter() error {
 	return w.Finish(c.out)
 }
 
-// routeKeyKey 把这次请求的路由键和客户端放进 ctx，给业务包的 Credentials.Get 看
-// （例：并发满换号时只问接这个模型、这个客户端的号有没有空）。
+// routeKeyKey 把这次请求的路由和路由键放进 ctx，给业务包的 Credentials.Get 看
+// （例：并发满换号时用 Server.Remaining 问这条路由里别的号有没有空）。
 type routeKeyKey struct{}
 
+type excludeKey struct{}
 type routeInfo struct {
-	key, harness string
-	route        Route
+	snap  *compiled
+	key   string
+	route Route
 }
 
 // RouteKeyFrom 取核心放进 ctx 的路由键；没有时是空串。
@@ -522,17 +553,11 @@ func RouteKeyFrom(ctx context.Context) string {
 	return r.key
 }
 
-// RouteFrom 取核心放进 ctx 的当前路由；没有时 false。
-func RouteFrom(ctx context.Context) (Route, bool) {
-	r, ok := ctx.Value(routeKeyKey{}).(routeInfo)
-	if !ok || r.route.Pool == "" {
-		return Route{}, false
-	}
-	return r.route, true
-}
+type pinnedKey struct{}
 
-// HarnessFrom 取核心放进 ctx 的客户端名（Caller.Harness）；没有时是空串。
-func HarnessFrom(ctx context.Context) string {
-	r, _ := ctx.Value(routeKeyKey{}).(routeInfo)
-	return r.harness
+// PinnedFrom 报告这次 Credentials.Get 的节点是会话绑定的、不许换（RebindNever）。节点暂时没名额时，业务包要在 Get 里等它：
+// 返回 CredError 核心不会换节点，会直接给客户端回错误。
+func PinnedFrom(ctx context.Context) bool {
+	p, _ := ctx.Value(pinnedKey{}).(bool)
+	return p
 }

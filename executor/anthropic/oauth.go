@@ -10,13 +10,13 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/cred"
-	"rosetta/sdk/plugin"
 )
 
 // 刷新请求照 Claude Code 的样子（CPA internal/auth/claude/anthropic_auth.go 第 228 到 238 行 applyClaudeOAuthAxiosHeaders、
 // 第 551 到 556 行请求体；sub2api repository/claude_oauth_service.go 第 230 到 262 行一样，只是没写 scope、axios 版本旧一些）。
-// 头、scope、地址是插件选项（refresh_headers、refresh_scope、token_url，默认值在 conv/anthropic/official.yaml）。
+// 头、scope、地址是平台选项（refresh_headers、refresh_scope、token_url，默认值在 conv/anthropic/official.yaml）。
 
 // tokenReply 是刷新接口的回复里用到的字段（CPA anthropic_auth.go 第 136 到 150 行 tokenResponse）。
 type tokenReply struct {
@@ -84,7 +84,7 @@ func (e *Executor) postToken(ctx context.Context, client *http.Client, acct cred
 	for _, h := range api.RefreshHeaders {
 		req.Header.Set(h.Name, cred.FillVersion(h.Value, e.version(acct)))
 	}
-	return cred.Reply(plugin.SendHTTP(client, req))
+	return cred.Reply(convert.SendHTTP(client, req))
 }
 
 // retryAfter 读 429 回复的等待时长：Retry-After（秒数或 HTTP 日期），再看 Retry-After-Ms；都没有时等 lo。

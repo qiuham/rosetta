@@ -1,5 +1,5 @@
 import { Ms, OutcomeBadge, TokenCell } from "@/components/requests/cells"
-import { HarnessTag, PlatformTag } from "@/components/plugin-tag"
+import { HarnessTag, PlatformTag } from "@/components/platform-tag"
 import { ToneBadge } from "@/components/tone-badge"
 import type { RequestRow } from "@/api/client"
 import { formatTPS, formatTime, transportText } from "@/lib/format"

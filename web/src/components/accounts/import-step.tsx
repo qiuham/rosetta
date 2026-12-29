@@ -2,7 +2,7 @@ import * as React from "react"
 import { ClipboardPasteIcon, FileJsonIcon, XIcon } from "lucide-react"
 
 import { TableFrame } from "@/components/data-table"
-import { PlatformTag } from "@/components/plugin-tag"
+import { PlatformTag } from "@/components/platform-tag"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Textarea } from "@/components/ui/textarea"
-import { api, type ImportRow, type Plugin } from "@/api/client"
+import { api, type ImportRow } from "@/api/client"
 import type { useGuard } from "@/hooks/use-load"
 import { cn } from "@/lib/utils"
 
@@ -47,10 +47,11 @@ function resultText(r: ImportRow) {
 
 /**
  * 加号对话框的“导入”一步（v2-import）：选文件（JSON 或 zip）或贴 JSON → 后端认出每个号、回预览（不写库）→
- * 预览表里改名、去掉不要的 → 确认后写库，表里换成结果。认三种格式：rosetta 凭据（插件用这次选的）、CPA 认证文件、sub2api 导出。
+ * 预览表里改名、去掉不要的 → 确认后写库，表里换成结果。认三种格式：rosetta 凭据（平台用这次选的）、CPA 认证文件、sub2api 导出。
  */
-export function ImportStep({ plugin, onBack, onChanged, onDone, guard }: {
-  plugin: Plugin
+export function ImportStep({ platform, onBack, onChanged, onDone, guard }: {
+  /** 加号对话框里选的平台：rosetta 自己的凭据不写平台，用它。 */
+  platform: string
   onBack: () => void
   /** 写了库：账号页重新读。 */
   onChanged: () => void
@@ -76,13 +77,13 @@ export function ImportStep({ plugin, onBack, onChanged, onDone, guard }: {
     let live = true
     const t = setTimeout(() => {
       setBusy(true)
-      api.previewImport({ plugin: plugin.id, sources, names: previewNames, skip })
+      api.previewImport({ platform, sources, names: previewNames, skip })
         .then((r) => { if (live) { setRows(r.rows); setError("") } })
         .catch((err: unknown) => { if (live) setError(errText(err)) })
         .finally(() => { if (live) setBusy(false) })
     }, 300)
     return () => { live = false; clearTimeout(t) }
-  }, [sources, previewNames, skip, plugin.id, committed])
+  }, [sources, previewNames, skip, platform, committed])
 
   const add = (more: Source[]) => setSources((s) => [...s.filter((x) => !more.some((m) => m.name === x.name)), ...more])
   const pick = async (files: FileList | null) => {
@@ -99,7 +100,7 @@ export function ImportStep({ plugin, onBack, onChanged, onDone, guard }: {
     setBusy(true)
     setError("")
     try {
-      const r = await guard(() => api.importAccounts({ plugin: plugin.id, sources, names, skip }))
+      const r = await guard(() => api.importAccounts({ platform, sources, names, skip }))
       setRows(r.rows)
       setCommitted(true)
       onChanged()

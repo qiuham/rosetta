@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"rosetta/conv/anthropic"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit/perfcap"
 )
 
@@ -39,7 +39,7 @@ func TestBuildPerf(t *testing.T) {
 	}
 	var mids []*ir.Request
 	for _, b := range bodies {
-		r, err := claude.Client{}.Decode(&plugin.Req{Body: b})
+		r, err := claude.Client{}.Decode(&convert.Req{Body: b})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,21 +47,21 @@ func TestBuildPerf(t *testing.T) {
 	}
 	o := anthropic.SubDefaults()
 	at := time.Unix(1795491000, 123456789)
-	hdr := plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, sdk-cli)"}, {Name: "X-Claude-Code-Session-Id", Value: "9444afb1-dd56-4887-aa90-e08b351b6da6"},
+	hdr := convert.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, sdk-cli)"}, {Name: "X-Claude-Code-Session-Id", Value: "9444afb1-dd56-4887-aa90-e08b351b6da6"},
 		{Name: "X-Stainless-Lang", Value: "js"}, {Name: "Anthropic-Beta", Value: "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14"},
 		{Name: "Anthropic-Version", Value: "2023-06-01"}, {Name: "X-App", Value: "cli"}}
 	for _, entry := range []string{string(llm.FormatClaude), "responses"} {
-		a := &plugin.Attempt{Node: "cc01", Opts: &o, ClientFormat: entry, Caller: "k1", StickyKey: "0123456789abcdef", N: 1,
+		a := &convert.Attempt{Node: "cc01", Opts: &o, ClientFormat: entry, Caller: "k1", StickyKey: "0123456789abcdef", N: 1,
 			RequestID: "req0123456789abc", Start: at, Now: at}
 		per := make([]time.Duration, len(bodies))
 		sizes := make([]int, len(bodies))
 		build := func(i int) int {
-			raw := &plugin.Req{Header: hdr, Body: bodies[i]}
-			var in plugin.Input[ir.Request]
+			raw := &convert.Req{Header: hdr, Body: bodies[i]}
+			var in convert.Input[ir.Request]
 			if entry == string(llm.FormatClaude) {
-				in = plugin.NewInput[ir.Request](raw, nil)
+				in = convert.NewInput[ir.Request](raw, nil)
 			} else {
-				in = plugin.MidInput[ir.Request](raw, mids[i])
+				in = convert.MidInput[ir.Request](raw, mids[i])
 			}
 			out, _, err := anthropic.Sub{}.Build(in, a)
 			if err != nil {

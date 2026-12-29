@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // sample 是测试用的选项：像一个转换器的 Options（设计稿 6.2 的 Antigravity 例子）。
@@ -92,10 +92,10 @@ func TestHeadersRejected(t *testing.T) {
 func TestHeaderLayers(t *testing.T) {
 	b := Base{PassHeaders: []string{"x-trace-*"},
 		Headers: []Header{{Name: "User-Agent", Value: "mine"}, {Name: "X-Drop", Delete: true}, {Name: "X-New", Value: "n"}}}
-	profile := plugin.Header{{Name: "User-Agent", Value: "def"}, {Name: "X-Drop", Value: "d"}, {Name: "X-Trace-Id", Value: "def"}}
-	client := plugin.Header{{Name: "X-Trace-Id", Value: "c1"}, {Name: "X-Trace-Id", Value: "c2"}, {Name: "X-Other", Value: "o"}}
+	profile := convert.Header{{Name: "User-Agent", Value: "def"}, {Name: "X-Drop", Value: "d"}, {Name: "X-Trace-Id", Value: "def"}}
+	client := convert.Header{{Name: "X-Trace-Id", Value: "c1"}, {Name: "X-Trace-Id", Value: "c2"}, {Name: "X-Other", Value: "o"}}
 	h := b.Apply(b.Pass(b.Profile(profile), client))
-	h = append(h, plugin.Field{Name: "Authorization", Slot: plugin.SlotRequired})
+	h = append(h, convert.Field{Name: "Authorization", Slot: convert.SlotRequired})
 	got := map[string][]string{}
 	for _, f := range h {
 		got[f.Name] = append(got[f.Name], f.Value)
@@ -110,7 +110,7 @@ func TestHeaderLayers(t *testing.T) {
 		t.Error("replace_headers 时不要默认身份")
 	}
 	// Set：多个同名的换成一个。
-	h2 := Set(plugin.Header{{Name: "A", Value: "1"}, {Name: "B"}, {Name: "a", Value: "2"}}, "A", "x")
+	h2 := Set(convert.Header{{Name: "A", Value: "1"}, {Name: "B"}, {Name: "a", Value: "2"}}, "A", "x")
 	if len(h2) != 2 || h2[0].Value != "x" || h2[1].Name != "B" {
 		t.Errorf("Set：%v", h2)
 	}

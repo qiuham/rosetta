@@ -20,7 +20,7 @@ import (
 )
 
 // 网页登录加号（POST /api/oauth/start、finish）：
-//  1. start：管理员选插件、填名字和号的设置（重新登录已有的号只给编号），这里生成 state 和 PKCE 的 verifier（和这次登录一起存在
+//  1. start：管理员选平台、填名字和号的设置（重新登录已有的号只给编号），这里生成 state 和 PKCE 的 verifier（和这次登录一起存在
 //     库里 oauth_logins，10 分钟过期，重启、多副本都能接着完成），回授权地址；
 //  2. 管理员在浏览器里登录上游，浏览器跳到打不开的 localhost 回调地址；
 //  3. finish：管理员把回调地址贴回来，这里用 code 换令牌（执行器的 cred.Login.Redeem），存成号。
@@ -31,7 +31,7 @@ import (
 //
 // 同一个号重复登录怎么办照 CPA：CPA 按号的身份起文件名（邮箱加组织或账号编号的 hash，internal/auth/claude/filename.go
 // 第 19 到 32 行、codex/filename.go 第 12 到 33 行、antigravity/filename.go 第 10 到 16 行），同一个身份写同一个文件，
-// 等于更新凭据。这里编号由管理员起，所以按身份找：同一个插件里邮箱相同、账号编号和组织不冲突的 oauth 号就是同一个号
+// 等于更新凭据。这里编号由管理员起，所以按身份找：同一个平台里邮箱相同、账号编号和组织不冲突的 oauth 号就是同一个号
 // （sameAccount），更新它的令牌，不新建。重新登录时登进去的是别的号（身份冲突）回 409，同 CPA 的 recovery target 检查
 // （management/auth_files_provider_oauth.go 第 432 到 473 行）。
 //
@@ -44,7 +44,7 @@ const loginTTL = 10 * time.Minute
 // loginTimeout 是 finish 换令牌、取身份的上限（Google 取项目编号可能要 10 多秒）。
 const loginTimeout = time.Minute
 
-// checkLogin 对照库里已有的号 have（没有是 nil）查这次登录：重新登录要有这个号、是 oauth 号、迁移过（插件取号的）；
+// checkLogin 对照库里已有的号 have（没有是 nil）查这次登录：重新登录要有这个号、是 oauth 号（平台取号的）；
 // 加新号时名字不能已有。不过时返回状态码和说给人听的原因。
 func checkLogin(l *store.OAuthLogin, have *store.Account) (int, string) {
 	switch {
@@ -52,21 +52,19 @@ func checkLogin(l *store.OAuthLogin, have *store.Account) (int, string) {
 		return http.StatusNotFound, "账号 " + l.Account + " 不存在"
 	case l.Relogin && have.Auth == account.AuthAPIKey:
 		return http.StatusBadRequest, "账号 " + l.Account + " 是 API Key 账号，不支持授权"
-	case l.Relogin && have.Plugin == "":
-		return http.StatusBadRequest, "账号 " + l.Account + " 未迁移：请先运行 rosetta migrate <配置目录>"
 	case l.Relogin:
-		l.Plugin = have.Plugin
+		l.Platform = have.Platform
 	case have != nil:
 		return http.StatusConflict, "账号 " + l.Account + " 已存在"
 	}
 	return 0, ""
 }
 
-// oauthStartBody 是 POST /api/oauth/start 的正文：加新号写 plugin 和 account（还能写号的设置，同 POST /accounts）；
+// oauthStartBody 是 POST /api/oauth/start 的正文：加新号写 platform 和 account（还能写号的设置，同 POST /accounts）；
 // 重新登录只写 account。proxy 是这次登录换令牌走的代理（新号也存成号的代理）；重新登录不写时用号的代理。
 type oauthStartBody struct {
-	Plugin  string `json:"plugin"`
-	Account string `json:"account"`
+	Platform string `json:"platform"`
+	Account  string `json:"account"`
 	accountSettingsBody
 }
 
@@ -76,7 +74,7 @@ type oauthStarted struct {
 	ExpiresAt *string `json:"expires_at"`
 }
 
-// oauthStart 开始一次登录，回授权地址。错误：400 编号写法、插件不支持网页登录、代理写错、号不是 oauth 号；404 重新登录的号没有；
+// oauthStart 开始一次登录，回授权地址。错误：400 编号写法、平台不支持网页登录、代理写错、号不是 oauth 号；404 重新登录的号没有；
 // 409 加新号时编号已有。
 func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 	if a.d.Login == nil {
@@ -84,10 +82,10 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var b oauthStartBody
-	if !readBody(w, r, &b, `{"plugin", "account", "proxy", …}`) {
+	if !readBody(w, r, &b, `{"platform", "account", "proxy", …}`) {
 		return
 	}
-	a.d.Log.Info("网页登录请求", "op", "start", "account", b.Account, "plugin", b.Plugin)
+	a.d.Log.Info("网页登录请求", "op", "start", "account", b.Account, "platform", b.Platform)
 	if b.Account == "" {
 		a.oauthFail(w, http.StatusBadRequest, "请输入名称")
 		return
@@ -107,13 +105,13 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 			have = &accts[i]
 		}
 	}
-	p := &store.OAuthLogin{Plugin: b.Plugin, Account: b.Account, Relogin: b.Plugin == "", User: currentUser(r)}
+	p := &store.OAuthLogin{Platform: b.Platform, Account: b.Account, Relogin: b.Platform == "", User: currentUser(r)}
 	if status, msg := checkLogin(p, have); status != 0 {
 		a.oauthFail(w, status, msg)
 		return
 	}
-	if b.Plugin != "" && a.d.CheckNew != nil { // 新号：设置和加号同一套检查，别等换完令牌才在 AddAccount 报错
-		x := store.Account{ID: b.Account, Plugin: b.Plugin, Auth: account.AuthOAuth}
+	if b.Platform != "" && a.d.CheckNew != nil { // 新号：设置和加号同一套检查，别等换完令牌才在 AddAccount 报错
+		x := store.Account{ID: b.Account, Platform: b.Platform, Auth: account.AuthOAuth}
 		b.accountSettingsBody.apply(&x)
 		ps, err := a.d.CheckNew(r.Context(), x)
 		if err != nil {
@@ -136,7 +134,7 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 	case have != nil:
 		proxy = have.Proxy
 	}
-	login, _, err := a.d.Login(p.Plugin, proxy)
+	login, _, err := a.d.Login(p.Platform, proxy)
 	if err != nil {
 		a.oauthFail(w, http.StatusBadRequest, err.Error())
 		return
@@ -155,7 +153,7 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 		a.storeError(w, "保存登录状态", err)
 		return
 	}
-	a.d.Log.Info("网页登录开始", "account", p.Account, "plugin", p.Plugin, "relogin", p.Relogin)
+	a.d.Log.Info("网页登录开始", "account", p.Account, "platform", p.Platform, "relogin", p.Relogin)
 	writeJSON(w, http.StatusOK, oauthStarted{URL: login.AuthURL(state, base64.RawURLEncoding.EncodeToString(sum[:])),
 		State: state, ExpiresAt: stamp(p.ExpiresAt)})
 }
@@ -226,13 +224,13 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case forbidden && p != nil:
-		a.oauthFail(w, http.StatusForbidden, "本次授权由 "+p.User+" 发起，只能由其完成", "account", p.Account, "plugin", p.Plugin)
+		a.oauthFail(w, http.StatusForbidden, "本次授权由 "+p.User+" 发起，只能由其完成", "account", p.Account, "platform", p.Platform)
 		return
 	case p == nil:
 		a.oauthFail(w, http.StatusGone, "授权已过期或已完成，请重新开始", "code_len", len(code), "state_len", len(state))
 		return
 	}
-	login, client, err := a.d.Login(p.Plugin, p.Proxy)
+	login, client, err := a.d.Login(p.Platform, p.Proxy)
 	if err != nil {
 		a.oauthFail(w, http.StatusBadRequest, err.Error())
 		return
@@ -245,27 +243,27 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 		if _, ok := errors.AsType[*cred.HTTPError](err); ok {
 			status = http.StatusBadRequest
 		}
-		a.oauthFail(w, status, "授权失败："+err.Error(), "account", p.Account, "plugin", p.Plugin)
+		a.oauthFail(w, status, "授权失败："+err.Error(), "account", p.Account, "platform", p.Platform)
 		return
 	}
 	id, status, err := a.saveLogin(ctx, p, got.Credential)
 	if err != nil {
 		switch {
 		case errors.Is(err, errOtherAccount):
-			a.oauthFail(w, http.StatusConflict, "账号 "+p.Account+" 保存失败："+err.Error(), "plugin", p.Plugin)
+			a.oauthFail(w, http.StatusConflict, "账号 "+p.Account+" 保存失败："+err.Error(), "platform", p.Platform)
 		case isStoreError(err):
 			a.storeError(w, "保存账号 "+p.Account, err)
 		default:
-			a.oauthFail(w, http.StatusBadRequest, "保存账号 "+p.Account+" 失败："+err.Error(), "plugin", p.Plugin)
+			a.oauthFail(w, http.StatusBadRequest, "保存账号 "+p.Account+" 失败："+err.Error(), "platform", p.Platform)
 		}
 		return
 	}
 	a.savePlan(ctx, id, got.Plan)
-	a.d.Log.Info("网页登录加号", "account", id, "plugin", p.Plugin, "status", status)
+	a.d.Log.Info("网页登录加号", "account", id, "platform", p.Platform, "status", status)
 	writeJSON(w, status, oauthFinished{Account: id, Email: got.Credential.Email, Plan: got.Plan})
 }
 
-// savePlan 记下登录时认出的订阅套餐（插件选项 plans 的显示名；空时不记）。写不进不算登录失败：“查询额度”时还会再认。
+// savePlan 记下登录时认出的订阅套餐（平台选项 plans 的显示名；空时不记）。写不进不算登录失败：“查询额度”时还会再认。
 func (a *Admin) savePlan(ctx context.Context, id, plan string) {
 	if plan == "" {
 		return
@@ -296,7 +294,7 @@ func (a *Admin) saveLogin(ctx context.Context, p *store.OAuthLogin, c store.Cred
 			return "", 0, errors.New("登录设置解析失败：" + err.Error())
 		}
 	}
-	return a.saveCredential(ctx, p.Plugin, p.Account, account.AuthOAuth, settings, c)
+	return a.saveCredential(ctx, p.Platform, p.Account, account.AuthOAuth, settings, c)
 }
 
 // identity 是用来认号的几项：邮箱（不分大小写）、上游的账号编号、组织。

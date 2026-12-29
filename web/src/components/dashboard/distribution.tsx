@@ -1,7 +1,7 @@
 import * as React from "react"
 import { Cell, Pie, PieChart } from "recharts"
 
-import { AccountName, PlatformTag } from "@/components/plugin-tag"
+import { AccountName, PlatformTag } from "@/components/platform-tag"
 import { Segmented } from "@/components/segmented"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { ChartContainer } from "@/components/ui/chart"

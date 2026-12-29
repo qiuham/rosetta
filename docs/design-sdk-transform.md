@@ -3,9 +3,9 @@
 ## 目标
 
 - SDK 格式包提供固定的协议方法：解析请求、生成请求、同格式直通/形状转写、解析回复流、生成客户端回复。
-- 直通是**单条报文/单次回复**的方法结果，不是插件或核心的全局开关；恒等时 SDK 返回原字节，不额外解析、不建 IR。
+- 直通是**单条报文/单次回复**的方法结果，不是转换器或核心的全局开关；恒等时 SDK 返回原字节，不额外解析、不建 IR。
 - 核心只调度，不按入口/上游格式是否相同决定直通，不知道 provider、目标 harness 或字段策略。
-- 插件负责协议名、目标 harness 形状、provider 选项和旁路请求；**标准协议报文**由 SDK 固定方法处理；官方 harness 专属组装（`anthropic-sub`、`codex`、`antigravity`）留在插件侧，调用 SDK 组件、原始 JSON 树和公共工具算法。
+- 转换器负责协议名、目标 harness 形状、provider 选项和旁路请求；**标准协议报文**由 SDK 固定方法处理；官方 harness 专属组装（`anthropic-sub`、`codex`、`antigravity`）留在转换器侧，调用 SDK 组件、原始 JSON 树和公共工具算法。
 - SDK 后续继续提供协议无关的工具转换能力；平台/业务假设不放进 `core` 或通用格式包。
 
 本轮先做 **Batch A：SDK/核心接口收口，行为等价**；再单独做 **Batch B：通用 Responses 的 Codex 假设搬迁（有意改变报文）**。两批分别验收、分别外审，避免回归来源混在一起。当前用户优先级：CLI coding；CC→key 只保留 Responses 目标；Chat 只迁移现有接口，不扩新能力。
@@ -15,7 +15,7 @@
 以下方法都放在各格式的 `Codec` 上；选项类型各格式自己定义（字段名随格式），不再保留同名的旧包级函数/旧签名。仓库内调用方、模板、文档一起迁移；删除旧导出的破坏性变化写进升级说明。
 
 ```go
-func (Codec) DecodeRequest(body jsonv.Body, h plugin.Header) (*ir.Request, error)
+func (Codec) DecodeRequest(body jsonv.Body, h convert.Header) (*ir.Request, error)
 
 func (Codec) PassRequest(raw []byte, opts PassOptions) ([]byte, ir.Dropped, error)
 
@@ -23,7 +23,7 @@ func (Codec) EncodeRequest(r *ir.Request, opts EncodeOptions) ([]byte, ir.Droppe
 
 func (Codec) DecodeStream(r *ir.Request) *Decoder
 
-func (Codec) EncodeStream(ins plugin.Inspect) plugin.ClientWriter[ir.Event]
+func (Codec) EncodeStream(ins convert.Inspect) convert.ClientWriter[ir.Event]
 ```
 
 契约：
@@ -33,11 +33,11 @@ func (Codec) EncodeStream(ins plugin.Inspect) plugin.ClientWriter[ir.Event]
 - `EncodeStream`：按 `Inspect` 生成客户端回复写者；保留 `Head`/`Write`/`WriteRaw`/`Fail`/`StreamError`/`Finish` 语义。
 - 选项分层（不能静默忽略）：
   - L0 可无 IR 生效：`model_map`、局部字段补丁等。`PassRequest` 处理；未配置时恒等快路径。
-  - L1 需要 IR 的选项：`system_prompt`、`strip_thinking`、`max_tool_name`、`reasoning_passback` 等。请求命中这些选项时，插件必须走 `Request()` + `ir.Prepare`/变换 + `EncodeRequest`，或由该格式的 `PassRequest` 显式实现等价改写；做不到的 profile 在选项校验或 Build 明确报错，不能静默跳过。工具名缩短若要改请求，必须同时在回复侧维护原名反向映射；不能只在 `PassRequest` 改工具名后原样回包。
+  - L1 需要 IR 的选项：`system_prompt`、`strip_thinking`、`max_tool_name`、`reasoning_passback` 等。请求命中这些选项时，转换器必须走 `Request()` + `ir.Prepare`/变换 + `EncodeRequest`，或由该格式的 `PassRequest` 显式实现等价改写；做不到的 profile 在选项校验或 Build 明确报错，不能静默跳过。工具名缩短若要改请求，必须同时在回复侧维护原名反向映射；不能只在 `PassRequest` 改工具名后原样回包。
   - **Batch A 不改选项适用矩阵**：L0/L1 描述实现能力，不因存在默认选项值（如 Chat 默认 `max_tool_name=64`、`reasoning_passback=tool_calls`）就迫使同格式请求走 IR；保留各 profile 当前哪些选项生效、哪些不生效的行为。原先未生效选项的修正另列行为批次。
 - 旧导出处理：`claude.EncodeRequest` 包级函数、`chat.Codec.EncodeRequest(r, maxName)` 等旧签名直接升级为上面统一方法；仓库内全部调用方和 `devkit/template` 同步替换，不保留双入口。
 
-## 二、插件接口和核心
+## 二、转换器接口和核心
 
 ### 1. 去掉 RawRequest / RawReply
 
@@ -79,7 +79,7 @@ func (in Input[M]) Request() (*M, error)
 
 ### 3. 回复模式：`Head.Raw` 按回复决定
 
-不在 `Step` 上猜，也不留全局开关。`plugin.Head` 增加：
+不在 `Step` 上猜，也不留全局开关。`convert.Head` 增加：
 
 ```go
 type Head struct {
@@ -98,18 +98,18 @@ type Head struct {
   4. `Flush:true` 只表示允许写缓存，不等于提交；首次实际写 Raw 前才调用 `ClientWriter.Head`，首次写 Events 走 `Write`；`Head.Keep` 白名单和 `WithoutHop` 保持不变。旁路请求可以没有 Raw/Events，只交 Meter/Flush 并成功。
   5. 重试时丢弃上次未提交的载荷、暂存头、类型和写者状态；不复用上一 attempt 的回复类型。
 - 保留 `ClientWriter.WriteRaw`：客户端 writer 的 `Head`（修流式 Content-Type）、`WriteRaw` 零重编、`Finish`/`StreamError` 需要知道是否已直通，不能删。
-- 请求与回复配套由插件在 Build 时决定（例如 Codex 是否缩短工具名取决于回复读者选择），核心只按 `Head.Raw` 写。
+- 请求与回复配套由转换器在 Build 时决定（例如 Codex 是否缩短工具名取决于回复读者选择），核心只按 `Head.Raw` 写。
 
 ### 4. 核心调度
 
-核心流程：Inspect → 选号/凭据/Attempt → Build（懒 Input）→ 发送 → Reader（ReadHead 定 Raw）→ 按 Step 载荷写 → Finish。核心不比较入口/上游格式、不引用格式包或插件业务、不知道 provider。
+核心流程：Inspect → 选号/凭据/Attempt → Build（懒 Input）→ 发送 → Reader（ReadHead 定 Raw）→ 按 Step 载荷写 → Finish。核心不比较入口/上游格式、不引用格式包或转换器业务、不知道 provider。
 
-## 三、插件 / SDK 边界和工具能力
+## 三、转换器 / SDK 边界和工具能力
 
 - `sdk/llm`（全协议无关）：`ir`（`PairTools`、工具可见性等）、`toolname`（缩短/反向表）、`schema`（基础 schema 规范化、缓存、capability 型变换如根联合摊平），不写平台名。
 - `sdk/format/openai`（OpenAI 协议族共用）：`ErrorPrefix`/`MarkError` 等 Chat、Responses 共用语义；Claude 原生有 `is_error`、Antigravity 有自己的写法，不放这里。
 - `sdk/format/{claude,chat,responses}`：本格式的工具字段、角色/消息约束、结果媒体布局、并行事件表示、`reasoning_passback`、Chat 结果媒体提升等单格式策略；本轮 Chat 只迁移接口不扩能力。
-- 插件/profile：工具白名单/上限、schema 特殊限制、额外工具、provider 策略。
+- 转换器/profile：工具白名单/上限、schema 特殊限制、额外工具、provider 策略。
 - 核心：完全不理解工具语义。
 - `is_error` 转文本前缀、媒体提升、思考回传、并行工具流的 wire 组织属于格式/协议族层，不塞进 IR 公共层；出现第二个真实复用再下沉。
 
@@ -118,9 +118,9 @@ type Head struct {
 ### Batch A：纯结构重构，行为等价
 
 - SDK：补齐三个格式的固定方法；旧签名升级；`PassRequest` 恒等和 L0/L1 选项规则；`DecodeStream`/`EncodeStream` 边界。
-- 核心/插件：删 `plugin.Mode` 及 `core.Mode`/`devhost.Prepared.Mode`；`Once` 独立；`Input` 懒解析 + 构造方法；`Head.Raw`；统一 `reading` 状态；`core.side` 预置 IR；guard 非重入。
-- 迁移所有上游：`conv/anthropic`（Sub/Key、count_tokens、quota）、`conv/codex`（WS/HTTP/TUI、raw reader）、`conv/antigravity`、`sdk/format/*` canonical upstream、`conv/deepseek` 测试；`sdk/devhost`；`core/coretest`（转发 Once、只读校验、懒解析）；`devkit/template`（`conv.go.tmpl`、`plugin_test.go.tmpl`）；`app/registry_test.go` 生成源码字符串；`app/drain_ws_test.go`；`test/compare1a`（Mode 调用）；`test/compare1b` 输入构造；`docs/sdk.md`、`docs/plugin-dev.md`。
-- 验收：全仓编译和现有 golden/e2e/线上字节行为不变；生成插件模板编译；动态注册测试；懒解析/守卫/Once/除错用例见下表。
+- 核心/转换器：删 `convert.Mode` 及 `core.Mode`/`devhost.Prepared.Mode`；`Once` 独立；`Input` 懒解析 + 构造方法；`Head.Raw`；统一 `reading` 状态；`core.side` 预置 IR；guard 非重入。
+- 迁移所有上游：`conv/anthropic`（Sub/Key、count_tokens、quota）、`conv/codex`（WS/HTTP/TUI、raw reader）、`conv/antigravity`、`sdk/format/*` canonical upstream、`conv/deepseek` 测试；`sdk/devhost`；`core/coretest`（转发 Once、只读校验、懒解析）；`devkit/template`（`conv.go.tmpl`、`plugin_test.go.tmpl`）；`app/registry_test.go` 生成源码字符串；`app/drain_ws_test.go`；`test/compare1a`（Mode 调用）；`test/compare1b` 输入构造；`docs/sdk.md`。
+- 验收：全仓编译和现有 golden/e2e/线上字节行为不变；生成登记表和静态契约测试；懒解析/守卫/Once/除错用例见下表。
 
 ### Batch B：Codex 假设搬迁和协议修正（单独验收）
 
@@ -147,10 +147,10 @@ type Head struct {
 | Codex 流式同格式 | 官方请求重新组装、工具名一致、回复 Raw |
 | Codex 非流式 | 上游流式、客户端整包、计量/错误不变 |
 | devhost vs core | HTTP 输入输出、头、失败一致 |
-| 模板/比较测试 | 生成插件能编译；迁移后断言能力不降 |
+| 模板/比较测试 | 生成转换器能编译；迁移后断言能力不降 |
 
 ### 已知破坏性变化
 
-- `plugin.Mode`/`RawRequest`/`RawReply` 删除，`Input` 字段改为懒解析构造方法；外部插件需要更新和重编译。
+- `convert.Mode`/`RawRequest`/`RawReply` 删除，`Input` 字段改为懒解析构造方法；外部转换器需要更新和重编译。
 - `Codec.EncodeRequest` 等旧导出签名统一升级；同步改文档、模板和仓库调用方。
 - 懒解析使“凭据失败”和“IR 解码错误”的优先级发生变化；Inspect 错误仍在选号前。

@@ -76,7 +76,7 @@ func ftServer(t *testing.T, stream, oneFrame bool, frames int) (*httptest.Server
 		Callers:   anyCaller{}, Credentials: tokenCreds{}, Reporter: rep, Now: func() time.Time { return time.Unix(0, now.Load()) }})
 	if err := s.Apply(&Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}},
 		Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
-		Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: upSrv.URL}}}}); err != nil {
+		Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: upSrv.URL}}}}); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.Handler())

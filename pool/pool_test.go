@@ -30,7 +30,7 @@ func newClock() *clock { return &clock{t: time.Date(2026, 11, 20, 10, 0, 0, 0, t
 func accts(ids ...string) []account.Account {
 	out := make([]account.Account, len(ids))
 	for i, id := range ids {
-		out[i] = account.Account{ID: id, Plugin: "up"}
+		out[i] = account.Account{ID: id, Platform: "up"}
 	}
 	return out
 }
@@ -247,21 +247,27 @@ func TestProbeLiftsAuthCooldown(t *testing.T) {
 
 // memCooldowns 是内存里的 CooldownStore。
 type memCooldowns struct {
-	mu sync.Mutex
-	m  map[string]store.Cooldown
+	mu  sync.Mutex
+	m   map[string]store.Cooldown
+	gen map[string]uint64 // 号现在的世代；不为 nil 时世代对不上的写回 ErrNotFound（同 store.Store）
 }
 
 func (m *memCooldowns) SaveCooldown(_ context.Context, c store.Cooldown) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.gen != nil && m.gen[c.Account] != c.Gen {
+		return store.ErrNotFound
+	}
 	m.m[c.Account] = c
 	return nil
 }
 
-func (m *memCooldowns) ClearCooldowns(_ context.Context, account string) error {
+func (m *memCooldowns) ClearCooldowns(_ context.Context, account string, gen uint64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.m, account)
+	if gen == 0 || m.m[account].Gen == gen {
+		delete(m.m, account)
+	}
 	return nil
 }
 
@@ -393,7 +399,7 @@ func TestModelCooldownAndBackoff(t *testing.T) {
 			}
 		}
 	}
-	p.ResetLevel("a2", "m1")
+	p.ResetLevel("a2", 0, "m1")
 	clk.add(5 * time.Second)
 	p.CoolBackoff(Cooldown{Account: "a2", Model: "m1", Reason: ReasonRateLimited, Rule: "r"}, time.Second, 10*time.Second)
 	for _, c := range p.Active() {
@@ -427,7 +433,7 @@ func TestBackoffRaceAndResetPersisted(t *testing.T) {
 			t.Fatalf("并发失败只该升到第 1 级：%+v", c)
 		}
 	}
-	p.ResetLevel("a3", "m1")
+	p.ResetLevel("a3", 0, "m1")
 	if c := st.m["a3"]; c.Level != 0 {
 		t.Fatalf("清级数要写进存储：%+v", c)
 	}
@@ -441,5 +447,47 @@ func TestBackoffRaceAndResetPersisted(t *testing.T) {
 		if c.Account == "a3" && c.Level != 1 {
 			t.Fatalf("重启后应从第 1 级重来：%+v", c)
 		}
+	}
+}
+
+// 号删了又加（同名、世代变了）：旧世代的冷却、退避、清级数都不影响新号，存储拒收的在内存里也删掉。
+func TestStaleGenerationIgnored(t *testing.T) {
+	clk := newClock()
+	st := &memCooldowns{m: map[string]store.Cooldown{}, gen: map[string]uint64{"a1": 2}}
+	p := New(clk.now)
+	if err := p.Persist(context.Background(), st, nil); err != nil {
+		t.Fatal(err)
+	}
+	p.Cool(Cooldown{Account: "a1", Gen: 1, Until: clk.now().Add(MaxCooldown), Reason: ReasonDisabled})
+	p.CoolBackoff(Cooldown{Account: "a1", Gen: 1, Model: "m1", Reason: ReasonRateLimited}, time.Second, 10*time.Second)
+	if act := p.Active(); len(act) != 0 || len(st.m) != 0 {
+		t.Fatalf("旧世代的冷却不能留下：内存 %+v，存储 %+v", act, st.m)
+	}
+	as := []account.Account{{ID: "a1", Platform: "up", Gen: 2}}
+	mustPick(t, p, as, nil)
+
+	// 新号退避到第 1 级，旧号的成功不清它的级数，旧号的失败也不升级
+	back := func(gen uint64) {
+		p.CoolBackoff(Cooldown{Account: "a1", Gen: gen, Model: "m1", Reason: ReasonRateLimited}, time.Second, 10*time.Second)
+	}
+	back(2)
+	clk.add(2 * time.Second)
+	p.ResetLevel("a1", 1, "m1")
+	back(1)
+	back(2)
+	act := p.Active()
+	if len(act) != 1 || act[0].Gen != 2 || act[0].Level != 2 {
+		t.Fatalf("新号要到第 2 级：%+v", act)
+	}
+}
+
+// 只在内存里时（没有存储可校验），旧世代的冷却按世代分开记，挑号只看号自己这一代的。
+func TestPickByGeneration(t *testing.T) {
+	clk := newClock()
+	p := New(clk.now)
+	p.Cool(Cooldown{Account: "a1", Gen: 1, Until: clk.now().Add(time.Hour), Reason: ReasonRateLimited})
+	mustPick(t, p, []account.Account{{ID: "a1", Platform: "up", Gen: 2}}, nil)
+	if _, err := p.Pick([]account.Account{{ID: "a1", Platform: "up", Gen: 1}}, nil); err == nil {
+		t.Fatal("旧世代自己还在冷却")
 	}
 }

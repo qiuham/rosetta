@@ -8,7 +8,7 @@ import (
 	"rosetta/account"
 	"rosetta/admin"
 	"rosetta/config"
-	"rosetta/executor/deepseek"
+	"rosetta/sdk/cred"
 	"rosetta/sdk/llm"
 	"rosetta/store"
 )
@@ -17,7 +17,7 @@ import (
 //
 // 查：号卡片上点“查询额度”（同订阅号的按钮，Probe）。号的余额查询（llm.BalanceQuery）由选项 balance 和号的平台合出（balanceOf）；
 // 没有余额接口的号（智谱、MiniMax、Anthropic API key……）和以前一样回 admin.ErrProbeUnsupported，网页不显示按钮。
-// 请求由插件 deepseek 的执行器发（executor/deepseek balance.go）：和拉模型清单一样是管理请求，用号所在节点的客户端（代理同号）。
+// 请求由平台 deepseek 的执行器发（executor/deepseek balance.go）：和拉模型清单一样是管理请求，用号所在节点的客户端（代理同号）。
 // 不走核心：余额接口的鉴权头是 Authorization: Bearer，claude 格式的号对话的凭据槽是 x-api-key，对不上。
 // 存：store.Credits 的 Balance、Currency、BalanceAt（和订阅号的重置卡同一行）。查失败不改存的余额。
 //
@@ -26,10 +26,10 @@ import (
 // 后台每 balanceTick 看一遍当前快照里的号（暂停的号在快照里，照查；上游停用的号不在，不查）：存的余额比间隔旧、这个进程上次试过也比间隔早，就查。
 // 新加、新导入的号没存过余额，半分钟内查到。sub2api 余额不足时停调，这里没做。
 
-// balanceOf 是号 a（地址补好的）的余额查询：插件选项 balance（默认值在插件的 official.yaml，号、插件设置能改）。
+// balanceOf 是号 a（地址补好的）的余额查询：平台选项 balance（默认值在平台的 official.yaml，号、平台设置能改）。
 // 没有接口时第二个返回值是 false。例：DeepSeek 号、选项没改 → {/user/balance, balance_infos.0.total_balance, …, 界线 10、0.5}。
 func balanceOf(cfg *config.Config, a account.Account) (llm.BalanceQuery, bool) {
-	e, err := converterOf(cfg, a)
+	e, err := converterOf(a)
 	if err != nil {
 		return llm.BalanceQuery{}, false
 	}
@@ -60,11 +60,11 @@ func (g *Gateway) queryBalance(ctx context.Context, a account.Account) (admin.Pr
 		return admin.ProbeResult{}, fmt.Errorf("%w：号 %s 没有查额度的请求（只有 Claude、ChatGPT、Google 登录的号和有余额接口的 API key 号有）",
 			admin.ErrProbeUnsupported, a.ID)
 	}
-	ex, err := g.executorOf(a.Plugin)
+	ex, err := g.executorOf(a.Platform)
 	if err != nil {
 		return admin.ProbeResult{}, err
 	}
-	b, ok := ex.(*deepseek.Executor)
+	b, ok := ex.(cred.BalanceReader)
 	if !ok {
 		return admin.ProbeResult{}, fmt.Errorf("%w：账号 %s 没有余额查询", admin.ErrProbeUnsupported, a.ID)
 	}
@@ -80,7 +80,7 @@ func (g *Gateway) queryBalance(ctx context.Context, a account.Account) (admin.Pr
 		return admin.ProbeResult{Error: err.Error()}, nil
 	}
 	// 直接写库（不经 recorder 排队）：网页查完马上重读账号列表
-	if err := g.Store.SaveCredits(ctx, []store.Credits{{Account: a.ID, Balance: bal, HasBalance: true, Currency: cur, BalanceAt: g.now()}}); err != nil {
+	if err := g.Store.SaveCredits(ctx, []store.Credits{{Account: a.ID, Gen: a.Gen, Balance: bal, HasBalance: true, Currency: cur, BalanceAt: g.now()}}); err != nil {
 		return admin.ProbeResult{}, err
 	}
 	g.log.Info("查询余额", "account", a.ID)

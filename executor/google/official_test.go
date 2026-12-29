@@ -121,7 +121,7 @@ func refreshVia(t *testing.T, client *http.Client, p *core.TLSProfile, hs []opt.
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	c := store.Credential{AccessToken: "test-ag-access-0", RefreshToken: "1//0test-ag-refresh-0", ProjectID: "proj-1", State: store.StateOK}
-	if err := st.AddAccount(context.Background(), store.Account{ID: "ag01", Plugin: "ag", Auth: cred.AuthOAuth, Enabled: true}, c); err != nil {
+	if err := st.AddAccount(context.Background(), store.Account{ID: "ag01", Platform: "ag", Auth: cred.AuthOAuth, Enabled: true}, c); err != nil {
 		t.Fatal(err)
 	}
 	fetch := core.NewFetcher()

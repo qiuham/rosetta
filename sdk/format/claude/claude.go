@@ -12,7 +12,7 @@ package claude
 import (
 	"errors"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
@@ -88,11 +88,12 @@ func errorStatus(e ir.ErrorInfo) int {
 type requestInfo struct {
 	Model        string
 	Stream       bool
+	Effort       string // output_config.effort
 	SessionCands map[string]string
 }
 
 // peek 只读模型名、要不要流式、会话标识候选，不建中间格式。返回 error 表示客户端的错（回 400）。
-func (Codec) peek(body jsonv.Body, h plugin.Header) (requestInfo, error) {
+func (Codec) peek(body jsonv.Body, h convert.Header) (requestInfo, error) {
 	if body.JSON == nil {
 		return requestInfo{}, notJSON(body.Raw)
 	}
@@ -111,5 +112,5 @@ func (Codec) peek(body jsonv.Body, h plugin.Header) (requestInfo, error) {
 	if err != nil {
 		return requestInfo{}, err
 	}
-	return requestInfo{Model: model, Stream: stream, SessionCands: sessionCands(f.get("metadata"), h)}, nil
+	return requestInfo{Model: model, Stream: stream, Effort: text(body.JSON.Get("output_config").Get("effort")), SessionCands: sessionCands(f.get("metadata"), h)}, nil
 }

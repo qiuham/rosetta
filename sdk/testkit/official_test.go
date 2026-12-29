@@ -3,7 +3,7 @@ package testkit
 import (
 	"testing"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // 允许清单：每行要有原因，不许整段，同一路径不许两次。
@@ -41,8 +41,8 @@ func TestMatchPath(t *testing.T) {
 
 // 允许清单指到整段（对象）要报差异；没用上的行也报。
 func TestCompareAllowWholeAndUnused(t *testing.T) {
-	off := &Wire{Line: "POST / HTTP/1.1", Header: plugin.Header{{Name: "a", Value: "1"}}, Body: []byte(`{"x":{"y":1}}`)}
-	ours := &Wire{Line: "POST / HTTP/1.1", Header: plugin.Header{{Name: "a", Value: "1"}}, Body: []byte(`{"x":{"y":1}}`)}
+	off := &Wire{Line: "POST / HTTP/1.1", Header: convert.Header{{Name: "a", Value: "1"}}, Body: []byte(`{"x":{"y":1}}`)}
+	ours := &Wire{Line: "POST / HTTP/1.1", Header: convert.Header{{Name: "a", Value: "1"}}, Body: []byte(`{"x":{"y":1}}`)}
 	d := Compare(off, ours, Rules{Allow: []Allow{{Path: "body.x", Reason: "r"}, {Path: "body.z", Reason: "r"}}})
 	kinds := map[string]bool{}
 	for _, x := range d {

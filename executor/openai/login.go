@@ -17,7 +17,7 @@ var _ cred.Login = (*Executor)(nil)
 
 // AuthURL 见 cred.Login。
 func (e *Executor) AuthURL(state, challenge string) string {
-	api := e.api(cred.Account{}) // 还没有号：值取插件设置
+	api := e.api(cred.Account{}) // 还没有号：值取平台设置
 	q := url.Values{
 		"client_id":                  {api.ClientID},
 		"response_type":              {"code"},
@@ -37,7 +37,7 @@ func (e *Executor) AuthURL(state, challenge string) string {
 // sub2api openai_oauth_service.go 第 39 到 44 行一样）；头同刷新（postToken）。
 // 账号编号、邮箱、套餐从 id_token 读（CPA 第 165 到 177 行）。回复缺 access_token 或 refresh_token 时报错。
 func (e *Executor) Redeem(ctx context.Context, client *http.Client, code, verifier, _ string) (cred.Redeemed, error) {
-	var acct cred.Account // 还没有号：值取插件设置
+	var acct cred.Account // 还没有号：值取平台设置
 	api := e.api(acct)
 	body, _, err := e.postToken(ctx, client, acct, url.Values{
 		"grant_type":    {"authorization_code"},

@@ -16,7 +16,7 @@ import (
 
 // 不同节点不共用上游连接（Server.client 按节点 + 世代分客户端）。下面的假上游、假 Reporter 也给 nocontent_test.go 用。
 
-// nodeUp 是假上游转换器：请求头 x-node 写节点编号；tls 不为 nil 时走带档案的连接池（conns）；once 时实现 plugin.Once。
+// nodeUp 是假上游转换器：请求头 x-node 写节点编号；tls 不为 nil 时走带档案的连接池（conns）；once 时实现 convert.Once。
 type nodeUp struct {
 	tls  *TLSProfile
 	once bool
@@ -84,7 +84,7 @@ func nodeServer(t *testing.T, up Upstream[int, int], rep Reporter, pool Pool, no
 	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": lineEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": up}, Callers: anyCaller{}, Credentials: tokenCreds{}, Reporter: rep})
 	for i := range nodes {
-		nodes[i].Pool, nodes[i].Converter, nodes[i].Weight = "p", "conv", 1
+		nodes[i].Pool, nodes[i].Converter = "p", "conv"
 	}
 	pool.Name = "p"
 	if err := s.Apply(&Snapshot{Pools: []Pool{pool}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}, Nodes: nodes}); err != nil {
@@ -164,7 +164,7 @@ func TestNodeGoneClosesConns(t *testing.T) {
 		Upstreams: map[string]Upstream[int, int]{"conv": nodeUp{}}, Callers: anyCaller{}, Credentials: tokenCreds{}})
 	snap := func(gen uint64) *Snapshot {
 		return &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
-			Nodes: []Node{{ID: "a", Gen: gen, Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: up.URL}}}}
+			Nodes: []Node{{ID: "a", Gen: gen, Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: up.URL}}}}
 	}
 	if err := s.Apply(snap(1)); err != nil {
 		t.Fatal(err)
@@ -276,7 +276,7 @@ func newNodeClientServer() *Server[int, int] {
 func nodeClientSnap(base string, gen uint64, ids ...string) *Snapshot {
 	sn := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}
 	for _, id := range ids {
-		sn.Nodes = append(sn.Nodes, Node{ID: id, Gen: gen, Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: base}})
+		sn.Nodes = append(sn.Nodes, Node{ID: id, Gen: gen, Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: base}})
 	}
 	return sn
 }

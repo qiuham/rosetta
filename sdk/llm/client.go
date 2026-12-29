@@ -6,8 +6,8 @@ import (
 	"strings"
 )
 
-// ClientCommon 是每个客户端插件都有的选项（和上游插件的 Common 对称）：客户端从哪些地址进来、密钥从哪里读、
-// 模型列表在哪个地址。客户端插件的选项结构嵌它（写 yaml:",inline"），网页上就自动有这几项。
+// ClientCommon 是每个客户端都有的选项（和平台转换器的 Common 对称）：客户端从哪些地址进来、密钥从哪里读、
+// 模型列表在哪个地址。客户端的选项结构嵌它（写 yaml:",inline"），网页上就自动有这几项。
 // 网关按它拼入口（一个地址一个入口），不看转换器别的选项。
 type ClientCommon struct {
 	// Paths 是这个客户端的请求从哪些地址进来，http.ServeMux 的写法“方法 路径”。
@@ -17,7 +17,7 @@ type ClientCommon struct {
 	// 例：Claude Code 用 X-Api-Key 头或 Authorization: Bearer；Gemini 格式的客户端用 x-goog-api-key 头或 ?key= 参数。
 	KeyFrom []KeySource `yaml:"key_from" jsonschema:"title=密钥位置,description=读 rosetta 密钥的位置，按先后找,section=connection,order=20"`
 	// ModelsPaths 是模型列表的地址（只认 GET）。例：GET /v1/models、GET /models。
-	// 几个客户端插件写了同一个地址时，按请求认是哪个客户端（转换器实现 plugin.ModelLister 的 Match），都不认就用第一个。
+	// 几个客户端写了同一个地址时，按请求认是哪个客户端（转换器实现 convert.ModelLister 的 Match），都不认时用声明的默认列表格式。
 	ModelsPaths []string `yaml:"models_paths" jsonschema:"title=模型列表地址,description=例 GET /v1/models,section=model,order=10,ordered"`
 }
 

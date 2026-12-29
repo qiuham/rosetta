@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm/ir"
@@ -22,11 +22,12 @@ var errPrevious = errors.New("rosetta 不支持 previous_response_id，请发完
 type requestInfo struct {
 	Model        string
 	Stream       bool
+	Effort       string // reasoning.effort
 	SessionCands map[string]string
 }
 
 // peek 只读 model、stream 和会话标识候选。带 previous_response_id（不是 null）回错。
-func (Codec) peek(body jsonv.Body, h plugin.Header) (requestInfo, error) {
+func (Codec) peek(body jsonv.Body, h convert.Header) (requestInfo, error) {
 	n, err := topObject(body)
 	if err != nil {
 		return requestInfo{}, err
@@ -39,7 +40,7 @@ func (Codec) peek(body jsonv.Body, h plugin.Header) (requestInfo, error) {
 	if err != nil {
 		return requestInfo{}, err
 	}
-	return requestInfo{Model: model, Stream: stream, SessionCands: sessionCands(n, h)}, nil
+	return requestInfo{Model: model, Stream: stream, Effort: StrField(n.Get("reasoning"), "effort"), SessionCands: sessionCands(n, h)}, nil
 }
 
 // topObject 取请求体的 JSON 对象。不是 JSON 对象时回错，错误文字给客户端看。
@@ -99,7 +100,7 @@ var sessionHeaders = []struct {
 }
 
 // sessionCands 读会话标识候选：几个请求头和 body.prompt_cache_key。
-func sessionCands(n *jsonv.Node, h plugin.Header) map[string]string {
+func sessionCands(n *jsonv.Node, h convert.Header) map[string]string {
 	var c map[string]string
 	put := func(k, v string) {
 		if c == nil {

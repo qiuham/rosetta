@@ -10,22 +10,23 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// 网页改插件设置（第 2 层，rosetta.yaml 的 plugin_settings.<插件>；设计稿 ux-redesign-draft.md 第四节“保存流程”）。
+// 网页改平台默认设置、客户端接入设置（rosetta.yaml 的 platforms.<平台>、clients.<客户端>；设计稿 v4 第三节）：
+// section 是 "platforms" 或 "clients"。
 // 存盘仍是 YAML，网页和接口之间是 JSON（JSON 是 YAML 的子集，直接按 YAML 解）。写回时留住注释和别处的写法：
-//  1. 按 yaml.Node 改：只换 plugin_settings.<插件> 这一个节点；映射按键改，没变的键原样留着（连注释、写法），
+//  1. 按 yaml.Node 改：只换 section.<name> 这一个节点；映射按键改，没变的键原样留着（连注释、写法），
 //     新键加在后面，删掉的键去掉（照 CPA 的 SaveConfigPreserveComments，internal/config/plugin_config_test.go:179-192）；
 //  2. yaml.v3 写回整个文件时会丢空行（实测），所以不直接用它的输出：把“原文件解析后原样写回”和“改后写回”逐行比，
 //     只把差的那几行改到原文件上，别的行（空行、缩进）一字不动。原文件原样写回和原文件去掉空行对不上时（少见的写法），
 //     退回整份用 yaml.v3 的输出。
 
-// SettingsJSON 是 rosetta.yaml 文本 text 里 plugin_settings.<name> 的内容（按 YAML 解成普通值，可以写成 JSON），
-// 和这一段的 YAML 原文（带注释，缩进按段内对齐；没写时是空串）。没写这个插件时值是 nil。
-func SettingsJSON(text []byte, name string) (any, string, error) {
+// SettingsJSON 是 rosetta.yaml 文本 text 里 section.<name> 的内容（按 YAML 解成普通值，可以写成 JSON），
+// 和这一段的 YAML 原文（带注释，缩进按段内对齐；没写时是空串）。没写时值是 nil。
+func SettingsJSON(text []byte, section, name string) (any, string, error) {
 	doc, err := parseDoc(text)
 	if err != nil {
 		return nil, "", err
 	}
-	_, n := settingsNode(doc, name)
+	_, n := settingsNode(doc, section, name)
 	if n == nil {
 		return nil, "", nil
 	}
@@ -64,10 +65,10 @@ func plain(v any) any {
 	return v
 }
 
-// SetSettings 返回把 rosetta.yaml 文本 text 里 plugin_settings.<name> 换成 value 后的文本。value 是一段 JSON（或 YAML）文本，
-// 写的是这个插件的设置（映射）；空的、null、{} 表示删掉这个插件的设置（plugin_settings 空了也删掉）。
+// SetSettings 返回把 rosetta.yaml 文本 text 里 section.<name> 换成 value 后的文本。value 是一段 JSON（或 YAML）文本，
+// 写的是这段设置（映射）；空的、null、{} 表示删掉这一段（section 空了也删掉）。
 // 按键合到旧节点上，留住旧注释，写成块写法。只改这一段，别处一字不动（见文件开头）。
-func SetSettings(text []byte, name string, value []byte) ([]byte, error) {
+func SetSettings(text []byte, section, name string, value []byte) ([]byte, error) {
 	doc, err := parseDoc(text)
 	if err != nil {
 		return nil, err
@@ -81,17 +82,17 @@ func SetSettings(text []byte, name string, value []byte) ([]byte, error) {
 		return nil, err
 	}
 	top := doc.Content[0]
-	ps, old := settingsNode(doc, name)
+	ps, old := settingsNode(doc, section, name)
 	switch {
 	case empty && old == nil:
 		return text, nil
 	case empty:
 		removeKey(ps, name)
 		if len(ps.Content) == 0 {
-			removeKey(top, "plugin_settings")
+			removeKey(top, section)
 		}
 	default:
-		put(top, ps, old, name, nn)
+		put(top, ps, old, section, name, nn)
 	}
 	after, err := encodeNode(doc)
 	if err != nil {
@@ -117,7 +118,7 @@ func TopJSON(text []byte, key string) (any, error) {
 	return plain(v), nil
 }
 
-// SetTop 返回把 rosetta.yaml 文本 text 的顶层键 key 换成 value 后的文本（例：网页改检查更新的表 client_updates）。
+// SetTop 返回把 rosetta.yaml 文本 text 的顶层键 key 换成 value 后的文本（例：网页改顶层的 strategy）。
 // value 是一段 JSON（或 YAML）；空的、null 表示删掉这个键。旧的有就按 merge 合（留住注释），写成块写法；别处一字不动。
 func SetTop(text []byte, key string, value []byte) ([]byte, error) {
 	doc, err := parseDoc(text)
@@ -154,11 +155,11 @@ func SetTop(text []byte, key string, value []byte) ([]byte, error) {
 	return patch(text, before, after), nil
 }
 
-// settingsValue 解析发来的设置：返回节点，和它是不是“空”（空的、null、{}：删掉这个插件的设置）。不是映射时报错。
+// settingsValue 解析发来的设置：返回节点，和它是不是“空”（空的、null、{}：删掉这一段）。不是映射时报错。
 func settingsValue(value []byte) (*yaml.Node, bool, error) {
 	var nv yaml.Node
 	if err := yaml.Unmarshal(value, &nv); err != nil {
-		return nil, false, fmt.Errorf("插件设置写法不对：%w", err)
+		return nil, false, fmt.Errorf("设置写法不对：%w", err)
 	}
 	if len(nv.Content) == 0 {
 		return nil, true, nil
@@ -166,17 +167,17 @@ func settingsValue(value []byte) (*yaml.Node, bool, error) {
 	nn := nv.Content[0]
 	empty := (nn.Kind == yaml.ScalarNode && nn.Tag == "!!null") || (nn.Kind == yaml.MappingNode && len(nn.Content) == 0)
 	if !empty && nn.Kind != yaml.MappingNode {
-		return nil, false, errors.New("插件设置要写成映射（键: 值）")
+		return nil, false, errors.New("设置要写成映射（键: 值）")
 	}
 	return nn, empty, nil
 }
 
-// put 把插件 name 的设置写成 nn：没有 plugin_settings 就加上；旧的有就换（whole）或按键合（见 merge）。
-func put(top, ps, old *yaml.Node, name string, nn *yaml.Node) {
+// put 把 section 里 name 的设置写成 nn：没有 section 就加上；旧的有就换（whole）或按键合（见 merge）。
+func put(top, ps, old *yaml.Node, section, name string, nn *yaml.Node) {
 	block(nn)
 	if ps == nil {
 		ps = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		top.Content = append(top.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "plugin_settings"}, ps)
+		top.Content = append(top.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: section}, ps)
 	}
 	switch {
 	case old == nil:
@@ -201,9 +202,9 @@ func parseDoc(text []byte) (*yaml.Node, error) {
 	return &doc, nil
 }
 
-// settingsNode 找 plugin_settings 映射和其中 name 的值节点（没有时 nil）。
-func settingsNode(doc *yaml.Node, name string) (ps, v *yaml.Node) {
-	ps = getKey(doc.Content[0], "plugin_settings")
+// settingsNode 找 section 映射和其中 name 的值节点（没有时 nil）。
+func settingsNode(doc *yaml.Node, section, name string) (ps, v *yaml.Node) {
+	ps = getKey(doc.Content[0], section)
 	if ps == nil || ps.Kind != yaml.MappingNode {
 		return nil, nil
 	}
@@ -439,35 +440,4 @@ func TextDiff(a, b string, context int) string {
 		sb.WriteByte('\n')
 	}
 	return sb.String()
-}
-
-// RenameSettingsKeys 返回把 rosetta.yaml 文本 text 里 plugin_settings 的键按 to（旧键 → 新键，例 openai → p_3f9a2c）
-// 改名后的文本，和改了没有。只改键，值、注释、别处一字不动（同 SetSettings 的写法）。迁移插件编号时用。
-func RenameSettingsKeys(text []byte, to map[string]string) ([]byte, bool, error) {
-	doc, err := parseDoc(text)
-	if err != nil {
-		return nil, false, err
-	}
-	ps, _ := settingsNode(doc, "")
-	if ps == nil {
-		return text, false, nil
-	}
-	before, err := encodeNode(doc)
-	if err != nil {
-		return nil, false, err
-	}
-	changed := false
-	for i := 0; i+1 < len(ps.Content); i += 2 {
-		if n, ok := to[ps.Content[i].Value]; ok {
-			ps.Content[i].Value, changed = n, true
-		}
-	}
-	if !changed {
-		return text, false, nil
-	}
-	after, err := encodeNode(doc)
-	if err != nil {
-		return nil, false, err
-	}
-	return patch(text, before, after), true, nil
 }

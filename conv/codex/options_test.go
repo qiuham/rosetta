@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"rosetta/conv/codex"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 )
 
 // 改选项后发出的请求跟着变（v4-options）：UA 模板、两种头的先后、头的值、路径、请求体里的值。
@@ -30,7 +30,7 @@ turn_metadata: {sandbox: none, analytics_enabled: false}
 	// HTTP
 	a := unitAttempt("https://relay.example.com/codex")
 	a.Opts = o
-	out, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+	out, _, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ turn_metadata: {sandbox: none, analytics_enabled: false}
 	// WebSocket
 	a = unitAttempt(official)
 	a.Opts = o
-	out, _, err = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+	out, _, err = codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestDefaultHeaderOrderComplete(t *testing.T) {
 	for base, order := range map[string][]string{official: d.WSHeaderOrder, "https://relay.example.com/codex": d.HTTPHeaderOrder} {
 		a := unitAttempt(base)
 		a.StickyKey = "s1"
-		out, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+		out, _, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +102,7 @@ func TestDefaultHeaderOrderComplete(t *testing.T) {
 	}
 }
 
-func names(h plugin.Header) []string {
+func names(h convert.Header) []string {
 	out := make([]string, 0, len(h))
 	for _, f := range h {
 		out = append(out, strings.ToLower(f.Name))

@@ -7,14 +7,14 @@ import (
 	"rosetta/store"
 )
 
-// SavePlans 见 store.Store。一批在一个事务里写；旧的不盖新的；账号已删的跳过。
+// SavePlans 见 store.Store。一批在一个事务里写；旧的不盖新的；账号已删、世代对不上的跳过。
 func (d *DB) SavePlans(ctx context.Context, ps []store.Plan) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		for _, p := range ps {
 			if _, err := tx.ExecContext(ctx, `INSERT INTO plans (account, name, seen_at)
-	SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?)
+	SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?))
 	ON CONFLICT (account) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at WHERE plans.seen_at <= excluded.seen_at`,
-				p.Account, p.Name, millis(p.SeenAt), p.Account); err != nil {
+				p.Account, p.Name, millis(p.SeenAt), p.Account, p.Gen, p.Gen); err != nil {
 				return err
 			}
 		}

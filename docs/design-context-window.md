@@ -12,11 +12,11 @@
 2. `sdk/format/responses/up_errfields.go` 和 `up_errors.go`：有两套错误字段提取。`ErrorFields` 只认 `error` 对象和 `detail.code`，读不到字符串 `error`（Grok `[input_too_large]`）、顶层 `code/message`、`response.error`、`body.error` 和非 JSON 纯文本。
 3. **直通主路径（截图实际路径）**：
    - `sdk/format/responses/upstream.go` 的 `RawReader` 和 `conv/codex/raw.go` 的 `rawReader` 不经过 `ParseError`。
-   - HTTP 非 2xx：直接透传原状态和原 Body（`plugin.RawFailure(e)` 或 `Failure{Status,Body}`），502 原样给 Codex CLI。
+   - HTTP 非 2xx：直接透传原状态和原 Body（`convert.RawFailure(e)` 或 `Failure{Status,Body}`），502 原样给 Codex CLI。
    - SSE `error` / `response.failed`：`Feed` 先把原帧放进 `out.Raw`，再算出 Failure；未输出内容时 `Failure.Body` 是包好的原错误体，已输出内容时上游原失败帧已经写进 `Step.Raw`。即使改了 `failureStatus`，客户端仍会收到原 502 或不带 `code` 的错误体，甚至泄漏 `response.failed` 里的 instructions/output/usage。
    - 整包回复（HTTP 200，`{"object":"response","status":"failed",...}`）由 `Watcher.wholeEvents` 识别失败，也在 `RawReader.Feed` 里先写原帧。
 4. WebSocket：`conv/codex/ws.go` 的 `wrappedError` 只在有 `error` 对象时保留它，顶层 `code/type/message` 会丢；WS 握手、预热失败、正式回复失败都走 `main.Classify`/`Feed`；`lostPrev` 和 `Finish` 可能把信号改回 `RetrySame`/`RetryOther`。WS 回退 HTTP 不能用于上下文超限。
-5. 调度：`conv/codex/classify.go` 对 502 包着的上下文超限只按状态码查表（`retry_other` 换号），`429`/`401` 等规则还会先命中；`sdk/format/responses/upstream.go` 的通用 `Signal` 同理，插件配了 502 换号规则也会换号重试。
+5. 调度：`conv/codex/classify.go` 对 502 包着的上下文超限只按状态码查表（`retry_other` 换号），`429`/`401` 等规则还会先命中；`sdk/format/responses/upstream.go` 的通用 `Signal` 同理，转换器配了 502 换号规则也会换号重试。
 
 参考行为：
 - CPA：`codexStatusErrorClassification`、`codexTerminalStreamContextLengthErr` 识别 code 和文字，流失败用 400；`TestNewCodexStatusErrClassifiesKnownCodexFailures`、`TestCodexExecutorExecuteSurfacesTerminalStreamError`、`TestCodexTerminalStreamContextLengthErr*`、`billing_config_error` 反例。
@@ -52,7 +52,7 @@
 
 ### 3. `ir.ErrorInfo` 增加可选 `Code string`
 
-- `ir.ErrorInfo` 加 `Code string`（可选，零值不影响任何现有格式）；错误种类 `Type` 仍用 `ir.ErrInvalidRequest` 等内部枚举；`plugin.Failure.Code` 仍写 `string(info.Type)`，`Detail=info`，不改核心接口。
+- `ir.ErrorInfo` 加 `Code string`（可选，零值不影响任何现有格式）；错误种类 `Type` 仍用 `ir.ErrInvalidRequest` 等内部枚举；`convert.Failure.Code` 仍写 `string(info.Type)`，`Detail=info`，不改核心接口。
 - `sdk/format/responses/clienterr.go`：`clientErrOf` 在有 `e.Code` 时用 `e.Code` 覆盖表里的 `code`（其它字段不变）；`ErrorBody` 输出该 code。`appendFailedError` 只在 `e.Code != ""` 时额外写 `"type":c.typ`，保持 `{"code","type","message"}`；没有 Code 的错误形状不变，避免全量改 golden。
 - `sdk/format/chat/errors.go`：`ErrorBody` 同样优先写 `e.Code`（两行，不改 Chat 其它行为）；Chat 上游错误规范化不在本轮扩功能范围。
 
@@ -60,13 +60,13 @@
 
 - `failureStatus` 增加：识别到上下文超限返回 400；过载 503、限流 429、其余 502 不变。
 - `Decoder.failEvent(full, legacyErr)`：用完整事件体做统一提取和上下文判断（保留 response.error/顶层 error/body.error/字符串 error 与外层 code 的组合），命中时 Body 记从完整事件统一提取出的标准错误字段（含 detail.code，不带 instructions/output/usage 等附带内容），供后续分类和规范化；非命中保留旧错误对象形状给客户端。Decoder 状态码保留推断的原始值，最终上下文错误由 ParseError/Reader 归一成 400。`response.failed` 按 `response.error → 顶层 error → body.error → 顶层字段` 回退，空对象、空串、null 都不算有效错误。Decoder 的 Body 是协议层中间体，最终客户端错误体由 `ParseError`/Reader/客户端 writer 生成，不声称 Decoder.Body 已经是规范化错误体。
-- `ParseError` 命中上下文超限时返回规范化的 400 + `Code`，其它错误保持原状态/类型；`Signal` 在任何错误表/头/状态码规则之前调用 `ContextLengthError`，命中直接 `plugin.Signal{Then: plugin.Return, Reason: "context-too-large"}`，不冷却、不刷新、不摘除。
+- `ParseError` 命中上下文超限时返回规范化的 400 + `Code`，其它错误保持原状态/类型；`Signal` 在任何错误表/头/状态码规则之前调用 `ContextLengthError`，命中直接 `convert.Signal{Then: convert.Return, Reason: "context-too-large"}`，不冷却、不刷新、不摘除。
 
 ### 5. 直通读者（`responses.RawReader`、`conv/codex/raw.go`）
 
 核心不改编排顺序；例外留在 Reader 和 writer：
 
-- `Classify`（HTTP 非 2xx、WS 握手/包装错误）：先查 `ContextLengthError(e.Status, e.Body)`。命中返回 `plugin.Verdict{Signal: Return, Failure: info.Failure()}`（`Failure.Body` 为空、`Detail` 是规范化 ErrorInfo，状态 400）；其它错误继续 `plugin.RawFailure(e)` / 原状态原文。
+- `Classify`（HTTP 非 2xx、WS 握手/包装错误）：先查 `ContextLengthError(e.Status, e.Body)`。命中返回 `convert.Verdict{Signal: Return, Failure: info.Failure()}`（`Failure.Body` 为空、`Detail` 是规范化 ErrorInfo，状态 400）；其它错误继续 `convert.RawFailure(e)` / 原状态原文。
 - `Feed` / `Emit`（SSE `error`、`response.failed`、整包 `failed`）：
   - 先喂 `Watch.Feed`，检查 `Watch.Failure()`；命中上下文超限时，**不把当前原始事件/整包体追加到 `out.Raw`、不放进 `out.Events`**，清空本次可能的事件输出，设置规范化的 `out.Failure`（`Body` 为空、Detail ErrorInfo）和 `Signal=Return`，已在未提交状态时由核心回 400 JSON；已提交（之前已有内容）时由 `write`/`StreamError` 写一个规范化失败事件。禁止原失败帧和规范化事件重复输出。
   - 非上下文失败保持原行为：原帧照写、Failure 带原/包好的 Body。

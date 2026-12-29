@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"rosetta/sdk/jsonw"
+	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 )
 
@@ -56,9 +57,10 @@ type Agy struct {
 	PromptText PromptText `yaml:"prompt_text" jsonschema:"title=提示文字,description=留空则使用官方原文"`
 	// TitleModel 是起标题请求（requestType checkpoint）用的模型。
 	TitleModel string `yaml:"title_model" jsonschema:"title=标题生成模型,description=生成标题时使用,section=model,order=50"`
-	// Headers 是请求头的名字、值和先后（样本每个请求都一样）。Host、Content-Length 由传输写，Authorization 是凭据，
-	// 这三个只占位置、值不用写；值里的 {version} 换成 client_version。replace_headers 时不写 User-Agent。
-	Headers []HeaderValue `yaml:"headers" jsonschema:"title=请求头顺序,description=按此顺序发送，可用 {version},section=header,order=30"`
+	// UserAgent 是请求头 User-Agent，{version} 换成 client_version。replace_headers 时不写。
+	UserAgent string `yaml:"user_agent" jsonschema:"title=User-Agent,description=可用 {version},section=identity,order=28"`
+	// HeaderOrder 是请求头的先后（头名，不分大小写）；没列的排在最后。只管先后，加、改、删头用通用选项 headers（opt.Base）。
+	HeaderOrder []string `yaml:"header_order" jsonschema:"title=请求头顺序,description=按此顺序发送请求头,section=header,order=30,ordered"`
 	// 路径：对话、查额度、查点数。
 	ChatPath  string `yaml:"chat_path" jsonschema:"title=对话路径,description=对话请求的路径,section=connection,order=20"`
 	QuotaPath string `yaml:"quota_path" jsonschema:"title=额度路径,description=查询额度的路径,section=quota,order=20"`
@@ -89,12 +91,6 @@ type Agy struct {
 
 	orig   *promptRaw // SetResources 读出的资源原文
 	prompt *prompt    // 生效的原文（PromptText 盖资源）解析好的
-}
-
-// HeaderValue 是请求头的一项：名字和值。
-type HeaderValue struct {
-	Name  string `yaml:"name" jsonschema:"title=名称"`
-	Value string `yaml:"value" jsonschema:"title=值"`
 }
 
 // PromptText 是官方原文的各段（格式见 prompt）。空着用资源里的。
@@ -137,57 +133,6 @@ func (a *Agy) join(head, body []byte) []byte {
 // unknownEnum 是模型目录里没有的模型写的 model_enum（推断：proto 枚举的零值名）。
 const unknownEnum = "MODEL_UNSPECIFIED"
 
-// effortModel 处理 agy 企业网关（wireProtocol=openai）把 Gemini 的档位从模型名里拆出来的情况：
-// 网关发 base 模型名加 reasoning_effort（例 gemini-4-neon + high），上游请求的模型名要带档位（gemini-4-neon-high）。
-// orig 是客户端发的名字，mapped 是 model_map 换过的名字。规则：
-//   - 思考关掉（ThinkOff）时不按档位合名，但 mapped 号不接时也从低档往上回落；客户端发了目录里已有的完整模型名时不改；
-//   - 没配 model_map（mapped == orig）时，按 orig + "-" + effort 在目录里找，找得到就用；
-//   - 配了 model_map：映射到同一族的默认档位（例 gemini-4-neon → gemini-4-neon-high）时，可以按 effort 换成同族其他档位；
-//     映射到别的模型（例 claude-opus-5-5 → gemini-4-neon-high）时照映射走，不劫持。
-func (a *Agy) effortModel(orig, mapped string, t ir.Thinking, ok func(string) bool) string {
-	if _, in := a.Models[orig]; in {
-		return mapped
-	}
-	if mapped != orig && !sameModelFamily(orig, mapped) {
-		return mapped
-	}
-	if t.Mode != ir.ThinkOff && t.Effort != "" {
-		if cand := orig + "-" + strings.ToLower(string(t.Effort)); a.has(cand) && (ok == nil || ok(cand)) {
-			return cand
-		}
-	}
-	// 这个号不接 mapped（例：没配映射、mapped 还是 base 名，清单里只有带档位的全名；或思考关掉了）：回落到号接的
-	// 同族某一档，不发号没有的裸名。思考关掉时从低档往上找，否则从高档往下找。
-	if ok != nil && !ok(mapped) {
-		suffixes := []string{"-xhigh", "-high", "-medium", "-low", "-minimal"}
-		if t.Mode == ir.ThinkOff {
-			suffixes = []string{"-minimal", "-low", "-medium", "-high", "-xhigh"}
-		}
-		for _, suffix := range suffixes {
-			if m := orig + suffix; a.has(m) && ok(m) {
-				return m
-			}
-		}
-	}
-	return mapped
-}
-
-// sameModelFamily 报告 mapped 是不是 orig 加一个档位后缀（-minimal、-low、-medium、-high、-xhigh）。
-func sameModelFamily(orig, mapped string) bool {
-	for _, suffix := range []string{"-minimal", "-xhigh", "-medium", "-high", "-low"} {
-		if base, ok := strings.CutSuffix(mapped, suffix); ok && base == orig {
-			return true
-		}
-	}
-	return false
-}
-
-// has 报告模型目录里有没有这个模型名。
-func (a *Agy) has(name string) bool {
-	_, ok := a.Models[name]
-	return ok
-}
-
 // model 取模型目录里的值；没有时 Enum 是 unknownEnum、Name 是模型名，不写 maxOutputTokens、thinkingLevel。
 func (a *Agy) model(name string) Model {
 	if m, ok := a.Models[name]; ok {
@@ -199,14 +144,6 @@ func (a *Agy) model(name string) Model {
 	return Model{Enum: unknownEnum, Name: name}
 }
 
-// 请求头里只占位置的三个：传输写的 Host、Content-Length，凭据 Authorization。
-const (
-	hdrHost   = "Host"
-	hdrLength = "Content-Length"
-	hdrAuth   = "Authorization"
-	hdrUA     = "User-Agent"
-)
-
 func (a *Agy) validate() error {
 	var errs []error
 	if a.TitleModel == "" {
@@ -217,17 +154,8 @@ func (a *Agy) validate() error {
 			errs = append(errs, fmt.Errorf("agy.models：%q 要写 enum", k))
 		}
 	}
-	auth := false
-	for i, h := range a.Headers {
-		switch {
-		case strings.TrimSpace(h.Name) == "":
-			errs = append(errs, fmt.Errorf("agy.headers[%d]：name 不能为空", i))
-		case strings.EqualFold(h.Name, hdrAuth):
-			auth = true
-		}
-	}
-	if !auth {
-		errs = append(errs, errors.New("agy.headers 要有 Authorization（凭据的位置）"))
+	if a.UserAgent == "" {
+		errs = append(errs, errors.New("agy.user_agent 不能为空（不发官方身份头用 replace_headers）"))
 	}
 	for k, v := range map[string]string{"chat_path": a.ChatPath, "quota_path": a.QuotaPath} {
 		if !strings.HasPrefix(v, "/") {
@@ -477,41 +405,25 @@ func turnTimes(prev agyState, digests []uint64, now time.Time) ([]time.Time, agy
 	return out, st
 }
 
-// modelSuffixes 是档位后缀，长的在前（-xhigh 也以 high 结尾，先试长的）。
-var modelSuffixes = []string{"-minimal", "-xhigh", "-medium", "-high", "-low"}
+// RouteClient 是发 base 模型名 + reasoning_effort 的客户端（见 RouteTarget）；别家客户端的模型名不改。
+func (o *Options) RouteClient() string { return "antigravity_cli" }
 
-// BaseModels 是清单里的模型名能拆出的 base 名（agy 网关发 base + reasoning_effort 时路由用）：
-// 只在模型目录里有这个带档位的全名时拆；同一个 base 只回一次。
-func (o *Options) BaseModels(listed []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, m := range listed {
-		if _, ok := o.Agy.Models[m]; !ok {
-			continue
-		}
-		for _, suffix := range modelSuffixes {
-			if base, ok := strings.CutSuffix(m, suffix); ok {
-				if !seen[base] {
-					seen[base] = true
-					out = append(out, base)
-				}
-				break
-			}
-		}
-	}
-	return out
-}
-
-// AgyRouteTarget 把 agy 网关的 base 模型名 + reasoning_effort 合成模型目录里的完整名（例 gemini-4-neon + high →
-// gemini-4-neon-high）；目录里没有这个档位时 ok 是假。路由阶段用它把请求先路由到支持目标档位的号
-// （app 的 routeKeys）；reasoning_effort 为 none/空时不合名。
-func (o *Options) AgyRouteTarget(model, effort string) (string, bool) {
+// RouteTarget 把 Antigravity CLI 网关模式的 base 模型名 + reasoning_effort 合成模型目录里的完整名（例 gemini-4-neon + high →
+// gemini-4-neon-high）。已经是完整名、没有档位（空、none）、目录里没有这个档位时 ok 是假；model_map 把 base 名换成了别的模型
+// （不是它自己的某一档）时也是假，照映射走。
+// 路由先按它挑支持这个档位的号，没有再退回 base 名。
+func (o *Options) RouteTarget(model, effort string) (string, bool) {
 	e := strings.ToLower(strings.TrimSpace(effort))
 	if model == "" || e == "" || e == "none" {
 		return "", false
 	}
 	if _, in := o.Agy.Models[model]; in {
 		return "", false
+	}
+	if to := o.MapModel(model); to != model {
+		if base, _, ok := llm.SplitEffort(to); !ok || base != model {
+			return "", false
+		}
 	}
 	target := model + "-" + e
 	if _, ok := o.Agy.Models[target]; !ok {

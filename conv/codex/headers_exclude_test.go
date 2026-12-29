@@ -4,10 +4,10 @@ import (
 	"testing"
 
 	"rosetta/conv/codex"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 )
 
 func loadOpts(t *testing.T, layer string) *codex.Options {
@@ -19,7 +19,7 @@ func loadOpts(t *testing.T, layer string) *codex.Options {
 	return o
 }
 
-func headerIdx(h plugin.Header, name string) int {
+func headerIdx(h convert.Header, name string) int {
 	for i := range h {
 		if h[i].Name == name {
 			return i
@@ -32,7 +32,7 @@ func headerIdx(h plugin.Header, name string) int {
 func TestExcludeHeadersDefault(t *testing.T) {
 	const ex = "tools,usage.attribution"
 	const sf = "delta.sequence_number,reasoning.added.encrypted_content"
-	check := func(name string, h plugin.Header) {
+	check := func(name string, h convert.Header) {
 		t.Helper()
 		if h.Get("x-codex-exclude") != ex || h.Get("x-codex-exclude-stream-fields") != sf {
 			t.Fatalf("%s 默认头：exclude=%q stream=%q", name, h.Get("x-codex-exclude"), h.Get("x-codex-exclude-stream-fields"))
@@ -44,7 +44,7 @@ func TestExcludeHeadersDefault(t *testing.T) {
 	}
 	// HTTP（自定义地址走 HTTP 形状）。
 	relay := "https://relay.example.com/codex"
-	hout, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(relay))
+	hout, _, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), unitAttempt(relay))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestExcludeHeadersDefault(t *testing.T) {
 	}
 	// WS 握手 + 预热/正式帧。
 	wa := unitAttempt(official)
-	wout, wrd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), wa)
+	wout, wrd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), wa)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,8 +63,8 @@ func TestExcludeHeadersDefault(t *testing.T) {
 		t.Fatalf("WS 预热 body 不该带排除头：%v", cm)
 	}
 	wrd.ReadHead(101, nil)
-	var s plugin.Step[ir.Event]
-	wrd.Feed(plugin.RawEvent{Frame: []byte(warmDone)}, &s)
+	var s convert.Step[ir.Event]
+	wrd.Feed(convert.RawEvent{Frame: []byte(warmDone)}, &s)
 	if len(s.Send) != 1 {
 		t.Fatal("预热后没有正式帧")
 	}
@@ -75,17 +75,17 @@ func TestExcludeHeadersDefault(t *testing.T) {
 
 // TestExcludeHeadersOptions：Wire 空串不写、Retain 值、headers 覆盖/显式空值/删除、replace_headers 仍发送。
 func TestExcludeHeadersOptions(t *testing.T) {
-	buildAt := func(t *testing.T, base, mode string) *plugin.OutRequest {
+	buildAt := func(t *testing.T, base, mode string) *convert.OutRequest {
 		t.Helper()
 		a := unitAttempt(base)
 		a.Opts = loadOpts(t, mode)
-		out, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+		out, _, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return out
 	}
-	build := func(t *testing.T, mode string) *plugin.OutRequest { return buildAt(t, official, mode) }
+	build := func(t *testing.T, mode string) *convert.OutRequest { return buildAt(t, official, mode) }
 	// opt.Load 用空串清掉 official.yaml 默认值；WS 和 HTTP 都不生成头（不是空值头）。
 	for _, base := range []string{official, "https://relay.example.com/codex"} {
 		out := buildAt(t, base, "exclude: \"\"\nexclude_stream_fields: \"\"\n")
@@ -128,7 +128,7 @@ func TestExcludeHeadersSideRequests(t *testing.T) {
 		if class == llm.ClassCardUse {
 			a.RouteAttrs = map[string]string{llm.AttrCardID: "cr_a", llm.AttrUseID: "use_1"}
 		}
-		out, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+		out, _, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 		if err != nil {
 			t.Fatalf("%s：%v", class, err)
 		}

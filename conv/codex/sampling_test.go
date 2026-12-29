@@ -8,9 +8,9 @@ import (
 
 	"rosetta/conv/codex"
 	"rosetta/core"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 )
 
 var samplingUUIDRe = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
@@ -40,7 +40,7 @@ func turnMetaOf(t *testing.T, body []byte) (string, map[string]any) {
 	return raw, tm
 }
 
-func headerTurnMetaOf(t *testing.T, h plugin.Header) map[string]any {
+func headerTurnMetaOf(t *testing.T, h convert.Header) map[string]any {
 	t.Helper()
 	var tm map[string]any
 	if err := json.Unmarshal([]byte(h.Get("x-codex-turn-metadata")), &tm); err != nil {
@@ -49,10 +49,10 @@ func headerTurnMetaOf(t *testing.T, h plugin.Header) map[string]any {
 	return tm
 }
 
-func formalFrame(t *testing.T, rd plugin.UpstreamReader[ir.Event]) []byte {
+func formalFrame(t *testing.T, rd convert.UpstreamReader[ir.Event]) []byte {
 	t.Helper()
-	var s plugin.Step[ir.Event]
-	rd.Feed(plugin.RawEvent{Frame: []byte(`{"type":"response.completed","response":{"id":"resp_w"}}`)}, &s)
+	var s convert.Step[ir.Event]
+	rd.Feed(convert.RawEvent{Frame: []byte(`{"type":"response.completed","response":{"id":"resp_w"}}`)}, &s)
 	if len(s.Send) != 1 {
 		t.Fatalf("预热结束应发一条正式帧：%d", len(s.Send))
 	}
@@ -61,7 +61,7 @@ func formalFrame(t *testing.T, rd plugin.UpstreamReader[ir.Event]) []byte {
 
 func TestSamplingRequestIDPlacement(t *testing.T) {
 	a := unitAttempt(official)
-	out, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+	out, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestSamplingRequestIDPlacement(t *testing.T) {
 	a2 := unitAttempt(official)
 	a2.N = 3
 	a2.Marks = []string{"retry"}
-	out2, rd2, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a2)
+	out2, rd2, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func TestSamplingRequestIDPlacement(t *testing.T) {
 	// 不同 RequestID（即使同会话）值不同。
 	a3 := unitAttempt(official)
 	a3.RequestID = "req2"
-	_, rd3, _ := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a3)
+	_, rd3, _ := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a3)
 	_, tm3 := turnMetaOf(t, formalFrame(t, rd3))
 	if tm3["sampling_request_id"] == id {
 		t.Fatal("不同请求应生成不同的 sampling_request_id")
@@ -129,7 +129,7 @@ func TestSamplingRequestIDPlacement(t *testing.T) {
 	// 同 RequestID 换节点值不同，不把同一个 ID 发给两个账号。
 	a4 := unitAttempt(official)
 	a4.Node = "cx02"
-	_, rd4, _ := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a4)
+	_, rd4, _ := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a4)
 	_, tm4 := turnMetaOf(t, formalFrame(t, rd4))
 	if tm4["sampling_request_id"] == id {
 		t.Fatal("换节点应生成不同的 sampling_request_id")
@@ -138,7 +138,7 @@ func TestSamplingRequestIDPlacement(t *testing.T) {
 	// 空 RequestID 不生成固定常量。
 	a5 := unitAttempt(official)
 	a5.RequestID = ""
-	_, rd5, _ := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a5)
+	_, rd5, _ := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a5)
 	if _, tm5 := turnMetaOf(t, formalFrame(t, rd5)); tm5["sampling_request_id"] != nil {
 		t.Fatalf("空 RequestID 不该写：%v", tm5)
 	}
@@ -147,13 +147,13 @@ func TestSamplingRequestIDPlacement(t *testing.T) {
 func TestSamplingRequestIDHTTPFallbackAndCustom(t *testing.T) {
 	// 内置 provider 临时回退 HTTP：请求体 canonical metadata 带同 RequestID + 同节点的值，兼容头不带。
 	a := unitAttempt(official)
-	_, rd, _ := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+	_, rd, _ := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 	_, wsTM := turnMetaOf(t, formalFrame(t, rd))
 	want := wsTM["sampling_request_id"].(string)
 
 	fa := unitAttempt(official, codex.MarkWSFallback)
-	out, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), fa)
-	if err != nil || out.Transport != plugin.TransportHTTP {
+	out, _, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), fa)
+	if err != nil || out.Transport != convert.TransportHTTP {
 		t.Fatalf("回退 HTTP：%v %v", out.Transport, err)
 	}
 	if h := headerTurnMetaOf(t, out.Header); h["sampling_request_id"] != nil {
@@ -169,8 +169,8 @@ func TestSamplingRequestIDHTTPFallbackAndCustom(t *testing.T) {
 
 	// 自定义 HTTP provider（auto，非内置地址）也带（0.180 实测 HTTP body 的 client_metadata 有 sampling_request_id）。
 	custom := unitAttempt("https://relay.example.com/codex")
-	out, _, err = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), custom)
-	if err != nil || out.Transport != plugin.TransportHTTP {
+	out, _, err = codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), custom)
+	if err != nil || out.Transport != convert.TransportHTTP {
 		t.Fatalf("自定义 HTTP：%v %v", out.Transport, err)
 	}
 	if _, tm := turnMetaOf(t, out.Body); tm["sampling_request_id"] == nil {
@@ -188,8 +188,8 @@ func TestSamplingRequestIDHTTPFallbackAndCustom(t *testing.T) {
 	o.Transport = codex.TransportWebSocket
 	wa := unitAttempt("https://relay.example.com/codex")
 	wa.Opts = &o
-	out, rd, err = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), wa)
-	if err != nil || out.Transport != plugin.TransportWebSocket {
+	out, rd, err = codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), wa)
+	if err != nil || out.Transport != convert.TransportWebSocket {
 		t.Fatalf("强制 WS：%v %v", out.Transport, err)
 	}
 	if _, tm := turnMetaOf(t, out.Body); tm["sampling_request_id"] != nil {
@@ -207,8 +207,8 @@ func TestSamplingRequestIDHTTPFallbackAndCustom(t *testing.T) {
 	o.Transport = codex.TransportHTTP
 	ha := unitAttempt(official)
 	ha.Opts = &o
-	out, _, err = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), ha)
-	if err != nil || out.Transport != plugin.TransportHTTP {
+	out, _, err = codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), ha)
+	if err != nil || out.Transport != convert.TransportHTTP {
 		t.Fatalf("强制 HTTP：%v %v", out.Transport, err)
 	}
 	if _, tm := turnMetaOf(t, out.Body); tm["sampling_request_id"] == nil {
@@ -277,7 +277,7 @@ func TestSamplingRequestIDTUI(t *testing.T) {
 func TestPredecessorResponseIDs(t *testing.T) {
 	// 先取这一轮（同 RequestID/节点/Start 的第一次构建）的 turn_id。
 	a := unitAttempt(official)
-	_, rd0, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+	_, rd0, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,8 +289,8 @@ func TestPredecessorResponseIDs(t *testing.T) {
 	pred := func(state string) []any {
 		t.Helper()
 		b := unitAttempt(official)
-		b.Session = &plugin.Session{Data: []byte(state)}
-		_, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), b)
+		b.Session = &convert.Session{Data: []byte(state)}
+		_, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), b)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -324,7 +324,7 @@ func TestReplyTurnIDs(t *testing.T) {
 		{Role: ir.RoleAssistant, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("完")}}},
 	}
 	a := unitAttempt(official)
-	_, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, r), a)
+	_, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, r), a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestReplyTurnIDs(t *testing.T) {
 		t.Fatalf("工具结果后的新回复段应换 turn_id：%v", replyIDs)
 	}
 	// TUI 附带请求（ownsState=false）即便会话状态里 RespTurn 命中，也不带主会话的 predecessor。
-	_, rdT, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, tuiReq("记住 391")), unitAttempt(official))
+	_, rdT, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, tuiReq("记住 391")), unitAttempt(official))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -377,8 +377,8 @@ func TestReplyTurnIDs(t *testing.T) {
 	tuiTurn, _ := tmT["turn_id"].(string)
 	side := unitAttempt(official)
 	side.Class = llm.ClassTitle
-	side.Session = &plugin.Session{Data: []byte(`{"r":"resp_main","rt":"` + tuiTurn + `","p":"props"}`), Held: true}
-	sout, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, tuiReq("记住 391")), side)
+	side.Session = &convert.Session{Data: []byte(`{"r":"resp_main","rt":"` + tuiTurn + `","p":"props"}`), Held: true}
+	sout, _, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, tuiReq("记住 391")), side)
 	if err != nil {
 		t.Fatal(err)
 	}

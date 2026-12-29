@@ -5,10 +5,10 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/errtab"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm"
-	"rosetta/sdk/plugin"
 )
 
 // classify 把 Codex 的错误翻成信号（设计稿 6.3 第 8 条：先跑 Go 逻辑，没结论再查错误表）。
@@ -23,10 +23,10 @@ import (
 // 最先看号是不是被停用（封号）：错误码查到 disable，或错误信息含 disable_messages 的片段，就用 disable（换号、摘除、业务包停用这个号）。
 //
 // 错误码先取 error.code，再取 error.type。规则名照旧写进 Signal.Reason（冷却记录、日志看它）；
-// 查表命中、但不是以前那几条规则的，Reason 是预设名。凭据读不了、令牌不可用两条归业务包的 plugin.Credentials（设计稿 6.7）。
+// 查表命中、但不是以前那几条规则的，Reason 是预设名。凭据读不了、令牌不可用两条归业务包的 convert.Credentials（设计稿 6.7）。
 //
 // status、h、body：非 2xx 时是上游的回复；流里失败（response.failed）时是推断的状态码、2xx 回复的头和包好的 {"error":{...}}。
-func classify(c *llm.Common, status int, h plugin.Header, body []byte, now time.Time, marks []string) plugin.Signal {
+func classify(c *llm.Common, status int, h convert.Header, body []byte, now time.Time, marks []string) convert.Signal {
 	e := responses.ErrorFields(body)
 	code, st := c.LookupCode(status, e.Code, e.Detail, e.Type), c.Lookup(status)
 	is := func(p string) bool { return code.Signal == p || st.Signal == p } // 按以前规则的先后一条一条看，不按表的优先级
@@ -38,7 +38,7 @@ func classify(c *llm.Common, status int, h plugin.Header, body []byte, now time.
 		return preset(c, errtab.Row{Signal: llm.PresetDisable, Code: m}, f, "")
 	}
 	if responses.IsContextLengthField(e) {
-		return plugin.Signal{Then: plugin.Return, Reason: "codex.context-too-large"}
+		return convert.Signal{Then: convert.Return, Reason: "codex.context-too-large"}
 	}
 	if status == 429 {
 		if s, ok := classify429(c, code, e, h, f); ok {
@@ -54,7 +54,7 @@ func classify(c *llm.Common, status int, h plugin.Header, body []byte, now time.
 	}
 	switch r.Signal {
 	case "":
-		return plugin.Signal{Then: plugin.Return}
+		return convert.Signal{Then: convert.Return}
 	case llm.PresetReturn:
 		return preset(c, r, f, returnReason(status, e))
 	case llm.PresetUsageLimit:
@@ -64,7 +64,7 @@ func classify(c *llm.Common, status int, h plugin.Header, body []byte, now time.
 }
 
 // classifyOrdered 是 429 以外按以前规则先后看的几条：过载、可以重试、401、加密内容验不过。
-func classifyOrdered(c *llm.Common, status int, e responses.ErrorField, is func(string) bool, f errtab.Facts) (plugin.Signal, bool) {
+func classifyOrdered(c *llm.Common, status int, e responses.ErrorField, is func(string) bool, f errtab.Facts) (convert.Signal, bool) {
 	serverRetry := (e.Type == "server_error" || e.Code == "server_error") && strings.Contains(strings.ToLower(e.Message), "you can retry your request")
 	// 过载：写了错误码的行优先（设计稿 6.3 第 2 条）；只按状态码查到的（例：500、503）让给“上游说可以重试”和写了错误码的行
 	byCode := c.LookupCode(status, e.Code, e.Detail, e.Type).Signal
@@ -80,11 +80,11 @@ func classifyOrdered(c *llm.Common, status int, e responses.ErrorField, is func(
 		(strings.Contains(e.Message, "invalid_encrypted_content") || strings.Contains(e.Message, "could not be verified")):
 		return preset(c, errtab.Row{Signal: llm.PresetStripThinking}, f, "codex.400-encrypted-content"), true
 	}
-	return plugin.Signal{}, false
+	return convert.Signal{}, false
 }
 
 // classify429 是 429 的几条：先看表里是不是额度用完，再看头，再看临时限流。
-func classify429(c *llm.Common, code errtab.Row, e responses.ErrorField, h plugin.Header, f errtab.Facts) (plugin.Signal, bool) {
+func classify429(c *llm.Common, code errtab.Row, e responses.ErrorField, h convert.Header, f errtab.Facts) (convert.Signal, bool) {
 	now := f.Now
 	switch {
 	case code.Signal == llm.PresetUsageLimit:
@@ -102,7 +102,7 @@ func classify429(c *llm.Common, code errtab.Row, e responses.ErrorField, h plugi
 		// 临时限流：不冷却，按 Retry-After 等（最多 RetryPolicy.MaxWait；更长时核心摘除到那时、换号），同一个号再试 1 次。
 		return preset(c, errtab.Row{Signal: llm.PresetRetryAfter}, f, "codex.429-transient"), true
 	}
-	return plugin.Signal{}, false
+	return convert.Signal{}, false
 }
 
 // rowFor 是 name 这个预设在表里查到的那一行（带 cooldown）：先按错误码，再按状态码；都不是 name 时只给名字。
@@ -130,10 +130,10 @@ func returnReason(status int, e responses.ErrorField) string {
 }
 
 // preset 用预设算信号，Reason 写成以前的规则名 reason（为空时是预设给的）。预设这个转换器不许用时回错。
-func preset(c *llm.Common, r errtab.Row, f errtab.Facts, reason string) plugin.Signal {
+func preset(c *llm.Common, r errtab.Row, f errtab.Facts, reason string) convert.Signal {
 	s, ok := c.Signal(r, f)
 	if !ok {
-		return plugin.Signal{Then: plugin.Return}
+		return convert.Signal{Then: convert.Return}
 	}
 	if reason != "" {
 		s.Reason = reason
@@ -145,7 +145,7 @@ func preset(c *llm.Common, r errtab.Row, f errtab.Facts, reason string) plugin.S
 const MarkStripThinking = llm.MarkStripThinking
 
 // windowFull：头里的百分比不小于 100。
-func windowFull(h plugin.Header, name string) bool {
+func windowFull(h convert.Header, name string) bool {
 	v := h.Get(name)
 	if v == "" {
 		return false
@@ -160,11 +160,11 @@ func until(now time.Time, at, seconds string, def, lo time.Duration) time.Time {
 	if t, ok := llm.ParseInstant(at); ok && t.After(now) {
 		d = t.Sub(now)
 	} else if sec, ok := llm.ParseNumber(seconds); ok && sec > 0 {
-		d = time.Duration(min(sec, plugin.MaxEject.Seconds()) * float64(time.Second))
+		d = time.Duration(min(sec, convert.MaxEject.Seconds()) * float64(time.Second))
 	}
 	if d <= 0 {
 		return time.Time{}
 	}
-	d = min(max(d, lo), plugin.MaxEject)
+	d = min(max(d, lo), convert.MaxEject)
 	return now.Add(d)
 }

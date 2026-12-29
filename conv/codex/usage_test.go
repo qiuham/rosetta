@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit/perfcap"
 )
 
@@ -37,14 +37,14 @@ func TestWhamMeters(t *testing.T) {
 // 用量：读 primary、secondary 两个窗口；窗口长度是 0（pro 号的 secondary）、缺头、写不成数的窗口跳过。
 // 从以前 executor/openai 的 TestUsage 搬来。
 func TestUsageMeters(t *testing.T) {
-	h := plugin.Header{
+	h := convert.Header{
 		{Name: "x-codex-primary-used-percent", Value: "12.5"},
 		{Name: "x-codex-primary-window-minutes", Value: "300"},
 		{Name: "x-codex-primary-reset-at", Value: "1763600000"},
 		{Name: "x-codex-secondary-used-percent", Value: "40"},
 		{Name: "x-codex-secondary-window-minutes", Value: "10080"},
 	}
-	want := []plugin.Meter{
+	want := []convert.Meter{
 		{Name: "codex.primary.minutes", Value: 300}, {Name: "codex.primary.used_permille", Value: 12500},
 		{Name: "codex.primary.reset_at", Value: 1763600000},
 		{Name: "codex.secondary.minutes", Value: 10080}, {Name: "codex.secondary.used_permille", Value: 40000},
@@ -57,7 +57,7 @@ func TestUsageMeters(t *testing.T) {
 	if got := usageMeters(h); len(got) != 0 {
 		t.Fatalf("窗口长度 0、百分比写不成数的应跳过：%+v", got)
 	}
-	if got := usageMeters(plugin.Header{{Name: "Content-Type", Value: "text/event-stream"}}); got != nil {
+	if got := usageMeters(convert.Header{{Name: "Content-Type", Value: "text/event-stream"}}); got != nil {
 		t.Fatalf("没有用量头时应返回空：%+v", got)
 	}
 }
@@ -67,7 +67,7 @@ func TestUsageMetersAllocs(t *testing.T) {
 	if perfcap.Race {
 		t.Skip("-race 下分配次数不准")
 	}
-	empty := plugin.Header{{Name: "Content-Type", Value: "text/event-stream"}}
+	empty := convert.Header{{Name: "Content-Type", Value: "text/event-stream"}}
 	if n := testing.AllocsPerRun(100, func() { _ = usageMeters(empty) }); n != 0 {
 		t.Fatalf("没有用量头时分配 %.0f 次，要 0", n)
 	}

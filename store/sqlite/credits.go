@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"rosetta/store"
@@ -17,13 +18,18 @@ type cardRow struct {
 	Source  string `json:"source"`
 }
 
-// SaveCredits 见 store.Store。一批在一个事务里写；卡和余额各看各的时刻，旧的不盖新的。
+// SaveCredits 见 store.Store。一批在一个事务里写；卡和余额各看各的时刻，旧的不盖新的；账号已删、世代对不上的跳过。
 func (d *DB) SaveCredits(ctx context.Context, cs []store.Credits) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		for _, c := range cs {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO credits (account, cards, cards_at, balance, balance_at)
-	SELECT ?, '[]', 0, NULL, 0 WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ?)
-	ON CONFLICT (account) DO NOTHING`, c.Account, c.Account); err != nil {
+			// 有这个号（世代也对）时总影响一行：没有这一行就加，有就原样
+			err := mustAffect(tx.ExecContext(ctx, `INSERT INTO credits (account, cards, cards_at, balance, currency, balance_at)
+	SELECT id, '[]', 0, NULL, '', 0 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)
+	ON CONFLICT (account) DO UPDATE SET account = excluded.account`, c.Account, c.Gen, c.Gen))
+			if errors.Is(err, store.ErrNotFound) {
+				continue
+			}
+			if err != nil {
 				return err
 			}
 			if !c.CardsAt.IsZero() {

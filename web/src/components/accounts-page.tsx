@@ -7,8 +7,10 @@ import type { JSONSchema } from "@/components/options-form"
 import { AccountList } from "@/components/accounts/account-list"
 import { BatchBar } from "@/components/accounts/batch-bar"
 import { AddDialog } from "@/components/accounts/add-dialog"
-import { allPlans, fixView, planMatches, statusOf, statusText, listColumns, matches, sortAccounts, sortOptions, viewDefaults, viewKey, type View } from "@/components/accounts/model"
-import { SettingsDialog, type SettingsTab } from "@/components/accounts/settings-dialog"
+import { allPlans, fixView, overrideNames, planMatches, statusOf, statusText, listColumns, matches, sortAccounts, sortOptions, viewDefaults, viewKey, type View } from "@/components/accounts/model"
+import { PlatformDetails } from "@/components/accounts/platform-details"
+import { usePlatformDetails } from "@/components/accounts/platform"
+import { PlatformSettingsLink, SettingsDialog, type SettingsTab } from "@/components/accounts/settings-dialog"
 import { TestDialog } from "@/components/accounts/test-dialog"
 import { PlanFilter } from "@/components/accounts/plan"
 import { CardGrid, ColumnsMenu, LayoutToggle, Toolbar } from "@/components/collection"
@@ -16,7 +18,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { PageHeader } from "@/components/page-header"
 import { Segmented } from "@/components/segmented"
 import { EmptyState, LoadError } from "@/components/states"
-import { VendorDot } from "@/components/plugin-tag"
+import { VendorDot } from "@/components/platform-tag"
 import { Field, FieldLabel } from "@/components/ui/field"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -31,8 +33,7 @@ import { windowName } from "@/lib/format"
 import { formatMoney } from "@/lib/billing"
 import { useLocation } from "@/lib/router"
 import { errorBrief } from "@/lib/errors"
-import { allPlatforms, platformLabel, setAccounts, setPlugins, usePlugins } from "@/lib/vendor"
-
+import { allPlatforms, platformLabel, setAccounts, setTypes, useTypes } from "@/lib/vendor"
 
 /** 页面上一处“确认删除”：一个号（卡片上的删除）或一批（批量删除）。 */
 type Deleting = { ids: string[] } | null
@@ -48,7 +49,8 @@ type Asking = { ids: string[]; value: string } | null
 
 /**
  * 账号页（设计稿第二节）：卡片和列表两种布局，共用一排筛选（按平台的标签页（动态，只列有账号的平台）、搜索、状态、凭据类型、排序）、
- * 批量操作和设置弹窗。一个“加号”按钮（5 步对话框）。选择记在浏览器里（rosetta.accounts.view）。默认卡片。
+ * 批量操作和设置弹窗。一个“加号”按钮（选平台、认证方式、基本信息、凭证、完成）。选中一个平台时旁边有“平台默认设置”
+ * （到接入设置页的这个平台）。选择记在浏览器里（rosetta.accounts.view）。默认卡片。
  */
 export function AccountsPage() {
   const guard = useGuard()
@@ -56,7 +58,7 @@ export function AccountsPage() {
   const [view, setView, setViewState] = useStored<View>(viewKey, viewDefaults, fixView)
   const [q, setQ] = React.useState("")
   const [plan, setPlan] = React.useState(allPlans)
-  // 插件页“N 个账号在用”跳过来时带 ?platform=：切到这个平台的标签页。
+  // 接入设置页“N 个账号在用”跳过来时带 ?platform=：切到这个平台的标签页。
   const wanted = useLocation().query.get("platform")
   const [applied, setApplied] = React.useState<string | null>(null)
   if (wanted && wanted !== applied) {
@@ -66,7 +68,7 @@ export function AccountsPage() {
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set())
   const [busy, setBusy] = React.useState(false)
   const [round, setRound] = React.useState(0)
-  const [adding, setAdding] = React.useState<{ relogin?: { id: string; plugin: string } } | null>(null)
+  const [adding, setAdding] = React.useState<{ relogin?: { id: string; platform: string } } | null>(null)
   const [asking, setAsking] = React.useState<Asking>(null)
   const [settings, setSettings] = React.useState<{ id: string; tab: SettingsTab } | null>(null)
   const [deleting, setDeleting] = React.useState<Deleting>(null)
@@ -75,12 +77,9 @@ export function AccountsPage() {
 
   const accounts = data?.accounts ?? []
   React.useEffect(() => { if (data) setAccounts(data.accounts) }, [data])
-  const { data: pluginData, reload: reloadPlugins } = useLoad(api.plugins)
-  const plugins = React.useMemo(() => pluginData?.plugins ?? [], [pluginData])
-  React.useEffect(() => { if (pluginData) setPlugins(pluginData.plugins, pluginData.platforms) }, [pluginData])
-  usePlugins()
-  const changed = React.useCallback(() => { reload(); reloadPlugins() }, [reload, reloadPlugins])
-  // 标签栏按平台分（用户 11-27 定），只列有账号的平台，按插件的先后、插件里平台的先后；记住的标签没有了就看全部。
+  useTypes() // 平台的显示名、图标、先后来自接入目录（App 进管理页时读一次，同步模型后更新）
+  const changed = reload
+  // 标签栏按平台分（用户 11-27 定），只列有账号的平台，按登记的先后；记住的标签没有了就看全部。
   const known = allPlatforms().map((p) => p.name)
   const used = [...known.filter((n) => accounts.some((a) => a.platform === n)),
     ...[...new Set(accounts.map((a) => a.platform))].filter((n) => n && !known.includes(n))]
@@ -97,14 +96,22 @@ export function AccountsPage() {
   for (const a of accounts) counts[statusOf(a)]++
   const settingsAccount = settings ? accounts.find((a) => a.id === settings.id) ?? null : null
 
-  const { data: convData } = useLoad(api.converters)
+  // 卡片上“自定义 N 项”里平台选项的中文名：照选项的 Schema。只为有改了平台选项的号的平台读详情。
+  const { entries, ensure } = usePlatformDetails()
+  const optionPlatforms = React.useMemo(() => {
+    const list = data?.accounts ?? []
+    return [...new Set(list.filter((a) => a.overrides.some((o) => !(o in overrideNames))).map((a) => a.platform))]
+  }, [data])
+  React.useEffect(() => { for (const n of optionPlatforms) ensure(n) }, [optionPlatforms, ensure])
   const titles = React.useMemo(() => {
     const out: Record<string, string> = {}
-    for (const c of convData?.converters ?? []) {
-      for (const [k, v] of Object.entries((c.schema as JSONSchema).properties ?? {})) if (v.title) out[k] ??= v.title
+    for (const { detail } of Object.values(entries)) {
+      for (const c of detail?.converters ?? []) {
+        for (const [k, v] of Object.entries((c.schema as JSONSchema).properties ?? {})) if (v.title) out[k] ??= v.title
+      }
     }
     return out
-  }, [convData])
+  }, [entries])
   const act: CardActions = {
     titles,
     select: (id, on) => setSelected((s) => {
@@ -114,7 +121,7 @@ export function AccountsPage() {
       return n
     }),
     models: (a) => setSettings({ id: a.id, tab: "models" }),
-    relogin: (a) => { setRound((n) => n + 1); setAdding({ relogin: { id: a.id, plugin: a.plugin } }) },
+    relogin: (a) => { setRound((n) => n + 1); setAdding({ relogin: { id: a.id, platform: a.platform } }) },
     sync: async (a) => {
       const t = toast.loading(`正在同步 ${a.id} 的模型`)
       try {
@@ -192,11 +199,12 @@ export function AccountsPage() {
     setAsking(null)
   }
 
-  /** 同步全部插件的模型清单（POST /sync）。 */
+  /** 同步全部平台的模型清单（POST /sync）；它回的接入目录里有各平台的模型数、新模型，一并更新。 */
   const syncAll = async () => {
     setBusy(true)
     try {
-      await guard(() => api.sync())
+      const { types } = await guard(() => api.sync())
+      setTypes(types)
       toast.success("模型已同步")
       reload()
     } catch (err) {
@@ -209,7 +217,7 @@ export function AccountsPage() {
   const tabs = [{ value: "all", label: "全部", count: accounts.length, platform: undefined as string | undefined },
     ...used.map((n) => ({ value: n, label: platformLabel(n), count: accounts.filter((a) => a.platform === n).length, platform: n }))]
   return (
-    <>
+    <PlatformDetails>
       <PageHeader
         title="账号"
         description={data ? `${accounts.length} 个账号 · ${counts.active} 个正常 · ${counts.limited + counts.error} 个异常 · ${counts.paused} 个暂停` : null}
@@ -225,17 +233,20 @@ export function AccountsPage() {
       {error ? <LoadError message={error} onRetry={reload} /> : null}
 
       <div className="flex flex-col gap-4">
-        <Tabs value={tab} onValueChange={(v) => setView({ tab: String(v) })}>
-          <TabsList variant="line" className="h-auto! flex-wrap justify-start gap-y-2">
-            {tabs.map((t) => (
-              <TabsTrigger key={t.value} value={t.value} className="h-8 flex-none px-3">
-                {t.platform ? <VendorDot platform={t.platform} /> : null}
-                {t.label}
-                <span className="text-muted-foreground tabular-nums">{t.count}</span>
-              </TabsTrigger>
-            ))}
-          </TabsList>
-        </Tabs>
+        <div className="flex flex-wrap items-center gap-3">
+          <Tabs value={tab} onValueChange={(v) => setView({ tab: String(v) })}>
+            <TabsList variant="line" className="h-auto! flex-wrap justify-start gap-y-2">
+              {tabs.map((t) => (
+                <TabsTrigger key={t.value} value={t.value} className="h-8 flex-none px-3">
+                  {t.platform ? <VendorDot platform={t.platform} /> : null}
+                  {t.label}
+                  <span className="text-muted-foreground tabular-nums">{t.count}</span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
+          {tab !== "all" ? <PlatformSettingsLink platform={tab} /> : null}
+        </div>
 
         <Toolbar end={<>
           {view.layout === "list" ? <ColumnsMenu columns={listColumns} hidden={view.hidden} onChange={(hidden) => setView({ hidden })} /> : null}
@@ -280,10 +291,10 @@ export function AccountsPage() {
         }} />
 
       <TestDialog key={testing?.join(",") ?? ""} ids={testing} onOpenChange={(o) => { if (!o) setTesting(null) }} onDone={reload} />
-      <SettingsDialog account={settingsAccount} plugins={plugins} tab={settings?.tab ?? "basic"} onTab={(tab) => setSettings((s) => s && { ...s, tab })}
+      <SettingsDialog account={settingsAccount} tab={settings?.tab ?? "basic"} onTab={(tab) => setSettings((s) => s && { ...s, tab })}
         onOpenChange={(o) => { if (!o) setSettings(null) }} onSaved={reload}
-        onRelogin={(a) => { setSettings(null); setRound((n) => n + 1); setAdding({ relogin: { id: a.id, plugin: a.plugin } }) }} />
-      <AddDialog key={`a${round}`} open={adding !== null} onOpenChange={(o) => { if (!o) setAdding(null) }} plugins={plugins} relogin={adding?.relogin}
+        onRelogin={(a) => { setSettings(null); setRound((n) => n + 1); setAdding({ relogin: { id: a.id, platform: a.platform } }) }} />
+      <AddDialog key={`a${round}`} open={adding !== null} onOpenChange={(o) => { if (!o) setAdding(null) }} relogin={adding?.relogin}
         onChanged={changed} onView={(id) => { setQ(id); setView({ tab: "all", status: "all", auth: "all" }) }} />
       <Dialog open={asking !== null} onOpenChange={(o) => { if (!o) setAsking(null) }}>
         <DialogContent className="sm:max-w-sm">
@@ -335,6 +346,6 @@ export function AccountsPage() {
           } else await batch({ ids: deleting.ids, action: "delete" })
         }}
       />
-    </>
+    </PlatformDetails>
   )
 }

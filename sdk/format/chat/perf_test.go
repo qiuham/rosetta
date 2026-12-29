@@ -3,9 +3,9 @@ package chat
 import (
 	"testing"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit/perfcap"
 )
 
@@ -20,7 +20,7 @@ func TestEntryAllocs(t *testing.T) {
 		t.Skip("-race 下分配次数不准")
 	}
 	for _, s := range perfcap.Shapes() {
-		mid, err := claude.Client{}.Decode(&plugin.Req{Body: s.Body})
+		mid, err := claude.Client{}.Decode(&convert.Req{Body: s.Body})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -28,9 +28,9 @@ func TestEntryAllocs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		measure := func(e plugin.Client[ir.Request, ir.Event], body []byte) func() {
+		measure := func(e convert.Client[ir.Request, ir.Event], body []byte) func() {
 			return func() {
-				r := &plugin.Req{Body: body}
+				r := &convert.Req{Body: body}
 				if _, err := e.Inspect(r); err != nil {
 					t.Fatal(err)
 				}
@@ -51,9 +51,9 @@ func TestEntryAllocs(t *testing.T) {
 		}
 	}
 	evs := replyEvents()
-	write := func(e plugin.Client[ir.Request, ir.Event]) func() {
+	write := func(e convert.Client[ir.Request, ir.Event]) func() {
 		return func() {
-			w := e.Writer(plugin.Inspect{ClientStream: true, Reply: replyUsage})
+			w := e.Writer(convert.Inspect{ClientStream: true, Reply: replyUsage})
 			o := &discard{}
 			_ = w.Write(o, evs)
 			_ = w.Finish(o)
@@ -91,5 +91,5 @@ func replyEvents() []ir.Event {
 // discard 丢掉写出的字节。
 type discard struct{}
 
-func (discard) Head(int, plugin.Header) {}
-func (discard) Write([]byte) error      { return nil }
+func (discard) Head(int, convert.Header) {}
+func (discard) Write([]byte) error       { return nil }

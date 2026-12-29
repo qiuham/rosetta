@@ -5,26 +5,26 @@ import (
 	"testing"
 
 	"rosetta/conv/anthropic"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/errtab"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 )
 
 // build 用 Claude 入口（直通）跑一次 Build，返回请求头。
-func build(t *testing.T, up plugin.Upstream[ir.Request, ir.Event], o any, client plugin.Header) plugin.Header {
+func build(t *testing.T, up convert.Upstream[ir.Request, ir.Event], o any, client convert.Header) convert.Header {
 	t.Helper()
-	out, _, err := up.Build(plugin.NewInput[ir.Request](&plugin.Req{Header: client, Body: []byte(`{}`)}, nil),
-		&plugin.Attempt{Opts: o, ClientFormat: "claude", Class: llm.ClassSummary})
+	out, _, err := up.Build(convert.NewInput[ir.Request](&convert.Req{Header: client, Body: []byte(`{}`)}, nil),
+		&convert.Attempt{Opts: o, ClientFormat: "claude", Class: llm.ClassSummary})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return out.Header
 }
 
-func values(h plugin.Header, name string) []string {
+func values(h convert.Header, name string) []string {
 	var out []string
 	for _, f := range h {
 		if strings.EqualFold(f.Name, name) {
@@ -41,8 +41,8 @@ func values(h plugin.Header, name string) []string {
 //   - headers 选项删了它时只剩 oauth 值（以前 executor/anthropic 的 TestOAuthBuildHeaders）。
 func TestOAuthBeta(t *testing.T) {
 	sub := anthropic.SubDefaults()
-	cc := func(beta string) plugin.Header {
-		return plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, cli)"}, {Name: "Anthropic-Beta", Value: beta}}
+	cc := func(beta string) convert.Header {
+		return convert.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, cli)"}, {Name: "Anthropic-Beta", Value: beta}}
 	}
 	// 空的请求体，类别是辅助请求（应用层认的）：按 Claude Code 的辅助请求补（prompt-caching-scope、inline-tools、advisor-tool，排在官方顺序里它前面
 	// 最近的、已有的值后面；没有缓存标记，不补 extended-cache-ttl）
@@ -56,7 +56,7 @@ func TestOAuthBeta(t *testing.T) {
 			t.Errorf("%s → %q，要 %s", in, got, want)
 		}
 	}
-	got := values(build(t, anthropic.Sub{}, &sub, plugin.Header{{Name: "Anthropic-Beta", Value: "context-1m-2025-08-07"}}), "Anthropic-Beta")
+	got := values(build(t, anthropic.Sub{}, &sub, convert.Header{{Name: "Anthropic-Beta", Value: "context-1m-2025-08-07"}}), "Anthropic-Beta")
 	want := strings.Join(sub.ClaudeCode.Betas, ",")
 	if len(got) != 1 || !strings.HasPrefix(got[0], want[:40]) || !strings.HasSuffix(got[0], ",context-1m-2025-08-07") ||
 		!strings.Contains(got[0], "message-threads-2026-08-12") {
@@ -68,7 +68,7 @@ func TestOAuthBeta(t *testing.T) {
 		t.Errorf("删了 anthropic-beta 时 %q", got)
 	}
 	key := anthropic.KeyDefaults()
-	if got := values(build(t, anthropic.Key{}, &key, plugin.Header{{Name: "Anthropic-Beta", Value: "a"}, {Name: "Anthropic-Beta", Value: "b"}}), "Anthropic-Beta"); len(got) != 2 {
+	if got := values(build(t, anthropic.Key{}, &key, convert.Header{{Name: "Anthropic-Beta", Value: "a"}, {Name: "Anthropic-Beta", Value: "b"}}), "Anthropic-Beta"); len(got) != 2 {
 		t.Errorf("anthropic-key 照转两条 anthropic-beta、不补 oauth 值：%q", got)
 	}
 }
@@ -90,7 +90,7 @@ func TestValidate(t *testing.T) {
 		}
 	}
 	// 都许用 credential_invalid（api key 号的凭据回“不刷新”，核心摘除、换号）；没登记的预设名都拒绝。claude.Options 是
-	// SDK 里 claude 格式的通用上游的选项（插件 deepseek 用）。
+	// SDK 里 claude 格式的通用上游的选项（平台 deepseek 用）。
 	k, s, c := anthropic.KeyDefaults(), anthropic.SubDefaults(), claude.DefaultOptions()
 	k.Errors, s.Errors, c.Errors = []errtab.Row{{Status: 401, Signal: "credential_invalid"}}, []errtab.Row{{Status: 401, Signal: "credential_invalid"}},
 		[]errtab.Row{{Status: 401, Signal: "explode"}}
@@ -106,8 +106,8 @@ func TestValidate(t *testing.T) {
 
 // Once：数 token 只试一次；普通对话不是。
 func TestOnce(t *testing.T) {
-	for _, up := range []plugin.Upstream[ir.Request, ir.Event]{anthropic.Key{}, anthropic.Sub{}, claude.Upstream{}} {
-		o, ok := up.(plugin.Once)
+	for _, up := range []convert.Upstream[ir.Request, ir.Event]{anthropic.Key{}, anthropic.Sub{}, claude.Upstream{}} {
+		o, ok := up.(convert.Once)
 		if !ok || !o.Once(llm.OpCountTokens, "claude") || o.Once("", "claude") {
 			t.Error("只有数 token 要 Once")
 		}

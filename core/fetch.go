@@ -7,7 +7,7 @@ import (
 	"io"
 	"net/http"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // 业务包自己发的 HTTP 请求（不经转换器、不经节点，例：刷新令牌）也照官方客户端的样子发：按 TLS 档案建连接，
@@ -43,7 +43,7 @@ func (f *Fetcher) Do(ctx context.Context, client *http.Client, p *TLSProfile, me
 		res, err = f.conns.do(ctx, client, p, profileKey(p), method, url, wire, body, false)
 		var de dialError
 		if errors.As(err, &de) {
-			err = plugin.NotSent(de) // 连接还没拿到（拨号、TLS 握手、代理）：请求肯定没写出去
+			err = convert.NotSent(de) // 连接还没拿到（拨号、TLS 握手、代理）：请求肯定没写出去
 		}
 	}
 	if err != nil {

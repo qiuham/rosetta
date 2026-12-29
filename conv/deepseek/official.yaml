@@ -1,4 +1,4 @@
-# 插件 deepseek 三个转换器（deepseek-claude、deepseek-chat、deepseek-responses）共用的第 1 层默认值。
+# 平台 deepseek 三个转换器（deepseek-claude、deepseek-chat、deepseek-responses）共用的第 1 层默认值。
 # 路径、补的 max_tokens、anthropic-version 这些用 SDK 格式包的标准值（claude.DefaultOptions、chat.DefaultOptions、
 # responses.DefaultOptions），这里只写 DeepSeek 自己的：余额查询。
 #

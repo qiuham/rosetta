@@ -4,11 +4,11 @@ import (
 	"strconv"
 	"strings"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/llm/toolname"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
@@ -133,7 +133,7 @@ func parseError(status int, body []byte) ir.ErrorInfo {
 		typ = statusType(status)
 	}
 	if msg == "" {
-		msg = "上游回 " + strconv.Itoa(status) + " " + plugin.StatusText(status)
+		msg = "上游回 " + strconv.Itoa(status) + " " + convert.StatusText(status)
 	}
 	return ir.ErrorInfo{Status: status, Type: typ, Message: msg}
 }

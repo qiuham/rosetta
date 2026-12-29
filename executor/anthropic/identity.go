@@ -14,12 +14,12 @@ import (
 	"regexp"
 
 	conv "rosetta/conv/anthropic"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/cred"
-	"rosetta/sdk/plugin"
 )
 
 // 订阅号装成官方 Claude Code 时号自己的身份（11-24 用户定）：metadata.user_id 里的 device_id、account_uuid 来自上游号本身，
-// 不用客户端送来的（客户端登录的是它自己的号）。会话编号仍沿用客户端的。交给转换器：plugin.Credential.Attrs 的
+// 不用客户端送来的（客户端登录的是它自己的号）。会话编号仍沿用客户端的。交给转换器：convert.Credential.Attrs 的
 // conv.AttrDeviceID、conv.AttrAccountUUID（转换器在 Attempt.NodeAttrs 里看到）。账号层（cred.Account.Identity）的覆盖优先。
 //
 // account_uuid 照 CPA（internal/runtime/executor/claude_executor_auth.go 第 75–131 行 PrepareRequestAuth；11-24 用户定）：
@@ -64,7 +64,7 @@ func stableAccountUUID(accountID string) string {
 
 // identityAttrs 是号的身份（覆盖优先，再是凭据里存的）。没有 device_id 时生成一个存下；没有账号编号时照 CPA 取（见文件开头）。
 // 取不到账号编号（第 4 种）时返回错误：这次取凭据失败。取的时候刷新过令牌就返回新的凭据。
-func (e *Executor) identityAttrs(ctx context.Context, client *http.Client, acct cred.Account, c cred.Stored) (plugin.Attrs, cred.Stored, error) {
+func (e *Executor) identityAttrs(ctx context.Context, client *http.Client, acct cred.Account, c cred.Stored) (convert.Attrs, cred.Stored, error) {
 	dev, uuid := acct.Identity["device_id"], acct.Identity["account_uuid"]
 	if dev == "" {
 		dev = c.DeviceID
@@ -92,7 +92,7 @@ func (e *Executor) identityAttrs(ctx context.Context, client *http.Client, acct 
 			return nil, c, fmt.Errorf("存订阅号 %s 的身份：%w", acct.ID, err)
 		}
 	}
-	attrs := plugin.Attrs{conv.AttrAccountUUID: uuid}
+	attrs := convert.Attrs{conv.AttrAccountUUID: uuid}
 	if deviceIDPattern.MatchString(dev) {
 		attrs[conv.AttrDeviceID] = dev
 	}

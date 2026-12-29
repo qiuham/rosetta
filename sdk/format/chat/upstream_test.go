@@ -5,9 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 )
 
@@ -19,9 +19,9 @@ func TestUpstreamOptions(t *testing.T) {
 		r.Messages = []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}
 		return r
 	}
-	build := func(o *Options) *plugin.OutRequest {
+	build := func(o *Options) *convert.OutRequest {
 		t.Helper()
-		out, _, err := Upstream{}.Build(plugin.MidInput[ir.Request](&plugin.Req{}, req()), &plugin.Attempt{Opts: o})
+		out, _, err := Upstream{}.Build(convert.MidInput[ir.Request](&convert.Req{}, req()), &convert.Attempt{Opts: o})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -55,10 +55,10 @@ func TestTokenMeters(t *testing.T) {
 	end := data(chunkHead + `[{"index":0,"delta":{},"finish_reason":"stop"}]}`)
 	usage := data(chunkHead + `[],"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_cache_hit_tokens":90,"prompt_cache_miss_tokens":10}}`)
 	full := fmt.Sprint((&ir.Usage{Input: 10, CacheRead: 90, Output: 20}).AppendMeters(nil))
-	sse := plugin.Header{{Name: "Content-Type", Value: "text/event-stream"}}
-	readers := map[string]func() plugin.UpstreamReader[ir.Event]{
-		"reader":    func() plugin.UpstreamReader[ir.Event] { return &Reader{Dec: newDecoder(&ir.Request{})} },
-		"rawReader": func() plugin.UpstreamReader[ir.Event] { return &RawReader{Dec: newDecoder(&ir.Request{})} },
+	sse := convert.Header{{Name: "Content-Type", Value: "text/event-stream"}}
+	readers := map[string]func() convert.UpstreamReader[ir.Event]{
+		"reader":    func() convert.UpstreamReader[ir.Event] { return &Reader{Dec: newDecoder(&ir.Request{})} },
+		"rawReader": func() convert.UpstreamReader[ir.Event] { return &RawReader{Dec: newDecoder(&ir.Request{})} },
 	}
 	for name, mk := range readers {
 		for _, c := range []struct{ name, body, want string }{
@@ -93,7 +93,7 @@ func TestReasoningPassbackOption(t *testing.T) {
 	}
 	build := func(o *Options) string {
 		t.Helper()
-		out, _, err := Upstream{}.Build(plugin.MidInput[ir.Request](&plugin.Req{}, req()), &plugin.Attempt{Opts: o})
+		out, _, err := Upstream{}.Build(convert.MidInput[ir.Request](&convert.Req{}, req()), &convert.Attempt{Opts: o})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -127,7 +127,7 @@ func TestChatPassRequest(t *testing.T) {
 	if err != nil || len(drops) != 0 || len(out) != len(raw) || &out[0] != &raw[0] {
 		t.Fatalf("恒等要返回原字节、不复制：%v %v", out, err)
 	}
-	out, _, err = (Codec{}).PassRequest(raw, PassOptions{ModelMap: map[string]string{"a": "b"}})
+	out, _, err = (Codec{}).PassRequest(raw, PassOptions{Model: "b"})
 	if err != nil || string(out) != `{"model":"b","messages":[]}` {
 		t.Fatalf("model_map：%s %v", out, err)
 	}
@@ -148,8 +148,8 @@ func TestChatAcceptByActualStreaming(t *testing.T) {
 		{"跨格式转换", "claude", raw, false, "text/event-stream"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			in := plugin.NewInput[ir.Request](&plugin.Req{Body: c.body}, func() (*ir.Request, error) { return mid, nil })
-			out, _, err := Upstream{}.Build(in, &plugin.Attempt{ClientFormat: c.client, ClientStream: c.stream})
+			in := convert.NewInput[ir.Request](&convert.Req{Body: c.body}, func() (*ir.Request, error) { return mid, nil })
+			out, _, err := Upstream{}.Build(in, &convert.Attempt{ClientFormat: c.client, ClientStream: c.stream})
 			if err != nil {
 				t.Fatal(err)
 			}

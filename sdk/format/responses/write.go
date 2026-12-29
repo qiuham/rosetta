@@ -14,10 +14,10 @@ import (
 // jsonString 把字符串写成 JSON 值。
 func jsonString(s string) json.RawMessage { return jsonw.AppendQuoted(nil, s) }
 
-// AppendKey 同 jsonw.AppendKey（插件 openai 还在用这个名字）。
+// AppendKey 同 jsonw.AppendKey（转换器 openai 还在用这个名字）。
 func AppendKey(dst []byte, first bool, k string) []byte { return jsonw.AppendKey(dst, first, k) }
 
-// AppendStr 同 jsonw.AppendStr（插件 openai 还在用这个名字）。
+// AppendStr 同 jsonw.AppendStr（转换器 openai 还在用这个名字）。
 func AppendStr(dst []byte, k, v string) []byte { return jsonw.AppendStr(dst, k, v) }
 
 func AppendBool(dst []byte, v bool) []byte { return strconv.AppendBool(dst, v) }
@@ -59,7 +59,7 @@ func hasSpace(b []byte) bool {
 	return false
 }
 
-// StrField 同 jsonv.StrField（插件 openai 还在用这个名字）。
+// StrField 同 jsonv.StrField（转换器 openai 还在用这个名字）。
 func StrField(n *jsonv.Node, k string) string { return jsonv.StrField(n, k) }
 
 // intField 读对象 n 的整数字段；没有或不是整数返回 0, false。

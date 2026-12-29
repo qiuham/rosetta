@@ -20,7 +20,6 @@ import (
 	"rosetta/store/sqlite"
 	"rosetta/testsupport/claudesse"
 	"rosetta/testsupport/fakeag"
-	"rosetta/testsupport/pluginids"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -47,7 +46,7 @@ func newAGAcceptEnv(t testing.TB, edit func(opts map[string]any)) *agAcceptEnv {
 		edit(opts)
 	}
 	opts["models"], opts["base_url"], opts["token_url"] = []string{"gemini-*"}, e.fa.URL, e.fa.URL+"/token"
-	writeFile(t, filepath.Join(dir, "rosetta.yaml"), fmt.Appendf(nil, "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n"+
+	writeFile(t, filepath.Join(dir, "rosetta.yaml"), fmt.Appendf(nil, "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplatforms:\n"+
 		"  google: %s\n"+
 		"limits: {first_byte_timeout: 10s, idle_timeout: 10s, max_retry_wait: 1s}\n",
 		mustJSON(t, opts)))
@@ -67,9 +66,8 @@ func newAGAcceptEnv(t testing.TB, edit func(opts map[string]any)) *agAcceptEnv {
 	c := store.Credential{AccessToken: "test-ag-access-0", RefreshToken: "test-ag-refresh-0", ExpiresAt: time.Now().Add(time.Hour),
 		ProjectID: "proj-abc123", State: store.StateOK}
 	e.fa.AddToken(c.AccessToken, c.RefreshToken)
-	must(st.AddAccount(ctx, store.Account{ID: "ag01", Plugin: "google", Auth: account.AuthOAuth, Enabled: true}, c))
+	must(st.AddAccount(ctx, store.Account{ID: "ag01", Platform: "google", Auth: account.AuthOAuth, Enabled: true}, c))
 	_ = st.Close()
-	pluginids.Seed(t, dir)
 	gw, err := app.New(dir, app.Options{Poll: -1})
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +77,7 @@ func newAGAcceptEnv(t testing.TB, edit func(opts map[string]any)) *agAcceptEnv {
 	return e
 }
 
-// exampleOptions 读 examples/antigravity/rosetta.yaml 里 google 的插件设置。
+// exampleOptions 读 examples/antigravity/rosetta.yaml 里 google 的平台设置。
 func exampleOptions(t testing.TB) map[string]any {
 	t.Helper()
 	b, err := os.ReadFile("../../examples/antigravity/rosetta.yaml")
@@ -87,13 +85,13 @@ func exampleOptions(t testing.TB) map[string]any {
 		t.Fatal(err)
 	}
 	var cfg struct {
-		Settings map[string]map[string]any `yaml:"plugin_settings"`
+		Settings map[string]map[string]any `yaml:"platforms"`
 	}
 	if err := yaml.Unmarshal(b, &cfg); err != nil {
 		t.Fatal(err)
 	}
 	if cfg.Settings["google"] == nil {
-		t.Fatal("examples/antigravity 没有 google 的插件设置")
+		t.Fatal("examples/antigravity 没有 google 的平台设置")
 	}
 	return cfg.Settings["google"]
 }

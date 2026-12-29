@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -61,7 +60,7 @@ func accountCmd(args []string) error {
 }
 
 // accountSet 是 account set <配置目录> <名字> [--enabled true|false] [--max-concurrency <数>] [号的设置]，至少写一个。
-// 号的设置：--note、--proxy、--base-url、--format、--platform、--options <文件或 ->（同 account add；插件、认证方式不能改）。
+// 号的设置：--note、--proxy、--base-url、--format、--options <文件或 ->（同 account add；平台、认证方式不能改）。
 // 启用时一起撤掉冷却、清掉停用原因（号被上游停用、人工确认没问题以后用）；停用时原因写“人工停用”。
 func accountSet(args []string) error {
 	o, err := parseOpts(args, nil, append([]string{"--enabled", "--max-concurrency"}, settingFlags...))
@@ -144,7 +143,7 @@ func withStore(dir string, fn func(*config.Config, store.Store) error) error {
 }
 
 // settingFlags 是 account add、account set 都能写的号的设置。
-var settingFlags = []string{"--note", "--proxy", "--base-url", "--format", "--platform", "--options"}
+var settingFlags = []string{"--note", "--proxy", "--base-url", "--format", "--options"}
 
 // settingsChange 把写了的号的设置换成 store.AccountChange。--options 是号的设置（第 3 层）的文件，YAML 或 JSON；- 从标准输入读。
 func settingsChange(flags map[string]string, stdin io.Reader) (store.AccountChange, error) {
@@ -155,7 +154,7 @@ func settingsChange(flags map[string]string, stdin io.Reader) (store.AccountChan
 		}
 		return nil
 	}
-	ch.Note, ch.Proxy, ch.BaseURL, ch.Format, ch.Platform = str("--note"), str("--proxy"), str("--base-url"), str("--format"), str("--platform")
+	ch.Note, ch.Proxy, ch.BaseURL, ch.Format = str("--note"), str("--proxy"), str("--base-url"), str("--format")
 	if path, ok := flags["--options"]; ok {
 		var b []byte
 		var err error
@@ -175,15 +174,15 @@ func settingsChange(flags map[string]string, stdin io.Reader) (store.AccountChan
 
 // addArgs 是 account add 的参数。
 type addArgs struct {
-	dir, id, plugin, credentials string
-	headers                      map[string]string
-	settings                     map[string]string // settingFlags 里写了的
+	dir, id, platform, credentials string
+	headers                        map[string]string
+	settings                       map[string]string // settingFlags 里写了的
 }
 
-// parseAddArgs 解 account add 的参数：<配置目录> <名字> --plugin <插件> --credentials <JSON 文件或 -> [--header K=V ...]
-// --plugin 写插件编号、名称或插件类型都行（例 p_3f9a2c、OpenAI、openai；app.ResolvePlugin）。
-// [--note 备注] [--proxy 代理] [--base-url 地址] [--format claude|responses|chat] [--platform 平台] [--options 文件]。
-// 选项可以写成 --plugin x 或 --plugin=x，可以写在位置参数前后。
+// parseAddArgs 解 account add 的参数：<配置目录> <名字> --platform <平台> --credentials <JSON 文件或 -> [--header K=V ...]
+// --platform 写平台名（例 openai、google）。
+// [--note 备注] [--proxy 代理] [--base-url 地址] [--format claude|responses|chat] [--options 文件]。
+// 选项可以写成 --platform x 或 --platform=x，可以写在位置参数前后。
 func parseAddArgs(args []string) (*addArgs, error) {
 	a := &addArgs{}
 	var pos []string
@@ -209,16 +208,16 @@ func parseAddArgs(args []string) (*addArgs, error) {
 		return nil, errUsage
 	}
 	a.dir, a.id = pos[0], pos[1]
-	if a.plugin == "" || a.credentials == "" {
-		return nil, errors.New("account add 要写 --plugin 和 --credentials")
+	if a.platform == "" || a.credentials == "" {
+		return nil, errors.New("account add 要写 --platform 和 --credentials")
 	}
 	return a, nil
 }
 
 func (a *addArgs) set(name, val string) error {
 	switch name {
-	case "--plugin":
-		a.plugin = val
+	case "--platform":
+		a.platform = val
 	case "--credentials":
 		a.credentials = val
 	case "--header":
@@ -258,24 +257,21 @@ func accountAdd(args []string) error {
 	if err != nil {
 		return err
 	}
-	acct := store.Account{ID: a.id, Plugin: a.plugin, Auth: auth, Headers: a.headers}
+	acct := store.Account{ID: a.id, Platform: a.platform, Auth: auth, Headers: a.headers}
 	for _, f := range []struct {
 		dst *string
 		src *string
 	}{{&acct.Note, ch.Note}, {&acct.Proxy, ch.Proxy}, {&acct.BaseURL, ch.BaseURL}, {&acct.Format, ch.Format},
-		{&acct.Platform, ch.Platform}, {&acct.Options, ch.Options}} {
+		{&acct.Options, ch.Options}} {
 		if f.src != nil {
 			*f.dst = *f.src
 		}
 	}
 	return withStore(a.dir, func(cfg *config.Config, st store.Store) error {
-		if acct.Plugin, err = app.ResolvePlugin(cfg, a.plugin); err != nil {
-			return fmt.Errorf("加账号 %s：%w", a.id, err)
-		}
 		if err := app.AddAccount(context.Background(), st, cfg, acct, c); err != nil {
 			return fmt.Errorf("加账号 %s：%w", a.id, err)
 		}
-		fmt.Printf("加了账号 %s（插件 %s，认证方式 %s）。rosetta serve 在跑的话，下一个请求就会用它\n", a.id, acct.Plugin, auth)
+		fmt.Printf("加了账号 %s（平台 %s，认证方式 %s）。rosetta serve 在跑的话，下一个请求就会用它\n", a.id, acct.Platform, auth)
 		return nil
 	})
 }
@@ -314,14 +310,10 @@ func shortTime(t time.Time) string {
 	return t.In(beijing).Format("01-02 15:04")
 }
 
-// accountList 打印每个号：名字、插件（名称）、认证方式、优先级、启用、凭据状态、过期时刻、冷却到何时、最新的 5 小时和每周用量、并发上限、停用原因。
+// accountList 打印每个号：名字、平台、认证方式、优先级、启用、凭据状态、过期时刻、冷却到何时、最新的 5 小时和每周用量、并发上限、停用原因。
 // 时刻都是北京时间。不打印令牌。
 func accountList(w io.Writer, dir string) error {
-	return withStore(dir, func(cfg *config.Config, st store.Store) error {
-		names, err := app.PluginNames(cfg)
-		if err != nil {
-			return err
-		}
+	return withStore(dir, func(_ *config.Config, st store.Store) error {
 		accts, err := store.AccountStatuses(context.Background(), st, time.Now())
 		if err != nil {
 			return err
@@ -331,13 +323,9 @@ func accountList(w io.Writer, dir string) error {
 			return nil
 		}
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "名字\t插件\t类型\t启用\t凭据\t过期\t冷却到\t5 小时用量\t每周用量\t并发上限\t停用原因")
+		_, _ = fmt.Fprintln(tw, "名字\t平台\t类型\t启用\t凭据\t过期\t冷却到\t5 小时用量\t每周用量\t并发上限\t停用原因")
 		for _, a := range accts {
-			plugin := cmp.Or(names[a.Plugin], a.Plugin)
-			if plugin == "" {
-				plugin = "（没迁移：上游 " + a.Legacy + "）"
-			}
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.ID, plugin, a.Auth, yesNo(a.Enabled), orText(a.CredState, "读不了"),
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.ID, a.Platform, a.Auth, yesNo(a.Enabled), orText(a.CredState, "读不了"),
 				shortTime(a.ExpiresAt), coolText(a.Cooldown), usageText(a, 300), usageText(a, 10080), concurrencyText(a.MaxConcurrency),
 				orText(a.DisabledReason, "-"))
 		}

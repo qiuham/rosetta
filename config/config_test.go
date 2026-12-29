@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,19 +17,22 @@ import (
 const good = `
 listen: 127.0.0.1:3001
 database: data/rosetta.db
-plugin_settings:
+platforms:
   openai: {base_url: "http://x", models: ["gpt-5*"]}
 limits: {max_attempts: 3}
 `
 
-// testWiring 是测试用的插件（照登记表）。
-var testWiring = Wiring{Plugins: map[string][]llm.Format{"openai": {llm.FormatResponses},
-	"compatible": {llm.FormatClaude, llm.FormatResponses}, "anthropic": {llm.FormatClaude}}}
+// testWiring 是测试用的平台和客户端（照登记表）；每次给新的（测试里可以往里加）。
+func testWiring() Wiring {
+	return Wiring{Platforms: map[string][]llm.Format{"openai": {llm.FormatResponses}, "google": {llm.FormatChat},
+		"compatible": {llm.FormatClaude, llm.FormatResponses}, "anthropic": {llm.FormatClaude}},
+		Clients: map[string]bool{"claude_code": true, "codex_cli": true}}
+}
 
 // compile 把 conf 写进临时配置目录的 rosetta.yaml，加载一次。
 func compile(t *testing.T, conf string) (*Config, error) {
 	t.Helper()
-	return loadWith(t, conf, testWiring)
+	return loadWith(t, conf, testWiring())
 }
 
 func loadWith(t *testing.T, conf string, w Wiring) (*Config, error) {
@@ -41,7 +45,7 @@ func loadWith(t *testing.T, conf string, w Wiring) (*Config, error) {
 }
 
 func TestDefaultListen(t *testing.T) {
-	c, err := compile(t, "plugin_settings: {}\n")
+	c, err := compile(t, "platforms: {}\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,11 +55,10 @@ func TestDefaultListen(t *testing.T) {
 }
 
 func TestParse(t *testing.T) {
-	s, err := compile(t, good)
+	c, err := compile(t, good)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := s
 	if c.Listen != "127.0.0.1:3001" || c.Limits.MaxAttempts != 3 || c.Limits.IdleTimeout != Defaults.IdleTimeout {
 		t.Fatalf("解析不对：%+v", c)
 	}
@@ -127,8 +130,8 @@ func TestTransport(t *testing.T) {
 
 func TestParseErrors(t *testing.T) {
 	cases := map[string]string{
-		"不认识的插件":  strings.Replace(good, "  openai:", "  openaix:", 1),
-		"插件写了两次":  strings.Replace(good, "limits:", "  openai: {}\nlimits:", 1),
+		"不认识的平台":  strings.Replace(good, "  openai:", "  openaix:", 1),
+		"平台写了两次":  strings.Replace(good, "limits:", "  openai: {}\nlimits:", 1),
 		"并发上限是负数": strings.Replace(good, "limits: {max_attempts: 3}", "limits: {max_attempts: 3, max_concurrency: -1}", 1),
 	}
 	for name, conf := range cases {
@@ -162,18 +165,17 @@ func TestParseErrorText(t *testing.T) {
 	}
 }
 
-// 配置里再写 keys、accounts、upstreams 就加载失败，报错带行号，写清怎么改。
+// 去掉的顶层键（插件设置、后台编译、检查更新）再写就加载失败，报错带行号，写清改成什么。
 func TestMovedKeysRejected(t *testing.T) {
-	conf := good + "keys:\n  - {name: dev, sha256: 2c26}\naccounts:\n  - {id: cx01, upstream: codex}\nupstreams:\n  - {name: codex, executor: openai}\n"
+	conf := good + "plugin_settings:\n  openai: {}\ncompile: {enabled: true}\nclient_updates: []\n"
 	_, err := compile(t, conf)
 	if err == nil {
 		t.Fatal("应该报错")
 	}
 	for _, want := range []string{
-		"第 8 行：不再写 keys：客户端 key 存在数据库里，用 rosetta key add <配置目录> <名字> 加",
-		"第 10 行：不再写 accounts：号存在数据库里，用 rosetta account add <配置目录> <名字> --plugin <插件>",
-		"第 12 行：不再写 upstreams：上游去掉了（11-26），每个号记用哪个插件，一个号一份完整配置。改法：① 先跑 rosetta migrate <配置目录>",
-		"② 把 upstreams 整段换成打出的 plugin_settings 段",
+		"rosetta.yaml 第 7 行：不再写 plugin_settings：插件去掉了：平台的选项直接写在 platforms.<平台> 下面",
+		"rosetta.yaml 第 9 行：不再写 compile：后台编译去掉了；交班的 drain、drain_timeout 搬到了顶层",
+		"rosetta.yaml 第 10 行：不再写 client_updates：检查更新去掉了",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("错误应含 %q：%v", want, err)
@@ -181,83 +183,113 @@ func TestMovedKeysRejected(t *testing.T) {
 	}
 }
 
-// 插件设置：宿主的键（base_url、count_tokens）读出来，别的键（插件的选项）原样留着（由转换器查）；
-// 没写的插件是零值；宿主的键写成别的类型报错带行号。
-func TestPluginSettings(t *testing.T) {
+// 平台设置：宿主的键（base_url、count_tokens）读出来，别的键（转换器的选项）原样留着；没写的平台是零值；
+// 宿主的键写成别的类型报错带行号。
+func TestPlatformSettings(t *testing.T) {
 	c, err := compile(t, good+"\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := c.SettingsOf("openai")
+	p := c.Platforms["openai"]
 	if p.BaseURL != "http://x" || p.Options.Kind != yaml.MappingNode || len(p.Options.Content) != 2 || p.Options.Content[0].Value != "models" {
 		t.Fatalf("解析不对：%+v", p)
 	}
-	if z := c.SettingsOf("anthropic"); z.BaseURL != "" || z.Options.Kind != 0 {
-		t.Fatalf("没写的插件要是零值：%+v", z)
+	if z := c.Platforms["anthropic"]; z.BaseURL != "" || z.Options.Kind != 0 {
+		t.Fatalf("没写的平台要是零值：%+v", z)
 	}
-	if c, err := compile(t, "plugin_settings:\n  openai: {count_tokens: local}\n"); err != nil || c.SettingsOf("openai").Options.Kind != 0 ||
-		c.SettingsOf("openai").CountTokens != "local" {
+	// 令牌地址、模拟的客户端版本、档位设置都是转换器的选项，不是宿主的键：原样留在选项里，和 base_url 同级。
+	conf := "platforms:\n  google:\n    base_url: \"http://g\"\n    client_version: \"1.6.4\"\n    agy: {quota: [a]}\n    model_map: {a: b}\n"
+	if c, err = compile(t, conf); err != nil {
+		t.Fatalf("选项和宿主键同级：%v", err)
+	} else if c.Platforms["google"].BaseURL != "http://g" || len(c.Platforms["google"].Options.Content) != 6 {
+		t.Fatalf("选项应留在选项里：%v %+v", err, c.Platforms["google"])
+	}
+	if c, err = compile(t, "platforms:\n  openai: {count_tokens: local}\n"); err != nil || c.Platforms["openai"].Options.Kind != 0 ||
+		c.Platforms["openai"].CountTokens != "local" {
 		t.Fatalf("只写宿主的键时没有选项：%v", err)
 	}
-	// 令牌地址是插件的选项（11-27），不是宿主的键：原样留在选项里
-	if c, err := compile(t, "plugin_settings:\n  openai: {token_url: \"http://t\"}\n"); err != nil || len(c.SettingsOf("openai").Options.Content) != 2 {
-		t.Fatalf("token_url 应留在选项里：%v", err)
-	}
-	if _, err := compile(t, "plugin_settings:\n  openai:\n    base_url: [a]\n"); err == nil || !strings.Contains(err.Error(), "第 3 行：plugin_settings 里的 base_url 要写字符串") {
+	if _, err = compile(t, "platforms:\n  openai:\n    base_url: [a]\n"); err == nil || !strings.Contains(err.Error(), "第 3 行：platforms 里的 base_url 要写字符串") {
 		t.Fatalf("宿主的键写错类型：%v", err)
+	}
+	if _, err = compile(t, "platforms:\n  openai: [a]\n"); err == nil || !strings.Contains(err.Error(), "第 2 行：platforms 里每个平台的设置要写成映射") {
+		t.Fatalf("平台设置写成列表：%v", err)
 	}
 }
 
-// TestDisableCooling：全局、插件层都能关冷却；插件的开关走宿主的键，不留在转换器选项里；写错类型报错带行号。
-func TestDisableCooling(t *testing.T) {
-	c, err := compile(t, "plugin_settings:\n  openai: {base_url: \"http://x\", models: [\"gpt-5*\"]}\n  anthropic: {disable_cooling: true}\nlimits: {max_attempts: 3, disable_cooling: true}\n")
+// 客户端设置整段原样留着（由客户端自己的选项声明查）；写成空当没写；不是映射报错带行号。
+func TestClients(t *testing.T) {
+	conf := "clients:\n  claude_code:\n    paths: [/v1/messages]   # 入口\n    key_from: [x-api-key]\n  codex_cli:\n"
+	c, err := compile(t, conf)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Limits.DisableCooling || !c.SettingsOf("anthropic").DisableCooling || c.SettingsOf("openai").DisableCooling {
-		t.Fatalf("开关解析不对：limits=%v anthropic=%+v openai=%+v", c.Limits.DisableCooling, c.SettingsOf("anthropic"), c.SettingsOf("openai"))
+	n := c.Clients["claude_code"]
+	if n.Kind != yaml.MappingNode || len(n.Content) != 4 || n.Content[0].Value != "paths" || n.Content[1].Kind != yaml.SequenceNode ||
+		n.Line != 3 {
+		t.Fatalf("客户端设置解析不对：%+v", n)
 	}
-	if c.SettingsOf("anthropic").Options.Kind != 0 {
-		t.Fatalf("disable_cooling 应走宿主的键，不该留在选项里：%+v", c.SettingsOf("anthropic").Options)
+	if z := c.Clients["codex_cli"]; z.Kind != 0 {
+		t.Fatalf("写成空当没写：%+v", z)
+	}
+	if c, err = compile(t, "clients: {codex_cli: {}}\nplatforms: {openai: {}}\n"); err != nil ||
+		c.Clients["codex_cli"].Kind != 0 || c.Platforms["openai"].Options.Kind != 0 {
+		t.Fatalf("写成空映射、只有宿主键时也没有选项：%v", err)
+	}
+	if _, err = compile(t, "clients:\n  codex_cli: foo\n"); err == nil || !strings.Contains(err.Error(), "第 2 行：clients 里 codex_cli 的设置要写成映射（键: 值）") {
+		t.Fatalf("客户端设置写成字符串：%v", err)
+	}
+}
+
+// OptionNamespaces：平台的给去掉宿主键以后的选项，客户端的给整段，没写的和没有的都是零值。
+func TestOptionNamespaces(t *testing.T) {
+	c, err := compile(t, good+"clients:\n  codex_cli: {paths: [/v1/responses]}\nplatforms2: {}\n")
+	if err == nil { // 占位的错键不该出现
+		t.Fatal("platforms2 不该认")
+	}
+	c, err = compile(t, good+"clients:\n  codex_cli: {paths: [/v1/responses]}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := c.Platforms["openai"].Options; n.Kind != yaml.MappingNode || len(n.Content) != 2 || n.Content[0].Value != "models" {
+		t.Fatalf("平台的选项：%+v", n)
+	}
+	if n := c.Clients["codex_cli"]; n.Kind != yaml.MappingNode || n.Content[0].Value != "paths" {
+		t.Fatalf("客户端的选项：%+v", n)
+	}
+	for _, name := range []string{"anthropic", "claude_code", "kimi"} {
+		if c.Platforms[name].Options.Kind != 0 || c.Clients[name].Kind != 0 {
+			t.Errorf("%s 没写，应该是零值", name)
+		}
+	}
+}
+
+// TestDisableCooling：全局、平台层都能关冷却；平台的开关走宿主的键，不留在转换器选项里；写错类型报错带行号。
+func TestDisableCooling(t *testing.T) {
+	c, err := compile(t, "platforms:\n  openai: {base_url: \"http://x\", models: [\"gpt-5*\"]}\n  anthropic: {disable_cooling: true}\nlimits: {max_attempts: 3, disable_cooling: true}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Limits.DisableCooling || !c.Platforms["anthropic"].DisableCooling || c.Platforms["openai"].DisableCooling {
+		t.Fatalf("开关解析不对：limits=%v anthropic=%+v openai=%+v", c.Limits.DisableCooling, c.Platforms["anthropic"], c.Platforms["openai"])
+	}
+	if c.Platforms["anthropic"].Options.Kind != 0 {
+		t.Fatalf("disable_cooling 应走宿主的键，不该留在选项里：%+v", c.Platforms["anthropic"].Options)
 	}
 	if !strings.Contains(strings.Join(HostKeys, ","), "disable_cooling") {
 		t.Fatalf("HostKeys 缺 disable_cooling：%v", HostKeys)
 	}
-	if _, err := compile(t, "plugin_settings:\n  openai: {disable_cooling: yesplease}\n"); err == nil || !strings.Contains(err.Error(), "disable_cooling 要写 true 或 false") {
-		t.Fatalf("插件层写错类型应报错：%v", err)
+	if _, err := compile(t, "platforms:\n  openai: {disable_cooling: yesplease}\n"); err == nil || !strings.Contains(err.Error(), "disable_cooling 要写 true 或 false") {
+		t.Fatalf("平台层写错类型应报错：%v", err)
 	}
 	if _, err := compile(t, "limits: {disable_cooling: 1}\n"); err == nil {
 		t.Fatalf("全局写错类型应报错")
 	}
 }
 
-// ReadLegacy 读旧配置的 upstreams（给 rosetta migrate）：认识的几项读出来，旧的请求头写法报错要手动改。
-func TestReadLegacy(t *testing.T) {
-	dir := t.TempDir()
-	conf := "upstreams:\n  - {name: ds, executor: compatible, format: claude, base_url: \"http://d\", models: [\"deepseek-*\"], count_tokens: upstream}\n" +
-		"  - {name: cx, executor: openai, models: auto, options: {model_map: {a: b}}}\n"
-	_ = os.WriteFile(filepath.Join(dir, File), []byte(conf), 0o600)
-	us, err := ReadLegacy(dir)
-	if err != nil || len(us) != 2 {
-		t.Fatalf("%+v %v", us, err)
-	}
-	if u := us[0]; u.Name != "ds" || u.Executor != "compatible" || u.Format != llm.FormatClaude || u.BaseURL != "http://d" ||
-		u.CountTokens != CountUpstream || u.Models.Kind != yaml.SequenceNode {
-		t.Fatalf("第 1 个：%+v", u)
-	}
-	if u := us[1]; u.Models.Value != "auto" || u.Options.Kind == 0 {
-		t.Fatalf("第 2 个：%+v", u)
-	}
-	_ = os.WriteFile(filepath.Join(dir, File), []byte("upstreams:\n  - {name: cx, executor: openai, headers: {A: b}}\n"), 0o600)
-	if _, err := ReadLegacy(dir); err == nil || !strings.Contains(err.Error(), "第 2 行：upstreams 的 headers 迁移不了") {
-		t.Fatalf("旧的请求头写法要报错：%v", err)
-	}
-}
-
 // 以前规则引擎的顶层键、规则目录一律报错，写清改成什么。
 func TestRulesRejected(t *testing.T) {
 	_, err := compile(t, good+"rules: []\nscript_ms: 5\n")
-	if err == nil || !strings.Contains(err.Error(), "第 7 行：不再写 rules：规则引擎已退役，改写成 plugin_settings 里插件的选项") ||
+	if err == nil || !strings.Contains(err.Error(), "第 7 行：不再写 rules：规则引擎已退役，改写成 platforms 里平台的选项") ||
 		!strings.Contains(err.Error(), "第 8 行：不再写 script_ms") {
 		t.Fatalf("规则键应报错：%v", err)
 	}
@@ -279,46 +311,17 @@ func TestRulesRejected(t *testing.T) {
 	}
 }
 
-// 编译工作区和源码目录重叠（同一个、父子、软链接解析后重叠）要拒绝：清理工作区会删到源码。
-func TestCompileWorkOverlap(t *testing.T) {
-	root := t.TempDir()
-	src := filepath.Join(root, "src")
-	if err := os.MkdirAll(src, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(src, filepath.Join(root, "link")); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		work string
-		bad  bool
-	}{
-		{src, true},                              // 同一个
-		{filepath.Join(src, ".build"), true},     // 工作区在源码里面
-		{root, true},                             // 源码在工作区里面
-		{filepath.Join(root, "link"), true},      // 软链接指向源码
-		{filepath.Join(root, "link", "w"), true}, // 软链接下面、还不存在的目录
-		{filepath.Join(root, "build"), false},
-		{filepath.Join(root, "srcx"), false}, // 名字前缀相同不算重叠
-	} {
-		_, err := compile(t, "listen: 127.0.0.1:3000\ncompile: {enabled: true, source: "+src+", work: "+c.work+"}\n")
-		if bad := err != nil && strings.Contains(err.Error(), "重叠"); bad != c.bad {
-			t.Errorf("work=%s：应该拒绝=%v，实际 err=%v", c.work, c.bad, err)
-		}
-	}
-}
-
-// TestCheckPlugins：count_tokens 只能写 local 或 upstream；写 upstream 的插件要有吃 claude 格式的转换器。
-func TestCheckPlugins(t *testing.T) {
+// TestCheckNames：count_tokens 只能写 local 或 upstream；写 upstream 的平台要有吃 claude 格式的转换器；
+// 平台名、客户端名要在本程序里；Wiring 不知道（零值）时不查名字。
+func TestCheckNames(t *testing.T) {
 	for _, c := range []struct{ conf, want string }{
 		{"compatible: {count_tokens: upstream}", ""},
 		{"anthropic: {count_tokens: local}", ""},
-		{"openai: {count_tokens: upstream}", "plugin_settings：openai 的 count_tokens 写了 upstream，只有吃 claude 格式的插件能转发"},
-		{"openai: {count_tokens: remote}", "plugin_settings：openai 的 count_tokens 要写 local 或 upstream"},
-		{"kimi: {}", "plugin_settings：插件 kimi 不在本程序里（有 anthropic、compatible、openai）"},
-		{"codex: {}", "plugin_settings：插件 codex 改名叫 openai 了，改成 openai"},
+		{"openai: {count_tokens: upstream}", "platforms：openai 的 count_tokens 写了 upstream，只有吃 claude 格式的平台能转发"},
+		{"openai: {count_tokens: remote}", "platforms：openai 的 count_tokens 要写 local 或 upstream"},
+		{"kimi: {}", "platforms：平台 kimi 不在本程序里（有 anthropic、compatible、google、openai）"},
 	} {
-		_, err := compile(t, "plugin_settings:\n  "+c.conf+"\n")
+		_, err := compile(t, "platforms:\n  "+c.conf+"\n")
 		if c.want == "" {
 			if err != nil {
 				t.Errorf("%s：%v", c.conf, err)
@@ -328,5 +331,106 @@ func TestCheckPlugins(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s：%v", c.conf, err)
 		}
+	}
+	if _, err := compile(t, "clients:\n  kimi_cli: {}\n"); err == nil ||
+		!strings.Contains(err.Error(), "clients：客户端 kimi_cli 不在本程序里（有 claude_code、codex_cli）") {
+		t.Errorf("不认识的客户端：%v", err)
+	}
+	// 以后加的平台、客户端：程序里登记了就认，配置不用改。
+	w := testWiring()
+	w.Platforms["minimax"] = nil
+	w.Clients["pi"] = true
+	if _, err := loadWith(t, "platforms: {minimax: {}}\nclients: {pi: {}}\n", w); err != nil {
+		t.Errorf("登记了就该认：%v", err)
+	}
+	if _, err := loadWith(t, "platforms: {kimi: {}}\nclients: {kimi_cli: {}}\n", Wiring{}); err != nil {
+		t.Errorf("Wiring 零值不查名字：%v", err)
+	}
+}
+
+// 会话、交班和策略：没写用默认值；写了照写的（session_affinity 没写是开，写 false 是关）；策略写错、时长是负数报错。
+func TestSessionAndStrategy(t *testing.T) {
+	c, err := compile(t, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Strategy != "round_robin" || c.RebindOn != "quota" || c.SessionTTL != time.Hour || !c.SessionAffinity ||
+		c.Drain != 5*time.Second || c.DrainTimeout != 30*time.Minute {
+		t.Fatalf("默认值不对：strategy=%s rebind_on=%s ttl=%v affinity=%v drain=%v timeout=%v",
+			c.Strategy, c.RebindOn, c.SessionTTL, c.SessionAffinity, c.Drain, c.DrainTimeout)
+	}
+	for _, s := range []string{"fill_first", "round_robin", "weighted_round_robin"} {
+		for _, r := range []string{"any", "quota", "never"} {
+			c, err := compile(t, "strategy: "+s+"\nrebind_on: "+r+"\nsession_ttl: 30m\nsession_affinity: false\ndrain: 0s\ndrain_timeout: 1m\n")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Strategy != s || c.RebindOn != r || c.SessionTTL != 30*time.Minute || c.SessionAffinity ||
+				c.Drain != 5*time.Second || c.DrainTimeout != time.Minute {
+				t.Fatalf("显式值不对：%+v", c)
+			}
+		}
+	}
+	for conf, want := range map[string]string{
+		"strategy: random\n":        "strategy 要写 fill_first、round_robin 或 weighted_round_robin，不能写 \"random\"",
+		"rebind_on: always\n":       "rebind_on 要写 any、quota 或 never，不能写 \"always\"",
+		"session_ttl: -1h\n":        "session_ttl 不能是负数",
+		"session_affinity: 1\n":     "第 7 行：session_affinity 里的值 1 写法不对，要写 true 或 false",
+		"session_ttl: 1d\n":         "第 7 行：session_ttl 里的值 1d 写法不对，要写时长，例如 30s、2m",
+		"stratgy: round_robin\n":    "stratgy",
+		"strategy: [round_robin]\n": "strategy 的写法不对",
+	} {
+		if _, err := compile(t, good+conf); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q：要报“%s”，得 %v", conf, want, err)
+		}
+	}
+}
+
+// Loader：第一次读失败直接报错；运行期改坏了旧配置照用；改回来清掉错误。
+func TestLoader(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, File)
+	if err := os.WriteFile(p, []byte("platforms: {kimi: {}}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewLoader(dir, testWiring(), nil, nil); err == nil || !strings.Contains(err.Error(), "平台 kimi 不在本程序里") {
+		t.Fatalf("第一次读失败应该报错：%v", err)
+	}
+	if err := os.WriteFile(p, []byte(good), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLoader(dir, testWiring(), func(c *Config) error {
+		if c.Clients["claude_code"].Kind != 0 {
+			return errors.New("claude_code 的选项不对")
+		}
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(p, []byte("strategy: bad\n"), 0o600)
+	if err := l.Reload(); err == nil {
+		t.Fatal("改坏了应该报错")
+	}
+	if st := l.Status(); st.Version != 1 || st.Failures != 1 || st.LastError == "" || l.Current().Strategy != "round_robin" {
+		t.Fatalf("改坏后旧配置照用：%+v strategy=%s", st, l.Current().Strategy)
+	}
+	if _, h, err := l.Text(); err != nil {
+		t.Fatal(err)
+	} else if l.Write([]byte("strategy: fill_first\n"), h) != nil {
+		t.Fatal("Write 应该成功")
+	}
+	if l.Current().Strategy != "fill_first" || l.Status().LastError != "" {
+		t.Fatalf("改好以后换上新配置：%s %+v", l.Current().Strategy, l.Status())
+	}
+	_ = os.WriteFile(p, []byte("clients: {claude_code: {paths: [/v1/messages]}}\n"), 0o600)
+	if err := l.Reload(); err == nil || !strings.Contains(err.Error(), "claude_code 的选项不对") {
+		t.Fatalf("Check 不过时这份配置不生效：%v", err)
+	}
+	if l.Status().Version != 2 {
+		t.Fatalf("版本不该涨：%+v", l.Status())
+	}
+	if err := l.Try([]byte("clients: {claude_code: {}}\n")); err != nil {
+		t.Fatalf("Try：%v", err)
 	}
 }

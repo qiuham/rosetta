@@ -16,12 +16,12 @@ func (d *DB) SaveOAuthLogin(ctx context.Context, l store.OAuthLogin, now time.Ti
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO oauth_logins
-	(state, plugin, account, relogin, verifier, user, settings, proxy, created_at, expires_at)
+	(state, platform, account, relogin, verifier, user_name, settings, proxy, created_at, expires_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT (state) DO UPDATE SET plugin = excluded.plugin, account = excluded.account, relogin = excluded.relogin,
-	verifier = excluded.verifier, user = excluded.user, settings = excluded.settings, proxy = excluded.proxy,
+ON CONFLICT (state) DO UPDATE SET platform = excluded.platform, account = excluded.account, relogin = excluded.relogin,
+	verifier = excluded.verifier, user_name = excluded.user_name, settings = excluded.settings, proxy = excluded.proxy,
 	created_at = excluded.created_at, expires_at = excluded.expires_at`,
-			l.State, l.Plugin, l.Account, boolInt(l.Relogin), l.Verifier, l.User, l.Settings, l.Proxy, millis(l.CreatedAt), millis(l.ExpiresAt))
+			l.State, l.Platform, l.Account, boolInt(l.Relogin), l.Verifier, l.User, l.Settings, l.Proxy, millis(l.CreatedAt), millis(l.ExpiresAt))
 		return err
 	})
 }
@@ -33,8 +33,8 @@ func (d *DB) TakeOAuthLogin(ctx context.Context, state, user string, now time.Ti
 	var created, expires int64
 	found := false
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT state, plugin, account, relogin, verifier, user, settings, proxy, created_at, expires_at
-FROM oauth_logins WHERE state = ?`, state).Scan(&l.State, &l.Plugin, &l.Account, &relogin, &l.Verifier, &l.User,
+		err := tx.QueryRowContext(ctx, `SELECT state, platform, account, relogin, verifier, user_name, settings, proxy, created_at, expires_at
+FROM oauth_logins WHERE state = ?`, state).Scan(&l.State, &l.Platform, &l.Account, &relogin, &l.Verifier, &l.User,
 			&l.Settings, &l.Proxy, &created, &expires)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil

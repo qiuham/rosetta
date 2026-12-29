@@ -9,17 +9,17 @@ import (
 	"rosetta/config"
 )
 
-// 选项里的资源（anthropic-sub 的 subscriber_extras）缺文件时：写了这个插件的插件设置就加载配置报错，报出资源名；
-// 没写插件设置时配置照样能加载（没用这个插件的人不用放它的资源）。资源名不许出配置目录。
+// 选项里的资源（anthropic-sub 的 subscriber_extras）缺文件时：写了这个平台的平台设置就加载配置报错，报出资源名；
+// 没写平台设置时配置照样能加载（没用这个平台的人不用放它的资源）。资源名不许出配置目录。
 func TestResourceMissing(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte("listen: 127.0.0.1:0\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := config.NewLoader(dir, Wiring, checkOptions, nil); err != nil {
-		t.Fatalf("没写插件设置时缺资源不报错：%v", err)
+		t.Fatalf("没写平台设置时缺资源不报错：%v", err)
 	}
-	conf := "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n  anthropic: {models: [\"claude-*\"]}\n"
+	conf := "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplatforms:\n  anthropic: {models: [\"claude-*\"]}\n"
 	if err := os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}

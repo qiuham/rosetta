@@ -203,7 +203,7 @@ func (o *Official[M, E]) start(t *testing.T) *officialRun {
 	ep := o.Endpoint
 	ep.BaseURL = "https://" + o.Host + ep.BaseURL
 	snap := &core.Snapshot{Version: 1, Pools: []core.Pool{{Name: "p", Retry: core.RetryPolicy{MaxAttempts: 1}}},
-		Nodes: []core.Node{{ID: "n1", Pool: "p", Converter: "conv", Weight: 1, Opts: o.Opts, Endpoint: ep, Attrs: o.Attrs}}}
+		Nodes: []core.Node{{ID: "n1", Pool: "p", Converter: "conv", Opts: o.Opts, Endpoint: ep, Attrs: o.Attrs}}}
 	for p := range o.Entries {
 		snap.Routes = append(snap.Routes, core.Route{EntryPath: p, Pool: "p"})
 		snap.Entries = append(snap.Entries, EntriesFor(p)...)

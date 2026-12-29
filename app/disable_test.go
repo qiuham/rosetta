@@ -2,11 +2,14 @@ package app_test
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"rosetta/app"
 	"rosetta/store"
 	"rosetta/testsupport/fakecodex"
 )
@@ -101,4 +104,87 @@ func accountOf(e *env, id string) (store.Account, bool) {
 		}
 	}
 	return store.Account{}, false
+}
+
+// 请求还在上游时号删了又加（同名、世代变了），旧请求这时才收到失败：停用、冷却都不能落到新号上，新号照常接请求。
+func TestStaleFailureSparesRebuiltAccount(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		reply fakecodex.Reply
+		log   string // 旧世代被忽略时写的日志：写库在后台，等到它才查结果
+	}{
+		{"封号", fakecodex.Reply{Status: http.StatusUnauthorized,
+			Body: `{"error":{"message":"Your OpenAI account has been deactivated.","type":"invalid_request_error","code":"account_deactivated"}}`},
+			"上游说号被停用，但这个号已删或已重建"},
+		{"额度用完", fakecodex.UsageLimit(http.StatusTooManyRequests, time.Now().Add(time.Hour), 0), "旧号的冷却不算"},
+	} {
+		t.Run(c.name, func(t *testing.T) { staleFailure(t, c.reply, c.log) })
+	}
+}
+
+func staleFailure(t *testing.T, reply fakecodex.Reply, wantLog string) {
+	ctx := context.Background()
+	e := newEnv(t, []string{"cx01"}, conf{})
+	logs := &logBuf{}
+	e.start(app.Options{Poll: -1, Log: slog.New(slog.NewTextHandler(logs, nil))})
+
+	// 旧号走 gate：请求到了先卡住，放行后才给假上游
+	entered, release := make(chan struct{}, 8), make(chan struct{})
+	gate := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(reply.Status)
+		_, _ = w.Write([]byte(reply.Body))
+	}))
+	t.Cleanup(gate.Close)
+	base := gate.URL + "/backend-api/codex"
+	if err := e.gw.Store.UpdateAccount(ctx, "cx01", store.AccountChange{BaseURL: &base}); err != nil {
+		t.Fatal(err)
+	}
+	old, _ := accountOf(e, "cx01")
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req, _ := http.NewRequest(http.MethodPost, e.srv.URL+"/v1/messages", strings.NewReader(round1Body()))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Api-Key", testKey)
+		if res, err := http.DefaultClient.Do(req); err == nil {
+			_ = res.Body.Close()
+		}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		close(release)
+		t.Fatal("旧请求没到上游")
+	}
+	err := e.gw.Store.DeleteAccount(ctx, "cx01")
+	if err == nil {
+		err = e.gw.Store.AddAccount(ctx, store.Account{ID: "cx01", Platform: "openai", Enabled: true}, fakeCred("cx01"))
+	}
+	close(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	e.eventually("旧世代的失败被忽略", func() bool { return strings.Contains(logs.String(), wantLog) })
+
+	a, ok := accountOf(e, "cx01")
+	if !ok || a.Gen == old.Gen || !a.Enabled || a.DisabledReason != "" {
+		t.Fatalf("新号不能被停用（旧世代 %d）：%+v", old.Gen, a)
+	}
+	if cds, _ := e.gw.Store.Cooldowns(ctx, time.Now()); len(cds) != 0 {
+		t.Fatalf("库里不能有冷却：%+v", cds)
+	}
+	if act := e.gw.Pool.Active(); len(act) != 0 {
+		t.Fatalf("内存里不能有冷却：%+v", act)
+	}
+	e.fc.Push(fakecodex.Text("resp_new", "新号答的。"))
+	res := e.post(ctx, round1Body())
+	content, _ := assemble(t, sseEvents(t, res.Body))
+	if res.StatusCode != http.StatusOK || len(content) != 1 || content[0]["text"] != "新号答的。" {
+		t.Fatalf("新号照常接请求：%d %v", res.StatusCode, content)
+	}
 }

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/cred"
-	"rosetta/sdk/plugin"
 )
 
 // tokenReply 是刷新接口的回复（照 sub2api pkg/openai/oauth.go 第 224 行 TokenResponse）。
@@ -66,5 +66,5 @@ func (e *Executor) postToken(ctx context.Context, client *http.Client, acct cred
 	for _, h := range e.api(acct).RefreshHeaders { // 凭据面不发 Version（sub2api openai_codex_identity.go 第 92 到 96 行）
 		req.Header.Set(h.Name, cred.FillVersion(h.Value, e.version(acct)))
 	}
-	return cred.Reply(plugin.SendHTTP(client, req))
+	return cred.Reply(convert.SendHTTP(client, req))
 }

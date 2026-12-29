@@ -14,8 +14,8 @@ import (
 	"rosetta/store"
 )
 
-// API key 号的账户余额（v4-billing）：“查询额度”发 GET 插件选项 balance 写的余额接口（DeepSeek 的默认值照官方文档，
-// v5-deepseek 起是插件 deepseek 的选项，不在平台上），读出余额、币种，记进数据库；插件没有余额查询的号（Anthropic API key）
+// API key 号的账户余额（v4-billing）：“查询额度”发 GET 平台选项 balance 写的余额接口（DeepSeek 的默认值照官方文档，
+// v5-deepseek 起是平台 deepseek 的选项，不在平台上），读出余额、币种，记进数据库；平台没有余额查询的号（Anthropic API key）
 // 照旧不支持。全用假上游（合成的回复）。
 
 // balanceUpstream 是假的平台：记下收到的请求，回 status、body。
@@ -45,7 +45,7 @@ func (u *balanceUpstream) requests() []*http.Request {
 	return append([]*http.Request(nil), u.reqs...)
 }
 
-// storedAccount 是数据库里的号 id（插件编号是生成的）。
+// storedAccount 是数据库里的号 id（平台名是生成的）。
 func storedAccount(t *testing.T, e *apiEnv, id string) account.Account {
 	t.Helper()
 	as, err := e.gw.Store.Accounts(context.Background())
@@ -117,7 +117,7 @@ func checkBalanceRequest(t *testing.T, up *balanceUpstream, path string) {
 	}
 }
 
-// 插件没有余额查询（Anthropic 的 API key 号）：“查询额度”照旧不支持，不发请求；DeepSeek 的号把选项 balance.path 改成空串也没有。
+// 平台没有余额查询（Anthropic 的 API key 号）：“查询额度”照旧不支持，不发请求；DeepSeek 的号把选项 balance.path 改成空串也没有。
 func TestBalanceNone(t *testing.T) {
 	up := newBalanceUpstream(t, 200, `{}`)
 	e := newAPIEnv(t, `anthropic: {base_url: "`+up.srv.URL+`"}`, "",
@@ -138,7 +138,7 @@ func TestBalanceNone(t *testing.T) {
 	}
 }
 
-// 插件设置的选项 balance 盖默认值：写了别的接口、相减的字段、币种、界线就照它查。
+// 平台设置的选项 balance 盖默认值：写了别的接口、相减的字段、币种、界线就照它查。
 func TestBalanceOption(t *testing.T) {
 	up := newBalanceUpstream(t, 200, `{"data":{"total_credits":100.5,"total_usage":25.75}}`)
 	e := newAPIEnv(t, `deepseek: {base_url: "`+up.srv.URL+`/v1", models: ["x-*"]}`,

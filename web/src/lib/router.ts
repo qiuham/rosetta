@@ -26,7 +26,7 @@ function subscribe(fn: () => void) {
 const snapshot = () => window.location.pathname + window.location.search
 
 /**
- * 离开当前页前要问一句的页面（例：插件详情页有未保存的设置）登记的拦截：返回真表示先拦下，它自己问用户，
+ * 离开当前页前要问一句的页面（例：接入设置页有未保存的设置）登记的拦截：返回真表示先拦下，它自己问用户，
  * 用户确认后调 go 真的走。同一时刻只有一个；返回的函数取消登记。
  */
 let leaveGuard: ((go: () => void) => boolean) | null = null

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"testing"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 )
 
@@ -41,7 +41,7 @@ func TestTokenMeters(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			o := Defaults()
 			rd := &reader{dec: decodeStream(&ir.Request{}), o: &o}
-			ms, _ := testkit.ReadReply[ir.Event](rd, 200, plugin.Header{{Name: "Content-Type", Value: "text/event-stream"}}, []byte(c.body))
+			ms, _ := testkit.ReadReply[ir.Event](rd, 200, convert.Header{{Name: "Content-Type", Value: "text/event-stream"}}, []byte(c.body))
 			got := ""
 			if len(ms) > 0 {
 				got = fmt.Sprint(ms)

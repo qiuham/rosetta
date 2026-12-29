@@ -233,11 +233,8 @@ func TestTUIResponsesEntry(t *testing.T) {
 	for orig, want := range map[string]string{"codex-tui": "codex-tui", "codex_exec": "codex_exec", "": "codex_exec", "my-app": "codex_exec"} {
 		a := unitAttempt(official)
 		a.ClientFormat = string(llm.FormatResponses)
-		raw := &core.Req{}
-		if orig != "" {
-			raw.Header = core.Header{{Name: "originator", Value: orig}}
-		}
-		out, _, err := codex.Converter{}.Build(core.MidInput[ir.Request](raw, unitReq()), a)
+		a.Client.Originator = orig
+		out, _, err := codex.Converter{}.Build(core.MidInput[ir.Request](&core.Req{}, unitReq()), a)
 		if err != nil {
 			t.Fatal(err)
 		}

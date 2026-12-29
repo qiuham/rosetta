@@ -3,9 +3,9 @@ package anthropic
 import (
 	"testing"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
-	"rosetta/sdk/plugin"
 )
 
 // 第一方 beta 规则：按请求类别、系统/思考参数、缓存标记筛；日期值在 YAML，代码按前缀匹配。
@@ -45,7 +45,7 @@ func TestFirstPartyBetaRules(t *testing.T) {
 		{"main-unknown-entry", classMain, body, "", true, false, nil, []string{"tool-provenance-2026-10-26"}},
 	}
 	for _, c := range cases {
-		b := &ccBuild{o: &o, a: &plugin.Attempt{Class: llm.ClassMain}, class: c.class, body: c.body, cached: c.cached, billing: billingFields{entrypoint: c.entry}}
+		b := &ccBuild{o: &o, a: &convert.Attempt{Class: llm.ClassMain}, class: c.class, body: c.body, cached: c.cached, billing: billingFields{entrypoint: c.entry}}
 		got := b.firstPartyBetas(c.count)
 		for _, x := range c.want {
 			if !has(got, x) {

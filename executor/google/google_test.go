@@ -44,7 +44,7 @@ func newEnv(t *testing.T) *env {
 	return &env{fa: fa, st: st, ex: ex}
 }
 
-// withSettings 是执行器读的插件选项：默认值（official.yaml）改上 f。
+// withSettings 是执行器读的平台选项：默认值（official.yaml）改上 f。
 func withSettings(f func(o *antigravity.Options)) func(cred.Account) *antigravity.Options {
 	o := antigravity.Defaults()
 	f(&o)
@@ -56,7 +56,7 @@ func (e *env) add(t *testing.T, id string, exp time.Time, project string) cred.A
 	t.Helper()
 	c := store.Credential{AccessToken: "test-ag-access-0", RefreshToken: "test-ag-refresh-0", ExpiresAt: exp, ProjectID: project, State: store.StateOK}
 	e.fa.AddToken(c.AccessToken, c.RefreshToken)
-	if err := e.st.AddAccount(context.Background(), store.Account{ID: id, Plugin: "ag", Auth: cred.AuthOAuth, Enabled: true}, c); err != nil {
+	if err := e.st.AddAccount(context.Background(), store.Account{ID: id, Platform: "ag", Auth: cred.AuthOAuth, Enabled: true}, c); err != nil {
 		t.Fatal(err)
 	}
 	return cred.Account{ID: id, Auth: cred.AuthOAuth}
@@ -231,8 +231,8 @@ func TestModelUsage(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"a":{},"b":{"quotaInfo":{"resetTime":"2026-11-20T15:00:00Z"}},"c":{"quotaInfo":{"remainingFraction":1}}}`), &ms); err != nil {
 		t.Fatal(err)
 	}
-	us := modelUsage("ag01", t0, []string{"a", "b", "c"}, ms)
-	if len(us) != 1 || us[0].Scope != "c" || us[0].UsedPercent != 0 || !us[0].ResetAt.IsZero() || *ms["c"].QuotaInfo.RemainingFraction != one {
+	us := modelUsage(cred.Account{ID: "ag01", Gen: 7}, t0, []string{"a", "b", "c"}, ms)
+	if len(us) != 1 || us[0].Gen != 7 || us[0].Scope != "c" || us[0].UsedPercent != 0 || !us[0].ResetAt.IsZero() || *ms["c"].QuotaInfo.RemainingFraction != one {
 		t.Fatalf("%+v", us)
 	}
 }

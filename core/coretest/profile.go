@@ -39,7 +39,7 @@ func SendProfile(t *testing.T, srv *testkit.TLSServer, r ProfileRequest) *testki
 	err := s.Apply(&core.Snapshot{Version: 1, Pools: []core.Pool{{Name: "p", Retry: core.RetryPolicy{MaxAttempts: 1}}},
 		Routes:  []core.Route{{EntryPath: "POST /x", Pool: "p"}},
 		Entries: EntriesFor("POST /x"),
-		Nodes:   []core.Node{{ID: "n1", Pool: "p", Converter: "p", Weight: 1, Endpoint: core.Endpoint{BaseURL: "https://" + srv.Host}}}})
+		Nodes:   []core.Node{{ID: "n1", Pool: "p", Converter: "p", Endpoint: core.Endpoint{BaseURL: "https://" + srv.Host}}}})
 	if err != nil {
 		t.Fatal(err)
 	}

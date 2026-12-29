@@ -38,7 +38,7 @@ func TestPipelinePerf(t *testing.T) {
 	snap := &core.Snapshot{Version: 1, Pools: []core.Pool{{Name: "p", Retry: core.RetryPolicy{MaxAttempts: 1}}},
 		Entries: coretest.EntriesFor("POST /v1/messages"),
 		Routes:  []core.Route{{EntryPath: "POST /v1/messages", Pool: "p"}},
-		Nodes:   []core.Node{{ID: "cc01", Pool: "p", Converter: "sub", Weight: 1, Opts: &o, Endpoint: core.Endpoint{BaseURL: "http://up.invalid"}}}}
+		Nodes:   []core.Node{{ID: "cc01", Pool: "p", Converter: "sub", Opts: &o, Endpoint: core.Endpoint{BaseURL: "http://up.invalid"}}}}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)
 	}

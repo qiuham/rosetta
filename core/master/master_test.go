@@ -226,11 +226,11 @@ func TestMasterFirstWorkerFails(t *testing.T) {
 
 func TestListen(t *testing.T) {
 	dir := t.TempDir()
-	_ = os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte("listen: 127.0.0.1:9\nplugin_settings: {}\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte("listen: 127.0.0.1:9\nplatforms: {}\n"), 0o600)
 	if l, err := Listen(dir, "127.0.0.1:1"); err != nil || l != "127.0.0.1:9" {
 		t.Fatalf("%q %v", l, err)
 	}
-	_ = os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte("plugin_settings: {}\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte("platforms: {}\n"), 0o600)
 	if l, err := Listen(dir, "127.0.0.1:1"); err != nil || l != "127.0.0.1:1" { // 没写 listen：用给的默认值
 		t.Fatalf("%q %v", l, err)
 	}

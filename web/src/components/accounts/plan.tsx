@@ -5,7 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { formatShort } from "@/lib/format"
 
 /**
- * 订阅套餐的小标签（v4-plans）：插件认出的显示名，例“Max 20x”“Pro 5x”“Ultra”。没认出过时不显示。
+ * 订阅套餐的小标签（v4-plans）：平台认出的显示名，例“Max 20x”“Pro 5x”“Ultra”。没认出过时不显示。
  * 样子同平台标签、认证方式标签。悬停显示是哪个时刻查到的。
  */
 export function PlanTag({ account: a }: { account: Pick<Account, "plan" | "plan_at"> }) {

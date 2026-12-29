@@ -6,34 +6,34 @@ import (
 	"net/http"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/cred"
-	"rosetta/sdk/plugin"
 )
 
 // Credential 取账号能用的凭据，写成凭据槽的值：api key 号是 X-Api-Key，oauth 号是 Authorization（快过期时先刷新），
 // oauth 号还带号的身份（Attrs 的 device_id、account_uuid，identity.go）。
 // 不可用时返回 *cred.AuthError。
-func (e *Executor) Credential(ctx context.Context, acct cred.Account, client *http.Client) (plugin.Credential, error) {
+func (e *Executor) Credential(ctx context.Context, acct cred.Account, client *http.Client) (convert.Credential, error) {
 	switch acct.Auth {
 	case cred.AuthAPIKey:
 		key, err := cred.APIKey(ctx, e.opt.Creds, acct)
 		if err != nil {
-			return plugin.Credential{}, err
+			return convert.Credential{}, err
 		}
-		return plugin.Credential{Version: cred.VersionOf(key), Header: plugin.Header{{Name: "X-Api-Key", Value: key}}}, nil
+		return convert.Credential{Version: cred.VersionOf(key), Header: convert.Header{{Name: "X-Api-Key", Value: key}}}, nil
 	case cred.AuthOAuth:
 		c, err := e.tokens.Token(ctx, acct, client)
 		if err != nil {
-			return plugin.Credential{}, err
+			return convert.Credential{}, err
 		}
 		attrs, c, err := e.identityAttrs(ctx, client, acct, c)
 		if err != nil {
-			return plugin.Credential{}, err
+			return convert.Credential{}, err
 		}
-		return plugin.Credential{Version: cred.VersionOf(c.AccessToken),
-			Header: plugin.Header{{Name: "Authorization", Value: "Bearer " + c.AccessToken}}, Attrs: attrs}, nil
+		return convert.Credential{Version: cred.VersionOf(c.AccessToken),
+			Header: convert.Header{{Name: "Authorization", Value: "Bearer " + c.AccessToken}}, Attrs: attrs}, nil
 	}
-	return plugin.Credential{}, fmt.Errorf("anthropic 不接凭据类型 %q（账号 %s）", acct.Auth, acct.ID)
+	return convert.Credential{}, fmt.Errorf("anthropic 不接凭据类型 %q（账号 %s）", acct.Auth, acct.ID)
 }
 
 // RefreshVersion 强制刷新：oauth 号凭据还是 version 那一版才刷；api key 不会刷新，返回 *cred.AuthError（relogin）。

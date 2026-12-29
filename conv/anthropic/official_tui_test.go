@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"rosetta/conv/anthropic"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 )
 
@@ -219,7 +219,7 @@ func sendTUI(t *testing.T, set tuiSet) (offs, ours, raw []*testkit.Wire, names [
 			off.wire = keyClient(t, off.wire)
 		}
 		now = now.Add(2 * time.Second)
-		r.Cred = plugin.Header{{Name: "Authorization", Value: off.wire.Header.Get("Authorization")}}
+		r.Cred = convert.Header{{Name: "Authorization", Value: off.wire.Header.Get("Authorization")}}
 		r.Reply = rep
 		w, got, _ := r.Send(t, "POST /v1/messages", h, body)
 		if got != status {
@@ -288,7 +288,7 @@ func countTokens(t *testing.T, dir string, some bool) {
 		name := "context/" + strings.TrimSuffix(filepath.Base(l), ".req.wire")
 		h, body := loadLocal(t, dir, name)
 		off := loadReq(t, strings.TrimSuffix(filepath.Base(offs[i]), ".req.headers"), "tui-unset", "two-turn")
-		run.Cred = plugin.Header{{Name: "Authorization", Value: off.wire.Header.Get("Authorization")}}
+		run.Cred = convert.Header{{Name: "Authorization", Value: off.wire.Header.Get("Authorization")}}
 		run.Reply = off.reply
 		w, status, _ := run.Send(t, "POST /v1/messages/count_tokens", h, body)
 		if status != 200 || !bytes.Equal(w.Body, body) {
@@ -305,7 +305,7 @@ func countTokens(t *testing.T, dir string, some bool) {
 }
 
 // headerLines 把头写成“名字: 值”（去掉凭据；会话号、长度、Host 的值清空）。localize 为真时先照反推规则去掉第一方的头、beta。
-func headerLines(h plugin.Header, localize bool) []string {
+func headerLines(h convert.Header, localize bool) []string {
 	var out []string
 	for _, f := range h {
 		l := strings.ToLower(f.Name)
@@ -315,7 +315,7 @@ func headerLines(h plugin.Header, localize bool) []string {
 		v := f.Value
 		switch {
 		case localize && l == "anthropic-beta":
-			v = localHeaders(plugin.Header{f}).Get(f.Name)
+			v = localHeaders(convert.Header{f}).Get(f.Name)
 		case l == "x-claude-code-session-id" || l == "content-length" || l == "host":
 			v = ""
 		}

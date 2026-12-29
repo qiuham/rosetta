@@ -16,19 +16,23 @@ import (
 
 type badDecodeEntry struct{ decodes atomic.Int32 }
 
-func (badDecodeEntry) Format() string                { return "e" }
-func (badDecodeEntry) Inspect(*Req) (Inspect, error) { return Inspect{ClientStream: true}, nil }
-func (e badDecodeEntry) Decode(*Req) (*int, error) {
+func (*badDecodeEntry) Format() string                { return "e" }
+func (*badDecodeEntry) Inspect(*Req) (Inspect, error) { return Inspect{ClientStream: true}, nil }
+func (e *badDecodeEntry) Decode(*Req) (*int, error) {
 	e.decodes.Add(1)
 	return nil, errors.New("bad request")
 }
-func (badDecodeEntry) Writer(Inspect) ClientWriter[int] { return lineWriter{} }
+func (*badDecodeEntry) Writer(Inspect) ClientWriter[int] { return lineWriter{} }
 
 func TestLazyDecodeError(t *testing.T) {
 	var hits atomic.Int32
 	up := &contractUp{callRequest: true, emitEvents: true}
-	ts := contractServer(t, badDecodeEntry{}, up, func(w http.ResponseWriter) { hits.Add(1) }, Node{ID: "n1"}, Node{ID: "n2"})
+	entry := &badDecodeEntry{}
+	ts := contractServer(t, entry, up, func(w http.ResponseWriter) { hits.Add(1) }, Node{ID: "n1"}, Node{ID: "n2"})
 	st, body := postContract(t, ts)
+	if n := entry.decodes.Load(); n != 1 {
+		t.Fatalf("Decode 调用 %d 次，要 1 次", n)
+	}
 	if st != http.StatusBadRequest || !strings.Contains(body, "bad request") || hits.Load() != 0 {
 		t.Fatalf("状态 %d 体 %q 上游收到 %d", st, body, hits.Load())
 	}
@@ -137,8 +141,8 @@ func TestOnceCredentialFailureNoRetryNoEject(t *testing.T) {
 		Upstreams: map[string]Upstream[int, int]{"conv": up}, Callers: anyCaller{}, Credentials: creds, Reporter: rep})
 	if err := s.Apply(&Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 4}}},
 		Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
-		Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: "http://127.0.0.1:1"}},
-			{ID: "n2", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: "http://127.0.0.1:1"}}}}); err != nil {
+		Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: "http://127.0.0.1:1"}},
+			{ID: "n2", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: "http://127.0.0.1:1"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(s.Handler())
@@ -245,7 +249,7 @@ func TestSidePreloadedMidInput(t *testing.T) {
 	}))
 	defer upSrv.Close()
 	s := New(Config[int, int]{Upstreams: map[string]Upstream[int, int]{"conv": up}, Callers: anyCaller{}, Credentials: tokenCreds{}})
-	if err := s.Apply(&Snapshot{Pools: []Pool{{Name: "p"}}, Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Weight: 1,
+	if err := s.Apply(&Snapshot{Pools: []Pool{{Name: "p"}}, Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv",
 		Endpoint: Endpoint{BaseURL: upSrv.URL}}}}); err != nil {
 		t.Fatal(err)
 	}

@@ -8,22 +8,22 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 var presets = map[string]Preset{
-	"usage_limit": func(f Facts) plugin.Signal {
+	"usage_limit": func(f Facts) convert.Signal {
 		until := f.ResetAt
 		if until.IsZero() {
 			until = f.Now.Add(time.Hour)
 		}
-		return plugin.Signal{Then: plugin.RetryOther, EjectUntil: until}
+		return convert.Signal{Then: convert.RetryOther, EjectUntil: until}
 	},
-	"retry_after": func(f Facts) plugin.Signal { return plugin.Signal{Then: plugin.RetrySame, Times: 1, Wait: f.Wait} },
-	"credential_invalid": func(Facts) plugin.Signal {
-		return plugin.Signal{Then: plugin.RetrySame, Times: 1, CredentialInvalid: true}
+	"retry_after": func(f Facts) convert.Signal { return convert.Signal{Then: convert.RetrySame, Times: 1, Wait: f.Wait} },
+	"credential_invalid": func(Facts) convert.Signal {
+		return convert.Signal{Then: convert.RetrySame, Times: 1, CredentialInvalid: true}
 	},
-	"return": func(Facts) plugin.Signal { return plugin.Signal{Then: plugin.Return} },
+	"return": func(Facts) convert.Signal { return convert.Signal{Then: convert.Return} },
 }
 
 // 设计稿 6.3 的例子表：优先级和行的先后无关。
@@ -55,7 +55,7 @@ func TestLookup(t *testing.T) {
 	}
 	now := time.Unix(1763600000, 0)
 	s, ok := tab.Signal(429, "usage_limit_reached", presets, Facts{Now: now})
-	if !ok || s.Then != plugin.RetryOther || !s.EjectUntil.Equal(now.Add(time.Hour)) || s.Reason != "usage_limit" {
+	if !ok || s.Then != convert.RetryOther || !s.EjectUntil.Equal(now.Add(time.Hour)) || s.Reason != "usage_limit" {
 		t.Fatalf("信号不对：%+v", s)
 	}
 }

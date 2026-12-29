@@ -9,7 +9,7 @@ import { LoginPage } from "@/components/login-page"
 import { RequestsPage } from "@/components/requests-page"
 import { RoutingPage } from "@/components/routing-page"
 import { SiteHeader } from "@/components/site-header"
-import { PluginsPage } from "@/components/plugins-page"
+import { SettingsPage } from "@/components/settings-page"
 import { UsagePage } from "@/components/usage-page"
 import { UsersPage } from "@/components/users-page"
 import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar"
@@ -20,7 +20,7 @@ import { adminNav, homeOf, pageOf, userNav } from "@/lib/routes"
 import { statusOf } from "@/components/accounts/model"
 import { href, navigate, useLinkInterception, useLocation } from "@/lib/router"
 import { SessionContext, type Session } from "@/lib/session"
-import { setAccounts, setPlugins } from "@/lib/vendor"
+import { setAccounts, setTypes } from "@/lib/vendor"
 
 type Auth =
   | { state: "checking" }
@@ -61,10 +61,10 @@ function Shell({ session, onSignOut, onRefresh }: { session: Session; onSignOut:
   const nav = session.admin ? adminNav : userNav
   const page = pageOf(path, nav)
   const badges = useAccountBadge(session.admin, session.refresh)
-  // 插件的显示名、平台由插件声明（GET /plugins），号的平台在 GET /accounts：进来时读一次，各页的插件标签、平台图标都用它。
+  // 请求记录和统计里的平台图标、客户端名称来自接入目录。
   React.useEffect(() => {
     if (!session.admin) return
-    api.plugins().then((p) => setPlugins(p.plugins, p.platforms)).catch(() => undefined)
+    api.types().then(({ types }) => setTypes(types)).catch(() => undefined)
     api.accounts().then((a) => setAccounts(a.accounts)).catch(() => undefined)
   }, [session.admin, session.refresh])
   // 地址写错或这个身份看不了（例如普通用户输了 /accounts）：换成首页，不留历史。
@@ -84,7 +84,7 @@ function Shell({ session, onSignOut, onRefresh }: { session: Session; onSignOut:
           {page.id === "accounts" && <AccountsPage />}
           {page.id === "routing" && <RoutingPage />}
           {page.id === "requests" && <RequestsPage />}
-          {page.id === "plugins" && <PluginsPage />}
+          {page.id === "settings" && <SettingsPage />}
           {page.id === "users" && <UsersPage />}
           {page.id === "keys" && <KeysPage />}
         </main>

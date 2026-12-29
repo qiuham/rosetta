@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -58,16 +57,12 @@ func syncCmd(args []string) error {
 		return fmt.Errorf("POST /sync 回 %d：%s", res.StatusCode, b)
 	}
 	var body struct {
-		Plugins []catalog.Report `json:"plugins"`
+		Platforms []catalog.Report `json:"platforms"`
 	}
 	if err := json.Unmarshal(b, &body); err != nil {
 		return fmt.Errorf("POST /sync 的回复读不懂：%w", err)
 	}
-	names, err := app.PluginNames(cfg)
-	if err != nil {
-		return err
-	}
-	printReports(os.Stdout, body.Plugins, names)
+	printReports(os.Stdout, body.Platforms)
 	return nil
 }
 
@@ -87,14 +82,14 @@ func dialAddr(listen string) string {
 	return net.JoinHostPort(host, port)
 }
 
-// printReports 打印每个插件、每个号的模型清单。names 是插件编号 → 名称。
-func printReports(w io.Writer, reps []catalog.Report, names map[string]string) {
+// printReports 打印每个平台、每个号的模型清单。
+func printReports(w io.Writer, reps []catalog.Report) {
 	if len(reps) == 0 {
-		_, _ = fmt.Fprintln(w, "没有能同步的插件")
+		_, _ = fmt.Fprintln(w, "没有能同步的平台")
 		return
 	}
 	for _, r := range reps {
-		_, _ = fmt.Fprintf(w, "插件 %s：可用模型共 %d 个\n", cmp.Or(names[r.Plugin], r.Plugin), r.Models)
+		_, _ = fmt.Fprintf(w, "平台 %s：可用模型共 %d 个\n", r.Platform, r.Models)
 		for _, a := range r.Accounts {
 			_, _ = fmt.Fprintf(w, "  账号 %s：%d 个模型", a.Account, a.Count)
 			if a.FetchedAt != "" {

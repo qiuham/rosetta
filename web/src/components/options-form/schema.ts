@@ -33,7 +33,7 @@ export type JSONSchema = {
   "x-value-title"?: string
   /** 长文字：用多行框。 */
   "x-multiline"?: boolean
-  /** 长文字，空着就用官方原文（原文在 GET /converters 的 originals）：框里直接放原文（灰色），改了才写。 */
+  /** 长文字，空着就用官方原文（原文在 接入详情 的 originals）：框里直接放原文（灰色），改了才写。 */
   "x-original"?: boolean
   /** 敏感值（例 client secret）：只显示后 4 位，点进去才显示全文、能改。 */
   "x-secret"?: boolean
@@ -119,7 +119,7 @@ export function mergeValue(s: JSONSchema | undefined, base: unknown, top: unknow
   return top
 }
 
-/** 几层叠成生效的值（下层盖上层）。例：merge(s, 默认值, 插件设置) 是号的设置的上一层。 */
+/** 几层叠成生效的值（下层盖上层）。例：merge(s, 默认值, 平台设置) 是号的设置的上一层。 */
 export function merge(schema: JSONSchema, ...layers: Array<Layer | null | undefined>): Layer {
   let out: unknown = {}
   for (const l of layers) if (l) out = mergeValue({ ...schema, type: "object" }, out, l)
@@ -127,7 +127,7 @@ export function merge(schema: JSONSchema, ...layers: Array<Layer | null | undefi
 }
 
 /**
- * 官方原文填进空着的长文字（x-original 的项默认值是空串，原文在 GET /converters 的 originals，和选项同形）：
+ * 官方原文填进空着的长文字（x-original 的项默认值是空串，原文在 接入详情 的 originals，和选项同形）：
  * v 里这些项是空串或没写时换成原文。例：fillOriginals({agy: {prompt_text: {system: ""}}}, {agy: {prompt_text: {system: "You are…"}}})
  * → {agy: {prompt_text: {system: "You are…"}}}。表单拿它当默认值：框里直接放原文（灰色），和原文一样的不写。
  */

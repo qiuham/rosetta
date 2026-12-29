@@ -141,7 +141,7 @@ func heldCore(t *testing.T, base string, idle time.Duration, limit int, nodes ..
 		Upstreams: map[string]Upstream[int, int]{"conv": heldUp{}}, Callers: anyCaller{}, Credentials: tokenCreds{}, HeldIdle: idle, HeldMax: limit, Reporter: &logRec{}})
 	snap := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}}}
 	for _, n := range nodes {
-		snap.Nodes = append(snap.Nodes, Node{ID: n, Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: base}})
+		snap.Nodes = append(snap.Nodes, Node{ID: n, Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: base}})
 	}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)
@@ -301,12 +301,12 @@ func TestHeldConcurrent(t *testing.T) {
 	s, ts := heldCore(t, up.URL, time.Minute, 0)
 	heldSend(t, ts.URL, "a", "", "1")
 	waitHeld(t, s, 1)
-	h := s.sessions.takeHeld(sessionKey("c", "a", "n1")) // 模拟第一个请求正借着
+	h := s.sessions.takeHeld(sessionKey("c", "a", "n1", 0)) // 模拟第一个请求正借着
 	if h == nil {
 		t.Fatal("没留着")
 	}
 	heldSend(t, ts.URL, "a", "", "2") // 第二个：借不到，新开
-	s.sessions.putHeld(sessionKey("c", "a", "n1"), h)
+	s.sessions.putHeld(sessionKey("c", "a", "n1", 0), h)
 	waitHeld(t, s, 1)
 	if got := hs.log(); got != "1:msg 1,2:msg 2" {
 		t.Fatalf("上游收到 %s", got)
@@ -341,7 +341,7 @@ func TestHeldNodes(t *testing.T) {
 	heldSend(t, ts.URL, "a", "", "1")
 	waitHeld(t, s, 1)
 	snap := &Snapshot{Version: 2, Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
-		Nodes: []Node{{ID: "n2", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: up.URL}}}}
+		Nodes: []Node{{ID: "n2", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: up.URL}}}}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)
 	}

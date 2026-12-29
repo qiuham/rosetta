@@ -1,11 +1,11 @@
 package anthropic
 
 import (
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 )
 
 // 额度探测（类别 llm.ClassQuotaProbe）照官方组装：交互式 Claude Code 2.1.358 启动时发的那一个（源码 qt()，source "quota_check"；
@@ -20,7 +20,7 @@ import (
 // 回复不管流式不流式都原样读（rawReader）。
 
 // buildQuota 组装额度探测。
-func (b *ccBuild) buildQuota(in plugin.Input[ir.Request], out *plugin.OutRequest, sig claude.Signaler) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+func (b *ccBuild) buildQuota(in convert.Input[ir.Request], out *convert.OutRequest, sig claude.Signaler) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
 	b.class, b.cloaked = classQuota, !b.o.isClaudeCode(b.client)
 	b.session, b.toolsHdr = sessionOf(b.client, b.a), "[]"
 	var raw []byte

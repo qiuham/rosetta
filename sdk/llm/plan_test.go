@@ -3,13 +3,13 @@ package llm_test
 import (
 	"testing"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
-	"rosetta/sdk/plugin"
 )
 
 // 套餐写成计量再认回来一样；空名字不写；几个取最后一个；别的计量不干扰。
 func TestPlanMeters(t *testing.T) {
-	ms := []plugin.Meter{{Name: "input_tokens", Value: 9}, {Name: "plan@", Value: 1}}
+	ms := []convert.Meter{{Name: "input_tokens", Value: 9}, {Name: "plan@", Value: 1}}
 	if _, ok := llm.PlanOf(ms); ok {
 		t.Fatal("没有套餐")
 	}

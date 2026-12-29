@@ -12,10 +12,10 @@ import (
 	"strings"
 	"time"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
-// OAuth 号的令牌：插件写“怎么用 refresh token 换新令牌”（Exchange）和过期时刻（TokenRules），
+// OAuth 号的令牌：执行器写“怎么用 refresh token 换新令牌”（Exchange）和过期时刻（TokenRules），
 // 框架照它管读凭据、看状态、快过期时刷新、同一个号同时只刷一次、刷新租约、失败后拦住（rosetta/executor/oauth），交回 Tokens。
 // 刷新的规矩（docs/host.md 第七节规矩 4）：refresh token 默认当作只能用一次；结果未知时不再自动刷，凭据的 state 写 needs_human。
 
@@ -37,8 +37,8 @@ type Tokens interface {
 type TokenRules struct {
 	Exchange  Exchange                    // 必须给
 	ExpiresAt func(Stored) time.Time      // 令牌的过期时刻；nil 时用 Stored.ExpiresAt。零值表示不知道
-	Skew      func(Account) time.Duration // 号离过期不到这么久就刷新（插件选项 refresh_skew）；必须给
-	// Plan 在刷新成功、新令牌写进存储以后认号的订阅套餐：返回显示名（按号合并后的插件选项 plans 认），认不出返回空串。
+	Skew      func(Account) time.Duration // 号离过期不到这么久就刷新（平台选项 refresh_skew）；必须给
+	// Plan 在刷新成功、新令牌写进存储以后认号的订阅套餐：返回显示名（按号合并后的平台选项 plans 认），认不出返回空串。
 	// 可以发官方客户端刷新后本来就发的请求（用 client；例 Claude Code 刷新后取一次 /api/oauth/profile）。框架把它记进库，
 	// 和“查询额度”时认出的同一处。nil 时不认。
 	Plan func(ctx context.Context, client *http.Client, acct Account, c Stored) string
@@ -47,18 +47,18 @@ type TokenRules struct {
 // NewTokens 按规矩建一个 Tokens，框架给（凭据存储、时钟由框架定）。
 type NewTokens func(TokenRules) Tokens
 
-// Exchange 用号 acct 的凭据 c 里的 refresh token 换新令牌（地址、client_id 等取 acct 合并后的插件选项），
+// Exchange 用号 acct 的凭据 c 里的 refresh token 换新令牌（地址、client_id 等取 acct 合并后的平台选项），
 // 返回换完的凭据（State 由框架写）。只发请求、解析回复，不写存储。
 // 请求用 client 发：这个号自己的客户端（见 Executor）。
 // 失败时返回原因 relogin 或 needs_human；refresh token 还能再用时原因为空、错误包着 ErrReusable：
-// 请求没发出去（Reply 已经这样分好：发请求那一步的错误包着 plugin.ErrNotSent）；上游叫等到某个时刻再来（返回 *WaitError）；
+// 请求没发出去（Reply 已经这样分好：发请求那一步的错误包着 convert.ErrNotSent）；上游叫等到某个时刻再来（返回 *WaitError）；
 // 这家的 refresh token 不轮换、结果未知也不会作废它（执行器自己认，例如 Google 的 5xx）。
 type Exchange func(ctx context.Context, client *http.Client, acct Account, c Stored) (Stored, AuthReason, error)
 
 // Fetcher 按 TLS 档案发一个请求（框架的核心实现，执行器刷新令牌时照官方客户端握手用）：请求头照给的顺序和大小写写，
-// 回复体按 Content-Encoding 解码；在写出请求以前失败时，错误包着 plugin.ErrNotSent。p 为 nil 时用 Go 标准库。
+// 回复体按 Content-Encoding 解码；在写出请求以前失败时，错误包着 convert.ErrNotSent。p 为 nil 时用 Go 标准库。
 type Fetcher interface {
-	Do(ctx context.Context, client *http.Client, p *plugin.TLSProfile, method, url string, h plugin.Header, body []byte) (*http.Response, error)
+	Do(ctx context.Context, client *http.Client, p *convert.TLSProfile, method, url string, h convert.Header, body []byte) (*http.Response, error)
 }
 
 // ErrReusable（名字暂定）：refresh token 还能再用，下次还能拿它刷新。三种情况：
@@ -114,7 +114,7 @@ var permanentCodes = []string{
 // 错误文字不含令牌：回复体只取 error、error_description 两个字段。
 func Reply(resp *http.Response, err error) ([]byte, AuthReason, error) {
 	if err != nil {
-		if errors.Is(err, plugin.ErrNotSent) {
+		if errors.Is(err, convert.ErrNotSent) {
 			return nil, "", fmt.Errorf("%w（刷新请求没发出去）：%w", ErrReusable, err)
 		}
 		return nil, AuthNeedsHuman, fmt.Errorf("%w：刷新请求没拿到回复：%w", ErrUnknown, err)
@@ -184,7 +184,7 @@ func ErrorCode(body []byte) string {
 	return s
 }
 
-// VersionOf 是凭据的版本号（plugin.Credential.Version）：access token 的 sha256 前 8 字节，换了令牌就变。
+// VersionOf 是凭据的版本号（convert.Credential.Version）：access token 的 sha256 前 8 字节，换了令牌就变。
 func VersionOf(accessToken string) uint64 {
 	sum := sha256.Sum256([]byte(accessToken))
 	return binary.BigEndian.Uint64(sum[:8])

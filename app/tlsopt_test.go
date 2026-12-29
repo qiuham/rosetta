@@ -16,7 +16,7 @@ import (
 	"rosetta/testsupport/fakecodex"
 )
 
-// TLS 档案是选项（opt.Base 的 tls）：只改 rosetta.yaml 里插件设置的 tls，不编译，重新加载以后下一条新连接就用新档案；
+// TLS 档案是选项（opt.Base 的 tls）：只改 rosetta.yaml 里平台设置的 tls，不编译，重新加载以后下一条新连接就用新档案；
 // 档案写错时整份配置不生效，旧配置（旧档案）照用。
 //
 // 上游是本机的 TLS 服务（证书签给 chatgpt.test，记下每条连接的 ClientHello），收到的请求转给假 Codex。
@@ -88,10 +88,10 @@ func newTLSReload(t *testing.T) *tlsReload {
 	return &tlsReload{t: t, e: e, srv: srv}
 }
 
-// conf 是 rosetta.yaml：插件 codex 走 HTTP 形状，插件设置里另加 tls 这几行。
+// conf 是 rosetta.yaml：平台 codex 走 HTTP 形状，平台设置里另加 tls 这几行。
 func (r *tlsReload) conf(tls string) string {
 	return fmt.Sprintf("listen: 127.0.0.1:0\ndatabase: data/rosetta.db\n"+
-		"plugin_settings:\n  openai:\n    models: [\"gpt-*\"]\n"+
+		"platforms:\n  openai:\n    models: [\"gpt-*\"]\n"+
 		"    base_url: https://chatgpt.test/backend-api/codex\n    token_url: %q\n"+
 		"    model_map: {\"claude-*\": gpt-6.1-sol}\n    transport: http\n%s"+
 		"limits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s}\n", r.e.fc.URL+"/oauth/token", tls)
@@ -127,7 +127,7 @@ func (r *tlsReload) last() *testkit.Conn {
 	return cs[len(cs)-1].Conn
 }
 
-// cipherLine 是插件设置里只写套件顺序的 tls 一行。
+// cipherLine 是平台设置里只写套件顺序的 tls 一行。
 func cipherLine(order []uint16) string {
 	s := make([]string, len(order))
 	for i, c := range order {

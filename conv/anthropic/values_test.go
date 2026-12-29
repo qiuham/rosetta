@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 )
 
 // 清单 A 的值做成选项（11-27）：改选项后发出的请求跟着变。默认值下和原来一样由第四关（TestOfficial*）管。
@@ -26,10 +26,10 @@ func loadSub(t *testing.T, layer string) *SubOptions {
 }
 
 // headerNames 是头名的先后（不含凭据槽、传输占位）。
-func headerNames(h plugin.Header) []string {
+func headerNames(h convert.Header) []string {
 	var out []string
 	for _, f := range h {
-		if f.Slot == plugin.NoSlot {
+		if f.Slot == convert.NoSlot {
 			out = append(out, f.Name)
 		}
 	}
@@ -39,9 +39,9 @@ func headerNames(h plugin.Header) []string {
 // 装成 claude -p（客户端不是 Claude Code）：UA 模板、超时头、模拟固定头、头的顺序、对话路径都照选项。
 func TestValuesSubCloaked(t *testing.T) {
 	body := []byte(`{"model":"claude-x","messages":[{"role":"user","content":"hi"}],"max_tokens":5,"stream":true}`)
-	run := func(o *SubOptions) *plugin.OutRequest {
-		out, _, err := Sub{}.Build(plugin.NewInput[ir.Request](&plugin.Req{Header: plugin.Header{{Name: "User-Agent", Value: "curl/8"}}, Body: body}, nil),
-			&plugin.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain})
+	run := func(o *SubOptions) *convert.OutRequest {
+		out, _, err := Sub{}.Build(convert.NewInput[ir.Request](&convert.Req{Header: convert.Header{{Name: "User-Agent", Value: "curl/8"}}, Body: body}, nil),
+			&convert.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -82,14 +82,14 @@ func TestValuesSubClassAdvisor(t *testing.T) {
 	body := `{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}],` +
 		`"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.358.abc; cc_entrypoint=cli;"}],` +
 		`"tools":[{"name":"Agent","input_schema":{}}],"stream":true}`
-	client := plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, cli)"}, {Name: "X-Claude-Code-Session-Id", Value: "s"}}
+	client := convert.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, cli)"}, {Name: "X-Claude-Code-Session-Id", Value: "s"}}
 	o := loadSub(t, `
 claude_code:
   request_class: {main: primary, subagent: subagent, summary: auxiliary, quota: auxiliary, title: auxiliary, followup: auxiliary, count: auxiliary}
   advisor_type: advisor_29990101
 `)
-	out, _, err := Sub{}.Build(plugin.NewInput[ir.Request](&plugin.Req{Header: client, Body: []byte(body)}, nil),
-		&plugin.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain})
+	out, _, err := Sub{}.Build(convert.NewInput[ir.Request](&convert.Req{Header: client, Body: []byte(body)}, nil),
+		&convert.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,8 +117,8 @@ claude_code:
 	body := `{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}],` +
 		`"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.358.abc; cc_entrypoint=cli;"}],` +
 		`"tools":[{"name":"Agent","input_schema":{}}],"stream":true}`
-	client := plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, cli)"}}
-	b := &ccBuild{o: o, a: &plugin.Attempt{RequestID: "r", NodeAttrs: plugin.Attrs{AttrEmail: "a@example.com"}}, client: client}
+	client := convert.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, cli)"}}
+	b := &ccBuild{o: o, a: &convert.Attempt{RequestID: "r", NodeAttrs: convert.Attrs{AttrEmail: "a@example.com"}}, client: client}
 	out, _, err := b.assemble([]byte(body))
 	if err != nil {
 		t.Fatal(err)
@@ -158,7 +158,7 @@ claude_code: {cli_user_agent: "cc/{version}", usage_path: /u, reset_path: "/o/{o
 	if out.Path != "/u" || out.Header.Get("User-Agent") != "cc/2.1.358" || out.Header.Get("Accept") != "*/*" {
 		t.Errorf("查额度：%s %v", out.Path, out.Header)
 	}
-	a := &plugin.Attempt{NodeAttrs: plugin.Attrs{AttrOrgUUID: "org1"}, RouteAttrs: plugin.Attrs{llm.AttrCardID: "g1", llm.AttrUseID: "u1"}}
+	a := &convert.Attempt{NodeAttrs: convert.Attrs{AttrOrgUUID: "org1"}, RouteAttrs: convert.Attrs{llm.AttrCardID: "g1", llm.AttrUseID: "u1"}}
 	out, _, err = buildCardUse(a, o)
 	if err != nil {
 		t.Fatal(err)
@@ -181,8 +181,8 @@ forward_prefixes: []
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := plugin.Header{{Name: "X-Mine", Value: "1"}, {Name: "User-Agent", Value: "ua"}, {Name: "Anthropic-Beta", Value: "b"}}
-	out, _, err := Key{}.Build(plugin.NewInput[ir.Request](&plugin.Req{Header: client, Body: []byte(`{}`)}, nil), &plugin.Attempt{Opts: o, ClientFormat: "claude"})
+	client := convert.Header{{Name: "X-Mine", Value: "1"}, {Name: "User-Agent", Value: "ua"}, {Name: "Anthropic-Beta", Value: "b"}}
+	out, _, err := Key{}.Build(convert.NewInput[ir.Request](&convert.Req{Header: client, Body: []byte(`{}`)}, nil), &convert.Attempt{Opts: o, ClientFormat: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ forward_prefixes: []
 	}
 	// 转换来的请求（中间格式）没有 max_tokens：写选项的值
 	mid := &ir.Request{Model: "m", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}}
-	out, _, err = Key{}.Build(plugin.MidInput[ir.Request](&plugin.Req{}, mid), &plugin.Attempt{Opts: o, ClientFormat: "responses"})
+	out, _, err = Key{}.Build(convert.MidInput[ir.Request](&convert.Req{}, mid), &convert.Attempt{Opts: o, ClientFormat: "responses"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,11 +214,11 @@ func TestValuesSystemSplitEntrypoints(t *testing.T) {
 		`{"type":"text","text":%q,"cache_control":{"type":"ephemeral","ttl":"1h"}}],`+
 		`"metadata":{"user_id":"{\"device_id\":\"old\",\"account_uuid\":\"old-acct\",\"session_id\":\"sess\",\"cc_entrypoint\":\"sdk-cli\"}"},"stream":true}`,
 		shared+"\n\n"+session)
-	client := plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, sdk-cli)"}, {Name: "X-Claude-Code-Session-Id", Value: "s"}}
+	client := convert.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, sdk-cli)"}, {Name: "X-Claude-Code-Session-Id", Value: "s"}}
 	o := loadSub(t, fmt.Sprintf("claude_code:\n  system_split: {cli: %s, sdk-cli: %s}\n", strings.Repeat("0", 64), h))
-	out, _, err := Sub{}.Build(plugin.NewInput[ir.Request](&plugin.Req{Header: client, Body: []byte(body)}, nil),
-		&plugin.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain,
-			NodeAttrs: plugin.Attrs{AttrDeviceID: "dev-new", AttrAccountUUID: "acct-new"}})
+	out, _, err := Sub{}.Build(convert.NewInput[ir.Request](&convert.Req{Header: client, Body: []byte(body)}, nil),
+		&convert.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain,
+			NodeAttrs: convert.Attrs{AttrDeviceID: "dev-new", AttrAccountUUID: "acct-new"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,8 +234,8 @@ func TestValuesSystemSplitEntrypoints(t *testing.T) {
 		t.Errorf("默认值的两个入口拆分哈希：%v", d)
 	}
 	// 没带号身份时也要去掉 cc_entrypoint，别的键照客户端
-	out, _, err = Sub{}.Build(plugin.NewInput[ir.Request](&plugin.Req{Header: client, Body: []byte(body)}, nil),
-		&plugin.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain})
+	out, _, err = Sub{}.Build(convert.NewInput[ir.Request](&convert.Req{Header: client, Body: []byte(body)}, nil),
+		&convert.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,8 +245,8 @@ func TestValuesSystemSplitEntrypoints(t *testing.T) {
 	// 另一个入口不命中哈希时不拆；哈希不匹配也不拆
 	for _, ep := range []string{"cli", "unknown"} {
 		b2 := strings.Replace(body, "cc_entrypoint=sdk-cli", "cc_entrypoint="+ep, 1)
-		out, _, err = Sub{}.Build(plugin.NewInput[ir.Request](&plugin.Req{Header: client, Body: []byte(b2)}, nil),
-			&plugin.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain})
+		out, _, err = Sub{}.Build(convert.NewInput[ir.Request](&convert.Req{Header: client, Body: []byte(b2)}, nil),
+			&convert.Attempt{Opts: o, ClientFormat: "claude", RequestID: "r", Class: llm.ClassMain})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -296,10 +296,10 @@ func TestValuesTLSProfile(t *testing.T) {
 func TestBuildWithoutRaw(t *testing.T) {
 	o := loadSub(t, "")
 	mid := &ir.Request{Model: "claude-x", Messages: []ir.Message{{Role: ir.RoleUser, Blocks: []ir.Block{{Kind: ir.KindText, Text: ir.S("hi")}}}}}
-	if out, _, err := (Sub{}).Build(plugin.MidInput[ir.Request](nil, mid), &plugin.Attempt{Opts: o, ClientFormat: "responses", RequestID: "r"}); err != nil || out == nil || len(out.Body) == 0 {
+	if out, _, err := (Sub{}).Build(convert.MidInput[ir.Request](nil, mid), &convert.Attempt{Opts: o, ClientFormat: "responses", RequestID: "r"}); err != nil || out == nil || len(out.Body) == 0 {
 		t.Fatalf("预置 IR 组装失败：%v %v", out, err)
 	}
-	if _, _, err := (Sub{}).Build(plugin.MidInput[ir.Request](nil, mid), &plugin.Attempt{Opts: o, Op: llm.OpCountTokens, ClientFormat: "claude"}); err == nil {
+	if _, _, err := (Sub{}).Build(convert.MidInput[ir.Request](nil, mid), &convert.Attempt{Opts: o, Op: llm.OpCountTokens, ClientFormat: "claude"}); err == nil {
 		t.Fatal("数 token 缺原文要报错")
 	}
 }

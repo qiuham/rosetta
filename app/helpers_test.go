@@ -21,13 +21,12 @@ import (
 	"rosetta/store"
 	"rosetta/store/sqlite"
 	"rosetta/testsupport/fakecodex"
-	"rosetta/testsupport/pluginids"
 )
 
 const testKey = "test-client-key"
 
 // env 是一套端到端环境：假 Codex 服务 + 网关，数据库是临时目录里的 SQLite。
-// 配置只用选项：插件 openai 的插件设置里 model_map 把 claude-* 换成 gpt-6.1-sol；删计费头、错误表是 Codex 转换器的默认值。
+// 配置只用选项：平台 openai 的平台设置里 model_map 把 claude-* 换成 gpt-6.1-sol；删计费头、错误表是 Codex 转换器的默认值。
 type env struct {
 	t   *testing.T
 	fc  *fakecodex.Server
@@ -39,7 +38,7 @@ type env struct {
 // conf 是 newEnv 的可选配置。零值用默认值。
 type conf struct {
 	limits  string           // rosetta.yaml 的 limits 一行；空串用默认值
-	options string           // 插件 openai 的插件设置里另加的选项行（每行前面空 6 格，写进去时去掉 2 格），接在 model_map 后面
+	options string           // 平台 openai 的平台设置里另加的选项行（每行前面空 6 格，写进去时去掉 2 格），接在 model_map 后面
 	now     func() time.Time // 可选注入时钟
 }
 
@@ -53,7 +52,7 @@ func newEnv(t *testing.T, accounts []string, c conf) *env {
 	}
 	var b strings.Builder
 	b.WriteString("listen: 127.0.0.1:0\ndatabase: data/rosetta.db\n")
-	fmt.Fprintf(&b, "plugin_settings:\n  openai:\n    models: [\"gpt-*\"]\n    base_url: %q\n    token_url: %q\n",
+	fmt.Fprintf(&b, "platforms:\n  openai:\n    models: [\"gpt-*\"]\n    base_url: %q\n    token_url: %q\n",
 		e.fc.URL+"/backend-api/codex", e.fc.URL+"/oauth/token")
 	b.WriteString("    model_map: {\"claude-*\": gpt-6.1-sol}\n")
 	if !strings.Contains(c.options, "transport:") {
@@ -92,7 +91,7 @@ func (e *env) seed(accounts []string, headers map[string]map[string]string) {
 		e.t.Fatal(err)
 	}
 	for _, a := range accounts {
-		if err := st.AddAccount(ctx, store.Account{ID: a, Plugin: "openai", Headers: headers[a], Enabled: true}, fakeCred(a)); err != nil {
+		if err := st.AddAccount(ctx, store.Account{ID: a, Platform: "openai", Headers: headers[a], Enabled: true}, fakeCred(a)); err != nil {
 			e.t.Fatal(err)
 		}
 	}
@@ -106,7 +105,7 @@ func fakeCred(acct string) store.Credential {
 
 // start 建网关和 HTTP 服务，测试结束时关掉。
 func (e *env) start(o app.Options) {
-	pluginids.Seed(e.t, e.dir)
+
 	gw, err := app.New(e.dir, o)
 	if err != nil {
 		e.t.Fatal(err)

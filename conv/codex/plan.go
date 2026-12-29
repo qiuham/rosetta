@@ -3,8 +3,8 @@ package codex
 import (
 	"encoding/json"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
-	"rosetta/sdk/plugin"
 )
 
 // 订阅套餐（v4-plans，11-27）：查额度（wham/usage）时顺路认出号的套餐，交成计量（llm.AppendPlan）。不另发请求。
@@ -20,7 +20,7 @@ import (
 const AttrPlanType = "plan_type"
 
 // planName 定号的套餐显示名：reply 是回复里的 plan_type（可以为空），attrs 是凭据属性。都没有编号时为空。
-func planName(o *Options, reply string, attrs plugin.Attrs) string {
+func planName(o *Options, reply string, attrs convert.Attrs) string {
 	raw := reply
 	if raw == "" {
 		raw = attrs[AttrPlanType]

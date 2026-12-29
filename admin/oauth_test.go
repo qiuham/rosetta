@@ -22,7 +22,6 @@ import (
 	"rosetta/app"
 	"rosetta/store"
 	"rosetta/testsupport/fakeag"
-	"rosetta/testsupport/pluginids"
 )
 
 // 网页登录加号（/api/oauth/start、finish）：三家都走一遍；假的授权服务器是一个 TLS 的 httptest 服务，
@@ -172,7 +171,7 @@ func (f *fakeAuth) verify(w http.ResponseWriter, code, verifier string) bool {
 	return true
 }
 
-// newOAuthEnv 建环境：插件 claude、codex（带 seed 的 cx01、cx02）、antigravity，都不同步。
+// newOAuthEnv 建环境：平台 anthropic、openai（带 seed 的 cx01、cx02）、google，都不同步。
 func newOAuthEnv(t *testing.T) (*env, *fakeAuth) {
 	t.Helper()
 	f := newFakeAuth(t)
@@ -180,13 +179,12 @@ func newOAuthEnv(t *testing.T) (*env, *fakeAuth) {
 	write(t, filepath.Join(dir, "resources/agy/1.5.18/prompt.json"), fakeag.Prompt) // 合成的资源
 	write(t, filepath.Join(dir, "resources/claude-code/2.1.358/subscriber-extras.json"),
 		`{"tools":{"cli":[{"name":"Artifact","description":"synthetic","input_schema":{"type":"object"}}]},"user_email":"synthetic {email}"}`)
-	write(t, filepath.Join(dir, "rosetta.yaml"), "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n"+
+	write(t, filepath.Join(dir, "rosetta.yaml"), "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplatforms:\n"+
 		"  anthropic: {models: [\"claude-*\"]}\n"+
 		"  openai: {models: [\"gpt-*\"]}\n"+
 		"  google: {models: [\"gemini-*\"]}\n")
 	seed(t, filepath.Join(dir, "data", "rosetta.db"), true)
 	c := &clock{now: start}
-	pluginids.Seed(t, dir)
 	return openOAuthGateway(t, f, dir, c), f
 }
 
@@ -209,7 +207,7 @@ func openOAuthGateway(t *testing.T, f *fakeAuth, dir string, c *clock) *env {
 // oauth_logins 的这一行接着换令牌、加号（plan-web-v2 5.1：一次登录在库里存一行，不放内存）。
 func TestOAuthLoginSurvivesRestart(t *testing.T) {
 	e, f := newOAuthEnv(t)
-	state, _ := e.startLogin(f, `{"plugin":"p_a00002","account":"cx07"}`, "c-restart")
+	state, _ := e.startLogin(f, `{"platform":"openai","account":"cx07"}`, "c-restart")
 	e2 := openOAuthGateway(t, f, e.dir, e.clock)
 	status, r := e2.finish(e2.admin, cb("c-restart", state))
 	if status != http.StatusCreated || r["account"] != "cx07" {
@@ -263,30 +261,30 @@ func TestOAuthLoginThree(t *testing.T) {
 	e, f := newOAuthEnv(t)
 	ctx := context.Background()
 	cases := []struct {
-		plugin, account, code, authURL, plan string
-		pkce                                 bool
-		check                                func(c store.Credential) bool
+		platform, account, code, authURL, plan string
+		pkce                                   bool
+		check                                  func(c store.Credential) bool
 	}{
-		{pluginids.Anthropic, "cc01", "c-claude", "https://claude.ai/oauth/authorize", "Max 5x", true, func(c store.Credential) bool {
+		{"anthropic", "cc01", "c-claude", "https://claude.ai/oauth/authorize", "Max 5x", true, func(c store.Credential) bool {
 			return strings.HasPrefix(c.AccessToken, "cc-access-") && c.AccountID == "acct-1" && c.OrganizationUUID == "org-1" &&
 				c.OrganizationName == "Org" && c.ExpiresAt.Equal(start.Add(time.Hour))
 		}},
-		{pluginids.OpenAI, "cx03", "c-codex", "https://auth.openai.com/oauth/authorize", "Plus", true, func(c store.Credential) bool {
+		{"openai", "cx03", "c-codex", "https://auth.openai.com/oauth/authorize", "Plus", true, func(c store.Credential) bool {
 			return strings.HasPrefix(c.AccessToken, "cx-access-") && c.AccountID == "acct-1" && c.IDToken != ""
 		}},
-		{pluginids.Google, "ag01", "c-ag", "https://accounts.google.com/o/oauth2/v2/auth", "Pro", false, func(c store.Credential) bool {
+		{"google", "ag01", "c-ag", "https://accounts.google.com/o/oauth2/v2/auth", "Pro", false, func(c store.Credential) bool {
 			return strings.HasPrefix(c.AccessToken, "ag-access-") && c.ProjectID == "proj-1" && c.ExpiresAt.Equal(start.Add(3599*time.Second))
 		}},
 	}
 	for _, tc := range cases {
-		e.loginOne(f, tc.plugin, tc.account, tc.code, tc.authURL, tc.plan, tc.pkce, tc.check)
+		e.loginOne(f, tc.platform, tc.account, tc.code, tc.authURL, tc.plan, tc.pkce, tc.check)
 	}
 	accts, err := e.st.Accounts(ctx)
 	must(t, err)
 	if len(accts) != 5 {
 		t.Fatalf("应该有 5 个号：%+v", accts)
 	}
-	// 登录时认出的套餐记进库（插件选项 plans 的显示名；v4-integ 补上登录时认套餐）
+	// 登录时认出的套餐记进库（平台选项 plans 的显示名；v4-integ 补上登录时认套餐）
 	ps, err := e.st.Plans(ctx)
 	must(t, err)
 	got := map[string]string{}
@@ -299,22 +297,22 @@ func TestOAuthLoginThree(t *testing.T) {
 }
 
 // loginOne 登录加一个新号，查授权地址、回复和存下的凭据。
-func (e *env) loginOne(f *fakeAuth, plugin, account, code, authURL, plan string, pkce bool, check func(store.Credential) bool) {
+func (e *env) loginOne(f *fakeAuth, platform, account, code, authURL, plan string, pkce bool, check func(store.Credential) bool) {
 	e.t.Helper()
-	state, u := e.startLogin(f, fmt.Sprintf(`{"plugin":%q,"account":%q}`, plugin, account), code)
+	state, u := e.startLogin(f, fmt.Sprintf(`{"platform":%q,"account":%q}`, platform, account), code)
 	q := u.Query()
 	if got := u.Scheme + "://" + u.Host + u.Path; got != authURL || q.Get("client_id") == "" || q.Get("redirect_uri") == "" ||
 		(q.Get("code_challenge") != "") != pkce {
-		e.t.Fatalf("%s 的授权地址不对：%s", plugin, u)
+		e.t.Fatalf("%s 的授权地址不对：%s", platform, u)
 	}
 	status, r := e.finish(e.admin, cb(code, state))
 	if status != http.StatusCreated || r["account"] != account || r["email"] != "user@example.com" || r["plan"] != plan {
-		e.t.Fatalf("%s finish：%d %v", plugin, status, r)
+		e.t.Fatalf("%s finish：%d %v", platform, status, r)
 	}
 	c, err := e.st.Credential(context.Background(), account)
 	must(e.t, err)
 	if c.State != store.StateOK || c.Email != "user@example.com" || c.RefreshToken == "" || !check(c) {
-		e.t.Fatalf("%s 存下的凭据不对：%+v", plugin, c)
+		e.t.Fatalf("%s 存下的凭据不对：%+v", platform, c)
 	}
 }
 
@@ -323,14 +321,14 @@ func (e *env) loginOne(f *fakeAuth, plugin, account, code, authURL, plan string,
 func TestOAuthRelogin(t *testing.T) {
 	e, f := newOAuthEnv(t)
 	ctx := context.Background()
-	state, _ := e.startLogin(f, `{"plugin":"p_a00001","account":"cc01"}`, "c-1")
+	state, _ := e.startLogin(f, `{"platform":"anthropic","account":"cc01"}`, "c-1")
 	if status, r := e.finish(e.admin, cb("c-1", state)); status != http.StatusCreated {
 		t.Fatalf("第一次：%d %v", status, r)
 	}
 	first, err := e.st.Credential(ctx, "cc01")
 	must(t, err)
 
-	state, _ = e.startLogin(f, `{"plugin":"p_a00001","account":"cc02"}`, "c-2")
+	state, _ = e.startLogin(f, `{"platform":"anthropic","account":"cc02"}`, "c-2")
 	status, r := e.finish(e.admin, cb("c-2", state))
 	second, err := e.st.Credential(ctx, "cc01")
 	must(t, err)
@@ -341,7 +339,7 @@ func TestOAuthRelogin(t *testing.T) {
 		t.Fatal("同一个号不该新建 cc02")
 	}
 
-	state, _ = e.startLogin(f, `{"plugin":"p_a00001","account":"cc03"}`, "c-other")
+	state, _ = e.startLogin(f, `{"platform":"anthropic","account":"cc03"}`, "c-other")
 	if status, r := e.finish(e.admin, cb("c-other", state)); status != http.StatusCreated || r["email"] != "other@example.com" {
 		t.Fatalf("别的号要新建：%d %v", status, r)
 	}
@@ -368,16 +366,16 @@ func TestOAuthRelogin(t *testing.T) {
 // 回调 URL 的边界：fragment、Claude 的 code#state（含裸的和整段地址）、带 error 没 state、重复参数、超长、code#state 和 state 不一致。
 func TestOAuthCallbackEdges(t *testing.T) {
 	e, f := newOAuthEnv(t)
-	state, _ := e.startLogin(f, `{"plugin":"p_a00002","account":"cx05"}`, "c-frag")
+	state, _ := e.startLogin(f, `{"platform":"openai","account":"cx05"}`, "c-frag")
 	if status, r := e.finish(e.admin, cb("c-frag", state)+"#frag"); status != http.StatusCreated {
 		t.Fatalf("带 fragment 的回调：%d %v", status, r)
 	}
-	state, _ = e.startLogin(f, `{"plugin":"p_a00002","account":"cx06"}`, "c-err")
+	state, _ = e.startLogin(f, `{"platform":"openai","account":"cx06"}`, "c-err")
 	if status, r := e.finish(e.admin, "http://localhost:1455/auth/callback?error=access_denied"); status != http.StatusBadRequest ||
 		!strings.Contains(r["error"], "access_denied") {
 		t.Fatalf("只有 error 没有 state：%d %v", status, r)
 	}
-	state, _ = e.startLogin(f, `{"plugin":"p_a00002","account":"cx06"}`, "c-dup-other")
+	state, _ = e.startLogin(f, `{"platform":"openai","account":"cx06"}`, "c-dup-other")
 	if status, r := e.finish(e.admin, "http://localhost:1455/auth/callback?code=c-dup-other&code=x&state="+state); status != http.StatusBadRequest {
 		t.Fatalf("重复参数要 400：%d %v", status, r)
 	}
@@ -390,11 +388,11 @@ func TestOAuthCallbackEdges(t *testing.T) {
 	if status, r := e.finish(e.admin, cb("c-dup-other", state)); status != http.StatusCreated { // 上面 400 都不该把 state 吃掉
 		t.Fatalf("state 还应能用：%d %v", status, r)
 	}
-	state, _ = e.startLogin(f, `{"plugin":"p_a00001","account":"cc01"}`, "c-hash-url")
+	state, _ = e.startLogin(f, `{"platform":"anthropic","account":"cc01"}`, "c-hash-url")
 	if status, r := e.finish(e.admin, "http://localhost:54545/callback?code=c-hash-url#"+state); status != http.StatusCreated {
 		t.Fatalf("Claude 整段地址 ?code=…#state：%d %v", status, r)
 	}
-	state, _ = e.startLogin(f, `{"plugin":"p_a00003","account":"ag02"}`, "c-noemail")
+	state, _ = e.startLogin(f, `{"platform":"google","account":"ag02"}`, "c-noemail")
 	if status, r := e.finish(e.admin, cb("c-noemail", state)); status == http.StatusCreated {
 		t.Fatalf("Google 取不到邮箱时登录应失败：%d %v", status, r)
 	}
@@ -407,13 +405,13 @@ func TestOAuthCallbackEdges(t *testing.T) {
 func TestOAuthErrors(t *testing.T) {
 	e, f := newOAuthEnv(t)
 
-	state, _ := e.startLogin(f, `{"plugin":"p_a00002","account":"cx05"}`, "c-late")
+	state, _ := e.startLogin(f, `{"platform":"openai","account":"cx05"}`, "c-late")
 	e.clock.add(11 * time.Minute)
 	if status, r := e.finish(e.admin, cb("c-late", state)); status != http.StatusGone {
 		t.Fatalf("过期要 410：%d %v", status, r)
 	}
 
-	state, _ = e.startLogin(f, `{"plugin":"p_a00002","account":"cx05"}`, "c-ok")
+	state, _ = e.startLogin(f, `{"platform":"openai","account":"cx05"}`, "c-ok")
 	if status, r := e.finish(e.admin, cb("c-ok", "not-"+state)); status != http.StatusGone {
 		t.Fatalf("state 不对要 410：%d %v", status, r)
 	}
@@ -428,7 +426,7 @@ func TestOAuthErrors(t *testing.T) {
 		t.Fatalf("用过的 state 要 410：%d %v", status, r)
 	}
 
-	state, _ = e.startLogin(f, `{"plugin":"p_a00003","account":"ag01"}`, "c-bad")
+	state, _ = e.startLogin(f, `{"platform":"google","account":"ag01"}`, "c-bad")
 	if status, r := e.finish(e.admin, cb("c-bad", state)); status != http.StatusBadRequest || !strings.Contains(r["error"], "invalid_grant") {
 		t.Fatalf("code 错要 400：%d %v", status, r)
 	}
@@ -436,12 +434,12 @@ func TestOAuthErrors(t *testing.T) {
 		t.Fatal("code 错不该加号")
 	}
 
-	state, _ = e.startLogin(f, `{"plugin":"p_a00001","account":"cc01"}`, "c-x")
+	state, _ = e.startLogin(f, `{"platform":"anthropic","account":"cc01"}`, "c-x")
 	if status, r := e.finish(e.admin, "http://localhost:54545/callback?error=access_denied&error_description=User+denied&state="+state); status != http.StatusBadRequest ||
 		!strings.Contains(r["error"], "User denied") {
 		t.Fatalf("回调带 error 要 400：%d %v", status, r)
 	}
-	state, _ = e.startLogin(f, `{"plugin":"p_a00001","account":"cc01"}`, "c-hash")
+	state, _ = e.startLogin(f, `{"platform":"anthropic","account":"cc01"}`, "c-hash")
 	if status, r := e.finish(e.admin, "c-hash#"+state); status != http.StatusCreated { // Claude 回调页给的 code#state
 		t.Fatalf("code#state：%d %v", status, r)
 	}
@@ -450,19 +448,19 @@ func TestOAuthErrors(t *testing.T) {
 		body   string
 		status int
 	}{
-		{`{"plugin":"nope","account":"x01"}`, http.StatusBadRequest},
-		{`{"plugin":"p_a00004","account":"x01"}`, http.StatusBadRequest}, // 兼容接口不收 oauth 号
-		{`{"plugin":"p_a00002","account":"cx01"}`, http.StatusConflict},
-		{`{"plugin":"p_a00002","account":"x01","options":"models: [\"x\""}`, http.StatusBadRequest},
-		{`{"plugin":"p_a00002","account":"bad name"}`, http.StatusBadRequest},
+		{`{"platform":"nope","account":"x01"}`, http.StatusBadRequest},
+		{`{"platform":"deepseek","account":"x01"}`, http.StatusBadRequest}, // deepseek 不收 oauth 号
+		{`{"platform":"openai","account":"cx01"}`, http.StatusConflict},
+		{`{"platform":"openai","account":"x01","options":"models: [\"x\""}`, http.StatusBadRequest},
+		{`{"platform":"openai","account":"bad name"}`, http.StatusBadRequest},
 		{`{"account":"nobody"}`, http.StatusNotFound},
-		{`{"plugin":"p_a00002"}`, http.StatusBadRequest},
+		{`{"platform":"openai"}`, http.StatusBadRequest},
 	} {
 		if status, b := e.do(http.MethodPost, "/api/oauth/start", e.admin, c.body); status != c.status {
 			t.Errorf("start %s：要 %d，得 %d %s", c.body, c.status, status, b)
 		}
 	}
-	if status, _ := e.do(http.MethodPost, "/api/oauth/start", "", `{"plugin":"p_a00002","account":"x"}`); status != http.StatusUnauthorized {
+	if status, _ := e.do(http.MethodPost, "/api/oauth/start", "", `{"platform":"openai","account":"x"}`); status != http.StatusUnauthorized {
 		t.Errorf("没登录要 401：%d", status)
 	}
 }

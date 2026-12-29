@@ -11,8 +11,7 @@ import (
 	"time"
 
 	"rosetta/admin"
-	"rosetta/conv/anthropic"
-	"rosetta/conv/codex"
+
 	"rosetta/core"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
@@ -38,9 +37,6 @@ const cardUseWait = 25 * time.Second
 
 // unsettledFor 是结果不明的编号留多久（Claude Code 的 zr=600000）。
 const unsettledFor = 10 * time.Minute
-
-// cardClass 是能用卡的转换器。Antigravity 没有重置卡。
-var cardClass = map[string]bool{anthropic.NameSub: true, codex.Name: true}
 
 // cardUses 是结果不明的用卡：号、卡 → 这次的编号、时刻。只在内存里（同 Claude Code）。
 type cardUses struct {
@@ -102,9 +98,7 @@ func (g *Gateway) creditsRow(node string, seen time.Time, ms []core.Meter) (stor
 	source := ""
 	if m := g.nodes.Load(); m != nil {
 		a := (*m)[node].acct
-		if p, ok := pluginOf(g.Loader.Current(), a.Plugin); ok {
-			source = platformOf(p, a)
-		}
+		source = a.Platform
 	}
 	c.CardsAt, c.Cards = seen, []store.Card{}
 	for _, k := range cards {
@@ -127,7 +121,7 @@ func (g *Gateway) UseCard(ctx context.Context, id string) (admin.CardResult, err
 	if !ok {
 		return admin.CardResult{}, fmt.Errorf("%w：账号 %s 不可用", admin.ErrCardUnsupported, id)
 	}
-	if e, err := converterOf(g.Loader.Current(), info.acct); err != nil || !cardClass[e.Name] {
+	if e, err := converterOf(info.acct); err != nil || !e.ResetCard {
 		return admin.CardResult{}, fmt.Errorf("%w：账号 %s 没有重置卡", admin.ErrCardUnsupported, id)
 	}
 	card, err := g.firstCard(ctx, id)

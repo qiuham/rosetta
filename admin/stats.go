@@ -691,10 +691,10 @@ func level(rate *float64) string {
 	return "down"
 }
 
-// availability 是每个平台的可用率状态条（按请求记录里最后一次尝试的号的平台分；用户 11-27 定：插件只在插件页出现）。
+// availability 是每个平台的可用率状态条（按请求记录里最后一次尝试的号的平台分；用户 11-27 定）。
 // span=90d：90 根，每根一天（北京时间），最右边是今天；span=24h：24 根，每根一小时，最右边是现在这个小时。
 // 带 platform 时只回这个平台，models 是它这段时间用过的每个模型。只用真实请求算，不发探测；口径见 store.Outcome。
-// 行是本程序加载了的插件的平台里、现在有号或这段时间有请求的那些，按插件的 Order、插件里平台的先后排。
+// 行是本程序的平台里、现在有号或这段时间有请求的那些，按 Deps.Types 的先后排。
 // 没有号可用（一次都没试）的请求没有平台，不算在任何一行里。
 func (a *Admin) availability(w http.ResponseWriter, r *http.Request) {
 	if !a.adminOnly(w, r) {
@@ -715,8 +715,8 @@ func (a *Admin) availabilityOf(r *http.Request) (availabilityBody, error) {
 		return a.accountAvailability(r.Context(), b, win)
 	}
 	only := v.Get("platform")
-	pfs := a.catalog()
-	if only != "" && !slices.ContainsFunc(pfs, func(p PlatformDoc) bool { return p.Name == only }) {
+	pfs := a.docs(KindPlatform)
+	if only != "" && !slices.ContainsFunc(pfs, func(p TypeDoc) bool { return p.Name == only }) {
 		return b, &apiError{http.StatusNotFound, "平台 " + only + " 不存在"}
 	}
 	cs, err := a.d.Store.CountRequests(r.Context(), win.query(store.RequestFilter{Platform: only}, store.DimPlatform))
@@ -776,7 +776,7 @@ func (a *Admin) accountAvailability(ctx context.Context, b availabilityBody, win
 }
 
 // shownPlatforms 是可用性列哪几个平台（照 pfs 的先后）：写了 only 只列它；否则列现在有号的、这段时间有请求的。
-func (a *Admin) shownPlatforms(ctx context.Context, pfs []PlatformDoc, only string, counted map[string][][]store.RequestCount) ([]string, error) {
+func (a *Admin) shownPlatforms(ctx context.Context, pfs []TypeDoc, only string, counted map[string][][]store.RequestCount) ([]string, error) {
 	accts, err := a.d.Store.Accounts(ctx)
 	if err != nil {
 		return nil, err

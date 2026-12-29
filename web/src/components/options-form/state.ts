@@ -8,7 +8,7 @@ export function optionsText(v: Layer) {
   return Object.keys(v).length ? JSON.stringify(v) : ""
 }
 
-/** 第 1 层默认值叠上第 2 层插件设置：号的设置表单的“上一层”。错误表按行合并（照后端）。 */
-export function inheritedOf(schema: JSONSchema | undefined, defaults: Layer | undefined, pluginOptions: unknown) {
-  return merge(schema ?? {}, defaults, (pluginOptions ?? null) as Layer | null)
+/** 第 1 层默认值叠上第 2 层平台设置：号的设置表单的“上一层”。错误表按行合并（照后端）。 */
+export function inheritedOf(schema: JSONSchema | undefined, defaults: Layer | undefined, platformOptions: unknown) {
+  return merge(schema ?? {}, defaults, (platformOptions ?? null) as Layer | null)
 }

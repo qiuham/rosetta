@@ -5,9 +5,9 @@ import (
 	"testing"
 
 	"rosetta/conv/codex"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 )
 
@@ -39,9 +39,9 @@ func mutateBody(t *testing.T, w *testkit.Wire, f func(n *jsonv.Node) *jsonv.Node
 	return &c
 }
 
-func mutateHeader(w *testkit.Wire, f func(h plugin.Header) plugin.Header) *testkit.Wire {
+func mutateHeader(w *testkit.Wire, f func(h convert.Header) convert.Header) *testkit.Wire {
 	c := *w
-	c.Header = f(append(plugin.Header(nil), w.Header...))
+	c.Header = f(append(convert.Header(nil), w.Header...))
 	return &c
 }
 
@@ -79,8 +79,8 @@ func TestOfficialCatches(t *testing.T) {
 	}
 }
 
-func setHeader(name, value string) func(plugin.Header) plugin.Header {
-	return func(h plugin.Header) plugin.Header {
+func setHeader(name, value string) func(convert.Header) convert.Header {
+	return func(h convert.Header) convert.Header {
 		for i := range h {
 			if strings.EqualFold(h[i].Name, name) {
 				h[i].Value = value
@@ -148,13 +148,13 @@ func wsMutations(t *testing.T, ours *testkit.Wire) map[string]*testkit.Wire {
 		return &c
 	}()
 	cases["头值写错 openai-beta"] = mutateHeader(ours, setHeader("openai-beta", "responses_websockets=2025-01-01"))
-	cases["头名大小写不对"] = mutateHeader(ours, func(h plugin.Header) plugin.Header { h[len(h)-1].Name = "Sec-WebSocket-Extensions"; return h })
-	cases["头的顺序换了"] = mutateHeader(ours, func(h plugin.Header) plugin.Header { h[6], h[7] = h[7], h[6]; return h })
-	cases["多一个头"] = mutateHeader(ours, func(h plugin.Header) plugin.Header {
-		return append(h, plugin.Field{Name: "accept-encoding", Value: "gzip"})
+	cases["头名大小写不对"] = mutateHeader(ours, func(h convert.Header) convert.Header { h[len(h)-1].Name = "Sec-WebSocket-Extensions"; return h })
+	cases["头的顺序换了"] = mutateHeader(ours, func(h convert.Header) convert.Header { h[6], h[7] = h[7], h[6]; return h })
+	cases["多一个头"] = mutateHeader(ours, func(h convert.Header) convert.Header {
+		return append(h, convert.Field{Name: "accept-encoding", Value: "gzip"})
 	})
-	cases["重复一个头"] = mutateHeader(ours, func(h plugin.Header) plugin.Header {
-		return append(h[:8:8], append(plugin.Header{h[7]}, h[8:]...)...)
+	cases["重复一个头"] = mutateHeader(ours, func(h convert.Header) convert.Header {
+		return append(h[:8:8], append(convert.Header{h[7]}, h[8:]...)...)
 	})
 	line := *ours
 	line.Line = "GET /backend-api/codex/responses?x=1 HTTP/1.1"
@@ -168,11 +168,11 @@ func httpMutations(t *testing.T, ours *testkit.Wire) map[string]*testkit.Wire {
 		return n.SetKey("generate", jsonv.NewBool(false))
 	})
 	cases["头值写错 accept-encoding"] = mutateHeader(ours, setHeader("accept-encoding", "gzip"))
-	cases["多一个头 version"] = mutateHeader(ours, func(h plugin.Header) plugin.Header {
-		return append(h, plugin.Field{Name: "version", Value: "0.180.0"})
+	cases["多一个头 version"] = mutateHeader(ours, func(h convert.Header) convert.Header {
+		return append(h, convert.Field{Name: "version", Value: "0.180.0"})
 	})
-	cases["少一个头 originator"] = mutateHeader(ours, func(h plugin.Header) plugin.Header {
-		var out plugin.Header
+	cases["少一个头 originator"] = mutateHeader(ours, func(h convert.Header) convert.Header {
+		var out convert.Header
 		for _, f := range h {
 			if f.Name != "originator" {
 				out = append(out, f)

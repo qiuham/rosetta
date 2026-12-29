@@ -123,7 +123,7 @@ func runAttempt[M, E any](t *testing.T, entries map[string]core.Client[M, E], up
 		if opts != nil {
 			o = opts(id)
 		}
-		snap.Nodes = append(snap.Nodes, core.Node{ID: id, Pool: "p", Converter: "conv", Weight: 1, Opts: o,
+		snap.Nodes = append(snap.Nodes, core.Node{ID: id, Pool: "p", Converter: "conv", Opts: o,
 			Endpoint: core.Endpoint{BaseURL: srv.URL + "/" + id}})
 	}
 	for p := range entries {

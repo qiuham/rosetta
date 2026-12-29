@@ -1,5 +1,6 @@
-// handoff 是测“后台编译 + 换工作进程”的本地工具（不发任何真实请求）。整套实测（主进程模式，按 docs/plan-core-sdk.md 5.8
-// 的五种情况各测一次）用 test/handoff/run.sh，它调这个程序的两种模式：
+// handoff 是测“换工作进程时不断流”的本地工具（不发任何真实请求）：假 Codex 上游 + 压测。手工用法：起 fakeup，
+// 配置目录里平台 openai 的 base_url 指向它，rosetta serve <配置目录>，起 load，再 POST /api/system/restart
+// 让主进程换工作进程，看 load 的失败和断流计数。两种模式：
 //
 //	go run ./test/handoff -mode fakeup -addr 127.0.0.1:18791 -gap 60ms
 //	    假 Codex 上游：POST …/responses 回一条合成的流（约 50 个事件）；请求头 X-Test-Slow: 1 时每个事件隔 gap（长流），否则一口气发完。

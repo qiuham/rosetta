@@ -10,10 +10,10 @@ import (
 	"time"
 	"unsafe"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/errtab"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
-	"rosetta/sdk/plugin"
 )
 
 // Common 是大模型转换器都有的选项（设计稿 6.3 的 llm.Common）。
@@ -22,7 +22,7 @@ import (
 type Common struct {
 	// Models 是模型白名单（网页叫“接的模型”，文件名式通配，例 ["gpt-*"]）：写了就只接名字（换名以后的）匹配的模型，
 	// 不看号的模型清单；没写就按号的模型清单接（照 CPA）。路由用它，转换器不看。
-	Models []string `yaml:"models" jsonschema:"title=模型白名单,description=留空则支持所有模型，支持 * 通配,section=model,order=10"`
+	Models []string `yaml:"models" jsonschema:"title=模型白名单,description=留空按账号清单，支持 * 通配,section=model,order=10"`
 	// ModelMap 是客户端模型名 → 上游模型名；先找精确项，没有再找最长的 * 前缀项。
 	ModelMap map[string]string `yaml:"model_map" jsonschema:"title=模型映射,description=* 只能放在末尾,keytitle=请求模型,valuetitle=实际模型,section=model,order=20"`
 	// ExcludeModels 是排除的模型（通配，照 CPA 的 excluded-models）：客户端发的名字或换名以后的名字匹配就不接。路由用它。
@@ -49,6 +49,11 @@ type SystemPrompt struct {
 	Prepend []string `yaml:"prepend" jsonschema:"title=前置内容,description=添加到最前，每项一段,multiline,section=prompt,order=10"` // 在客户端系统提示前面加几段，每项一段
 	Replace string   `yaml:"replace" jsonschema:"title=替换内容,description=填写后替换整段,multiline,section=prompt,order=12"`    // 整个换掉客户端系统提示，换成这一段
 	Remove  []Match  `yaml:"remove" jsonschema:"title=删除内容,description=删除匹配的部分,section=prompt,order=14"`               // 删匹配的段（问题 4 定了乙：只认整段完全相同和已识别的块的开头）
+}
+
+// IsZero 报告没写 system_prompt。
+func (s *SystemPrompt) IsZero() bool {
+	return s.Replace == "" && len(s.Remove) == 0 && len(s.Prepend) == 0
 }
 
 // Match 是系统提示里一块的匹配：Exact 整块完全相同，Prefix 以它开头，两个只写一个。
@@ -158,10 +163,10 @@ func (c *Common) LookupCode(status int, codes ...string) errtab.Row {
 
 // Signal 用查到的行 r（或转换器的 Go 逻辑自己定的 errtab.Row{Signal: 预设名}）算出信号：行的 cooldown、错误码
 // 交给预设（f 里没写时）。预设名为空或没登记时 ok 为 false。Reason 是预设名（disable 的是“disable: 错误码”）。
-func (c *Common) Signal(r errtab.Row, f errtab.Facts) (plugin.Signal, bool) {
+func (c *Common) Signal(r errtab.Row, f errtab.Facts) (convert.Signal, bool) {
 	p, ok := c.presets[r.Signal]
 	if r.Signal == "" || !ok {
-		return plugin.Signal{}, false
+		return convert.Signal{}, false
 	}
 	if f.Cooldown == 0 {
 		f.Cooldown = time.Duration(r.Cooldown) * time.Second
@@ -208,23 +213,12 @@ func (c *Common) MapModel(model string) string {
 	return out
 }
 
-// MapBodyModel 按 model_map 换请求原文里的 model（请求直通时用：原样转发的号，别名也要换模型名）。
-// 没写 model_map、请求体不是 JSON 对象、model 不是字符串、换完名字一样时原样返回 body；换了时只改 model 的值，别的字节不动。
-// 例子：model_map {deepseek-chat: deepseek-v4}：{"model":"deepseek-chat","stream":true} → {"model":"deepseek-v4","stream":true}。
-func (c *Common) MapBodyModel(body []byte) []byte {
-	if len(c.ModelMap) == 0 {
-		return body
-	}
-	n, err := jsonv.Parse(body)
-	if err != nil || n.Kind() != jsonv.KindObject {
-		return body
-	}
-	m := n.Get("model")
-	if m == nil || m.Kind() != jsonv.KindString {
-		return body
-	}
-	to := c.MapModel(m.Str())
-	if to == m.Str() {
+// SetBodyModel 把请求原文里的 model 换成 to（请求直通时用），别的字节不动。
+// 请求体不是 JSON 对象、model 不是字符串、名字本来就一样时原样返回 body。
+// 例子：to 是 deepseek-v4：{"model":"deepseek-chat","stream":true} → {"model":"deepseek-v4","stream":true}。
+func SetBodyModel(body []byte, to string) []byte {
+	n, m := bodyModel(body)
+	if m == nil || to == m.Str() {
 		return body
 	}
 	// 只换 model 的值那几个字节：值的原文是 body 的一段（解析不复制），按地址差算出位置；对不上时整棵树重写。
@@ -240,6 +234,18 @@ func (c *Common) MapBodyModel(body []byte) []byte {
 		return append(out, body[off+len(raw):]...)
 	}
 	return n.SetKey("model", jsonv.NewString(to)).Encode(make([]byte, 0, len(body)+len(to)))
+}
+
+// bodyModel 是请求体和它的 model 节点；请求体不是 JSON 对象、model 不是字符串时 model 节点是 nil。
+func bodyModel(body []byte) (n, model *jsonv.Node) {
+	n, err := jsonv.Parse(body)
+	if err != nil || n.Kind() != jsonv.KindObject {
+		return nil, nil
+	}
+	if m := n.Get("model"); m != nil && m.Kind() == jsonv.KindString {
+		return n, m
+	}
+	return n, nil
 }
 
 // ValidateParams 查 params 选项：参数名要在 allowed 里，值在范围内，整数参数要是整数。
@@ -272,6 +278,9 @@ var (
 	ParamMaxTokens   = Param{Name: "max_tokens", Min: 1, Max: 1 << 30, Integer: true}
 	ParamTemperature = Param{Name: "temperature", Min: 0, Max: 2}
 	ParamTopP        = Param{Name: "top_p", Min: 0, Max: 1}
+
+	// StandardParams 是三种格式的通用上游都收的默认参数（ir.ApplyParams 补的那几个）。
+	StandardParams = []Param{ParamMaxTokens, ParamTemperature, ParamTopP}
 )
 
 // 信号预设的名字（设计稿 5.4 的表）。错误表里只能写这些名字，哪些能用由转换器定。
@@ -286,7 +295,7 @@ const (
 	PresetCooldown          = "cooldown"           // 换节点 + 摘除到上游给的时刻（重置时刻、等多久）；没给时用行的 cooldown，再没有 1 分钟
 	PresetCooldownBackoff   = "cooldown_backoff"   // 换节点 + 按连续失败次数指数退避；默认 1 秒起、最多 30 分钟
 	PresetModelMissing      = "model_missing"      // 换节点 + 只冷却这个号的这个模型（默认 12 小时）
-	PresetDisable           = "disable"            // 号被上游停用（封号）：换节点 + 摘除 plugin.MaxEject；业务包看原因把号停用，等人工启用
+	PresetDisable           = "disable"            // 号被上游停用（封号）：换节点 + 摘除 convert.MaxEject；业务包看原因把号停用，等人工启用
 )
 
 // MarkRefreshed 是重试标记：这次尝试的凭据是 credential_invalid 刷新过的（再失效就不再刷新，换节点）。
@@ -369,38 +378,38 @@ func Presets(names ...string) map[string]errtab.Preset {
 }
 
 var allPresets = map[string]errtab.Preset{
-	PresetUsageLimit:  func(f errtab.Facts) plugin.Signal { return ejectSignal(f, 0, plugin.KindQuota) },
-	PresetUsageWindow: func(f errtab.Facts) plugin.Signal { return ejectSignal(f, time.Minute, plugin.KindQuota) },
-	PresetRetryAfter: func(f errtab.Facts) plugin.Signal {
+	PresetUsageLimit:  func(f errtab.Facts) convert.Signal { return ejectSignal(f, 0, convert.KindQuota) },
+	PresetUsageWindow: func(f errtab.Facts) convert.Signal { return ejectSignal(f, time.Minute, convert.KindQuota) },
+	PresetRetryAfter: func(f errtab.Facts) convert.Signal {
 		w := f.Wait
 		if w < 0 {
 			w = time.Second
 		}
-		return plugin.Signal{Then: plugin.RetrySame, Times: 1, Wait: w, Kind: plugin.KindRateLimit}
+		return convert.Signal{Then: convert.RetrySame, Times: 1, Wait: w, Kind: convert.KindRateLimit}
 	},
-	PresetRetryOther: func(errtab.Facts) plugin.Signal {
-		return plugin.Signal{Then: plugin.RetryOther, Kind: plugin.KindCapacity}
+	PresetRetryOther: func(errtab.Facts) convert.Signal {
+		return convert.Signal{Then: convert.RetryOther, Kind: convert.KindCapacity}
 	},
-	PresetCredentialInvalid: func(f errtab.Facts) plugin.Signal {
+	PresetCredentialInvalid: func(f errtab.Facts) convert.Signal {
 		if slices.Contains(f.Marks, MarkRefreshed) { // 刷新过的凭据还是失效：换节点，冷却（照 CPA conductor_cooldown.go 1904-1910，30 分钟）
 			d := f.Cooldown
 			if d <= 0 {
 				d = 30 * time.Minute
 			}
-			return plugin.Signal{Then: plugin.RetryOther, EjectUntil: f.Now.Add(min(d, plugin.MaxEject)), Kind: plugin.KindAuth}
+			return convert.Signal{Then: convert.RetryOther, EjectUntil: f.Now.Add(min(d, convert.MaxEject)), Kind: convert.KindAuth}
 		}
-		return plugin.Signal{Then: plugin.RetrySame, Times: 1, CredentialInvalid: true, Marks: []string{MarkRefreshed}, Kind: plugin.KindAuth}
+		return convert.Signal{Then: convert.RetrySame, Times: 1, CredentialInvalid: true, Marks: []string{MarkRefreshed}, Kind: convert.KindAuth}
 	},
-	PresetCooldown: func(f errtab.Facts) plugin.Signal {
+	PresetCooldown: func(f errtab.Facts) convert.Signal {
 		d := f.Cooldown
 		if d <= 0 {
 			d = time.Minute // 照 CPA transient-error-cooldown 的默认 60 秒（conductor_cooldown.go 123-136）
 		}
 		s := ejectFor(f, d, 0)
-		s.Kind = plugin.KindRateLimit
+		s.Kind = convert.KindRateLimit
 		return s
 	},
-	PresetCooldownBackoff: func(f errtab.Facts) plugin.Signal {
+	PresetCooldownBackoff: func(f errtab.Facts) convert.Signal {
 		base, max := f.BackoffBase, f.BackoffMax
 		if base <= 0 {
 			base = time.Second
@@ -408,38 +417,38 @@ var allPresets = map[string]errtab.Preset{
 		if max <= 0 {
 			max = 30 * time.Minute
 		}
-		max = min(max, plugin.MaxEject)
+		max = min(max, convert.MaxEject)
 		if base > max {
 			base = max
 		}
-		return plugin.Signal{Then: plugin.RetryOther, EjectUntil: f.Now.Add(base), Kind: plugin.KindRateLimit,
+		return convert.Signal{Then: convert.RetryOther, EjectUntil: f.Now.Add(base), Kind: convert.KindRateLimit,
 			BackoffBase: base, BackoffMax: max}
 	},
-	PresetModelMissing: func(f errtab.Facts) plugin.Signal {
+	PresetModelMissing: func(f errtab.Facts) convert.Signal {
 		d := f.Cooldown
 		if d <= 0 {
 			d = 12 * time.Hour
 		}
-		d = min(d, plugin.MaxEject)
-		return plugin.Signal{Then: plugin.RetryOther, EjectUntil: f.Now.Add(d), OnlyKey: true, Kind: plugin.KindModelMissing}
+		d = min(d, convert.MaxEject)
+		return convert.Signal{Then: convert.RetryOther, EjectUntil: f.Now.Add(d), OnlyKey: true, Kind: convert.KindModelMissing}
 	},
-	PresetDisable: func(f errtab.Facts) plugin.Signal {
+	PresetDisable: func(f errtab.Facts) convert.Signal {
 		r := ReasonDisable
 		if f.Code != "" {
 			r += ": " + f.Code
 		}
-		return plugin.Signal{Then: plugin.RetryOther, EjectUntil: f.Now.Add(plugin.MaxEject), Reason: r, Kind: plugin.KindDisabled}
+		return convert.Signal{Then: convert.RetryOther, EjectUntil: f.Now.Add(convert.MaxEject), Reason: r, Kind: convert.KindDisabled}
 	},
-	PresetStripThinking: func(errtab.Facts) plugin.Signal {
-		return plugin.Signal{Then: plugin.RetrySame, Times: 1, Marks: []string{MarkStripThinking}}
+	PresetStripThinking: func(errtab.Facts) convert.Signal {
+		return convert.Signal{Then: convert.RetrySame, Times: 1, Marks: []string{MarkStripThinking}}
 	},
-	PresetReturn: func(errtab.Facts) plugin.Signal {
-		return plugin.Signal{Then: plugin.Return, Kind: plugin.KindInvalidRequest}
+	PresetReturn: func(errtab.Facts) convert.Signal {
+		return convert.Signal{Then: convert.Return, Kind: convert.KindInvalidRequest}
 	},
 }
 
 // ejectSignal：换节点，摘除到上游给的时刻（ejectFor）；都没有时用行的 cooldown，再没有 1 小时。不短于 lo。
-func ejectSignal(f errtab.Facts, lo time.Duration, kind plugin.Kind) plugin.Signal {
+func ejectSignal(f errtab.Facts, lo time.Duration, kind convert.Kind) convert.Signal {
 	d := f.Cooldown
 	if d <= 0 {
 		d = time.Hour
@@ -450,8 +459,8 @@ func ejectSignal(f errtab.Facts, lo time.Duration, kind plugin.Kind) plugin.Sign
 }
 
 // ejectFor：换节点，摘除时长按上游给的定——先看重置时刻（ResetAt），再看叫等多久（Wait，例：Retry-After、RetryInfo）；
-// 都没有用 def。不短于 lo，最多 plugin.MaxEject（设计稿 5.4）。
-func ejectFor(f errtab.Facts, def, lo time.Duration) plugin.Signal {
+// 都没有用 def。不短于 lo，最多 convert.MaxEject（设计稿 5.4）。
+func ejectFor(f errtab.Facts, def, lo time.Duration) convert.Signal {
 	d := def
 	switch {
 	case !f.ResetAt.IsZero() && f.ResetAt.After(f.Now):
@@ -459,6 +468,6 @@ func ejectFor(f errtab.Facts, def, lo time.Duration) plugin.Signal {
 	case f.Wait > 0:
 		d = f.Wait
 	}
-	d = min(max(d, lo), plugin.MaxEject)
-	return plugin.Signal{Then: plugin.RetryOther, EjectUntil: f.Now.Add(d)}
+	d = min(max(d, lo), convert.MaxEject)
+	return convert.Signal{Then: convert.RetryOther, EjectUntil: f.Now.Add(d)}
 }

@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"rosetta/sdk/cred"
@@ -30,33 +31,20 @@ import (
 
 // Deps 是管理网页用到的对象，由组装根建好。
 type Deps struct {
-	Loader  *config.Loader // 配置：加载状态、插件设置
+	Loader  *config.Loader // 配置：加载状态、平台和客户端的设置
 	Store   store.Store
 	Catalog *catalog.Catalog // 模型清单；“立即同步”调它的 Sync
 	// AddAccount 查要加的账号、补齐凭据、写进数据库。组装根给 app.AddAccount（和 rosetta account add 同一个函数）。
 	AddAccount func(ctx context.Context, a store.Account, c store.Credential) error
-	// UpdateAccount 先查再改号的设置（插件、认证方式不能改）。组装根给 app.UpdateAccount（和 rosetta account set 同一个函数）。
+	// UpdateAccount 先查再改号的设置（平台、认证方式不能改）。组装根给 app.UpdateAccount（和 rosetta account set 同一个函数）。
 	UpdateAccount func(ctx context.Context, id string, ch store.AccountChange) error
 	Files         fs.FS            // 网页文件，根上是 index.html；nil 用嵌进程序的 dist/app
 	Now           func() time.Time // nil 用 time.Now
 	Log           *slog.Logger     // nil 时不写日志
-	Compile       func() any       // 后台编译的状态（GET /api/compile）；nil 时这个接口回 404
-	// Converters 是编进本程序的转换器（GET /api/converters）：上游转换器，和客户端转换器（Auth 是空的），组装根按登记表给。
+	// Types 是编进本程序的平台和客户端（GET /api/types），各按网页上的先后；客户端的 Paths 是当前快照的入口。必填。
+	Types func() []TypeDoc
+	// Converters 是编进本程序的转换器和选项说明（类型详情），组装根按登记表给。
 	Converters []Converter
-	// Harnesses 是客户端目录（GET /api/harnesses），组装根给；nil 时是空的。
-	Harnesses func() []HarnessDoc
-	// ClientPaths 是每个客户端插件现在接的地址（插件编号 → 地址，例 "POST /v1/responses"）：当前快照的入口，插件页显示。nil 时是空的。
-	ClientPaths func() map[string][]string
-	// Plugins 是编进本程序的插件（GET /api/plugins），按插件的 Order 排（一样的按类型），组装根按登记表和插件目录给。
-	// 每次调都读插件目录：改了名称、描述、适用平台马上生效。
-	Plugins func() []PluginDoc
-	// Platforms 是平台目录（GET /api/platforms）：编进本程序的全部插件声明过的平台，组装根给；nil 时是空的。
-	Platforms func() []PlatformDoc
-	// Manage 是插件管理：安装（上传；同名要确认替换）、卸载、安装随程序带的插件、改元数据（pluginmgr.go）。组装根给 app 的插件目录；
-	// nil 时这些接口回 404。
-	Manage PluginManager
-	// Updates 是检查更新（updates.go）：client_updates 的表、查一次、上一次的结果。nil 时这些接口回 404。
-	Updates *UpdateDeps
 	// Test 在号 id 上发一条最小的请求测通不通（POST /api/accounts/{id}/test，conntest.go）；model 空时用号清单里第一个能用的。
 	// 组装根给 app 的 Gateway.TestAccount；nil 时这个接口回 404。
 	Test func(ctx context.Context, id, model string) (TestResult, error)
@@ -67,10 +55,10 @@ type Deps struct {
 	// UseCard 在一个号上用一张重置卡（POST /api/accounts/{id}/use-card），只发一次、不重试。组装根给 app 的 Gateway.UseCard；
 	// nil 时这个接口回 404。号没有能用的卡、不能用卡时返回包着 ErrCardUnsupported 的错误。
 	UseCard func(ctx context.Context, id string) (CardResult, error)
-	// Login 取插件的网页登录（POST /api/oauth/start、finish，oauth.go）：插件不在、执行器不能网页登录、
-	// 插件不收 oauth 号、代理写错时返回错误（说给人听）。
+	// Login 取平台的网页登录（POST /api/oauth/start、finish，oauth.go）：平台不在、不能网页登录、
+	// 不收 oauth 号、代理写错时返回错误（说给人听）。
 	// 还给一个这次登录自己的客户端（新号还没有节点，不和别的号共用连接；走 proxy 代理，空表示不走）。组装根按执行器给；nil 时 start 回 404。
-	Login func(plugin, proxy string) (cred.Login, *http.Client, error)
+	Login func(platform, proxy string) (cred.Login, *http.Client, error)
 	// CheckNew 查要新加的号（不写库），按项报问题（POST /api/accounts/check）。组装根给 app.CheckNew（和加号同一套检查）。
 	CheckNew func(ctx context.Context, a store.Account) ([]Problem, error)
 	// CheckChange 查对已有的号 id 的改动（不写库）。组装根给 app.CheckChange（和 UpdateAccount 同一套检查）。
@@ -78,9 +66,9 @@ type Deps struct {
 	// SyncAccount 马上给号 id 拉一次模型清单（POST /api/accounts/{id}/sync）。组装根给：先追上最新的快照（刚加的号
 	// 马上能拉），再 catalog.SyncAccount。号不在用时返回 catalog.ErrUnknownAccount。
 	SyncAccount func(ctx context.Context, id string) (catalog.AccountReport, error)
-	// SuggestMap 是推荐的模型名映射（GET /api/suggested-map）：account 不为空且拉到了清单时按清单算，否则用插件的起点表。
-	// 没有插件或号时返回包了 store.ErrNotFound 的错误。组装根给 app 的 Gateway.SuggestMap；nil 时这个接口回 404。
-	SuggestMap func(ctx context.Context, plugin, account string) (MapSuggestion, error)
+	// SuggestMap 是推荐的模型名映射（GET /api/suggested-map）：account 不为空且拉到了清单时按清单算，否则用平台的起点表。
+	// 没有平台或号时返回包了 store.ErrNotFound 的错误。组装根给 app 的 Gateway.SuggestMap；nil 时这个接口回 404。
+	SuggestMap func(ctx context.Context, platform, account string) (MapSuggestion, error)
 	// Relogin 把网页登录换到的凭据写进已有的号（只换令牌和身份几列，别的不动），并撤掉“令牌不可用”的冷却。
 	// 组装根给 app 的 Gateway.Relogin。
 	Relogin func(ctx context.Context, id string, c store.Credential) error
@@ -96,9 +84,10 @@ type Deps struct {
 	// Restart 请主进程用程序文件起新工作进程、旧的交班（POST /api/system/restart）。不是主进程起的工作进程时
 	// 返回错误（说给人听）。组装根给 app 的 Gateway.Restart；nil 时这个接口回 404。
 	Restart func() error
-	// SimulateRouting 模拟一次模型路由（POST /api/routing/simulate）：返回命中的规则、展开后的候选账号顺序和被跳过的原因。
+	// SimulateRouting 模拟一次模型路由（POST /api/routing/simulate）：返回命中的规则、生效的策略、候选账号顺序和跳过原因。
+	// 和真实调度用同一份编译结果；只读，不推进轮转、不写绑定、不占并发。
 	// 组装根给 app 的 Gateway.SimulateRouting；nil 时这个接口回 404。
-	SimulateRouting func(ctx context.Context, model string) (RoutingSimulation, error)
+	SimulateRouting func(ctx context.Context, input RoutingInput) (RoutingSimulation, error)
 }
 
 // ErrProbeUnsupported 是这个号不能查额度（不在用、没有查额度的请求：没有余额查询的 API key 号）：接口回 400。
@@ -146,27 +135,11 @@ type ProbeWindow struct {
 	ResetAt     *string `json:"reset_at"`     // 重置时刻（RFC 3339）；不知道时 null
 }
 
-// Converter 是 GET /api/converters 的一项：一个上游转换器的选项说明。不含凭据。
-type Converter struct {
-	Name     string          `json:"name"`     // 实现名，例 codex
-	Plugin   string          `json:"plugin"`   // 属于哪个插件，例 openai
-	Auth     account.Auth    `json:"auth"`     // 用这个转换器的号的认证方式：oauth、apikey
-	Format   string          `json:"format"`   // 吃哪种格式（claude、responses、gemini）；几种格式的插件的号按格式选转换器
-	Schema   json.RawMessage `json:"schema"`   // 选项的 JSON Schema（draft 2020-12），每个字段的 default 是第 1 层默认值
-	Defaults json.RawMessage `json:"defaults"` // 第 1 层默认值（转换器包里的 Defaults()），字段名同 YAML
-	// Originals 是 original 字段（空着用官方原文的长文字）的原文，和选项同形（opt.Originals）；网页“载入原文”用。
-	// 没有这种字段、或没读到资源时不写。
-	Originals json.RawMessage `json:"originals,omitempty"`
-}
-
-// convertersBody 是 GET /api/converters 的正文。
-type convertersBody struct {
-	Converters []Converter `json:"converters"`
-}
-
 // Admin 是管理网页和它的接口。
 type Admin struct {
-	d Deps
+	d          Deps
+	settingsMu sync.Mutex // 同一时刻只有一次改 rosetta.yaml
+	routingMu  sync.Mutex // 规则的先后读了再写，不和重排交错
 }
 
 // New 建一个 Admin。
@@ -230,7 +203,7 @@ func (a *Admin) Handler() http.Handler {
 	api("GET /api/dashboard", a.dashboard)
 	api("GET /api/stats", a.stats)
 	api("GET /api/availability", a.availability)
-	a.pluginRoutes(api)
+	a.typeRoutes(api)
 	a.routingRuleRoutes(api)
 	a.systemRoutes(api)
 	api("GET /api/users", a.users)
@@ -243,16 +216,6 @@ func (a *Admin) Handler() http.Handler {
 	api("PATCH /api/keys/{name}", a.updateKey)
 	api("DELETE /api/keys/{name}", a.deleteKey)
 	api("GET /api/config", a.config)
-	api("GET /api/converters", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, convertersBody{Converters: append([]Converter{}, a.d.Converters...)})
-	})
-	api("GET /api/compile", func(w http.ResponseWriter, _ *http.Request) {
-		if a.d.Compile == nil {
-			writeError(w, http.StatusNotFound, "不支持在线安装")
-			return
-		}
-		writeJSON(w, http.StatusOK, a.d.Compile())
-	})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "接口不存在")
 	})
@@ -260,22 +223,12 @@ func (a *Admin) Handler() http.Handler {
 	return mux
 }
 
-// pluginRoutes 登记插件管理的接口：插件列表、上传、卸载、装回、插件设置、同步模型清单。
-func (a *Admin) pluginRoutes(api func(pattern string, h http.HandlerFunc)) {
-	api("GET /api/plugins", a.plugins)
-	api("POST /api/plugins", a.uploadPlugin)
-	api("GET /api/plugins/log", a.pluginLog)
-	api("GET /api/plugins/{name}", a.pluginDetailGet)
-	api("DELETE /api/plugins/{name}", a.removePlugin)
-	api("POST /api/plugins/{name}/install", a.installPlugin)
-	api("PATCH /api/plugins/{name}", a.updatePlugin)
-	api("GET /api/platforms", a.platforms)
-	api("GET /api/harnesses", a.harnesses)
-	api("PUT /api/plugins/{name}/settings", a.putSettings)
+// typeRoutes 登记平台、客户端的接口和同步模型清单。
+func (a *Admin) typeRoutes(api func(pattern string, h http.HandlerFunc)) {
+	api("GET /api/types", a.types)
+	api("GET /api/types/{kind}/{name}", a.typeDetail)
+	api("PUT /api/types/{kind}/{name}/settings", a.putSettings)
 	api("POST /api/sync", a.sync)
-	api("GET /api/client-updates", a.clientUpdates)
-	api("PUT /api/client-updates", a.putClientUpdates)
-	api("POST /api/client-updates/check", a.checkUpdates)
 }
 
 // notBuilt 是没构建网页时网页地址回的页面。

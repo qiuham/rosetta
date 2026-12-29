@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"rosetta/conv/codex"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit/perfcap"
 )
 
@@ -29,14 +29,14 @@ func TestBuildPerf(t *testing.T) {
 	}
 	var mids []*ir.Request
 	for _, c := range perfcap.Load(t) {
-		r, err := claude.Client{}.Decode(&plugin.Req{Body: c.Body})
+		r, err := claude.Client{}.Decode(&convert.Req{Body: c.Body})
 		if err != nil {
 			t.Fatal(err)
 		}
 		mids = append(mids, r)
 	}
 	for _, s := range perfcap.Shapes() {
-		r, err := claude.Client{}.Decode(&plugin.Req{Body: s.Body})
+		r, err := claude.Client{}.Decode(&convert.Req{Body: s.Body})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,26 +47,26 @@ func TestBuildPerf(t *testing.T) {
 	_ = o.Validate()
 	at := time.Unix(1795491000, 123456789)
 	for _, base := range []string{"https://chatgpt.com/backend-api/codex", "https://relay.example.com/codex"} {
-		a := &plugin.Attempt{Node: "cx01", Opts: &o, ClientFormat: string(llm.FormatClaude), Caller: "k1", StickyKey: "0123456789abcdef", N: 1,
+		a := &convert.Attempt{Node: "cx01", Opts: &o, ClientFormat: string(llm.FormatClaude), Caller: "k1", StickyKey: "0123456789abcdef", N: 1,
 			RequestID: "req0123456789abc", Start: at, Now: at, BaseURL: base}
 		buildPerf(t, mids, a, passes)
 	}
 }
 
 // buildPerf 量一种形状：Build（WebSocket 时连同读者交出正式请求帧）每个输入的中位数、p99、一遍分配的字节、请求体大小。
-func buildPerf(t *testing.T, mids []*ir.Request, a *plugin.Attempt, passes int) {
+func buildPerf(t *testing.T, mids []*ir.Request, a *convert.Attempt, passes int) {
 	per := make([]time.Duration, len(mids))
 	sizes := make([]int, len(mids))
 	build := func(m *ir.Request) int {
-		out, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, m), a)
+		out, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, m), a)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if out.Transport != plugin.TransportWebSocket {
+		if out.Transport != convert.TransportWebSocket {
 			return len(out.Body)
 		}
-		var s plugin.Step[ir.Event]
-		rd.Feed(plugin.RawEvent{Frame: []byte(`{"type":"response.completed","response":{"id":"resp_prewarm"}}`)}, &s)
+		var s convert.Step[ir.Event]
+		rd.Feed(convert.RawEvent{Frame: []byte(`{"type":"response.completed","response":{"id":"resp_prewarm"}}`)}, &s)
 		return len(out.Body) + len(s.Send[0])
 	}
 	for i, m := range mids {

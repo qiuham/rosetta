@@ -10,7 +10,7 @@ import (
 	"rosetta/testsupport/fakecodex"
 )
 
-// 冷却开关：全局、插件、账号任一层关了，失败照常换号/回错，但不记冷却。
+// 冷却开关：全局、平台、账号任一层关了，失败照常换号/回错，但不记冷却。
 func TestDisableCoolingSwitches(t *testing.T) {
 	yes := true
 	cases := []struct {
@@ -21,7 +21,7 @@ func TestDisableCoolingSwitches(t *testing.T) {
 			e := newEnv(t, []string{"cx01"}, conf{limits: "limits: {first_byte_timeout: 5s, idle_timeout: 5s, max_retry_wait: 1s, disable_cooling: true}\n"})
 			assertNoCooldownAfter429(t, e)
 		}},
-		{"插件", func(t *testing.T) {
+		{"平台", func(t *testing.T) {
 			e := newEnv(t, []string{"cx01"}, conf{options: "      disable_cooling: true\n"})
 			assertNoCooldownAfter429(t, e)
 		}},

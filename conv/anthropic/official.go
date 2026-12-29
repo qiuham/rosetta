@@ -10,12 +10,12 @@ import (
 	"strings"
 	"unicode"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/session"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 )
 
 // anthropic-sub 照官方 Claude Code 2.1.358 组装（设计稿 7.1、第十一节第 2 步；11-24 用户定）。
@@ -30,7 +30,7 @@ import (
 //     cc_prev_req、cc_prompt_id、cc_turn_origin、cc_prompt_index、cc_turn_index（JS 源码 eta()）。
 //   - system：客户端合成一块的 Claude Code 提示按“共享 / 会话”两段拆开，共享段带 scope: global（源码 VWi()）。
 //   - 工具：自定义工具加 eager_input_streaming: true；最后加 advisor 服务端工具（选项 claude_code.advisor）。
-//   - thread、diagnostics：照官方的“接着上一条”（tether）规则，靠核心的会话状态（plugin.Session，thread.go）。
+//   - thread、diagnostics：照官方的“接着上一条”（tether）规则，靠核心的会话状态（convert.Session，thread.go）。
 //
 // 形状跟着客户端的模式（11-24 用户定）：billing 块里的 cc_entrypoint 是 cli 就是交互式，sdk-cli 就是 claude -p。
 // 两种形状的差别大多由客户端自己带来（User-Agent、thinking.display、工具、safeguards），网关只按模式定 cc_turn_origin、
@@ -163,7 +163,7 @@ const classCount = "count"
 type ccBuild struct {
 	o      *SubOptions
 	a      *Attempt
-	client plugin.Header
+	client convert.Header
 	body   *jsonv.Node
 
 	billing  billingFields
@@ -177,8 +177,8 @@ type ccBuild struct {
 	thread   threadPlan
 }
 
-// Attempt 是 plugin.Attempt 的别名（本文件少写包名）。
-type Attempt = plugin.Attempt
+// Attempt 是 convert.Attempt 的别名（本文件少写包名）。
+type Attempt = convert.Attempt
 
 // billingFields 是 billing 块里的各项，照源码 eta() 的顺序。
 type billingFields struct {
@@ -300,7 +300,7 @@ func str(n *jsonv.Node) string {
 	return n.Str()
 }
 
-// classOf 是应用层认的类别（plugin.Attempt.Class，llm.Class*；规则在 llm.Classify）的官方写法。空串、认不出的按主请求。
+// classOf 是应用层认的类别（convert.Attempt.Class，llm.Class*；规则在 llm.Classify）的官方写法。空串、认不出的按主请求。
 // 转换器只管按类别组装，不自己认（11-24 用户定）。
 func classOf(c string) reqClass {
 	switch c {
@@ -376,7 +376,7 @@ func uuidV4(parts ...string) string {
 }
 
 // sessionOf 是会话号：客户端的 X-Claude-Code-Session-Id；没有时按会话值（粘性键 + 节点）算一个 UUID 形状的值。
-func sessionOf(client plugin.Header, a *Attempt) string {
+func sessionOf(client convert.Header, a *Attempt) string {
 	if v := client.Get("X-Claude-Code-Session-Id"); v != "" {
 		return v
 	}
@@ -486,9 +486,9 @@ func index(s []string, v string) int {
 // headers 照 officialHeaders 的顺序写请求头。客户端是 Claude Code 时普通头照它送来的（送了才写）；装成 claude -p 时按选项写。
 // count 为真时是数 token（源码同一个客户端：没有 X-Stainless-Timeout 以外照客户端；网关补 x-claude-code-request-class、
 // x-client-request-id）。客户端别的要转的头（forwarded）排在 x-client-request-id 后面；headers 选项最后改。
-func (b *ccBuild) headers(count bool) plugin.Header {
+func (b *ccBuild) headers(count bool) convert.Header {
 	o := b.o
-	out := make(plugin.Header, 0, len(o.ClaudeCode.HeaderOrder)+4)
+	out := make(convert.Header, 0, len(o.ClaudeCode.HeaderOrder)+4)
 	for _, name := range o.ClaudeCode.HeaderOrder {
 		if f, ok := b.fixedField(name); ok {
 			out = append(out, f)
@@ -496,7 +496,7 @@ func (b *ccBuild) headers(count bool) plugin.Header {
 		}
 		if v, ok := b.computed(name, count); ok {
 			if v != "" {
-				out = append(out, plugin.Field{Name: name, Value: v})
+				out = append(out, convert.Field{Name: name, Value: v})
 			}
 			if name == hClientReq && !b.cloaked {
 				out = b.extras(out)
@@ -506,9 +506,9 @@ func (b *ccBuild) headers(count bool) plugin.Header {
 		v, ok := b.clientValue(name, count)
 		switch {
 		case name == "anthropic-beta" && (ok || !o.ReplaceHeaders):
-			out = append(out, plugin.Field{Name: name, Value: b.betaValue(v, count)})
+			out = append(out, convert.Field{Name: name, Value: b.betaValue(v, count)})
 		case ok && (!o.ReplaceHeaders || !b.cloaked):
-			out = append(out, plugin.Field{Name: name, Value: v})
+			out = append(out, convert.Field{Name: name, Value: v})
 		}
 	}
 	out = o.Apply(o.Pass(out, b.client))
@@ -531,18 +531,18 @@ func (b *ccBuild) betaValue(v string, count bool) string {
 }
 
 // fixedField 是转换器自己写的头：Accept、Content-Type、凭据槽、传输占位、Accept-Encoding。
-func (b *ccBuild) fixedField(name string) (plugin.Field, bool) {
+func (b *ccBuild) fixedField(name string) (convert.Field, bool) {
 	switch name {
 	case "Accept", "Content-Type":
-		return plugin.Field{Name: name, Value: "application/json"}, true
+		return convert.Field{Name: name, Value: "application/json"}, true
 	case "Authorization":
-		return plugin.Field{Name: name, Slot: plugin.SlotRequired}, true
+		return convert.Field{Name: name, Slot: convert.SlotRequired}, true
 	case "Connection", "Host", "Content-Length":
-		return plugin.Field{Name: name, Slot: plugin.SlotTransport}, true
+		return convert.Field{Name: name, Slot: convert.SlotTransport}, true
 	case "Accept-Encoding":
-		return plugin.Field{Name: name, Value: b.o.ClaudeCode.AcceptEncoding}, true
+		return convert.Field{Name: name, Value: b.o.ClaudeCode.AcceptEncoding}, true
 	}
-	return plugin.Field{}, false
+	return convert.Field{}, false
 }
 
 // computed 是网关按请求算的第一方头（Claude Code 指向本机时不发的）。第二个返回值说 name 是不是这种头；值为空时不写。
@@ -589,14 +589,14 @@ func (b *ccBuild) clientValue(name string, count bool) (string, bool) {
 // 字节序排的（大写开头的在前：Accept … X-Stainless-Timeout，再是小写的 anthropic-beta … x-client-request-id；样本
 // tui-unset/tool/023 的 anthropic-usage-limit 就排在 anthropic-dispatch-id 和 anthropic-version 中间），这些头照样写成小写、
 // 按字节序插进去。
-func (b *ccBuild) extras(out plugin.Header) plugin.Header {
+func (b *ccBuild) extras(out convert.Header) convert.Header {
 	for i, f := range b.client {
 		if !b.o.forwarded(f.Name) || b.isOfficial(f.Name) || b.client[:i].Has(f.Name) {
 			continue
 		}
 		for _, g := range b.client[i:] {
 			if strings.EqualFold(g.Name, f.Name) {
-				out = append(out, plugin.Field{Name: strings.ToLower(g.Name), Value: g.Value})
+				out = append(out, convert.Field{Name: strings.ToLower(g.Name), Value: g.Value})
 			}
 		}
 	}

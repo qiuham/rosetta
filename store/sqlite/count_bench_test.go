@@ -28,7 +28,7 @@ func BenchmarkCountRequests(b *testing.B) {
 	for i := range n {
 		status := []int{200, 200, 200, 200, 200, 200, 429, 502, 400, 0}[i%10]
 		rs = append(rs, store.RequestRecord{At: end.Add(-span + time.Duration(i)*(span/n)), RequestID: fmt.Sprint(i),
-			Key: fmt.Sprint("k", i%10), User: fmt.Sprint("u", i%4), Model: fmt.Sprint("m", i%6), Plugin: fmt.Sprint("up", i%3), Platform: fmt.Sprint("up", i%3),
+			Key: fmt.Sprint("k", i%10), User: fmt.Sprint("u", i%4), Model: fmt.Sprint("m", i%6), Platform: fmt.Sprint("up", i%3),
 			Account: fmt.Sprint("a", i%20), Attempts: 1, Status: status, Millis: int64(i % 3000)})
 		if status == 200 { // 成功的请求带 token 数，别的记空（同真实情况）
 			rs[len(rs)-1].Tokens = &store.Tokens{Input: int64(i % 5000), CacheRead: int64(i % 90000), CacheWrite: int64(i % 2000), Output: int64(i % 800)}

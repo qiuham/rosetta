@@ -7,16 +7,16 @@ import (
 	"net/http"
 	"strings"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
-// Executor 是一家上游的凭据部分。业务包 auth 用它实现核心的 plugin.Credentials。
+// Executor 是一家上游的凭据部分。业务包 auth 用它实现核心的 convert.Credentials。
 //
 // 带 client 的方法可能替这个号发请求（刷新令牌、取账号资料、开通项目），都用 client 发：它是这个号所在节点自己的客户端
 // （core.Server.NodeClient，和这个号的对话请求同一个），所以不同的号不共用上游连接。
 type Executor interface {
 	// Credential 取账号能用的凭据（写成凭据槽的值），快过期时先刷新。不可用时返回 *AuthError。
-	Credential(ctx context.Context, acct Account, client *http.Client) (plugin.Credential, error)
+	Credential(ctx context.Context, acct Account, client *http.Client) (convert.Credential, error)
 	// RefreshVersion 强制刷新：凭据还是 version 那一版才刷，已经换过就返回 nil。
 	RefreshVersion(ctx context.Context, acct Account, version uint64, client *http.Client) error
 	// Check 不发请求，查这个账号的凭据现在能不能用：数据库里有、状态正常、没被拦住。
@@ -24,7 +24,7 @@ type Executor interface {
 	Check(acct Account) error
 }
 
-// Base 是号 acct 的地址：号上有（组装根算好的生效地址：号的、插件设置的或插件的默认地址）就用号的，没有用 def
+// Base 是号 acct 的地址：号上有（组装根算好的生效地址：号的、平台设置的或平台的默认地址）就用号的，没有用 def
 // （执行器自己的默认地址），去掉末尾的 /。
 func Base(acct Account, def string) string {
 	if acct.BaseURL != "" {

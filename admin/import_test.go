@@ -14,20 +14,18 @@ import (
 	"time"
 
 	"rosetta/store"
-
-	"rosetta/testsupport/pluginids"
 )
 
 // 批量导入的测试：样本照真实格式的字段（CPA 认证文件、sub2api 导出、rosetta 凭据），令牌都是合成的 test-…。
 
 type importRow struct {
-	Key, Format, Plugin, Auth, Name, Email, Action, Account, Reason, Platform string
-	Renamed                                                                   bool
-	Carried                                                                   []struct{ From, To string }
-	Dropped                                                                   []struct{ Field, Reason string }
+	Key, Format, Platform, Auth, Name, Email, Action, Account, Reason string
+	Renamed                                                           bool
+	Carried                                                           []struct{ From, To string }
+	Dropped                                                           []struct{ Field, Reason string }
 }
 
-// summary 是一行的要点：格式 插件 结果 名字 号 | 带过来的 | 没带过来的。
+// summary 是一行的要点：格式 平台 结果 名字 号 | 带过来的 | 没带过来的。
 func (r importRow) summary() string {
 	var c, d []string
 	for _, x := range r.Carried {
@@ -36,7 +34,7 @@ func (r importRow) summary() string {
 	for _, x := range r.Dropped {
 		d = append(d, x.Field)
 	}
-	return fmt.Sprintf("%s %s %s %s %s | %s | %s", r.Format, r.Plugin, r.Action, r.Name, r.Account, strings.Join(c, ","), strings.Join(d, ","))
+	return fmt.Sprintf("%s %s %s %s %s | %s | %s", r.Format, r.Platform, r.Action, r.Name, r.Account, strings.Join(c, ","), strings.Join(d, ","))
 }
 
 type source struct {
@@ -134,7 +132,7 @@ func zipOf(t *testing.T, files map[string][]byte) []byte {
 
 // cpaZip 是一个 CPA 认证目录打的 zip（合成）：claude（带代理、优先级、备注、排除模型、模型别名、prefix、weight）、
 // codex 两个（一个邮箱同已有的 cx01，一个文件名同已有的 cx02）、和 cx02.json 同一个号的 zz-dup.json、antigravity、
-// gemini（没有对应的插件）、readme.txt（不是 .json）、__MACOSX（不算）。
+// gemini（没有对应的平台）、readme.txt（不是 .json）、__MACOSX（不算）。
 func cpaZip(t *testing.T) []byte {
 	claude := map[string]any{"type": "claude", "access_token": "test-access-c", "refresh_token": "test-refresh-c",
 		"email": "a@example.invalid", "account_uuid": "acct-1", "organization_uuid": "org-1", "expired": "2026-12-01T00:00:00Z",
@@ -156,22 +154,22 @@ func cpaZip(t *testing.T) []byte {
 	})
 }
 
-// CPA 的认证目录打成 zip：认出插件；同一个号认出已有的 cx01（只换令牌）；重名加后缀；这次上传里重复的跳过；
+// CPA 的认证目录打成 zip：认出平台；同一个号认出已有的 cx01（只换令牌）；重名加后缀；这次上传里重复的跳过；
 // 设置带过来、没带过来的列出；预览不写库，导入和预览一样；再导入一次不新建。
 func TestImportCPAZip(t *testing.T) {
 	e, _ := newOAuthEnv(t)
-	body := map[string]any{"plugin": "p_a00002", "sources": []source{{Name: "cpa.zip", Data: cpaZip(t)}}}
+	body := map[string]any{"platform": "openai", "sources": []source{{Name: "cpa.zip", Data: cpaZip(t)}}}
 	n := len(accountsOf(t, e))
 	rows := postImport(t, e, false, body)
 	wantEq(t, "预览后的号数", len(accountsOf(t, e)), n)
 	const z = "cpa.zip/auths/"
 	want := map[string]string{
-		z + "claude-a@example.invalid.json": "cpa p_a00001 add claude-a-example.invalid claude-a-example.invalid | " +
+		z + "claude-a@example.invalid.json": "cpa anthropic add claude-a-example.invalid claude-a-example.invalid | " +
 			"proxy_url>proxy,note>note,excluded_models>options,model_aliases>options | prefix,priority,weight",
-		z + "codex-cx01.json":    "cpa p_a00002 update cx01 cx01 |  | proxy_url",
-		z + "cx02.json":          "cpa p_a00002 add cx02-2 cx02-2 |  | ",
-		z + "zz-dup.json":        "cpa p_a00002 skip   |  | ",
-		z + "antigravity-g.json": "cpa p_a00003 add antigravity-g antigravity-g |  | disabled",
+		z + "codex-cx01.json":    "cpa openai update cx01 cx01 |  | proxy_url",
+		z + "cx02.json":          "cpa openai add cx02-2 cx02-2 |  | ",
+		z + "zz-dup.json":        "cpa openai skip   |  | ",
+		z + "antigravity-g.json": "cpa google add antigravity-g antigravity-g |  | disabled",
 		z + "gemini-x.json":      "cpa  fail   |  | ",
 		z + "readme.txt":         "  skip   |  | ",
 	}
@@ -185,7 +183,7 @@ func TestImportCPAZip(t *testing.T) {
 	as := accountsOf(t, e)
 	wantEq(t, "导入后的号数", len(as), n+3)
 	c := as["claude-a-example.invalid"]
-	wantEq(t, "claude 的设置", []any{c.Plugin, c.Proxy, c.Note, c.Options}, []any{pluginids.Anthropic, "socks5://127.0.0.1:1080", "甲的号",
+	wantEq(t, "claude 的设置", []any{c.Platform, c.Proxy, c.Note, c.Options}, []any{"anthropic", "socks5://127.0.0.1:1080", "甲的号",
 		`{"exclude_models":["claude-haiku-*"],"model_map":{"claude-opus-5-5":"claude-opus-5-5-high"}}`})
 	cc := credOf(t, e, "claude-a-example.invalid")
 	wantEq(t, "claude 的凭据", []any{cc.AccountID, cc.OrganizationUUID, cc.DeviceID == strings.Repeat("ab", 32), cc.AccessToken == "test-access-c"},
@@ -226,23 +224,23 @@ func sub2apiExport() map[string]any {
 	}
 }
 
-// sub2api 的导出贴进来（导入接口的正文 {"data": …}）：平台和类型认插件；代理按 proxies 找地址，写法不对的不带、号照样加；
+// sub2api 的导出贴进来（导入接口的正文 {"data": …}）：按平台和类型认；代理按 proxies 找地址，写法不对的不带、号照样加；
 // model_mapping、notes、concurrency 带过来；priority 忽略；没有的项列进“没带过来”；地址补 /v1；再贴一次：登录号更新、key 号跳过。
-// 写了别的地址的 openai key 号暂无插件（v5-deepseek 去掉了兼容接口），不导入。
+// openai 平台不收 key 号，不导入。
 func TestImportSub2apiPaste(t *testing.T) {
 	e, _ := newOAuthEnv(t)
 	body := map[string]any{"sources": []source{{Name: "粘贴", Data: jsonOf(map[string]any{"data": sub2apiExport()})}}}
 	rows := postImport(t, e, true, body)
 	wantRows(t, rows, map[string]string{
 		// “Claude 主号”里不许的字换成 -，末尾的 - 去掉
-		"粘贴#1": "sub2api p_a00001 add Claude Claude | notes>note,concurrency>max_concurrency,proxy_key>proxy," +
+		"粘贴#1": "sub2api anthropic add Claude Claude | notes>note,concurrency>max_concurrency,proxy_key>proxy," +
 			"credentials.model_mapping>options | priority,rate_multiplier,extra.openai_passthrough",
-		"粘贴#2": "sub2api  fail   |  | ",
-		"粘贴#3": "sub2api p_a00004 add ds ds |  | proxy_key",
-		"粘贴#4": "sub2api p_a00001 add ant-key ant-key |  | ",
+		"粘贴#2": "sub2api openai fail   |  | ",
+		"粘贴#3": "sub2api deepseek add ds ds |  | proxy_key",
+		"粘贴#4": "sub2api anthropic add ant-key ant-key |  | ",
 		"粘贴#5": "sub2api  fail   |  | ",
 		"粘贴#6": "sub2api  fail   |  | ",
-	}, map[string]string{"粘贴#2": "暂无插件", "粘贴#5": "setup-token", "粘贴#6": "gemini"})
+	}, map[string]string{"粘贴#2": "平台 OpenAI 不支持 apikey 账号", "粘贴#5": "setup-token", "粘贴#6": "gemini"})
 	wantEq(t, "代理写法不对的原因", strings.Contains(fmt.Sprint(rows["粘贴#3"].Dropped), "代理"), true)
 	wantEq(t, "邮箱", rows["粘贴#1"].Email, "z@example.invalid")
 	as := accountsOf(t, e)
@@ -259,13 +257,13 @@ func TestImportSub2apiPaste(t *testing.T) {
 	wantEq(t, "再导入 key 号", again["粘贴#3"].Action+" "+again["粘贴#3"].Reason, "skip 已有相同 API Key 的账号 ds")
 }
 
-// rosetta 自己的凭据：插件用对话框选的；预览表里改名、去掉不要的；改的名字重名或不合规矩时失败；认不出、不是 JSON 报原因。
+// rosetta 自己的凭据：平台用对话框选的；预览表里改名、去掉不要的；改的名字重名或不合规矩时失败；认不出、不是 JSON 报原因。
 func TestImportRosettaRename(t *testing.T) {
 	e, _ := newOAuthEnv(t)
 	cred := func(email string) []byte {
 		return jsonOf(map[string]string{"access_token": "test-access-" + email, "refresh_token": "test-refresh-r", "email": email})
 	}
-	body := map[string]any{"plugin": "p_a00002", "sources": []source{
+	body := map[string]any{"platform": "openai", "sources": []source{
 		{Name: "r1.json", Data: cred("r1@example.invalid")},
 		{Name: "r2.json", Data: cred("r2@example.invalid")},
 		{Name: "r3.json", Data: cred("r3@example.invalid")},
@@ -276,22 +274,22 @@ func TestImportRosettaRename(t *testing.T) {
 	}, "names": map[string]string{"r1.json": "mine01", "r2.json": "cx01", "r3.json": "坏名字"}, "skip": []string{"r4.json"}}
 	rows := postImport(t, e, true, body)
 	wantRows(t, rows, map[string]string{
-		"r1.json":    "rosetta p_a00002 add mine01 mine01 |  | ",
-		"r2.json":    "rosetta p_a00002 fail cx01  |  | ",
-		"r3.json":    "rosetta p_a00002 fail 坏名字  |  | ",
-		"r4.json":    "rosetta p_a00002 skip   |  | ",
+		"r1.json":    "rosetta openai add mine01 mine01 |  | ",
+		"r2.json":    "rosetta openai fail cx01  |  | ",
+		"r3.json":    "rosetta openai fail 坏名字  |  | ",
+		"r4.json":    "rosetta openai skip   |  | ",
 		"odd.json":   "  fail   |  | ",
 		"bad.json":   "  fail   |  | ",
 		"nokey.json": "rosetta  fail   |  | ",
 	}, map[string]string{"r2.json": "已存在", "r3.json": "字母", "r4.json": "未选择", "odd.json": "无法识别的格式", "bad.json": "第 3 行",
 		"nokey.json": "refresh_token"})
 	as := accountsOf(t, e)
-	wantEq(t, "号", []any{len(as), as["mine01"].Plugin}, []any{3, pluginids.OpenAI})
+	wantEq(t, "号", []any{len(as), as["mine01"].Platform}, []any{3, "openai"})
 
-	// 没选插件时 rosetta 凭据报原因。
+	// 没选平台时 rosetta 凭据报原因。
 	rows = postImport(t, e, false, map[string]any{"sources": []source{{Name: "r5.json", Data: cred("r5@example.invalid")}}})
-	wantRows(t, rows, map[string]string{"r5.json": "rosetta  fail   |  | "}, map[string]string{"r5.json": "请先选择插件"})
-	code, _ := e.do(http.MethodPost, "/api/accounts/import/preview", e.admin, `{"plugin":"p_a00002","sources":[]}`)
+	wantRows(t, rows, map[string]string{"r5.json": "rosetta  fail   |  | "}, map[string]string{"r5.json": "请先选择平台"})
+	code, _ := e.do(http.MethodPost, "/api/accounts/import/preview", e.admin, `{"platform":"openai","sources":[]}`)
 	wantEq(t, "没有内容", code, http.StatusBadRequest)
 }
 

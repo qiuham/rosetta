@@ -1,4 +1,4 @@
-// Package anthropic 是插件 anthropic 的 Claude 格式（Anthropic Messages）上游转换器（设计稿 plan-core-sdk.md 5.3、第十一节 1B）。
+// Package anthropic 是平台 anthropic 的 Claude 格式（Anthropic Messages）上游转换器（设计稿 plan-core-sdk.md 5.3、第十一节 1B）。
 // 两个转换器共用这个包的代码：
 //
 //	anthropic-key      Anthropic 官方 API key。POST {地址}/v1/messages?beta=true，鉴权头 X-Api-Key，默认身份只有 anthropic-version
@@ -24,13 +24,14 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/errtab"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/llm/reg"
+	"rosetta/sdk/llm/reg/icon"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 )
 
 // 两个转换器的实现名（快照里节点的 Converter）。
@@ -112,7 +113,7 @@ func (o *KeyOptions) Validate() error { return o.Options.Validate() }
 func (o *SubOptions) Validate() error {
 	err := validate(&o.Base, &o.Common, presets)
 	cc := &o.ClaudeCode
-	errs := []error{o.AccountAPI.validate(), o.Wire.Check(), cc.validateValues()}
+	errs := []error{o.ValidateParams(llm.StandardParams), o.AccountAPI.validate(), o.Wire.Check(), cc.validateValues()}
 	if cc.ThreadTTL < 0 {
 		errs = append(errs, errors.New("claude_code.thread_ttl 不能是负数"))
 	}
@@ -128,6 +129,11 @@ func (o *SubOptions) Validate() error {
 		}
 	}
 	return errors.Join(append([]error{err}, errs...)...)
+}
+
+// AutoProbeInterval 见 llm.AutoProbe：选项 claude_code.auto_probe_after。
+func (o *SubOptions) AutoProbeInterval() time.Duration {
+	return time.Duration(o.ClaudeCode.AutoProbeAfter) * time.Second
 }
 
 // Resources 见 opt.Resourced：subscriber_extras 的资源名。
@@ -185,7 +191,7 @@ func validate(b *opt.Base, c *llm.Common, presets map[string]errtab.Preset) erro
 	return errors.Join(errs...)
 }
 
-// Key 是 anthropic-key 转换器，实现 plugin.Upstream[ir.Request, ir.Event]。零值可用。
+// Key 是 anthropic-key 转换器，实现 convert.Upstream[ir.Request, ir.Event]。零值可用。
 // 嵌 SDK 的 claude.Upstream（格式、直通规则、组装都照它），只改写四步（claude.Steps）：选项（默认值照 official.yaml）、
 // 请求头（多转发几个客户端头）、报错判法（先看额度窗口的回复头）、回复头说明（用量、直通时只转白名单里的回复头）。
 type Key struct{ claude.Upstream }
@@ -196,34 +202,34 @@ type Sub struct{ claude.Upstream }
 // baseURL 是 anthropic-key、anthropic-sub 的默认地址。
 const baseURL = "https://api.anthropic.com"
 
-// PluginAnthropic 是插件名（订阅号和官方 key）。
-const PluginAnthropic = "anthropic"
+// PlatformName 是平台名（订阅号和官方 key）。
+const PlatformName = "anthropic"
 
-// AnthropicPlugin 是插件的元数据（约定见 rosetta/sdk/llm/reg）：适用平台 Anthropic（平台目录里的）。
-var AnthropicPlugin = reg.Plugin{Name: PluginAnthropic, Title: "Anthropic", Version: "1.0.0", Client: "Claude Code", Order: -30,
-	Platforms: []string{"anthropic"}}
+// Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。颜色照 sub2api（frontend/src/components/admin/channel/types.ts 的 orange）。
+var Platform = reg.Platform{Name: PlatformName, Title: "Anthropic", Client: "claude_code", Order: -30, Icon: icon.Claude, Color: "#f97316"}
 
-// 三个转换器的登记（约定见 rosetta/sdk/llm/reg）。
+// 两个转换器的登记（约定见 rosetta/sdk/llm/reg）。
 var (
-	AnthropicKey = reg.Upstream[KeyOptions]{Name: NameKey, Converter: Key{}, Defaults: KeyDefaults, Plugin: PluginAnthropic, Executor: "anthropic", Auth: reg.APIKey,
+	AnthropicKey = reg.Upstream[KeyOptions]{Name: NameKey, Converter: Key{}, Defaults: KeyDefaults, Platform: PlatformName, Executor: "anthropic", Auth: reg.APIKey,
 		Fixed: fixedHeaders, BaseURL: baseURL}
-	AnthropicSub = reg.Upstream[SubOptions]{Name: NameSub, Converter: Sub{}, Defaults: SubDefaults, Plugin: PluginAnthropic, Executor: "anthropic", Auth: reg.OAuth,
-		Fixed: fixedHeaders, BaseURL: baseURL}
+	AnthropicSub = reg.Upstream[SubOptions]{Name: NameSub, Converter: Sub{}, Defaults: SubDefaults, Platform: PlatformName, Executor: "anthropic", Auth: reg.OAuth,
+		Fixed: fixedHeaders, BaseURL: baseURL,
+		Probe: []string{llm.ClassPlanQuery, llm.ClassQuotaQuery}, ResetCard: true}
 )
 
 var (
-	_ plugin.Upstream[ir.Request, ir.Event] = Key{}
-	_ plugin.Upstream[ir.Request, ir.Event] = Sub{}
-	_ claude.Steps                          = Key{}
+	_ convert.Upstream[ir.Request, ir.Event] = Key{}
+	_ convert.Upstream[ir.Request, ir.Event] = Sub{}
+	_ claude.Steps                           = Key{}
 )
 
-// Build 见 plugin.Upstream：照 SDK 组装（claude.BuildWith），用 Key 改写的几步。
-func (k Key) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+// Build 见 convert.Upstream：照 SDK 组装（claude.BuildWith），用 Key 改写的几步。
+func (k Key) Build(in convert.Input[ir.Request], a *convert.Attempt) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
 	return claude.BuildWith(k, in, a)
 }
 
 // keyOptions 是这次尝试的 anthropic-key 选项；没给时用 KeyDefaults。
-func keyOptions(a *plugin.Attempt) *KeyOptions {
+func keyOptions(a *convert.Attempt) *KeyOptions {
 	if o := opt.Of[KeyOptions](a); o != nil {
 		return o
 	}
@@ -232,29 +238,29 @@ func keyOptions(a *plugin.Attempt) *KeyOptions {
 }
 
 // Options 见 claude.Steps：没给选项时用 KeyDefaults（official.yaml 的路径、TLS 档案、错误表），不用 SDK 的标准值。
-func (Key) Options(a *plugin.Attempt) *claude.Options { return &keyOptions(a).Options }
+func (Key) Options(a *convert.Attempt) *claude.Options { return &keyOptions(a).Options }
 
 // Headers 见 claude.Steps：同 SDK，pass_headers 以后多转发客户端的几个头（Relay.forward）。
-func (Key) Headers(o *claude.Options, in plugin.Input[ir.Request], a *plugin.Attempt) plugin.Header {
-	var client plugin.Header
+func (Key) Headers(o *claude.Options, in convert.Input[ir.Request], a *convert.Attempt) convert.Header {
+	var client convert.Header
 	if in.Raw != nil {
 		client = in.Raw.Header
 	}
 	h := keyOptions(a).forward(o.Pass(o.Profile(o.Identity()), client), client)
-	return o.AddFixed(append(o.Apply(h), plugin.Field{Name: "X-Api-Key", Slot: plugin.SlotRequired}))
+	return o.AddFixed(append(o.Apply(h), convert.Field{Name: "X-Api-Key", Slot: convert.SlotRequired}))
 }
 
 // Signal 见 claude.Steps：先看额度窗口的回复头（signal）。
-func (Key) Signal(o *claude.Options, a *plugin.Attempt) claude.Signaler { return signal(&o.Common, a) }
+func (Key) Signal(o *claude.Options, a *convert.Attempt) claude.Signaler { return signal(&o.Common, a) }
 
 // Head 见 claude.Steps：读用量的回复头（usageMeters）；回复直通时只转白名单里的回复头（reply_headers）。
-func (Key) Head(_ *claude.Options, a *plugin.Attempt, h plugin.Header, head plugin.Head) plugin.Head {
+func (Key) Head(_ *claude.Options, a *convert.Attempt, h convert.Header, head convert.Head) convert.Head {
 	head.Meter, head.Keep = usageMeters(h), keyOptions(a).ReplyHeaders
 	return head
 }
 
-// Build 见 plugin.Upstream：照官方 Claude Code 组装（buildSub）。
-func (Sub) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+// Build 见 convert.Upstream：照官方 Claude Code 组装（buildSub）。
+func (Sub) Build(in convert.Input[ir.Request], a *convert.Attempt) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
 	o := opt.Of[SubOptions](a)
 	if o == nil {
 		o = subDefaults
@@ -264,7 +270,7 @@ func (Sub) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutReq
 
 // forward 把客户端请求里该转的头（forwarded）写进 h：同名的整个换成客户端的值（客户端有几个就几个）。
 // 客户端的头名是规范写法（标准库收到时已经规范化）。
-func (r *Relay) forward(h plugin.Header, client plugin.Header) plugin.Header {
+func (r *Relay) forward(h convert.Header, client convert.Header) convert.Header {
 	for i, f := range client {
 		if !r.forwarded(f.Name) || client[:i].Has(f.Name) {
 			continue
@@ -272,7 +278,7 @@ func (r *Relay) forward(h plugin.Header, client plugin.Header) plugin.Header {
 		h = opt.Without(h, f.Name)
 		for _, g := range client[i:] {
 			if strings.EqualFold(g.Name, f.Name) {
-				h = append(h, plugin.Field{Name: g.Name, Value: g.Value})
+				h = append(h, convert.Field{Name: g.Name, Value: g.Value})
 			}
 		}
 	}
@@ -310,8 +316,8 @@ func (cc *CCValues) withOAuthBeta(v string) string {
 // signal 按错误表算信号（claude.SignalWith）：错误码先是回复头给的（headCodes），再是错误体里的 error.type；错误信息含
 // disable_messages 的片段时是 disable（号被停用）；查不到时回错（Return）。冷却到哪个时刻按 unifiedReset 读额度窗口的头，
 // 叫等多久读 Retry-After。
-func signal(c *llm.Common, a *plugin.Attempt) claude.Signaler {
-	return claude.SignalWith(c, a, func(h plugin.Header, f *errtab.Facts) []string {
+func signal(c *llm.Common, a *convert.Attempt) claude.Signaler {
+	return claude.SignalWith(c, a, func(h convert.Header, f *errtab.Facts) []string {
 		f.ResetAt = unifiedReset(h, f.Now)
 		return headCodes(*f)
 	})
@@ -343,13 +349,13 @@ func headCodes(f errtab.Facts) []string {
 // unifiedReset 是额度窗口用完时上游给的重置时刻：照 CPA helps/claude_ratelimit.go 235-363，
 // 看 anthropic-ratelimit-unified-{5h,7d,7d_oi}-status 是 rejected 的那几个窗口的 -reset，再看整体 -status 是 rejected 时的
 // -reset（它等于 overage 的 -reset、而且 representative-claim 含 overage 时是计费周期的边界，不用）；取最晚的。
-// 早于现在、晚于 plugin.MaxEject 以后的不要。没有是零值。时刻是 Unix 秒（可带小数）或 RFC 3339。
+// 早于现在、晚于 convert.MaxEject 以后的不要。没有是零值。时刻是 Unix 秒（可带小数）或 RFC 3339。
 // 和 CPA 的差异：CPA 再加 1 到 30 秒的随机抖动；转换器不用随机数，不加（推断影响很小）。
-func unifiedReset(h plugin.Header, now time.Time) time.Time {
+func unifiedReset(h convert.Header, now time.Time) time.Time {
 	const p = "Anthropic-Ratelimit-Unified-"
 	var at time.Time
 	take := func(v string) {
-		if t, ok := llm.ParseInstant(v); ok && t.After(now) && !t.After(now.Add(plugin.MaxEject)) && t.After(at) {
+		if t, ok := llm.ParseInstant(v); ok && t.After(now) && !t.After(now.Add(convert.MaxEject)) && t.After(at) {
 			at = t
 		}
 	}

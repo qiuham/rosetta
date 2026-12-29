@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-// 网页改配置（插件详情页保存插件设置）：先检查，再整份换掉 rosetta.yaml。网页改的配置不会自动提交 git（页面上写明）。
+// 网页改配置（接入设置页保存平台默认设置、客户端接入设置）：先检查，再整份换掉 rosetta.yaml。网页改的配置不会自动提交 git（页面上写明）。
 
 // ErrChanged 是文件在网页读到以后又被改过（别人改了，或手改了）：要刷新再改。
 var ErrChanged = errors.New("rosetta.yaml 在你打开以后又被改过：刷新后再改")

@@ -1,7 +1,7 @@
 import * as React from "react"
 import { CheckIcon, CopyIcon } from "lucide-react"
 
-import { HarnessTag, PlatformTag } from "@/components/plugin-tag"
+import { HarnessTag, PlatformTag } from "@/components/platform-tag"
 import { Ms, OutcomeBadge } from "@/components/requests/cells"
 import { LoadError } from "@/components/states"
 import { Button } from "@/components/ui/button"

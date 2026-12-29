@@ -71,7 +71,7 @@ func drainKeeps(t *testing.T, up *httptest.Server, conv drainUp) {
 		Upstreams: map[string]core.Upstream[int, int]{"ws": conv}, Callers: drainCaller{}, Credentials: drainCreds{},
 		HTTPClient: func(core.Endpoint) *http.Client { return cl }})
 	if err := s.Apply(&core.Snapshot{Pools: []core.Pool{{Name: "p", Retry: core.RetryPolicy{MaxAttempts: 1}}},
-		Nodes:   []core.Node{{ID: "a", Pool: "p", Converter: "ws", Weight: 1, Endpoint: core.Endpoint{BaseURL: up.URL}}},
+		Nodes:   []core.Node{{ID: "a", Pool: "p", Converter: "ws", Endpoint: core.Endpoint{BaseURL: up.URL}}},
 		Entries: []core.Entry{{Path: "POST /x", Client: "x"}}, Routes: []core.Route{{EntryPath: "POST /x", Pool: "p"}}}); err != nil {
 		t.Fatal(err)
 	}

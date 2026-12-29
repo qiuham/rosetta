@@ -8,10 +8,10 @@ import (
 
 	"rosetta/conv/antigravity"
 	"rosetta/core/coretest"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 	"rosetta/sdk/testkit/perfcap"
 	"rosetta/testsupport/fakeag"
@@ -36,8 +36,8 @@ func sendConn(t *testing.T, opts *antigravity.Options) *testkit.Conn {
 		t.Fatal(err)
 	}
 	r := &coretest.Official[ir.Request, ir.Event]{
-		Entries:  map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
-		Upstream: antigravity.Converter{}, Opts: opts, Host: officialHost, Attrs: plugin.Attrs{antigravity.AttrProject: "p-1"}}
+		Entries:  map[string]convert.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}},
+		Upstream: antigravity.Converter{}, Opts: opts, Host: officialHost, Attrs: convert.Attrs{antigravity.AttrProject: "p-1"}}
 	w, _, _ := r.Send(t, "POST /v1/messages", nil,
 		[]byte(`{"model":"claude-x","max_tokens":16,"stream":true,"messages":[{"role":"user","content":"hi"}]}`))
 	return w.Conn
@@ -63,7 +63,7 @@ func TestOfficialConn(t *testing.T) {
 var h2Allow = testkit.Rules{Allow: []testkit.Allow{{Path: "conn.h2", Reason: "11-24 用户定不做 HTTP/2 指纹，HTTP/2 用 x/net/http2 的标准实现"}}}
 
 // playProfile 是 agy 连 play.googleapis.com 的档案：默认档案再叠一层只改 ALPN（转换器不发这条，只证明选项表达得出）。
-func playProfile(t *testing.T) *plugin.TLSProfile {
+func playProfile(t *testing.T) *convert.TLSProfile {
 	o, err := opt.Load(antigravity.Defaults(), []byte("tls: {alpn_protocols: [h2, http/1.1]}\n"))
 	if err != nil {
 		t.Fatal(err)
@@ -72,13 +72,13 @@ func playProfile(t *testing.T) *plugin.TLSProfile {
 }
 
 // sendPlay 拿档案 p 经核心发到证书签给 play.googleapis.com、认 serverALPN 的本机服务。
-func sendPlay(t *testing.T, p *plugin.TLSProfile, serverALPN []string) *testkit.Conn {
+func sendPlay(t *testing.T, p *convert.TLSProfile, serverALPN []string) *testkit.Conn {
 	t.Helper()
 	srv := testkit.NewTLSServer(t, "play.googleapis.com", serverALPN, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
 		_, _ = w.Write([]byte("{}"))
 	}))
-	return coretest.SendProfile(t, srv, coretest.ProfileRequest{TLS: p, Path: "/x", Header: plugin.Header{{Name: "x-a", Value: "1"}},
+	return coretest.SendProfile(t, srv, coretest.ProfileRequest{TLS: p, Path: "/x", Header: convert.Header{{Name: "x-a", Value: "1"}},
 		Body: []byte("{}")}).Conn
 }
 

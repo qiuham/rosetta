@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"rosetta/conv/anthropic"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/testkit"
 )
 
@@ -36,7 +36,7 @@ const (
 )
 
 // keyHeaders 是 key 登录的客户端发到本机的头：localHeaders 再去掉 loginBetas，加 x-api-key（rosetta 的 key，核心不转）。
-func keyHeaders(off plugin.Header) http.Header {
+func keyHeaders(off convert.Header) http.Header {
 	h := localHeaders(off)
 	var keep []string
 	for _, b := range strings.Split(h.Get("Anthropic-Beta"), ",") {
@@ -280,19 +280,19 @@ func TestLocalizeKeyMatchesLocal(t *testing.T) {
 		}
 		kc := keyInput(t, keyClient(t, off.wire))
 		kh := keyHeaders(kc.Header)
-		var got plugin.Header
+		var got convert.Header
 		for _, f := range off.wire.Header {
 			l := strings.ToLower(f.Name)
 			switch {
 			case contains(firstPartyHeaders, l) || l == "authorization":
 				continue
 			case l == "anthropic-beta":
-				got = append(got, plugin.Field{Name: f.Name, Value: kh.Get(f.Name)})
+				got = append(got, convert.Field{Name: f.Name, Value: kh.Get(f.Name)})
 			default:
 				got = append(got, f)
 			}
 			if l == "anthropic-version" {
-				got = append(got, plugin.Field{Name: "x-api-key", Value: "rk-0123456789abcdef0123456789abcdef01234567"})
+				got = append(got, convert.Field{Name: "x-api-key", Value: "rk-0123456789abcdef0123456789abcdef01234567"})
 			}
 		}
 		r := testkit.Rules{ShapeOnly: true, JSONStrings: []string{"body.metadata.user_id"}}

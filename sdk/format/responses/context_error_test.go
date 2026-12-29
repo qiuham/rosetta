@@ -5,11 +5,11 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/errtab"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
@@ -100,13 +100,13 @@ func TestSignalContextLengthNoRetry(t *testing.T) {
 	}
 	sig := Signal(&c, time.Unix(1, 0))
 	body := []byte(`{"error":{"message":"Your input exceeds the context window of this model.","type":"upstream_error","code":null}}`)
-	if got := sig(502, nil, body); got.Then != plugin.Return || got.CredentialInvalid {
+	if got := sig(502, nil, body); got.Then != convert.Return || got.CredentialInvalid {
 		t.Errorf("502 上下文超限要 Return 不换号：%+v", got)
 	}
-	if got := sig(401, nil, []byte(`{"error":{"code":"context_length_exceeded","message":"too long"}}`)); got.Then != plugin.Return || got.CredentialInvalid {
+	if got := sig(401, nil, []byte(`{"error":{"code":"context_length_exceeded","message":"too long"}}`)); got.Then != convert.Return || got.CredentialInvalid {
 		t.Errorf("401 加 context code 也要 Return 不刷新：%+v", got)
 	}
-	if got := sig(502, nil, []byte(`<html>502 Bad Gateway</html>`)); got.Then != plugin.RetryOther {
+	if got := sig(502, nil, []byte(`<html>502 Bad Gateway</html>`)); got.Then != convert.RetryOther {
 		t.Errorf("普通 502 仍按错误表换号：%+v", got)
 	}
 }
@@ -117,16 +117,16 @@ func newRawReader() *RawReader {
 	return &RawReader{Watch: Watcher{Decoder: (Codec{}).DecodeStream(&ir.Request{})}, Sig: Signal(&c, time.Unix(1, 0))}
 }
 
-func rawEvent(name, data string) plugin.RawEvent {
-	return plugin.RawEvent{Value: &sse.Event{Name: name, Data: jsonv.ParseBody([]byte(data))}}
+func rawEvent(name, data string) convert.RawEvent {
+	return convert.RawEvent{Value: &sse.Event{Name: name, Data: jsonv.ParseBody([]byte(data))}}
 }
 
 func TestRawReaderContextFailurePaths(t *testing.T) {
 	ctxBody := []byte(`{"error":{"message":"Your input exceeds the context window of this model.","type":"upstream_error","code":null}}`)
 	// HTTP 非 2xx：Classify 规范化成 400，不带原 Body。
 	r := newRawReader()
-	v := r.Classify(&plugin.ErrReply{Status: 502, Body: ctxBody, Header: plugin.Header{{Name: "Content-Type", Value: "text/plain"}}})
-	if v.Failure.Status != 400 || v.Failure.Body != nil || v.Signal.Then != plugin.Return {
+	v := r.Classify(&convert.ErrReply{Status: 502, Body: ctxBody, Header: convert.Header{{Name: "Content-Type", Value: "text/plain"}}})
+	if v.Failure.Status != 400 || v.Failure.Body != nil || v.Signal.Then != convert.Return {
 		t.Fatalf("Classify：%+v", v)
 	}
 	info, ok := v.Failure.Detail.(ir.ErrorInfo)
@@ -135,16 +135,16 @@ func TestRawReaderContextFailurePaths(t *testing.T) {
 	}
 	// 普通 502 仍原样透传。
 	r = newRawReader()
-	v = r.Classify(&plugin.ErrReply{Status: 502, Body: []byte(`<html>502 Bad Gateway</html>`)})
+	v = r.Classify(&convert.ErrReply{Status: 502, Body: []byte(`<html>502 Bad Gateway</html>`)})
 	if v.Failure.Status != 502 || string(v.Failure.Body) != `<html>502 Bad Gateway</html>` {
 		t.Fatalf("普通 502 不改：%+v", v)
 	}
 
 	// 流里 error 事件输出前：不写原帧，规范化 Failure。
 	r = newRawReader()
-	var step plugin.Step[ir.Event]
+	var step convert.Step[ir.Event]
 	r.Feed(rawEvent("error", `{"type":"error","code":"context_length_exceeded","message":"Your input exceeds the context window of this model."}`), &step)
-	if len(step.Raw) != 0 || step.Failure == nil || step.Failure.Status != 400 || step.Failure.Body != nil || step.Signal.Then != plugin.Return {
+	if len(step.Raw) != 0 || step.Failure == nil || step.Failure.Status != 400 || step.Failure.Body != nil || step.Signal.Then != convert.Return {
 		t.Fatalf("流 error 输出前：%+v", step)
 	}
 
@@ -156,15 +156,15 @@ func TestRawReaderContextFailurePaths(t *testing.T) {
 	if !step.Flush || len(step.Raw) == 0 {
 		t.Fatalf("先输出一段内容：%+v", step)
 	}
-	var after plugin.Step[ir.Event]
+	var after convert.Step[ir.Event]
 	r.Feed(rawEvent("response.failed", `{"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"code":"context_length_exceeded","message":"too long"},"instructions":"secret","output":[{"type":"message"}],"usage":{"input_tokens":10}}}`), &after)
-	if len(after.Raw) != 0 || after.Flush || after.Failure == nil || after.Failure.Status != 400 || after.Failure.Body != nil || after.Signal.Then != plugin.Return {
+	if len(after.Raw) != 0 || after.Flush || after.Failure == nil || after.Failure.Status != 400 || after.Failure.Body != nil || after.Signal.Then != convert.Return {
 		t.Fatalf("已输出后失败：%+v", after)
 	}
 
 	// response.error:{} + 顶层有效 error：按有效字段识别并抑制原帧。
 	r = newRawReader()
-	step = plugin.Step[ir.Event]{}
+	step = convert.Step[ir.Event]{}
 	r.Feed(rawEvent("response.failed", `{"type":"response.failed","response":{"error":{}},"error":{"code":"context_length_exceeded","message":"too long"},"instructions":"secret"}`), &step)
 	if len(step.Raw) != 0 || step.Failure == nil || step.Failure.Status != 400 || step.Failure.Body != nil {
 		t.Fatalf("混合字段 response.failed：%+v", step)
@@ -172,8 +172,8 @@ func TestRawReaderContextFailurePaths(t *testing.T) {
 
 	// 整包 HTTP 200 status:failed。
 	r = newRawReader()
-	step = plugin.Step[ir.Event]{}
-	r.Feed(plugin.RawEvent{Frame: []byte(`{"id":"resp_1","object":"response","status":"failed","error":{"code":"context_length_exceeded","message":"too long"},"output":[],"instructions":"secret"}`)}, &step)
+	step = convert.Step[ir.Event]{}
+	r.Feed(convert.RawEvent{Frame: []byte(`{"id":"resp_1","object":"response","status":"failed","error":{"code":"context_length_exceeded","message":"too long"},"output":[],"instructions":"secret"}`)}, &step)
 	if len(step.Raw) != 0 || step.Failure == nil || step.Failure.Status != 400 || step.Failure.Body != nil {
 		t.Fatalf("整包 failed：%+v", step)
 	}
@@ -230,17 +230,17 @@ func TestReaderConversionAfterOutputContextError(t *testing.T) {
 	c := llm.Common{}
 	_ = c.Validate(presets)
 	r := &Reader{Dec: d, ID: "req1", Created: 1, Sig: Signal(&c, time.Unix(1, 0))}
-	var step plugin.Step[ir.Event]
+	var step convert.Step[ir.Event]
 	for _, ev := range []*sse.Event{
 		{Name: "response.created", Data: jsonv.ParseBody([]byte(`{"type":"response.created","response":{"id":"resp_1","model":"m"}}`))},
 		{Name: "response.output_item.added", Data: jsonv.ParseBody([]byte(`{"type":"response.output_item.added","output_index":0,"item":{"id":"msg_1","type":"message","role":"assistant","content":[]}}`))},
 		{Name: "response.output_text.delta", Data: jsonv.ParseBody([]byte(`{"type":"response.output_text.delta","item_id":"msg_1","output_index":0,"content_index":0,"delta":"hi"}`))},
 	} {
-		r.Feed(plugin.RawEvent{Value: ev}, &step)
+		r.Feed(convert.RawEvent{Value: ev}, &step)
 	}
-	var after plugin.Step[ir.Event]
-	r.Feed(plugin.RawEvent{Value: &sse.Event{Name: "response.failed", Data: jsonv.ParseBody([]byte(`{"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"code":"context_length_exceeded","message":"too long"}}}`))}}, &after)
-	if after.Failure == nil || after.Failure.Status != 400 || after.Failure.Body != nil || after.Signal.Then != plugin.Return {
+	var after convert.Step[ir.Event]
+	r.Feed(convert.RawEvent{Value: &sse.Event{Name: "response.failed", Data: jsonv.ParseBody([]byte(`{"type":"response.failed","response":{"id":"resp_1","status":"failed","error":{"code":"context_length_exceeded","message":"too long"}}}`))}}, &after)
+	if after.Failure == nil || after.Failure.Status != 400 || after.Failure.Body != nil || after.Signal.Then != convert.Return {
 		t.Fatalf("转换路径失败：%+v", after)
 	}
 	info, _ := after.Failure.Detail.(ir.ErrorInfo)

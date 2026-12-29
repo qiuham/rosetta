@@ -1,5 +1,5 @@
 /**
- * 设置表单（账号设置、插件设置共用）。接口见 options-form.tsx 的 OptionsFormProps：
+ * 设置表单（账号设置、平台设置共用）。接口见 options-form.tsx 的 OptionsFormProps：
  *   <OptionsForm schema={转换器的 schema} inherited={默认值} value={…} onChange={…} />
  * 账号设置保存时用 optionsText(value) 取要存的文本。两列表 MapTable 给推荐映射用；表格 RowsTable 也给账号的请求头用。
  * 改动列表 ChangeList 给保存确认框用（这次相对上次保存，每项一个 diff）。

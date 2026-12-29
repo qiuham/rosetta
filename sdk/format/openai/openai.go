@@ -4,13 +4,13 @@ package openai
 import (
 	"strconv"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonw"
-	"rosetta/sdk/plugin"
 )
 
 // ModelList 是 OpenAI 的 GET /v1/models 写法 {"object":"list","data":[{"id","object":"model","created","owned_by"}]}
 // （CPA sdk/api/handlers/openai/openai_handlers.go 第 65 到 109 行）。created 是 Unix 秒（没拉过的写 0），owned_by 写 rosetta。
-func ModelList(models []plugin.Model) []byte {
+func ModelList(models []convert.Model) []byte {
 	b := []byte(`{"object":"list","data":[`)
 	for i, m := range models {
 		if i > 0 {

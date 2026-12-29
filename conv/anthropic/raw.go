@@ -1,9 +1,9 @@
 package anthropic
 
 import (
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
@@ -13,8 +13,8 @@ import (
 
 // replyHead 是 anthropic 读者的回复头说明：读用量的回复头（usageMeters）；回复直通、出错时只转白名单里的回复头（reply_headers）。
 // 转换时 Keep 不起作用（回复是转换器写的，错误头只在直通时转）。
-func replyHead(keep []string) func(plugin.Header, plugin.Head) plugin.Head {
-	return func(h plugin.Header, head plugin.Head) plugin.Head {
+func replyHead(keep []string) func(convert.Header, convert.Head) convert.Head {
+	return func(h convert.Header, head convert.Head) convert.Head {
 		head.Meter, head.Keep = usageMeters(h), keep
 		return head
 	}
@@ -27,24 +27,24 @@ type rawReader struct {
 	plan  *threadPlan
 }
 
-// ReadHead 见 plugin.UpstreamReader。
-func (r *rawReader) ReadHead(status int, h plugin.Header) plugin.Head {
+// ReadHead 见 convert.UpstreamReader。
+func (r *rawReader) ReadHead(status int, h convert.Header) convert.Head {
 	if r.track != nil {
 		r.track.head(h)
 	}
 	return r.RawReader.ReadHead(status, h)
 }
 
-// Feed 见 plugin.UpstreamReader。
-func (r *rawReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+// Feed 见 convert.UpstreamReader。
+func (r *rawReader) Feed(ev convert.RawEvent, out *convert.Step[ir.Event]) {
 	if r.track != nil {
 		r.track.feed(sse.Of(ev))
 	}
 	r.RawReader.Feed(ev, out)
 }
 
-// Finish 见 plugin.UpstreamReader：正常读完时把会话状态写回。
-func (r *rawReader) Finish(out *plugin.Step[ir.Event]) bool {
+// Finish 见 convert.UpstreamReader：正常读完时把会话状态写回。
+func (r *rawReader) Finish(out *convert.Step[ir.Event]) bool {
 	done := r.RawReader.Finish(out)
 	if done && r.Watch.Failure() == nil && r.track != nil {
 		out.Session = r.track.state(r.plan)
@@ -52,8 +52,8 @@ func (r *rawReader) Finish(out *plugin.Step[ir.Event]) bool {
 	return done
 }
 
-// Classify 见 plugin.UpstreamReader：上游的错误回复照原状态、原文回；接着上一条发出去被拒时同节点再试（threadSignal）。
-func (r *rawReader) Classify(e *plugin.ErrReply) plugin.Verdict {
+// Classify 见 convert.UpstreamReader：上游的错误回复照原状态、原文回；接着上一条发出去被拒时同节点再试（threadSignal）。
+func (r *rawReader) Classify(e *convert.ErrReply) convert.Verdict {
 	v := r.RawReader.Classify(e)
 	v.Signal = threadSignal(r.plan, e.Status, v.Signal)
 	return v
@@ -66,24 +66,24 @@ type reader struct {
 	plan  *threadPlan
 }
 
-// ReadHead 见 plugin.UpstreamReader：回复一律按 SSE 切（请求总是 stream: true）。
-func (r *reader) ReadHead(status int, h plugin.Header) plugin.Head {
+// ReadHead 见 convert.UpstreamReader：回复一律按 SSE 切（请求总是 stream: true）。
+func (r *reader) ReadHead(status int, h convert.Header) convert.Head {
 	if r.track != nil {
 		r.track.head(h)
 	}
 	return r.Reader.ReadHead(status, h)
 }
 
-// Feed 见 plugin.UpstreamReader。坏的事件跳过。
-func (r *reader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+// Feed 见 convert.UpstreamReader。坏的事件跳过。
+func (r *reader) Feed(ev convert.RawEvent, out *convert.Step[ir.Event]) {
 	if r.track != nil {
 		r.track.feed(sse.Of(ev))
 	}
 	r.Reader.Feed(ev, out)
 }
 
-// Finish 见 plugin.UpstreamReader：读完、没有失败时把会话状态写回。
-func (r *reader) Finish(out *plugin.Step[ir.Event]) bool {
+// Finish 见 convert.UpstreamReader：读完、没有失败时把会话状态写回。
+func (r *reader) Finish(out *convert.Step[ir.Event]) bool {
 	complete := r.Reader.Finish(out)
 	if complete && out.Failure == nil && r.track != nil {
 		out.Session = r.track.state(r.plan)
@@ -91,8 +91,8 @@ func (r *reader) Finish(out *plugin.Step[ir.Event]) bool {
 	return complete
 }
 
-// Classify 见 plugin.UpstreamReader。
-func (r *reader) Classify(e *plugin.ErrReply) plugin.Verdict {
+// Classify 见 convert.UpstreamReader。
+func (r *reader) Classify(e *convert.ErrReply) convert.Verdict {
 	v := r.Reader.Classify(e)
 	v.Signal = threadSignal(r.plan, e.Status, v.Signal)
 	return v
@@ -101,9 +101,9 @@ func (r *reader) Classify(e *plugin.ErrReply) plugin.Verdict {
 // threadSignal：接着上一条（thread: continue）发出去被拒（400、404、409：服务端的会话没了或对不上）时，同一节点再试一次。
 // 失败的尝试让核心忘掉这条会话的状态，再试时新开（create，发完整历史）。官方遇到会话错误也是“这一轮改成无状态重发”
 // （源码 Io()：other_thread_400、unsupported_request → resend this turn stateless）。错误码没见过，按状态码认（推断）。
-func threadSignal(p *threadPlan, status int, s plugin.Signal) plugin.Signal {
+func threadSignal(p *threadPlan, status int, s convert.Signal) convert.Signal {
 	if p != nil && p.cont && (status == 400 || status == 404 || status == 409) {
-		return plugin.Signal{Then: plugin.RetrySame, Times: 1, Reason: "thread_reset"}
+		return convert.Signal{Then: convert.RetrySame, Times: 1, Reason: "thread_reset"}
 	}
 	return s
 }

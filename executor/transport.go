@@ -1,4 +1,4 @@
-// Package executor 是框架给执行器的连接池：每个插件的执行器（替号刷新、取资料、拉清单）用自己的 http.Transport。
+// Package executor 是框架给执行器的连接池：每个平台的执行器（替号刷新、取资料、拉清单）用自己的 http.Transport。
 // 执行器的接口和工具在 SDK 的 rosetta/sdk/cred；令牌的读写、刷新租约、合并刷新在 executor/oauth。
 package executor
 

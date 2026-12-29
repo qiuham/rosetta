@@ -7,7 +7,7 @@ import { PlanTag } from "@/components/accounts/plan"
 import { TokenLine } from "@/components/accounts/token-line"
 import { useTodayTokens } from "@/components/accounts/today-tokens"
 import { ErrorLine } from "@/components/error-line"
-import { AuthTag, PlatformTag } from "@/components/plugin-tag"
+import { AuthTag, PlatformTag } from "@/components/platform-tag"
 import { CardsStat, QuotaBlock } from "@/components/accounts/quota"
 import { AccountHealth } from "@/components/accounts/health"
 import { Badge } from "@/components/ui/badge"
@@ -66,7 +66,7 @@ export function AccountMenu({ account: a, act }: { account: Account; act: CardAc
 }
 
 export type CardActions = {
-  /** 插件选项的中文名（选项名 → Schema 的 title），例 {models: "接的模型"}。 */
+  /** 平台选项的中文名（选项名 → Schema 的 title），例 {models: "接的模型"}。 */
   titles: Record<string, string>
   select: (id: string, on: boolean) => void
   models: (a: Account) => void

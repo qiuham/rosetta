@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/errtab"
-	"rosetta/sdk/plugin"
 )
 
 // 6.3 的例子：先找精确项，没有再找最长的 * 前缀项。
@@ -72,7 +72,7 @@ func TestErrorsLookup(t *testing.T) {
 		}
 	}
 	s, ok := c.Signal(errtab.Row{Signal: PresetUsageLimit}, errtab.Facts{Now: now})
-	if !ok || s.Then != plugin.RetryOther || !s.EjectUntil.Equal(now.Add(time.Hour)) || s.Reason != PresetUsageLimit {
+	if !ok || s.Then != convert.RetryOther || !s.EjectUntil.Equal(now.Add(time.Hour)) || s.Reason != PresetUsageLimit {
 		t.Errorf("usage_limit 读不到重置时刻摘除 1 小时：%+v", s)
 	}
 	s, _ = c.Signal(errtab.Row{Signal: PresetUsageWindow}, errtab.Facts{Now: now, ResetAt: now.Add(10 * time.Second)})
@@ -80,7 +80,7 @@ func TestErrorsLookup(t *testing.T) {
 		t.Errorf("usage_window 至少 1 分钟：%+v", s)
 	}
 	s, _ = c.Signal(errtab.Row{Signal: PresetStripThinking}, errtab.Facts{Now: now})
-	if s.Then != plugin.RetrySame || s.Times != 1 || len(s.Marks) != 1 || s.Marks[0] != MarkStripThinking {
+	if s.Then != convert.RetrySame || s.Times != 1 || len(s.Marks) != 1 || s.Marks[0] != MarkStripThinking {
 		t.Errorf("strip_thinking：%+v", s)
 	}
 }

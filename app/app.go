@@ -47,19 +47,10 @@ func OpenStore(cfg *config.Config) (store.Store, error) {
 	if cfg.Database == "" {
 		return nil, errors.New("rosetta.yaml 没写 database（例如 database: data/rosetta.db）")
 	}
-	ctx := context.Background()
-	st, err := sqlite.Open(ctx, cfg.Database)
-	if err != nil {
-		return nil, err
-	}
-	if err := migrateStore(ctx, st, cfg); err != nil {
-		_ = st.Close()
-		return nil, err
-	}
-	return st, nil
+	return sqlite.Open(context.Background(), cfg.Database)
 }
 
-// CheckCredentials 给 rosetta check 用：打开配置的数据库，按配置临时建执行器，查每个号：插件和设置对不对、凭据在不在。
+// CheckCredentials 给 rosetta check 用：打开配置的数据库，按配置临时建执行器，查每个号：平台和设置对不对、凭据在不在。
 func CheckCredentials(cfg *config.Config) []error {
 	st, err := OpenStore(cfg)
 	if err != nil {
@@ -83,18 +74,14 @@ func checkCredentials(st store.Store, cfg *config.Config, exs map[string]cred.Ex
 		if !s.Enabled {
 			continue
 		}
-		if s.Plugin == "" {
-			errs = append(errs, fmt.Errorf("号 %s 还没迁移（迁移前属于上游 %s）：跑 rosetta migrate <配置目录>", s.ID, s.Legacy))
-			continue
-		}
 		a := resolved(cfg, s.Business())
 		if err := checkAccount(cfg, a); err != nil {
 			errs = append(errs, fmt.Errorf("号 %s：%w", a.ID, err))
 			continue
 		}
-		ex, ok := exs[a.Plugin]
+		ex, ok := exs[a.Platform]
 		if !ok {
-			errs = append(errs, fmt.Errorf("号 %s：%w", a.ID, unknownPlugin(cfg, a.Plugin)))
+			errs = append(errs, fmt.Errorf("号 %s：%w", a.ID, unknownPlatform(a.Platform)))
 			continue
 		}
 		if err := ex.Check(a.View()); err != nil {
@@ -107,10 +94,10 @@ func checkCredentials(st store.Store, cfg *config.Config, exs map[string]cred.Ex
 	return errs
 }
 
-// newExecutors 建执行器：一个插件一个（插件的转换器登记的 Executor 决定建哪种）。插件的默认地址只在启动时读；
-// 号的地址在号上（account.Account.BaseURL）。别的值（令牌地址、client_id、版本号、TLS 档案……）是插件选项，执行器每次从
+// newExecutors 建执行器：一个平台一个（平台的转换器登记的 Executor 决定建哪种）。平台的默认地址只在启动时读；
+// 号的地址在号上（account.Account.BaseURL）。别的值（令牌地址、client_id、版本号、TLS 档案……）是平台选项，执行器每次从
 // 号合并后的选项读（accountSettings），改了马上生效。
-// current 取当前生效的配置。find 按号编号找号（执行器只拿到 cred.Account，号的设置要从这里找）；nil 或找不到时只按插件设置。
+// current 取当前生效的配置。find 按号编号找号（执行器只拿到 cred.Account，号的设置要从这里找）；nil 或找不到时只按平台设置。
 // usage 收执行器顺路读到的额度（例：Antigravity 拉清单时每个模型的 quotaInfo）；nil 时不收。
 func newExecutors(cfg *config.Config, current func() *config.Config, find func(id string) (account.Account, bool), st store.Store, o Options,
 	usage func([]store.Usage)) (map[string]cred.Executor, error) {
@@ -118,8 +105,8 @@ func newExecutors(cfg *config.Config, current func() *config.Config, find func(i
 		return nil, registryErr
 	}
 	exs := map[string]cred.Executor{}
-	for _, id := range pluginIDs(cfg) {
-		ex, err := newExecutor(current, find, plugins[cfg.PluginTypes[id]], id, cfg.SettingsOf(id), st, o, usage)
+	for _, id := range platformNames() {
+		ex, err := newExecutor(current, find, platforms[id], id, cfg.Platforms[id], st, o, usage)
 		if err != nil {
 			return nil, err
 		}
@@ -131,11 +118,11 @@ func newExecutors(cfg *config.Config, current func() *config.Config, find func(i
 // 核心的 Fetcher 就是执行器要的 cred.Fetcher（google 刷新令牌照 TLS 档案握手）。
 var _ cred.Fetcher = (*core.Fetcher)(nil)
 
-// newExecutor 按插件的执行器种类建执行器。
+// newExecutor 按平台的执行器种类建执行器。
 // 执行器替号发的请求（刷新、取资料、开通、拉清单）用这个号所在节点的客户端（Gateway.lookup、accountClient），
-// 值取这个号合并后的插件选项（accountSettings）。p 是插件，id 是它的编号。
-func newExecutor(current func() *config.Config, find func(id string) (account.Account, bool), p *pluginInfo, id string,
-	ps config.PluginSettings, st store.Store, o Options,
+// 值取这个号合并后的平台选项（accountSettings）。p 是平台，id 是它的编号。
+func newExecutor(current func() *config.Config, find func(id string) (account.Account, bool), p *platformInfo, id string,
+	ps config.PlatformSettings, st store.Store, o Options,
 	usage func([]store.Usage)) (cred.Executor, error) {
 	base := ps.BaseURL
 	if base == "" {
@@ -155,11 +142,11 @@ func newExecutor(current func() *config.Config, find func(id string) (account.Ac
 	case "deepseek":
 		return deepseek.New(deepseek.Options{Creds: st}), nil
 	default:
-		return nil, fmt.Errorf("插件 %s 的执行器 %q 不认识（有 openai、anthropic、google、deepseek）", p.Name, kind)
+		return nil, fmt.Errorf("平台 %s 的执行器 %q 不认识（有 openai、anthropic、google、deepseek）", p.Name, kind)
 	}
 }
 
-// typed 把 accountSettings 换成执行器要的类型（各插件 oauth 号转换器的选项结构）；拿不到时用第 1 层默认值 def。
+// typed 把 accountSettings 换成执行器要的类型（各平台 oauth 号转换器的选项结构）；拿不到时用第 1 层默认值 def。
 func typed[T any](s *accountSettings, def func() T) func(cred.Account) *T {
 	d := def()
 	return func(a cred.Account) *T {
@@ -170,7 +157,7 @@ func typed[T any](s *accountSettings, def func() T) func(cred.Account) *T {
 	}
 }
 
-// checkAccount 查号 a（地址已补成生效的）能不能用：插件在、收这种认证方式、格式对、有地址（号、插件设置或插件的默认地址）、代理写法对、
+// checkAccount 查号 a（地址已补成生效的）能不能用：平台在、收这种认证方式、格式对、有地址（号、平台设置或平台的默认地址）、代理写法对、
 // 请求头里没有转换器的固定头、号的设置（第 3 层）能和上两层一起加载。加号、改号、rosetta check 都用它。
 // 不过时返回第一个问题。
 func checkAccount(cfg *config.Config, a account.Account) error {
@@ -181,11 +168,11 @@ func checkAccount(cfg *config.Config, a account.Account) error {
 }
 
 // checkFields 同 checkAccount，按项分开报（管理网页的“当场查”按项标红）：项名同 POST /api/accounts 的字段名
-// （plugin、platform、base_url、format、proxy、headers、options）。插件、认证方式不对时后面的项不查。
+// （platform、base_url、format、proxy、headers、options）。平台、认证方式不对时后面的项不查。
 func checkFields(cfg *config.Config, a account.Account) []admin.Problem {
-	e, err := converterOf(cfg, a)
+	e, err := converterOf(a)
 	if err != nil {
-		return []admin.Problem{{Field: "plugin", Message: err.Error()}}
+		return []admin.Problem{{Field: "platform", Message: err.Error()}}
 	}
 	var ps []admin.Problem
 	add := func(field string, err error) {
@@ -193,10 +180,9 @@ func checkFields(cfg *config.Config, a account.Account) []admin.Problem {
 			ps = append(ps, admin.Problem{Field: field, Message: err.Error()})
 		}
 	}
-	p, _ := pluginOf(cfg, a.Plugin)
-	add("platform", checkPlatform(cfg, p, a))
+	p, _ := platforms[a.Platform]
 	if len(p.formats) == 1 && a.Format != "" && a.Format != string(e.Format) {
-		add("format", fmt.Errorf("插件 %s 只支持格式 %s，不能选择 %q", p.Title, e.Format, a.Format))
+		add("format", fmt.Errorf("平台 %s 只支持格式 %s，不能选择 %q", p.Title, e.Format, a.Format))
 	}
 	if strings.TrimSpace(a.BaseURL) == "" {
 		add("base_url", errors.New("请输入地址"))
@@ -208,7 +194,7 @@ func checkFields(cfg *config.Config, a account.Account) []admin.Problem {
 	for name := range a.Headers {
 		for _, f := range p.fixed {
 			if strings.EqualFold(name, f) {
-				add("headers", fmt.Errorf("请求头 %s 由插件设置，不可修改", f))
+				add("headers", fmt.Errorf("请求头 %s 由平台设置，不可修改", f))
 			}
 		}
 	}
@@ -251,9 +237,7 @@ func CheckChange(ctx context.Context, st store.Store, cfg *config.Config, id str
 }
 
 // AddAccount 查要加的号，补齐凭据，写进数据库（rosetta account add 和管理网页的导入、登录都用它）：
-// 名字的写法见 store.CheckName；插件、认证方式、格式、地址、代理、请求头、号的设置见 checkAccount（a.Auth 空串当作 oauth）；
-// 凭据按执行器补齐（例如从令牌里读过期时刻）。号默认启用。没写插件、写了平台时用适用这个平台的插件（只有一个时）；
-// 插件只适用一个平台时号的平台记它（号总记着平台：网页按平台分）。
+// 名字的写法见 store.CheckName；平台、认证方式、格式、地址、代理、请求头、号的设置见 checkAccount（a.Auth 空串当作 oauth）；
 func AddAccount(ctx context.Context, st store.Store, cfg *config.Config, a store.Account, c store.Credential) error {
 	if err := store.CheckName("名称", a.ID); err != nil {
 		return err
@@ -261,57 +245,15 @@ func AddAccount(ctx context.Context, st store.Store, cfg *config.Config, a store
 	if a.Auth == "" {
 		a.Auth = account.AuthOAuth
 	}
-	a.Legacy = ""
-	if err := fillPlatform(cfg, &a); err != nil {
-		return err
-	}
 	if err := checkAccount(cfg, resolved(cfg, a.Business())); err != nil {
 		return err
 	}
-	if p, _ := pluginOf(cfg, a.Plugin); a.Auth == account.AuthOAuth && p.executor == "openai" {
+	if p, _ := platforms[a.Platform]; a.Auth == account.AuthOAuth && p.executor == "openai" {
 		c = openai.FillCredential(c)
 	}
 	a.Enabled = true
 	return st.AddAccount(ctx, a, c)
 }
-
-// fillPlatform 补号 a 的插件和平台：没写插件、写了平台时用适用这个平台的插件（一个平台可以有几个插件：几个时报错，要写插件）；
-// 插件只适用一个平台、号没写平台时记它。
-func fillPlatform(cfg *config.Config, a *store.Account) error {
-	if a.Plugin == "" && a.Platform != "" {
-		var hit []string
-		for _, id := range pluginIDs(cfg) {
-			names, err := applicable(cfg, id)
-			if err != nil {
-				return err
-			}
-			if slices.Contains(names, a.Platform) {
-				hit = append(hit, id)
-			}
-		}
-		switch len(hit) {
-		case 0:
-			return fmt.Errorf("没有适用平台 %s 的插件", a.Platform)
-		case 1:
-			a.Plugin = hit[0]
-		default:
-			return fmt.Errorf("平台 %s 有几个插件（%s），请写插件", a.Platform, strings.Join(hit, "、"))
-		}
-	}
-	if _, ok := pluginOf(cfg, a.Plugin); ok && a.Platform == "" {
-		names, err := applicable(cfg, a.Plugin)
-		if err != nil {
-			return err
-		}
-		if len(names) == 1 {
-			a.Platform = names[0]
-		}
-	}
-	return nil
-}
-
-// ErrFixed 是改号时动了建号后不能改的项（插件、认证方式）。
-var ErrFixed = errors.New("插件和认证方式建号后不能改（要换就删号重加）")
 
 // UpdateAccount 改号的设置（rosetta account set 和管理网页的“设置”用它）：先把改动叠到号现在的值上，
 // 和加号同一套检查（checkAccount），过了才写进数据库。号没有时返回 store.ErrNotFound。
@@ -326,7 +268,7 @@ func UpdateAccount(ctx context.Context, st store.Store, cfg *config.Config, id s
 	return st.UpdateAccount(ctx, id, ch)
 }
 
-// changed 是号 id 叠上改动 ch 以后的样子（不写库）。号没有时返回 store.ErrNotFound；没迁移的号报错。
+// changed 是号 id 叠上改动 ch 以后的样子（不写库）。号没有时返回 store.ErrNotFound。
 func changed(ctx context.Context, st store.Store, id string, ch store.AccountChange) (store.Account, error) {
 	accts, err := st.Accounts(ctx)
 	if err != nil {
@@ -337,13 +279,10 @@ func changed(ctx context.Context, st store.Store, id string, ch store.AccountCha
 		return store.Account{}, fmt.Errorf("号 %s：%w", id, store.ErrNotFound)
 	}
 	a := accts[i]
-	if a.Plugin == "" {
-		return store.Account{}, fmt.Errorf("号 %s 还没迁移成插件：先跑 rosetta migrate <配置目录>", id)
-	}
 	for _, f := range []struct {
 		dst *string
 		src *string
-	}{{&a.Note, ch.Note}, {&a.Proxy, ch.Proxy}, {&a.BaseURL, ch.BaseURL}, {&a.Format, ch.Format}, {&a.Platform, ch.Platform},
+	}{{&a.Note, ch.Note}, {&a.Proxy, ch.Proxy}, {&a.BaseURL, ch.BaseURL}, {&a.Format, ch.Format},
 		{&a.Options, ch.Options}} {
 		if f.src != nil {
 			*f.dst = *f.src
@@ -358,12 +297,13 @@ func changed(ctx context.Context, st store.Store, id string, ch store.AccountCha
 	return a, nil
 }
 
-// LoadConfig 读一次配置目录（命令行用）：rosetta.yaml 能解析，每个插件的插件设置能按插件的转换器加载、校验。
+// LoadConfig 读一次配置目录（命令行用）：rosetta.yaml 能解析，每个平台的平台设置能按平台的转换器加载、校验。
 func LoadConfig(dir string) (*config.Config, error) {
-	if registryErr != nil {
-		return nil, registryErr
-	}
-	cfg, err := config.Load(dir, Wiring)
+	return checkedConfig(config.Load(dir, Wiring))
+}
+
+// checkedConfig 给读好的配置加上组装根的检查（checkOptions，和热加载用的是同一个）。
+func checkedConfig(cfg *config.Config, err error) (*config.Config, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -371,4 +311,30 @@ func LoadConfig(dir string) (*config.Config, error) {
 		return nil, err
 	}
 	return cfg, nil
+}
+
+// CheckConverted 给离线转换用：还没换上的 rosetta.yaml（内容 text）和数据库 database 能不能直接用。
+// 配置同 LoadConfig（资源从 dir 读，含入口冲突）；账号同 checkFields，停用的也查，有问题的号一次列全。
+// 只查设置，不查凭据：要重新登录的号照样能转换。
+func CheckConverted(ctx context.Context, dir string, text []byte, database string) error {
+	cfg, err := checkedConfig(config.LoadText(dir, text, Wiring))
+	if err != nil {
+		return fmt.Errorf("转换后的配置加载不了：%w", err)
+	}
+	st, err := sqlite.Open(ctx, database)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = st.Close() }()
+	accts, err := st.Accounts(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, a := range accts {
+		for _, p := range checkFields(cfg, resolved(cfg, a.Business())) {
+			errs = append(errs, fmt.Errorf("账号 %s（平台 %s）的 %s：%s", a.ID, a.Platform, p.Field, p.Message))
+		}
+	}
+	return errors.Join(errs...)
 }

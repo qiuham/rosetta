@@ -24,7 +24,7 @@ async function open() {
   return { b: await chromium.connectOverCDP(`http://127.0.0.1:${cdp}`), p }
 }
 
-const pages = [["dashboard", "/"], ["accounts", "/accounts"], ["plugins", "/plugins"], ["requests", "/requests"]]
+const pages = [["dashboard", "/"], ["accounts", "/accounts"], ["settings", "/settings"], ["requests", "/requests"]]
 const { b, p } = await open()
 try {
   const ctx = b.contexts()[0] ?? await b.newContext()

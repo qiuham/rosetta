@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/llm/toolname"
@@ -35,7 +35,7 @@ func parseError(status int, body []byte) ir.ErrorInfo {
 		msg = strings.TrimSpace(toolname.Truncate(string(body), 500))
 	}
 	if msg == "" {
-		msg = "上游回 " + strconv.Itoa(status) + " " + plugin.StatusText(status)
+		msg = "上游回 " + strconv.Itoa(status) + " " + convert.StatusText(status)
 	}
 	return ir.ErrorInfo{Status: status, Type: typ, Message: msg}
 }

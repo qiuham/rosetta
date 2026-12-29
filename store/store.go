@@ -23,7 +23,7 @@ type Store interface {
 	// 服务每个请求查一次，变了才重读账号和 key（RosterLoader）并重拼快照。
 	Revision(ctx context.Context) (int64, error)
 
-	// AddAccount 在一个事务里加账号和它的凭据。编号已有时返回 ErrExists。
+	// AddAccount 在一个事务里加账号和它的凭据。平台必填；编号已有时返回 ErrExists。
 	AddAccount(ctx context.Context, a Account, c Credential) error
 	// DeleteAccount 删账号，连同它的凭据、冷却、模型清单、用量。没有时返回 ErrNotFound。
 	DeleteAccount(ctx context.Context, id string) error
@@ -54,17 +54,9 @@ type Store interface {
 	// 不加 Version（和 SaveProjectID 一样，不跟刷新令牌抢）。例子：Claude 订阅号第一次用时生成 device_id、从官方接口取到
 	// 账号编号、邮箱、组织后写回。账号没有时返回 ErrNotFound。
 	SaveClientIdentity(ctx context.Context, account string, id ClientIdentity) error
-	// UpdateAccount 改号的设置（ch 里非 nil 的项；插件和认证方式不能改），修订号加一。账号没有时返回 ErrNotFound。
+	// UpdateAccount 改号的设置（ch 里非 nil 的项；平台和认证方式不能改），修订号加一。账号没有时返回 ErrNotFound。
 	// 管理网页的“设置”和 rosetta account set 用它。
 	UpdateAccount(ctx context.Context, id string, ch AccountChange) error
-	// MigrateAccount 给迁移前的号（Plugin 为空）写上插件和 ch 里的设置，清掉 Legacy，修订号加一。
-	// 号已经有插件时返回错误（插件建号后不能改）；没有时返回 ErrNotFound。rosetta migrate 用它。
-	MigrateAccount(ctx context.Context, id, plugin string, ch AccountChange) error
-	// MigratePlugins 把号和请求记录里的插件按 m.Rename 改名（旧值 → 新值，例插件类型 openai → 插件编号 p_3f9a2c），
-	// 给没写平台的号按 m.Platforms（插件 → 它唯一的平台）写上平台，给没写平台的请求记录补上平台（号还在的照号，
-	// 号删了的照插件唯一的平台）。一个事务；改了号时修订号加一。重复跑不改东西。rosetta 启动时跑（插件编号在插件目录里，
-	// 表结构的迁移拿不到）。
-	MigratePlugins(ctx context.Context, m PluginMigration) error
 	// SetAccountIdentity 改账号层的身份覆盖（Account.Identity，整个换；nil 或空表示都用自动的值），修订号加一。
 	// 账号没有时返回 ErrNotFound。管理网页第 3 步的表单用它。
 	SetAccountIdentity(ctx context.Context, id string, identity map[string]string) error
@@ -74,15 +66,18 @@ type Store interface {
 	// SetAccountEnabled 启用或停用账号，修订号加一。停用时写原因（Account.DisabledReason）；启用时清掉原因。
 	// 账号没有时返回 ErrNotFound。冷却不在这里撤：启用的命令和管理接口用 EnableAccount（一起撤冷却）。
 	SetAccountEnabled(ctx context.Context, id string, enabled bool, reason string) error
+	// DisableAccount 停用世代是 gen 的账号，写原因，修订号加一。上游说号被停用时用它：请求发出以后号可能删了又加，
+	// 世代对不上（或账号没有）时什么都不改，返回 ErrNotFound。gen 为 0 表示不指定。
+	DisableAccount(ctx context.Context, id string, gen uint64, reason string) error
 
-	// RoutingRules 是全部模型路由规则，按 SortOrder、ID 排序；每条带按 Tier、Seq 排好的目标。
+	// RoutingRules 是全部模型路由规则，按 Position、ID 排序。
 	RoutingRules(ctx context.Context) ([]RoutingRule, error)
-	// SaveRoutingRule 新增或改写一条路由规则连同它的目标（一个事务），修订号加一。
-	// ID 为 0 时新增并把新编号写回；改改写不存在的编号回 ErrNotFound。Pattern 为空或重复时回错。
+	// SaveRoutingRule 补默认值、查写法（RoutingRule.Normalize）以后新增或改写一条路由规则，修订号加一。
+	// ID 为 0 时新增并把新编号写回；改写不存在的编号回 ErrNotFound，Pattern 重复回 ErrExists。
 	SaveRoutingRule(ctx context.Context, r *RoutingRule) error
 	// DeleteRoutingRule 删一条路由规则，修订号加一。没有时返回 ErrNotFound。
 	DeleteRoutingRule(ctx context.Context, id int64) error
-	// ReorderRoutingRules 按 ids 的先后写规则 SortOrder（0 起），修订号加一；ids 必须是现在全部规则的编号，否则回 ErrNotFound。
+	// ReorderRoutingRules 按 ids 的先后写规则的 Position（0 起），修订号加一；ids 必须是现在全部规则的编号，否则回 ErrNotFound。
 	ReorderRoutingRules(ctx context.Context, ids []int64) error
 
 	// AddKey 加客户端 key。名字或 sha256 已有时返回 ErrExists；k.User 不存在时返回 ErrNotFound。
@@ -125,11 +120,11 @@ type Store interface {
 	// User 不是 user 时不删，返回这一行和 forbidden=true（计划 5.4 第 7 条，照 CPA/sub2api）。
 	TakeOAuthLogin(ctx context.Context, state, user string, now time.Time) (l *OAuthLogin, forbidden bool, err error)
 
-	// SaveCooldown 记下一个账号（或账号的某个模型）的冷却，盖掉它以前的那条。
+	// SaveCooldown 记下一个账号（或账号的某个模型）的冷却，盖掉它以前的那条。账号没有、或 c.Gen 对不上时不写，返回 ErrNotFound。
 	SaveCooldown(ctx context.Context, c Cooldown) error
 	// ClearCooldowns 删掉一个账号的全部冷却（账号级和所有模型级）；没有时也不报错。
-	ClearCooldowns(ctx context.Context, account string) error
-	// Cooldowns 是 now 时还没到期的冷却，按账号编号、模型排序。
+	ClearCooldowns(ctx context.Context, account string, gen uint64) error
+	// Cooldowns 是 now 时还没到期的冷却（带账号的世代），按账号编号、模型排序。
 	Cooldowns(ctx context.Context, now time.Time) ([]Cooldown, error)
 
 	// SaveAccountModels 记下一个账号的模型清单。
@@ -137,18 +132,18 @@ type Store interface {
 	// AccountModels 是全部号的模型清单，按号的名字排序。
 	AccountModels(ctx context.Context) ([]AccountModels, error)
 
-	// SaveUsage 记下用量。每个账号每个窗口（Scope、Minutes）只留最新的一行（SeenAt 最晚的）；账号已删的那几行跳过。
+	// SaveUsage 记下用量。每个账号每个窗口（Scope、Minutes）只留最新的一行（SeenAt 最晚的）；账号已删或世代不符的行跳过。
 	SaveUsage(ctx context.Context, us []Usage) error
 	// Usage 是全部账号每个窗口的最新用量，按账号编号、Scope、窗口长度排序。
 	Usage(ctx context.Context) ([]Usage, error)
 
 	// SaveCredits 记下几个账号的重置卡、账户余额（业务包从回复里读到的、查到的）。CardsAt 为零的不改卡，BalanceAt 为零的不改余额；
-	// 比已存的旧的不改；账号已删的跳过。
+	// 比已存的旧的不改；账号已删、Gen 对不上的跳过。
 	SaveCredits(ctx context.Context, cs []Credits) error
 	// Credits 是全部账号存下的重置卡、账户余额，按账号编号排序。没存过的账号不在里面。
 	Credits(ctx context.Context) ([]Credits, error)
 
-	// SavePlans 记下几个账号的订阅套餐（业务包从回复里读到的）。每个账号只留一行；比已存的旧的不改；账号已删的跳过。
+	// SavePlans 记下几个账号的订阅套餐（业务包从回复里读到的）。每个账号只留一行；比已存的旧的不改；账号已删、Gen 对不上的跳过。
 	SavePlans(ctx context.Context, ps []Plan) error
 	// Plans 是全部账号存下的订阅套餐，按账号编号排序。没存过的账号不在里面。
 	Plans(ctx context.Context) ([]Plan, error)
@@ -176,19 +171,17 @@ var (
 )
 
 // Account 是一个号：一个号一份完整配置（用户 11-26 定）。各字段的意思见 account.Account；这里存的是号自己写的值
-// （BaseURL 空表示用上层的，不是生效的地址）。插件和认证方式建号后不能改。
+// （BaseURL 空表示用上层的，不是生效的地址）。平台和认证方式建号后不能改。
 type Account struct {
-	ID       string       // 号的名字，例如 cx01
-	Plugin   string       // 插件名，例 openai；迁移前的号为空（见 Legacy）
-	Auth     account.Auth // 认证方式；加号时空串当作 oauth（以前的号都是 oauth）
-	Note     string       // 备注，只给人看，例“张三的 Max 号”
-	Proxy    string       // 这个号所有请求走的代理；空表示不走
-	BaseURL  string       // 号自己写的地址；空表示用插件设置的或插件的默认地址
-	Format   string       // 几种格式的插件（例 deepseek）的号的格式（claude、responses 或 chat）；别的插件为空
-	Platform string       // 号属于插件的哪个平台，例 deepseek；插件只有一个平台时可以为空
-	Options  string       // 号的设置（第 3 层选项，YAML 或 JSON 文本）；空表示不改上层的
-	// Legacy 是迁移前的号属于的上游名（表结构第 11 版以前的 accounts.upstream）。rosetta migrate 按它换成插件后清空。
-	Legacy    string
+	Gen       uint64            // 数据库为新账号分配的世代，重建同名账号不复用。
+	ID        string            // 号的名字，例如 cx01
+	Platform  string            // 平台名，例 openai；必填
+	Auth      account.Auth      // 认证方式；加号时空串当作 oauth（以前的号都是 oauth）
+	Note      string            // 备注，只给人看，例“张三的 Max 号”
+	Proxy     string            // 这个号所有请求走的代理；空表示不走
+	BaseURL   string            // 号自己写的地址；空表示用平台设置的或平台的默认地址
+	Format    string            // 几种格式的平台（例 deepseek）的号的格式（claude、responses 或 chat）；别的平台为空
+	Options   string            // 号的设置（第 3 层选项，YAML 或 JSON 文本）；空表示不改上层的
 	Headers   map[string]string // 这个号自己的请求头；值为空串表示不发
 	Identity  map[string]string // 账号层对官方客户端身份的覆盖（见 account.Account.Identity）；nil 表示都用自动的值
 	Enabled   bool              // 为假时不挑这个号
@@ -208,18 +201,17 @@ func (a Account) Paused() bool { return !a.Enabled && a.DisabledReason == Reason
 
 // Business 是业务各包用的样子（account.Account）。地址是号自己写的（空表示用上层的），组装根再补成生效的。
 func (a Account) Business() account.Account {
-	return account.Account{ID: a.ID, Plugin: a.Plugin, Auth: a.Auth, Format: a.Format, Platform: a.Platform, BaseURL: a.BaseURL,
-		Proxy: a.Proxy, Options: a.Options, Headers: a.Headers, Identity: a.Identity, Gen: uint64(a.CreatedAt.UnixMilli()),
+	return account.Account{ID: a.ID, Platform: a.Platform, Auth: a.Auth, Format: a.Format, BaseURL: a.BaseURL,
+		Proxy: a.Proxy, Options: a.Options, Headers: a.Headers, Identity: a.Identity, Gen: a.Gen,
 		MaxConcurrency: a.MaxConcurrency, Paused: a.Paused(), DisableCooling: a.DisableCooling}
 }
 
-// AccountChange 是 UpdateAccount 要改的项：nil 的不改。插件和认证方式不在这里（建号后不能改）。
+// AccountChange 是 UpdateAccount 要改的项：nil 的不改。平台和认证方式不在这里（建号后不能改）。
 type AccountChange struct {
 	Note           *string
 	Proxy          *string
 	BaseURL        *string
 	Format         *string
-	Platform       *string
 	Options        *string
 	Headers        *map[string]string // 整个换；空映射表示没有
 	DisableCooling *bool
@@ -252,7 +244,7 @@ const (
 // OAuthLogin 是一次还没完成的网页 OAuth 登录（admin/oauth.go）；一次登录在库里存一行，不放内存（plan-web-v2 5.1/5.6）。
 type OAuthLogin struct {
 	State     string // 32 个随机字节的 base64url；login 请求带过去的 state
-	Plugin    string
+	Platform  string
 	Account   string
 	Relogin   bool
 	Verifier  string // PKCE 的 verifier
@@ -271,7 +263,7 @@ type Key struct {
 	CreatedAt time.Time
 }
 
-// UnassignedUser 是迁移时建的用户：表结构第 2 版以前就有的 key 都归它，管理员再用 rosetta key set --user 分给各人。
+// UnassignedUser 是以前迁移建的用户：没有主人的旧 key 都归它，管理员再用 rosetta key set --user 分给各人。
 const UnassignedUser = "unassigned"
 
 // User 是一个用户：key 的主人。Admin 为真的用户能用用户名加密码登录管理网页。
@@ -305,6 +297,7 @@ type Session struct {
 // Cooldown 是一条冷却。Model 为空是整个账号；非空只冷却这个路由键（模型）。Level 是连续退避的级数（0 表示不是退避）。
 type Cooldown struct {
 	Account string
+	Gen     uint64 // 账号的世代：写入时校验号未被重建，0 表示不指定；读回时总有
 	Model   string
 	Until   time.Time
 	Reason  string // 例如 window_exhausted
@@ -314,6 +307,7 @@ type Cooldown struct {
 
 // AccountModels 是一个账号的模型清单。
 type AccountModels struct {
+	Gen       uint64 // 写入时校验号未被重建；0 表示不指定。
 	Account   string
 	Models    json.RawMessage // 清单的 JSON，由使用方编码；本包不解析
 	FetchedAt time.Time       // 上次拉成功的时刻
@@ -325,7 +319,7 @@ type Card struct {
 	ID        string    // 上游的卡编号（用卡时要它）
 	Left      int       // 还能用几次
 	ExpiresAt time.Time // 到期时刻；零值表示不知道
-	Source    string    // 来源平台（号的插件）：anthropic、openai
+	Source    string    // 来源平台：anthropic、openai
 }
 
 // Credits 是一个账号的重置卡（订阅号）和账户余额（有余额接口的 API key 号，v4-billing）。卡按“先用哪张”排（转换器排好的）。
@@ -333,6 +327,7 @@ type Card struct {
 // 例：{Account: "cc01", Cards: [g1], CardsAt: 10:02}；{Account: "ds01", Balance: 23.5, HasBalance: true, Currency: "CNY", BalanceAt: 10:03}。
 type Credits struct {
 	Account    string
+	Gen        uint64 // 写入时校验号未被重建；0 表示不指定。读回时不填
 	Cards      []Card
 	CardsAt    time.Time // 卡是哪个时刻的回复里看到的；零值表示不知道（没查过卡）
 	Balance    float64   // API key 号的账户余额
@@ -341,29 +336,13 @@ type Credits struct {
 	BalanceAt  time.Time // 余额是哪个时刻看到的；零值表示不知道
 }
 
-// Plan 是一个账号的订阅套餐（名字暂定，v4-plans）：插件认出的显示名。订阅到期时刻在凭据里（Credential.SubscriptionUntil）。
+// Plan 是一个账号的订阅套餐（名字暂定，v4-plans）：执行器认出的显示名。订阅到期时刻在凭据里（Credential.SubscriptionUntil）。
 // 例：{Account: "cc01", Name: "Max 20x", SeenAt: 10:02}。
 type Plan struct {
 	Account string
+	Gen     uint64    // 写入时校验号未被重建；0 表示不指定。读回时不填
 	Name    string    // 显示名，例 Max 20x、Pro 5x、Ultra
 	SeenAt  time.Time // 哪个时刻的回复里看到的
-}
-
-// PluginMigration 是 MigratePlugins 的做法。
-type PluginMigration struct {
-	Rename    map[string]string // 插件旧值 → 新值
-	Platforms map[string]string // 插件（新值）→ 它唯一的平台；几个平台的插件不写
-	// Retired 是退役的插件（程序里已经没有这个类型，例 compatible，v5-deepseek）的号的去向，按顺序做。
-	Retired []RetiredPlugin
-}
-
-// RetiredPlugin 是一个退役插件的号的去向：插件是 From 的号，平台在 To 里的改挂 To[平台]（设置都在号上，照搬；请求记录跟着改）；
-// 别的平台的号停用，原因 Reason（已停用的不动）。重复跑不改东西。
-// 例：{From: "p_a00004", To: {"deepseek": "p_b00005"}, Reason: "暂无插件"}。
-type RetiredPlugin struct {
-	From   string
-	To     map[string]string // 平台 → 插件编号
-	Reason string
 }
 
 // RequestRecord 是一个请求的记录。不含请求和回复的内容，不含令牌。
@@ -375,7 +354,6 @@ type RequestRecord struct {
 	User      string // 请求当时 key 的主人（快照：key 后来改归别人也不变）
 	Harness   string // 发请求的客户端（客户端目录里的名字，例 claude_code）；认不出、或不是客户端发的（测试连接）是空串
 	Model     string
-	Plugin    string // 最后一次尝试的号的插件编号；没尝试时为空
 	Platform  string // 最后一次尝试的号的平台（例 deepseek）；没尝试时为空
 	Account   string // 最后一次尝试的账号；没尝试时为空
 	Attempts  int
@@ -398,7 +376,7 @@ type RequestRecord struct {
 	FirstTokenMS *int64
 }
 
-// Tokens 是 token 数，各插件从上游回复的用量换算成这一套口径（暂定名）。
+// Tokens 是 token 数，各转换器从上游回复的用量换算成这一套口径（暂定名）。
 // 例：Claude 回 input_tokens 8000、cache_read_input_tokens 90000、cache_creation_input_tokens 2000、output_tokens 500
 // → {Input 8000, CacheRead 90000, CacheWrite 2000, Output 500}。
 type Tokens struct {

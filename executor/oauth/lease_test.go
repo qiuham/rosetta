@@ -68,7 +68,7 @@ func TestRefreshLeaseAcrossProcesses(t *testing.T) {
 			ctx := context.Background()
 			oldDB, newDB := openShared(t)
 			acct := cred.Account{ID: "cx01"}
-			if err := oldDB.AddAccount(ctx, store.Account{ID: acct.ID, Plugin: "openai", Auth: cred.AuthOAuth, Enabled: true},
+			if err := oldDB.AddAccount(ctx, store.Account{ID: acct.ID, Platform: "openai", Auth: cred.AuthOAuth, Enabled: true},
 				store.Credential{AccessToken: "test-access-0", RefreshToken: "test-refresh-0", ExpiresAt: time.Now().Add(time.Minute),
 					State: store.StateOK}); err != nil {
 				t.Fatal(err)

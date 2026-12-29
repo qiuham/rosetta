@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// TestPlanEndpoint（v4-plans）：没查过额度时号的 plan 是空串、plan_at 是 null；查过以后是插件认出的显示名（假上游 plan_type plus → Plus）。
+// TestPlanEndpoint（v4-plans）：没查过额度时号的 plan 是空串、plan_at 是 null；查过以后是认出的显示名（假上游 plan_type plus → Plus）。
 func TestPlanEndpoint(t *testing.T) {
 	e := newEnv(t, nil)
 	if _, b := e.do(http.MethodGet, "/api/accounts", e.admin, ""); !strings.Contains(b, `"plan":"","plan_at":null`) {

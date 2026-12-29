@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"testing"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/testkit/perfcap"
 )
 
@@ -12,8 +12,8 @@ import (
 func TestUsageMeters(t *testing.T) {
 	a, b := Usage{Input: 1, CacheRead: 2, CacheWrite: 3, Output: 4}, Usage{Input: 10, CacheRead: 20, CacheWrite: 30, Output: 40}
 	got := fmt.Sprint(UsageMeters(nil, []Event{{Kind: EvMessageStart}, {Kind: EvMessageDelta, Usage: &a}, {Kind: EvMessageStop, Usage: &b}}))
-	want := fmt.Sprint([]plugin.Meter{{Name: MeterInput, Value: 10, Scope: plugin.PerRequest}, {Name: MeterCacheRead, Value: 20, Scope: plugin.PerRequest},
-		{Name: MeterCacheWrite, Value: 30, Scope: plugin.PerRequest}, {Name: MeterOutput, Value: 40, Scope: plugin.PerRequest}})
+	want := fmt.Sprint([]convert.Meter{{Name: MeterInput, Value: 10, Scope: convert.PerRequest}, {Name: MeterCacheRead, Value: 20, Scope: convert.PerRequest},
+		{Name: MeterCacheWrite, Value: 30, Scope: convert.PerRequest}, {Name: MeterOutput, Value: 40, Scope: convert.PerRequest}})
 	if got != want {
 		t.Fatalf("得到 %s\n要   %s", got, want)
 	}
@@ -29,7 +29,7 @@ func TestUsageMetersAllocs(t *testing.T) {
 	}
 	u := Usage{Input: 1, CacheRead: 2, CacheWrite: 3, Output: 4}
 	evs := []Event{{Kind: EvBlockDelta}, {Kind: EvMessageDelta, Usage: &u}}
-	buf := make([]plugin.Meter, 0, 8)
+	buf := make([]convert.Meter, 0, 8)
 	if n := testing.AllocsPerRun(100, func() { _ = UsageMeters(buf[:0], evs) }); n != 0 {
 		t.Fatalf("交 token 计量分配 %.0f 次，要 0", n)
 	}

@@ -21,7 +21,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // Row 是错误表的一行（YAML：{status: 429, code: usage_limit_reached, signal: usage_limit}）。
@@ -126,11 +126,11 @@ type Facts struct {
 	BackoffBase time.Duration // 查到的那一行的 backoff_base；0 用预设默认值
 	BackoffMax  time.Duration // 查到的那一行的 backoff_max；0 用预设默认值
 	Code        string        // 查到的错误码（例：TOS_VIOLATION），预设写进原因
-	Marks       []string      // 这次尝试带着的重试标记（plugin.Attempt.Marks），例：已经刷新过凭据
+	Marks       []string      // 这次尝试带着的重试标记（convert.Attempt.Marks），例：已经刷新过凭据
 }
 
 // Preset 是一个信号预设：按事实给出信号。
-type Preset func(f Facts) plugin.Signal
+type Preset func(f Facts) convert.Signal
 
 // Table 是加载好的错误表。
 type Table struct {
@@ -209,11 +209,11 @@ func (t *Table) LookupCode(status int, code string) Row {
 }
 
 // Signal 查表并用预设算出信号（行的 cooldown、错误码交给预设）。查不到时 ok 为 false（转换器用自己的默认，通常是 Return）。
-func (t *Table) Signal(status int, code string, presets map[string]Preset, f Facts) (plugin.Signal, bool) {
+func (t *Table) Signal(status int, code string, presets map[string]Preset, f Facts) (convert.Signal, bool) {
 	r := t.Lookup(status, code)
 	p, ok := presets[r.Signal]
 	if r.Signal == "" || !ok {
-		return plugin.Signal{}, false
+		return convert.Signal{}, false
 	}
 	if f.Cooldown == 0 {
 		f.Cooldown = time.Duration(r.Cooldown) * time.Second

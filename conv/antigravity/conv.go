@@ -10,19 +10,20 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/llm/reg"
+	"rosetta/sdk/llm/reg/icon"
 	"rosetta/sdk/llm/session"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
 // Name 是这个上游转换器的实现名（快照里节点的 Converter）。
 const Name = "antigravity"
 
-// AttrProject 是节点属性里项目编号的名字。业务包的凭据给（plugin.Credential.Attrs），第一次用这个号时开通得到
+// AttrProject 是节点属性里项目编号的名字。业务包的凭据给（convert.Credential.Attrs），第一次用这个号时开通得到
 // （loadCodeAssist 的 cloudaicompanionProject；agy 样本里订阅号是 aicode-consumers）。
 const AttrProject = "project"
 
@@ -77,6 +78,9 @@ func (o *Options) Validate() error {
 		errs = append(errs, err)
 	}
 	if err := o.Common.Validate(Presets); err != nil {
+		errs = append(errs, err)
+	}
+	if err := o.ValidateParams(nil); err != nil { // 生成参数取模型目录的值，不发 params
 		errs = append(errs, err)
 	}
 	if err := o.CheckFixed(fixed); err != nil {
@@ -136,17 +140,17 @@ var Presets = llm.Presets(llm.PresetUsageLimit, llm.PresetUsageWindow, llm.Prese
 	llm.PresetCredentialInvalid, llm.PresetReturn, llm.PresetCooldown, llm.PresetCooldownBackoff, llm.PresetModelMissing,
 	llm.PresetDisable)
 
-// Converter 是 Antigravity 上游转换器，实现 plugin.Upstream[ir.Request, ir.Event]。零值可用。
+// Converter 是 Antigravity 上游转换器，实现 convert.Upstream[ir.Request, ir.Event]。零值可用。
 type Converter struct{}
 
-// Plugin 是 antigravity 转换器所属的插件名。
-const Plugin = "google"
+// PlatformName 是 antigravity 转换器所属的平台名。
+const PlatformName = "google"
 
-// GooglePlugin 是插件 google 的元数据（约定见 rosetta/sdk/llm/reg）：适用平台 Antigravity（平台目录里的）。
-var GooglePlugin = reg.Plugin{Name: Plugin, Title: "Google", Version: "1.0.0", Client: "agy", StartMap: startMap, Order: -10,
-	Platforms: []string{"antigravity"}}
+// Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。颜色照 sub2api（frontend/src/components/admin/channel/types.ts 的 purple）。
+var Platform = reg.Platform{Name: PlatformName, Title: "Google", Client: "antigravity_cli", StartMap: startMap, Order: -10,
+	Icon: icon.Antigravity, Color: "#a855f7"}
 
-// startMap 是号还没拉到模型清单时推荐的映射起点（reg.Plugin.StartMap）：照 sub2api 的 DefaultAntigravityModelMapping
+// startMap 是号还没拉到模型清单时推荐的映射起点（reg.Platform.StartMap）：照 sub2api 的 DefaultAntigravityModelMapping
 // （backend/internal/domain/constants.go 第 112 到 191 行），只取 Claude、Gemini 两部分里真正换名的条目
 // （原名对原名的白名单条目不要：rosetta 不写映射就原名发）。gemini-pro-agent 是 sub2api 的 AntigravityGemini31ProAgentModel。
 var startMap = map[string]string{
@@ -173,18 +177,19 @@ var startMap = map[string]string{
 
 // Antigravity 是 antigravity 转换器的登记（约定见 rosetta/sdk/llm/reg）。只用 HTTP/1.1（agy 连 cloudcode-pa 只报 http/1.1）。
 // 版本号跟 official.yaml 走（结构和版本号照同一份官方样本）。
-var Antigravity = reg.Upstream[Options]{Name: Name, Converter: Converter{}, Defaults: Defaults, Plugin: Plugin, Executor: "google", Auth: reg.OAuth,
-	Fixed: fixed, HTTP1: true, BaseURL: "https://daily-cloudcode-pa.googleapis.com"}
+var Antigravity = reg.Upstream[Options]{Name: Name, Converter: Converter{}, Defaults: Defaults, Platform: PlatformName, Executor: "google", Auth: reg.OAuth,
+	Fixed: fixed, HTTP1: true, BaseURL: "https://daily-cloudcode-pa.googleapis.com",
+	Probe: []string{llm.ClassPlanQuery, llm.ClassQuotaQuery}}
 
-var _ plugin.Upstream[ir.Request, ir.Event] = Converter{}
+var _ convert.Upstream[ir.Request, ir.Event] = Converter{}
 
 // Format 返回 antigravity。
 func (Converter) Format() string { return string(llm.FormatAntigravity) }
 
-// Build 见 plugin.Upstream。照官方 agy 组装（agy.go）：每次尝试从只读的中间值复制一份再改：认形状、按 system_prompt 改系统提示、
+// Build 见 convert.Upstream。照官方 agy 组装（agy.go）：每次尝试从只读的中间值复制一份再改：认形状、按 system_prompt 改系统提示、
 // 换模型名，再生成请求体。起标题（请求类别 title）照 agy 的起标题请求组装（encodeCheckpoint）。
 // 上游只走流式：POST /v1internal:streamGenerateContent?alt=sse。查额度（类别 quota_query）另组装（quota.go），查套餐（plan_query）也是（plan.go）。
-func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+func (Converter) Build(in convert.Input[ir.Request], a *convert.Attempt) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
 	o := opt.Of[Options](a)
 	if o == nil {
 		return nil, nil, errors.New("antigravity：节点没给选项")
@@ -204,13 +209,11 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 		return nil, nil, err
 	}
 	r := mid.Clone()
-	var client plugin.Header
-	orig := ""
+	var client convert.Header
 	if in.Raw != nil {
 		client = in.Raw.Header
-		orig = in.Raw.Header.Get("originator")
 	}
-	tui := ir.Interactive(r, llm.Format(a.ClientFormat), orig, tuiOriginator)
+	tui := ir.Interactive(r, llm.Format(a.ClientFormat), a.Client.Originator, tuiOriginator)
 	r.SessionID = a.StickyKey
 	r.UpstreamSession = session.Upstream(session.Key(a.Caller, a.ClientFormat, a.StickyKey), a.Node)
 	r.Account = a.Node
@@ -230,17 +233,13 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 		if a.Session != nil {
 			x.prev = parseState(a.Session.Data)
 		}
-		mapped := o.MapModel(r.Model)
-		if a.Harness == "agy" { // agy 网关发 base 模型名 + reasoning_effort；别家客户端不改模型名
-			mapped = o.Agy.effortModel(r.Model, mapped, r.Thinking, func(m string) bool { return o.serves(m, a) })
-		}
-		r.Model = mapped
+		r.Model = llm.UpstreamModel(a, &o.Common, r.Model)
 		var err error
 		if body, _, err = encodeRequest(r, project, x); err != nil {
 			return nil, nil, err
 		}
 	}
-	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.Agy.ChatPath,
+	out := &convert.OutRequest{Transport: convert.TransportHTTP, Method: "POST", Path: o.Agy.ChatPath,
 		Header: header(o, client), Body: body, Model: r.Model, UpstreamStream: true, TLS: o.TLS}
 	rd := &reader{dec: decodeStream(r), o: o, id: a.RequestID, created: a.Start.Unix(), now: a.Now, marks: a.Marks}
 	if title {
@@ -249,28 +248,6 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 		rd.state, _ = json.Marshal(x.state)
 	}
 	return out, rd, nil
-}
-
-// serves 报告这个号接不接模型 m：写了模型白名单按白名单；没写按号的模型清单（节点属性 AttrModels）；
-// 拿不到清单（单测、业务包自己造的请求）时算接。
-func (o *Options) serves(m string, a *plugin.Attempt) bool {
-	for _, p := range o.ExcludeModels {
-		if llm.MatchGlob(p, m) {
-			return false
-		}
-	}
-	if len(o.Models) > 0 {
-		for _, p := range o.Models {
-			if llm.MatchGlob(p, m) {
-				return true
-			}
-		}
-		return false
-	}
-	if listed := a.NodeAttrs[llm.AttrModels]; listed != "" {
-		return slices.Contains(strings.Split(listed, ","), m)
-	}
-	return true
 }
 
 // firstUserText 是第一条用户消息的文字（没有粘性键时当会话种子）。
@@ -289,29 +266,33 @@ func firstUserText(r *ir.Request) string {
 	return ""
 }
 
-// header 写请求头，名字、值、先后照选项 agy.headers（默认照 agy 1.5.16：Host、User-Agent、Content-Length、Authorization、
-// Content-Type、Accept-Encoding；样本每个对话请求都一样）。Host、Content-Length 由传输写、Authorization 是凭据（只占位置）；
-// 值里的 {version} 换成 client_version。replace_headers 时不写 User-Agent；客户端转来的头（pass_headers）和 headers 选项
-// 改同名的值，新加的排在最后。
-func header(o *Options, client plugin.Header) plugin.Header {
-	h := make(plugin.Header, 0, len(o.Agy.Headers)+2)
-	for _, f := range o.Agy.Headers {
-		switch {
-		case strings.EqualFold(f.Name, hdrHost), strings.EqualFold(f.Name, hdrLength):
-			h = append(h, plugin.Field{Name: f.Name, Slot: plugin.SlotTransport})
-		case strings.EqualFold(f.Name, hdrAuth):
-			h = append(h, plugin.Field{Name: f.Name, Slot: plugin.SlotRequired})
-		case o.ReplaceHeaders && strings.EqualFold(f.Name, hdrUA):
-		default:
-			h = append(h, plugin.Field{Name: f.Name, Value: strings.ReplaceAll(f.Value, "{version}", o.ClientVersion)})
-		}
+// header 写请求头（样本每个请求都一样）：先摆官方的头，按 agy.header_order 排好，再转客户端的头（pass_headers）、改 headers 选项写的
+// （opt.Base；同名的改值，新加的排在最后）。Host、Content-Length 由传输写、Authorization 是凭据，只占位置。
+// Accept-Encoding: gzip 是 Go 标准库自己加的（agy 是 Go 写的），回复的 gzip 核心解。
+func header(o *Options, client convert.Header) convert.Header {
+	h := make(convert.Header, 0, 8)
+	h = append(h, convert.Field{Name: "Host", Slot: convert.SlotTransport})
+	if !o.ReplaceHeaders {
+		h = append(h, convert.Field{Name: "User-Agent", Value: strings.ReplaceAll(o.Agy.UserAgent, "{version}", o.ClientVersion)})
 	}
+	h = append(h, convert.Field{Name: "Content-Length", Slot: convert.SlotTransport},
+		convert.Field{Name: "Authorization", Slot: convert.SlotRequired},
+		convert.Field{Name: "Content-Type", Value: "application/json"},
+		convert.Field{Name: "Accept-Encoding", Value: "gzip"})
+	rank := func(f convert.Field) int {
+		i := slices.IndexFunc(o.Agy.HeaderOrder, func(n string) bool { return strings.EqualFold(n, f.Name) })
+		if i < 0 {
+			return len(o.Agy.HeaderOrder)
+		}
+		return i
+	}
+	slices.SortStableFunc(h, func(a, b convert.Field) int { return rank(a) - rank(b) })
 	return o.Apply(o.Pass(h, client))
 }
 
 // sideRequest 组装查额度（quota.go）、查套餐（plan.go）的请求。raw 是客户端请求（业务包自己发的可以是 nil），只取它的头。
-func sideRequest(o *Options, raw *plugin.Req, a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
-	var client plugin.Header
+func sideRequest(o *Options, raw *convert.Req, a *convert.Attempt) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
+	var client convert.Header
 	if raw != nil {
 		client = raw.Header
 	}
@@ -334,19 +315,19 @@ type reader struct {
 	id      string // 上游没给回复编号时用请求编号
 	created int64  // 上游没给创建时刻时用收到请求的时刻
 	now     time.Time
-	marks   []string      // 这次尝试带着的重试标记（错误表的预设要看，例：凭据刷新过）
-	hdr     plugin.Header // 回复头（流里失败时读 Retry-After）
-	state   []byte        // 回复读完时交给核心的会话状态（agyState）；nil 表示不记
+	marks   []string       // 这次尝试带着的重试标记（错误表的预设要看，例：凭据刷新过）
+	hdr     convert.Header // 回复头（流里失败时读 Retry-After）
+	state   []byte         // 回复读完时交给核心的会话状态（agyState）；nil 表示不记
 }
 
-// ReadHead 见 plugin.UpstreamReader：回复一律按 SSE 切。
-func (r *reader) ReadHead(_ int, h plugin.Header) plugin.Head {
+// ReadHead 见 convert.UpstreamReader：回复一律按 SSE 切。
+func (r *reader) ReadHead(_ int, h convert.Header) convert.Head {
 	r.hdr = h
-	return plugin.Head{Framer: sse.Framer}
+	return convert.Head{Framer: sse.Framer}
 }
 
-// Feed 见 plugin.UpstreamReader。坏的事件跳过（以前 pipeline 记一条日志后跳过）。
-func (r *reader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+// Feed 见 convert.UpstreamReader。坏的事件跳过（以前 pipeline 记一条日志后跳过）。
+func (r *reader) Feed(ev convert.RawEvent, out *convert.Step[ir.Event]) {
 	evs, err := r.dec.Feed(sse.Of(ev))
 	if err != nil {
 		return
@@ -355,7 +336,7 @@ func (r *reader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 }
 
 // emit 交出事件：消息开始补上游没给的回复编号和创建时刻（以前 pipeline 的 stamp）；流里失败时带上失败和信号。
-func (r *reader) emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
+func (r *reader) emit(evs []ir.Event, out *convert.Step[ir.Event]) {
 	ir.FillMessage(evs, r.id, r.created)
 	out.Events = append(out.Events, evs...)
 	out.Flush = ir.HasContent(evs)
@@ -367,8 +348,8 @@ func (r *reader) emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
 	}
 }
 
-// Finish 见 plugin.UpstreamReader：补 message_delta（停止原因、最后一次的用量）和 message_stop；回复完整时交出会话状态。
-func (r *reader) Finish(out *plugin.Step[ir.Event]) bool {
+// Finish 见 convert.UpstreamReader：补 message_delta（停止原因、最后一次的用量）和 message_stop；回复完整时交出会话状态。
+func (r *reader) Finish(out *convert.Step[ir.Event]) bool {
 	evs, complete := r.dec.Finish()
 	r.emit(evs, out)
 	if complete && r.state != nil {
@@ -377,7 +358,7 @@ func (r *reader) Finish(out *plugin.Step[ir.Event]) bool {
 	return complete
 }
 
-// Classify 见 plugin.UpstreamReader。
-func (r *reader) Classify(e *plugin.ErrReply) plugin.Verdict {
-	return plugin.Verdict{Signal: classify(e.Status, e.Header, e.Body, r.o, r.now, r.marks), Failure: parseError(e.Status, e.Body).Failure()}
+// Classify 见 convert.UpstreamReader。
+func (r *reader) Classify(e *convert.ErrReply) convert.Verdict {
+	return convert.Verdict{Signal: classify(e.Status, e.Header, e.Body, r.o, r.now, r.marks), Failure: parseError(e.Status, e.Body).Failure()}
 }

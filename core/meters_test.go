@@ -51,7 +51,7 @@ func meterServer(t *testing.T, n int, rep Reporter) http.Handler {
 		Upstreams: map[string]Upstream[int, int]{"conv": meterUp{n: n}}, Callers: anyCaller{}, Credentials: tokenCreds{}, Reporter: rep,
 		HTTPClient: func(Endpoint) *http.Client { return &http.Client{Transport: memUp{}} }})
 	if err := s.Apply(&Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
-		Nodes: []Node{{ID: "a", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: "http://up.invalid"}}}}); err != nil {
+		Nodes: []Node{{ID: "a", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: "http://up.invalid"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	return s.Handler()

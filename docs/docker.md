@@ -8,10 +8,9 @@
 | 推 `v*` 标签（例 `v0.1.0`） | `0.1.0`、`latest` |
 
 推 `v*` 标签时还会建 GitHub Release（`.github/workflows/release.yml`）：Linux、macOS（amd64、arm64）的程序包和校验和。Windows 不支持：主进程交接监听套接字用的是 Unix 的系统调用。
-程序包里的程序不带 Go，装插件、改插件要重新编译的，用镜像或从源码跑。
 
-镜像里有：rosetta 程序（`/usr/local/bin/rosetta`）、带管理网页的源码（`/opt/rosetta/src`）、和 `go.mod` 同版本的 Go。
-带 Go 和源码是因为装插件、改插件时 rosetta 要重新编译自己（docs/compile.md）。容器以用户 `rosetta`（uid 10001）运行，配置目录是 `/data`。
+运行镜像只带程序和系统运行依赖，转换器和网页已编进程序。
+容器以用户 `rosetta`（uid 10001）运行，配置目录是 `/data`。
 
 ## 第一次部署
 
@@ -71,14 +70,7 @@ curl -fsSL https://raw.githubusercontent.com/qiuham/rosetta/main/deploy/docker-d
 docker compose pull && docker compose up -d
 ```
 
-换镜像会重启容器，正在跑的流会断。只改插件时不用换镜像：在管理网页上装、改插件，rosetta 在容器里编好以后自己换工作进程，不断流。
-
-## 注意
-
-- 小机器（2 核、2 GB 内存）把 `compile.jobs` 设成 1。第一次编译（缓存是空的）约 2 分钟，最高约 600 MB 内存（11-27 在本机按镜像的目录布局量的）。
-  内存紧时给机器加交换空间，不然编译可能被系统杀掉；编译失败只记日志，接着用现在的程序。
-- 编译工作区、构建缓存、模块缓存都在 `/data` 里（`/data/.build`、`/data/.cache`），重建容器不丢，不用每次冷编译。
-- 第一次编译要下载依赖模块（要能连 `proxy.golang.org`）。
+换镜像会重启容器，正在跑的流会断。配置中的平台和客户端选项支持热加载。
 
 ## 发版本（维护者）
 

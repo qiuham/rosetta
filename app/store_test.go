@@ -12,7 +12,6 @@ import (
 	"rosetta/app"
 	"rosetta/store"
 	"rosetta/testsupport/fakecodex"
-	"rosetta/testsupport/pluginids"
 )
 
 // 上游回复头里的 x-codex-* 用量写进数据库（假服务的 UsageHeaders：primary 是每周窗口、用了 12%）；
@@ -37,8 +36,8 @@ func TestUsageAndRequestsStored(t *testing.T) {
 		return len(rs) == 1
 	})
 	r := rs[0]
-	got := fmt.Sprint(r.Key, r.User, r.Model, r.Plugin, r.Platform, r.Account, r.Attempts, r.Status, r.StreamFailed, r.Outcome, r.RequestID != "", r.At.IsZero())
-	if want := fmt.Sprint("tester", "tester", "gpt-6.1-sol", pluginids.OpenAI, "openai", "cx01", 1, 200, false, store.OutcomeOK, true, false); got != want {
+	got := fmt.Sprint(r.Key, r.User, r.Model, r.Platform, r.Account, r.Attempts, r.Status, r.StreamFailed, r.Outcome, r.RequestID != "", r.At.IsZero())
+	if want := fmt.Sprint("tester", "tester", "gpt-6.1-sol", "openai", "cx01", 1, 200, false, store.OutcomeOK, true, false); got != want {
 		t.Fatalf("请求记录：%+v", r)
 	}
 	// token 数从 response.completed 的 usage 来（假服务：输入 120 其中缓存 20，输出 30）。
@@ -64,7 +63,7 @@ func TestAccountAddedWhileRunning(t *testing.T) {
 	ctx := context.Background()
 	e.fc.Push(fakecodex.Text("resp_0", "零"))
 	_ = readAll(t, e.post(ctx, round1Body()).Body)
-	if err := e.gw.Store.AddAccount(ctx, store.Account{ID: "cx02", Plugin: pluginids.OpenAI, Platform: "openai", Enabled: true}, fakeCred("cx02")); err != nil {
+	if err := e.gw.Store.AddAccount(ctx, store.Account{ID: "cx02", Platform: "openai", Enabled: true}, fakeCred("cx02")); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 16; i++ {
@@ -91,7 +90,7 @@ func TestCooldownSurvivesRestart(t *testing.T) {
 	if err := e.gw.Close(); err != nil {
 		t.Fatal(err)
 	}
-	pluginids.Seed(t, e.dir)
+
 	gw, err := app.New(e.dir, app.Options{Poll: -1})
 	if err != nil {
 		t.Fatal(err)

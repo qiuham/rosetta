@@ -19,8 +19,8 @@ import (
 	"rosetta/sdk/llm/reg"
 )
 
-// Main 是插件 dev/main.go 调的入口：读命令行参数，起调试宿主，Ctrl+C 退出。convs 是插件登记的转换器（reg.OfUpstream(…)），
-// 几个时用 -conv 选。例（插件目录里）：
+// Main 是转换器 dev/main.go 调的入口：读命令行参数，起调试宿主，Ctrl+C 退出。convs 是转换器登记的转换器（reg.OfUpstream(…)），
+// 几个时用 -conv 选。例（转换器目录里）：
 //
 //	go run ./dev                                   # 监听 127.0.0.1:8790，凭据 dev/cred.json，选项 dev/options.yaml
 //	go run ./dev -base-url http://127.0.0.1:9000   # 换上游地址（例：本机的假上游）
@@ -37,10 +37,10 @@ func run(ctx context.Context, args []string, convs []reg.UpstreamConv) error {
 	fl := flag.NewFlagSet("dev", flag.ContinueOnError)
 	listen := fl.String("listen", "127.0.0.1:8790", "监听地址")
 	credPath := fl.String("cred", "dev/cred.json", "号的凭据 JSON（同 rosetta account add --credentials 的格式）")
-	optPath := fl.String("options", "dev/options.yaml", "叠在插件默认值上的选项（YAML）；文件不在时用插件默认")
+	optPath := fl.String("options", "dev/options.yaml", "叠在转换器默认值上的选项（YAML）；文件不在时用转换器默认")
 	resDir := fl.String("resources", "dev", "选项要的资源文件所在目录")
-	baseURL := fl.String("base-url", "", "上游地址；不写用插件的默认地址")
-	name := fl.String("conv", "", "转换器名（插件登记了几个时要写）")
+	baseURL := fl.String("base-url", "", "上游地址；不写用转换器的默认地址")
+	name := fl.String("conv", "", "转换器名（转换器登记了几个时要写）")
 	if err := fl.Parse(args); err != nil {
 		return err
 	}
@@ -96,7 +96,7 @@ func pick(convs []reg.UpstreamConv, name string) (reg.UpstreamConv, error) {
 		names = append(names, c.Name)
 	}
 	if len(convs) == 0 {
-		return reg.UpstreamConv{}, errors.New("没给转换器：dev/main.go 写 devhost.Main(reg.OfUpstream(插件包.登记变量))")
+		return reg.UpstreamConv{}, errors.New("没给转换器：dev/main.go 写 devhost.Main(reg.OfUpstream(转换器包.登记变量))")
 	}
 	return reg.UpstreamConv{}, fmt.Errorf("用 -conv 选一个转换器：%s", strings.Join(names, "、"))
 }

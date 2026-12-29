@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # “测试只准连本机”的保护（sdk/netguard）没漏的检查（暂定名）。两件：
 #   1. 主模块和 SDK 模块里每个有测试的包，测试程序都链接了 rosetta/sdk/netguard（它的 init 打开保护）。
-#      11-27 插件改成只导入 SDK 以后，executor/oauth 的测试不再导入核心，保护没打开，真的连了外网，所以逐个查。
+#      11-27 转换器改成只导入 SDK 以后，executor/oauth 的测试不再导入核心，保护没打开，真的连了外网，所以逐个查。
 #      漏了的包：在测试文件里加 import _ "rosetta/sdk/netguard"（或导入一个已经导入它的包）。
 #   2. 正式代码（不含 _test.go）不自己拨号：不新建 http.Transport、net.Dialer，不直接调 net.Dial、tls.Dial、utls.Dial，
 #      不用 proxy.Direct。要 Transport 用 netguard.NewTransport()，要拨号用 netguard.Dial（sdk/netguard 自己除外）。

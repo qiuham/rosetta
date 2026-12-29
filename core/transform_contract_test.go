@@ -82,7 +82,7 @@ func contractServer(t *testing.T, entry Client[int, int], up Upstream[int, int],
 		if nodes[i].Endpoint.BaseURL == "" {
 			nodes[i].Endpoint.BaseURL = upSrv.URL + "/" + nodes[i].ID
 		}
-		nodes[i].Pool, nodes[i].Converter, nodes[i].Weight = "p", "conv", 1
+		nodes[i].Pool, nodes[i].Converter = "p", "conv"
 	}
 	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": entry},
 		Upstreams: map[string]Upstream[int, int]{"conv": up}, Callers: anyCaller{}, Credentials: tokenCreds{}, Reporter: &ejectLog{}})
@@ -160,8 +160,8 @@ func TestLazyInputAndHeadRawContract(t *testing.T) {
 			Upstreams: map[string]Upstream[int, int]{"conv": up}, Callers: anyCaller{}, Credentials: tokenCreds{}, Reporter: rep})
 		if err := s.Apply(&Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 4}}},
 			Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
-			Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: upSrv.URL}},
-				{ID: "n2", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: upSrv.URL}}}}); err != nil {
+			Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: upSrv.URL}},
+				{ID: "n2", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: upSrv.URL}}}}); err != nil {
 			t.Fatal(err)
 		}
 		ts := httptest.NewServer(s.Handler())

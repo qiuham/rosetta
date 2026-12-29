@@ -18,14 +18,12 @@ import (
 // accountItem 是 GET /api/accounts 的一项：号的完整配置（号自己写的值）和状态。不含令牌。
 type accountItem struct {
 	ID       string            `json:"id"`       // 号的名字
-	Plugin   string            `json:"plugin"`   // 插件名；迁移前的号为空（legacy 是原来的上游名）
-	Legacy   string            `json:"legacy"`   // 迁移前属于的上游名；迁移后为空
+	Platform string            `json:"platform"` // 平台名，例 openai
 	Auth     account.Auth      `json:"auth"`     // 认证方式：oauth、apikey
 	Note     string            `json:"note"`     // 备注
 	Proxy    string            `json:"proxy"`    // 代理；空表示不走代理
-	BaseURL  string            `json:"base_url"` // 号自己写的地址；空表示用插件设置的或插件的默认地址
-	Format   string            `json:"format"`   // 几种格式的插件（例 deepseek）的号的格式；别的插件为空
-	Platform string            `json:"platform"` // 号属于插件的哪个平台（例 deepseek）；插件只有一个平台时为空
+	BaseURL  string            `json:"base_url"` // 号自己写的地址；空表示用平台设置的或平台的默认地址
+	Format   string            `json:"format"`   // 几种格式的平台（例 deepseek）的号的格式；别的平台为空
 	Options  string            `json:"options"`  // 号的设置（第 3 层，YAML 或 JSON 文本）
 	Headers  map[string]string `json:"headers"`  // 号的请求头；值为空串表示不发
 	Enabled  bool              `json:"enabled"`
@@ -52,7 +50,7 @@ type accountItem struct {
 	Credits       creditsItem   `json:"credits"`  // 重置卡、API key 号的账户余额（credits.go）
 	// BalanceQuery 是这个号的余额查询（有余额接口的 API key 号）：余额的两条界线；没有时 null（网页不显示“查询额度”和余额）。
 	BalanceQuery *BalanceQuery `json:"balance_query"`
-	// Plan 是订阅套餐的显示名（插件认出的，例 Max 20x、Pro 5x、Ultra）；没认出过是空串。PlanAt 是哪个时刻看到的。
+	// Plan 是订阅套餐的显示名（平台认出的，例 Max 20x、Pro 5x、Ultra）；没认出过是空串。PlanAt 是哪个时刻看到的。
 	Plan   string  `json:"plan"`
 	PlanAt *string `json:"plan_at"`
 	Models int     `json:"models"` // 模型清单里几个模型；没同步过是 0
@@ -65,7 +63,7 @@ type accountItem struct {
 	ModelsError     string  `json:"models_error"`
 	// Settings 是号的设置（options）解成 JSON；没写或写坏了是 null（写坏的原文看 options）。网页表单用它，不用自己解 YAML。
 	Settings any `json:"settings"`
-	// Overrides 是这个号自己写了、盖过上一层（插件设置、插件默认值、配置）的项：号的设置里写的每个选项名，
+	// Overrides 是这个号自己写了、盖过上一层（平台设置、平台默认值、配置）的项：号的设置里写的每个选项名，
 	// 加上 base_url、headers、max_concurrency（号上写了时）。卡片上显示“改了 N 项”。例 ["model_map","proxy"]。
 	Overrides []string `json:"overrides"`
 }
@@ -85,7 +83,7 @@ type usageItem struct {
 	SeenAt        *string `json:"seen_at"` // 从哪个时刻的回复里看到的
 }
 
-// accountsBody 是 GET /api/accounts 的正文。插件列表另见 GET /api/plugins。
+// accountsBody 是 GET /api/accounts 的正文。平台列表另见 GET /api/types。
 type accountsBody struct {
 	Accounts []accountItem `json:"accounts"`
 }
@@ -105,8 +103,8 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 	cfg := a.d.Loader.Current()
 	b := accountsBody{Accounts: []accountItem{}}
 	for _, s := range accts {
-		it := accountItem{ID: s.ID, Plugin: s.Plugin, Legacy: s.Legacy, Auth: s.Auth, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
-			Format: s.Format, Platform: s.Platform, Options: s.Options, Headers: s.Headers, Enabled: s.Enabled, CreatedAt: stamp(s.CreatedAt),
+		it := accountItem{ID: s.ID, Platform: s.Platform, Auth: s.Auth, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
+			Format: s.Format, Options: s.Options, Headers: s.Headers, Enabled: s.Enabled, CreatedAt: stamp(s.CreatedAt),
 			CredentialState: s.CredState, Email: s.Email, KeyHint: s.KeyHint, ExpiresAt: stamp(s.ExpiresAt), Usage: []usageItem{}, Models: models[s.ID].Count,
 			MaxConcurrency: s.MaxConcurrency, Paused: s.Paused(), DisableCooling: s.DisableCooling, DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),
 			ModelsError: models[s.ID].Error, Overrides: overrides(s), Credits: creditsOf(s.Credits, a.d.Now()), SubscriptionUntil: stamp(s.SubscriptionUntil),
@@ -149,13 +147,12 @@ const maxBody = 1 << 20
 
 // accountSettingsBody 是加号、改号都能写的号的设置（PATCH 时没写的不改）。
 type accountSettingsBody struct {
-	Note     *string            `json:"note"`
-	Proxy    *string            `json:"proxy"`
-	BaseURL  *string            `json:"base_url"`
-	Format   *string            `json:"format"`
-	Platform *string            `json:"platform"`
-	Options  *string            `json:"options"` // 号的设置（第 3 层），YAML 或 JSON 文本
-	Headers  *map[string]string `json:"headers"`
+	Note    *string            `json:"note"`
+	Proxy   *string            `json:"proxy"`
+	BaseURL *string            `json:"base_url"`
+	Format  *string            `json:"format"`
+	Options *string            `json:"options"` // 号的设置（第 3 层），YAML 或 JSON 文本
+	Headers *map[string]string `json:"headers"`
 	// MaxConcurrency 是这个号同时最多几个请求；0 表示用配置的 limits.max_concurrency。不在 store.AccountChange 里（单独一列）。
 	MaxConcurrency *int  `json:"max_concurrency"`
 	DisableCooling *bool `json:"disable_cooling"`
@@ -163,7 +160,7 @@ type accountSettingsBody struct {
 
 // change 是 store.AccountChange 的样子。
 func (b accountSettingsBody) change() store.AccountChange {
-	return store.AccountChange{Note: b.Note, Proxy: b.Proxy, BaseURL: b.BaseURL, Format: b.Format, Platform: b.Platform,
+	return store.AccountChange{Note: b.Note, Proxy: b.Proxy, BaseURL: b.BaseURL, Format: b.Format,
 		Options: b.Options, Headers: b.Headers, DisableCooling: b.DisableCooling}
 }
 
@@ -172,7 +169,7 @@ func (b accountSettingsBody) apply(x *store.Account) {
 	for _, f := range []struct {
 		dst *string
 		src *string
-	}{{&x.Note, b.Note}, {&x.Proxy, b.Proxy}, {&x.BaseURL, b.BaseURL}, {&x.Format, b.Format}, {&x.Platform, b.Platform},
+	}{{&x.Note, b.Note}, {&x.Proxy, b.Proxy}, {&x.BaseURL, b.BaseURL}, {&x.Format, b.Format},
 		{&x.Options, b.Options}} {
 		if f.src != nil {
 			*f.dst = *f.src
@@ -191,11 +188,11 @@ func (b accountSettingsBody) apply(x *store.Account) {
 
 // addAccountBody 是 POST /api/accounts 的正文。credentials 是凭据 JSON 的原文（字符串），
 // 内容同 rosetta account add --credentials 的文件；这样写错时能和命令行一样说出第几行。
-// 例：{"id":"ds01","plugin":"p_3f9a2c","platform":"deepseek","format":"claude","base_url":"https://api.deepseek.com/anthropic",
+// 例：{"id":"ds01","platform":"deepseek","format":"claude","base_url":"https://api.deepseek.com/anthropic",
 // "credentials":"{\"api_key\":\"…\"}","options":""}。
 type addAccountBody struct {
 	ID          string `json:"id"`
-	Plugin      string `json:"plugin"`
+	Platform    string `json:"platform"`
 	Credentials string `json:"credentials"`
 	accountSettingsBody
 }
@@ -204,11 +201,11 @@ type addAccountBody struct {
 func (a *Admin) addAccount(w http.ResponseWriter, r *http.Request) {
 	var b addAccountBody
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody)).Decode(&b); err != nil {
-		writeError(w, http.StatusBadRequest, "正文要是 JSON：{\"id\", \"plugin\", \"credentials\", …}")
+		writeError(w, http.StatusBadRequest, "正文要是 JSON：{\"id\", \"platform\", \"credentials\", …}")
 		return
 	}
-	if b.Credentials == "" || b.Plugin == "" {
-		writeError(w, http.StatusBadRequest, "请填写 plugin 和 credentials")
+	if b.Credentials == "" || b.Platform == "" {
+		writeError(w, http.StatusBadRequest, "请填写 platform 和 credentials")
 		return
 	}
 	c, auth, err := cred.Parse([]byte(b.Credentials))
@@ -216,7 +213,7 @@ func (a *Admin) addAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "凭证有误："+err.Error())
 		return
 	}
-	x := store.Account{ID: b.ID, Plugin: b.Plugin, Auth: auth}
+	x := store.Account{ID: b.ID, Platform: b.Platform, Auth: auth}
 	b.apply(&x)
 	err = a.d.AddAccount(r.Context(), x, c)
 	switch {
@@ -224,7 +221,7 @@ func (a *Admin) addAccount(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusCreated, map[string]string{"id": b.ID})
 	case isStoreError(err):
 		a.storeError(w, "添加账号 "+b.ID, err)
-	default: // 名字写法、插件不对、设置不对这类：说给人听
+	default: // 名字写法、平台不对、设置不对这类：说给人听
 		writeError(w, http.StatusBadRequest, "添加账号 "+b.ID+" 失败："+err.Error())
 	}
 }
@@ -238,23 +235,23 @@ func (a *Admin) deleteAccount(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// updateAccountBody 是 PATCH /api/accounts/{id} 的正文；没写的不改。插件、认证方式建号后不能改，写了回 400。
+// updateAccountBody 是 PATCH /api/accounts/{id} 的正文；没写的不改。平台、认证方式建号后不能改，写了回 400。
 type updateAccountBody struct {
-	Enabled *bool   `json:"enabled"` // true 启用（一起撤冷却、清停用原因，store.EnableAccount）；false 人工停用
-	Plugin  *string `json:"plugin"`  // 不能改：写了回 400
-	Auth    *string `json:"auth"`    // 不能改：写了回 400
+	Enabled  *bool   `json:"enabled"`  // true 启用（一起撤冷却、清停用原因，store.EnableAccount）；false 人工停用
+	Platform *string `json:"platform"` // 不能改：写了回 400
+	Auth     *string `json:"auth"`     // 不能改：写了回 400
 	accountSettingsBody
 }
 
-// updateAccount 改号：启用、停用、并发上限、号的设置（备注、代理、地址、格式、优先级、号的设置、请求头）。
+// updateAccount 改号：启用、停用、并发上限、号的设置（备注、代理、地址、格式、号的设置、请求头）。
 // 号的设置先和加号同一套检查（Deps.UpdateAccount），不过就一项都不改。
 func (a *Admin) updateAccount(w http.ResponseWriter, r *http.Request) {
 	var b updateAccountBody
 	if !readBody(w, r, &b, `{"enabled", "max_concurrency", "disable_cooling", "note", "proxy", "base_url", "format", "options", "headers"}`) {
 		return
 	}
-	if b.Plugin != nil || b.Auth != nil {
-		writeError(w, http.StatusBadRequest, "插件和认证方式创建后不可修改")
+	if b.Platform != nil || b.Auth != nil {
+		writeError(w, http.StatusBadRequest, "平台和认证方式创建后不可修改")
 		return
 	}
 	id, ctx := r.PathValue("id"), r.Context()

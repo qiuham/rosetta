@@ -24,7 +24,7 @@ func newStore(t *testing.T) (store.Store, cred.Account) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	a := store.Account{ID: "ds01", Plugin: "deepseek", Auth: cred.AuthAPIKey, Enabled: true}
+	a := store.Account{ID: "ds01", Platform: "deepseek", Auth: cred.AuthAPIKey, Enabled: true}
 	if err := st.AddAccount(context.Background(), a, store.Credential{AccessToken: "test-ds-key", State: store.StateOK}); err != nil {
 		t.Fatal(err)
 	}

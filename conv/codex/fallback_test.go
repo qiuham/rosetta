@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"rosetta/conv/codex"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
@@ -39,37 +39,37 @@ func parseFBState(t *testing.T, b []byte) fbState {
 	return st
 }
 
-func feedHTTPAnswer(t *testing.T, rd plugin.UpstreamReader[ir.Event], id, text string) plugin.Step[ir.Event] {
+func feedHTTPAnswer(t *testing.T, rd convert.UpstreamReader[ir.Event], id, text string) convert.Step[ir.Event] {
 	t.Helper()
-	rd.ReadHead(200, plugin.Header{{Name: "Content-Type", Value: "text/event-stream"}})
+	rd.ReadHead(200, convert.Header{{Name: "Content-Type", Value: "text/event-stream"}})
 	for _, ev := range []string{
 		`{"type":"response.created","response":{"id":"` + id + `","model":"gpt-6.2-sol"}}`,
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"m1","role":"assistant","content":[]}}`,
 		`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"` + text + `"}`,
 		`{"type":"response.completed","response":{"id":"` + id + `","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}`,
 	} {
-		var s plugin.Step[ir.Event]
-		rd.Feed(plugin.RawEvent{Frame: []byte(ev)}, &s)
+		var s convert.Step[ir.Event]
+		rd.Feed(convert.RawEvent{Frame: []byte(ev)}, &s)
 	}
-	var s plugin.Step[ir.Event]
+	var s convert.Step[ir.Event]
 	if !rd.Finish(&s) {
 		t.Fatalf("HTTP 回复没正常结束")
 	}
 	return s
 }
 
-func feedWSAnswer(t *testing.T, rd plugin.UpstreamReader[ir.Event], id, text string) []byte {
+func feedWSAnswer(t *testing.T, rd convert.UpstreamReader[ir.Event], id, text string) []byte {
 	t.Helper()
 	rd.ReadHead(101, nil)
 	var last []byte
 	for _, m := range append([]string{warmDone}, answer(id, text)...) {
-		var s plugin.Step[ir.Event]
-		rd.Feed(plugin.RawEvent{Frame: []byte(m)}, &s)
+		var s convert.Step[ir.Event]
+		rd.Feed(convert.RawEvent{Frame: []byte(m)}, &s)
 		if s.Session != nil {
 			last = s.Session
 		}
 	}
-	var s plugin.Step[ir.Event]
+	var s convert.Step[ir.Event]
 	if !rd.Finish(&s) {
 		t.Fatalf("WebSocket 回复没正常结束")
 	}
@@ -79,7 +79,7 @@ func feedWSAnswer(t *testing.T, rd plugin.UpstreamReader[ir.Event], id, text str
 	return last
 }
 
-func rawAttempt(base string, marks ...string) *plugin.Attempt {
+func rawAttempt(base string, marks ...string) *convert.Attempt {
 	a := unitAttempt(base, marks...)
 	a.ClientFormat = string(llm.FormatResponses)
 	a.ClientStream = true
@@ -92,15 +92,15 @@ func TestWSFallbackStateAndDeadline(t *testing.T) {
 	t0 := time.Unix(1795491000, 0)
 	a := unitAttempt(official)
 	a.Start, a.Now = t0, t0
-	_, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+	_, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rd.ReadHead(101, nil)
-	var s plugin.Step[ir.Event]
-	rd.Feed(plugin.RawEvent{Frame: []byte(warmDone)}, &s)
-	s = plugin.Step[ir.Event]{}
-	if rd.Finish(&s) || s.Failure == nil || s.Signal.Then != plugin.RetrySame || s.Signal.Times != 1 ||
+	var s convert.Step[ir.Event]
+	rd.Feed(convert.RawEvent{Frame: []byte(warmDone)}, &s)
+	s = convert.Step[ir.Event]{}
+	if rd.Finish(&s) || s.Failure == nil || s.Signal.Then != convert.RetrySame || s.Signal.Times != 1 ||
 		len(s.Signal.Marks) != 1 || s.Signal.Marks[0] != codex.MarkWSFallback || s.Signal.Session == nil {
 		t.Fatalf("无输出断连：%+v %+v", s.Failure, s.Signal)
 	}
@@ -112,9 +112,9 @@ func TestWSFallbackStateAndDeadline(t *testing.T) {
 	// 回退 HTTP 成功：保留原截止值，不按这次 Now 延长。
 	ha := unitAttempt(official, codex.MarkWSFallback)
 	ha.Start, ha.Now = t0.Add(10*time.Second), t0.Add(200*time.Second)
-	ha.Session = &plugin.Session{Data: s.Signal.Session}
-	out, hrd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), ha)
-	if err != nil || out.Transport != plugin.TransportHTTP || !out.KeepSession {
+	ha.Session = &convert.Session{Data: s.Signal.Session}
+	out, hrd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), ha)
+	if err != nil || out.Transport != convert.TransportHTTP || !out.KeepSession {
 		t.Fatalf("回退 HTTP：%v %v keep=%v", out.Transport, err, out.KeepSession)
 	}
 	hs := feedHTTPAnswer(t, hrd, "resp_h", "好")
@@ -124,8 +124,8 @@ func TestWSFallbackStateAndDeadline(t *testing.T) {
 	// 回退期间同轮下一段请求也要带 predecessor_response_ids。
 	ha2 := unitAttempt(official, codex.MarkWSFallback)
 	ha2.Start, ha2.Now = t0.Add(11*time.Second), t0.Add(11*time.Second)
-	ha2.Session = &plugin.Session{Data: hs.Session}
-	out2, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), ha2)
+	ha2.Session = &convert.Session{Data: hs.Session}
+	out2, _, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), ha2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,8 +141,8 @@ func TestWSFallbackStateAndDeadline(t *testing.T) {
 	} {
 		b := unitAttempt(official)
 		b.Start, b.Now = c.start, c.now
-		b.Session = &plugin.Session{Data: hs.Session}
-		if o, _, err := (codex.Converter{}).Build(plugin.MidInput[ir.Request](nil, unitReq()), b); err != nil || o.Transport != plugin.TransportHTTP || !o.KeepSession {
+		b.Session = &convert.Session{Data: hs.Session}
+		if o, _, err := (codex.Converter{}).Build(convert.MidInput[ir.Request](nil, unitReq()), b); err != nil || o.Transport != convert.TransportHTTP || !o.KeepSession {
 			t.Fatalf("Start=%v Now=%v 要 HTTP：%v %v", c.start, c.now, o.Transport, err)
 		}
 	}
@@ -151,9 +151,9 @@ func TestWSFallbackStateAndDeadline(t *testing.T) {
 	deadline := t0.Add(300 * time.Second)
 	r := unitAttempt(official)
 	r.Start, r.Now = deadline, deadline
-	r.Session = &plugin.Session{Data: hs.Session}
-	out, rrd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), r)
-	if err != nil || out.Transport != plugin.TransportWebSocket || out.KeepSession {
+	r.Session = &convert.Session{Data: hs.Session}
+	out, rrd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), r)
+	if err != nil || out.Transport != convert.TransportWebSocket || out.KeepSession {
 		t.Fatalf("deadline 要恢复 WS：%v %v keep=%v", out.Transport, err, out.KeepSession)
 	}
 	recovered := feedWSAnswer(t, rrd, "resp_1", "好")
@@ -175,24 +175,24 @@ func TestWSFallbackCarriesTurnState(t *testing.T) {
 	} {
 		a := unitAttempt(official)
 		a.Start, a.Now = t0, t0
-		_, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+		_, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 		if err != nil {
 			t.Fatal(err)
 		}
 		rd.ReadHead(101, nil)
-		var s plugin.Step[ir.Event]
-		rd.Feed(plugin.RawEvent{Frame: []byte(c.frame)}, &s)
-		s = plugin.Step[ir.Event]{}
-		rd.Feed(plugin.RawEvent{Frame: []byte(warmDone)}, &s)
-		s = plugin.Step[ir.Event]{}
+		var s convert.Step[ir.Event]
+		rd.Feed(convert.RawEvent{Frame: []byte(c.frame)}, &s)
+		s = convert.Step[ir.Event]{}
+		rd.Feed(convert.RawEvent{Frame: []byte(warmDone)}, &s)
+		s = convert.Step[ir.Event]{}
 		if rd.Finish(&s) || !hasStr(s.Signal.Marks, codex.MarkWSFallback) || !hasStr(s.Signal.Marks, "turn_state=startup-route") {
 			t.Fatalf("%s Finish 信号：%+v", c.name, s.Signal)
 		}
 		ha := unitAttempt(official, s.Signal.Marks...)
 		ha.Start, ha.Now = t0, t0
-		ha.Session = &plugin.Session{Data: s.Signal.Session}
-		out, _, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), ha)
-		if err != nil || out.Transport != plugin.TransportHTTP || out.Header.Get("x-codex-turn-state") != "startup-route" {
+		ha.Session = &convert.Session{Data: s.Signal.Session}
+		out, _, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), ha)
+		if err != nil || out.Transport != convert.TransportHTTP || out.Header.Get("x-codex-turn-state") != "startup-route" {
 			t.Fatalf("%s 回退 HTTP 要带 turn-state：%v %v %q", c.name, out.Transport, err, out.Header.Get("x-codex-turn-state"))
 		}
 	}
@@ -224,12 +224,12 @@ func TestWSFallbackCooldownOption(t *testing.T) {
 		a := unitAttempt(official)
 		a.Start, a.Now = t0, t0
 		a.Opts = &oo
-		_, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+		_, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 		if err != nil {
 			t.Fatal(err)
 		}
 		rd.ReadHead(101, nil)
-		var s plugin.Step[ir.Event]
+		var s convert.Step[ir.Event]
 		if rd.Finish(&s) || s.Signal.Session == nil {
 			t.Fatalf("%s：%+v", c.name, s.Signal)
 		}
@@ -250,13 +250,13 @@ func TestWSHandshake426Disable(t *testing.T) {
 	a := unitAttempt(official, "turn_state=ts426")
 	a.Opts = o
 	a.Start, a.Now = t0, t0
-	_, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+	_, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rd.ReadHead(426, nil)
-	v := rd.Classify(&plugin.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
-	if v.Failure.Status != 426 || v.Signal.Then != plugin.RetrySame || v.Signal.Times != 1 || v.Signal.Reason != "codex.ws-426" {
+	v := rd.Classify(&convert.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
+	if v.Failure.Status != 426 || v.Signal.Then != convert.RetrySame || v.Signal.Times != 1 || v.Signal.Reason != "codex.ws-426" {
 		t.Fatalf("握手 426 信号：%+v %+v", v.Failure, v.Signal)
 	}
 	if !hasStr(v.Signal.Marks, codex.MarkWSDisable) || !hasStr(v.Signal.Marks, "turn_state=ts426") || hasStr(v.Signal.Marks, codex.MarkWSFallback) {
@@ -271,9 +271,9 @@ func TestWSHandshake426Disable(t *testing.T) {
 	b := unitAttempt(official, v.Signal.Marks...)
 	b.Opts = o
 	b.Start, b.Now = t0.Add(10*time.Minute), t0.Add(10*time.Minute)
-	b.Session = &plugin.Session{Data: v.Signal.Session}
-	out, hrd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), b)
-	if err != nil || out.Transport != plugin.TransportHTTP || !out.KeepSession {
+	b.Session = &convert.Session{Data: v.Signal.Session}
+	out, hrd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), b)
+	if err != nil || out.Transport != convert.TransportHTTP || !out.KeepSession {
 		t.Fatalf("禁用后要 HTTP：%v %v keep=%v", out.Transport, err, out.KeepSession)
 	}
 	hs := feedHTTPAnswer(t, hrd, "resp_h", "好")
@@ -283,33 +283,33 @@ func TestWSHandshake426Disable(t *testing.T) {
 	// 不再带 MarkWSDisable、只靠会话状态，仍直接 HTTP。
 	c := unitAttempt(official)
 	c.Start, c.Now = t0.Add(time.Hour), t0.Add(time.Hour)
-	c.Session = &plugin.Session{Data: hs.Session}
-	if o, _, _ := (codex.Converter{}).Build(plugin.MidInput[ir.Request](nil, unitReq()), c); o.Transport != plugin.TransportHTTP {
+	c.Session = &convert.Session{Data: hs.Session}
+	if o, _, _ := (codex.Converter{}).Build(convert.MidInput[ir.Request](nil, unitReq()), c); o.Transport != convert.TransportHTTP {
 		t.Fatal("ws_disabled 会话以后都要 HTTP")
 	}
 
 	// HTTP POST 426：普通 reader，不触发握手禁用（默认错误表没配 426，不产生 MarkWSDisable/状态）。
 	relay := "https://relay.example.com/codex"
-	_, hrd2, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(relay))
+	_, hrd2, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), unitAttempt(relay))
 	if err != nil {
 		t.Fatal(err)
 	}
 	hrd2.ReadHead(426, nil)
-	hv := hrd2.Classify(&plugin.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
+	hv := hrd2.Classify(&convert.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
 	if hv.Failure.Status != 426 || hasStr(hv.Signal.Marks, codex.MarkWSDisable) || hv.Signal.Session != nil {
 		t.Fatalf("HTTP 426 不该禁用：%+v %+v", hv.Failure, hv.Signal)
 	}
 
 	// WS 流内包装 426：走 main.Classify，不触发握手禁用。
-	_, wrd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
+	_, wrd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
 	if err != nil {
 		t.Fatal(err)
 	}
 	wrd.ReadHead(101, nil)
-	var ws plugin.Step[ir.Event]
-	wrd.Feed(plugin.RawEvent{Frame: []byte(warmDone)}, &ws)
-	ws = plugin.Step[ir.Event]{}
-	wrd.Feed(plugin.RawEvent{Frame: []byte(`{"type":"error","status":426,"error":{"message":"upgrade required"}}`)}, &ws)
+	var ws convert.Step[ir.Event]
+	wrd.Feed(convert.RawEvent{Frame: []byte(warmDone)}, &ws)
+	ws = convert.Step[ir.Event]{}
+	wrd.Feed(convert.RawEvent{Frame: []byte(`{"type":"error","status":426,"error":{"message":"upgrade required"}}`)}, &ws)
 	if ws.Failure == nil || ws.Failure.Status != 426 || hasStr(ws.Signal.Marks, codex.MarkWSDisable) || ws.Signal.Session != nil {
 		t.Fatalf("流内包装 426 不该禁用：%+v %+v", ws.Failure, ws.Signal)
 	}
@@ -323,13 +323,13 @@ func TestWSHandshake426RawReader(t *testing.T) {
 	}
 	a := rawAttempt(official, "turn_state=raw-ts")
 	a.Opts = o
-	_, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+	_, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rd.ReadHead(426, plugin.Header{{Name: "x-codex-turn-state", Value: "raw-ts"}})
-	v := rd.Classify(&plugin.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
-	if v.Failure.Status != 426 || v.Signal.Then != plugin.RetrySame || !hasStr(v.Signal.Marks, codex.MarkWSDisable) ||
+	rd.ReadHead(426, convert.Header{{Name: "x-codex-turn-state", Value: "raw-ts"}})
+	v := rd.Classify(&convert.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
+	if v.Failure.Status != 426 || v.Signal.Then != convert.RetrySame || !hasStr(v.Signal.Marks, codex.MarkWSDisable) ||
 		!hasStr(v.Signal.Marks, "turn_state=raw-ts") || v.Signal.Session == nil {
 		t.Fatalf("raw 握手 426：%+v %+v", v.Failure, v.Signal)
 	}
@@ -337,12 +337,12 @@ func TestWSHandshake426RawReader(t *testing.T) {
 		t.Fatalf("raw 握手 426 状态：%+v", st)
 	}
 	// raw HTTP POST 426 不禁用。
-	_, hrd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), rawAttempt("https://relay.example.com/codex"))
+	_, hrd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), rawAttempt("https://relay.example.com/codex"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	hrd.ReadHead(426, nil)
-	hv := hrd.Classify(&plugin.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
+	hv := hrd.Classify(&convert.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
 	if hasStr(hv.Signal.Marks, codex.MarkWSDisable) || hv.Signal.Session != nil {
 		t.Fatalf("raw HTTP 426 不该禁用：%+v", hv.Signal)
 	}
@@ -351,61 +351,61 @@ func TestWSHandshake426RawReader(t *testing.T) {
 // TestWSFallbackBoundaries：预热 EOF 回退；预热显式错误/缺编号、上下文超限、已输出内容不触发回退；lostPrev 不覆盖上下文。
 func TestWSFallbackBoundaries(t *testing.T) {
 	// 预热未完成 EOF：回退。
-	_, rd, _ := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
+	_, rd, _ := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
 	rd.ReadHead(101, nil)
-	var s plugin.Step[ir.Event]
-	if rd.Finish(&s) || s.Signal.Then != plugin.RetrySame || !hasStr(s.Signal.Marks, codex.MarkWSFallback) || s.Signal.Session == nil {
+	var s convert.Step[ir.Event]
+	if rd.Finish(&s) || s.Signal.Then != convert.RetrySame || !hasStr(s.Signal.Marks, codex.MarkWSFallback) || s.Signal.Session == nil {
 		t.Fatalf("预热 EOF：%+v %+v", s.Failure, s.Signal)
 	}
 
 	// 预热显式 429 错误：不回退；Signal.Session 空。
-	_, rd, _ = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
+	_, rd, _ = codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
 	rd.ReadHead(101, nil)
-	s = plugin.Step[ir.Event]{}
-	rd.Feed(plugin.RawEvent{Frame: []byte(`{"type":"error","status":429,"error":{"type":"usage_limit_reached","message":"limit"}}`)}, &s)
-	if s.Failure == nil || s.Signal.Then == plugin.RetrySame && hasStr(s.Signal.Marks, codex.MarkWSFallback) || s.Signal.Session != nil {
+	s = convert.Step[ir.Event]{}
+	rd.Feed(convert.RawEvent{Frame: []byte(`{"type":"error","status":429,"error":{"type":"usage_limit_reached","message":"limit"}}`)}, &s)
+	if s.Failure == nil || s.Signal.Then == convert.RetrySame && hasStr(s.Signal.Marks, codex.MarkWSFallback) || s.Signal.Session != nil {
 		t.Fatalf("预热显式错误：%+v %+v", s.Failure, s.Signal)
 	}
-	var fin plugin.Step[ir.Event]
+	var fin convert.Step[ir.Event]
 
 	// 预热完成但没有回复编号：不触发回退。
-	_, rd, _ = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
+	_, rd, _ = codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
 	rd.ReadHead(101, nil)
-	s = plugin.Step[ir.Event]{}
-	rd.Feed(plugin.RawEvent{Frame: []byte(`{"type":"response.completed","response":{"status":"completed","output":[]}}`)}, &s)
+	s = convert.Step[ir.Event]{}
+	rd.Feed(convert.RawEvent{Frame: []byte(`{"type":"response.completed","response":{"status":"completed","output":[]}}`)}, &s)
 	if s.Failure == nil || hasStr(s.Signal.Marks, codex.MarkWSFallback) || s.Signal.Session != nil {
 		t.Fatalf("预热缺编号：%+v %+v", s.Failure, s.Signal)
 	}
 
 	// 正式请求已输出内容后断了：不回退。
-	_, rd, _ = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
+	_, rd, _ = codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
 	rd.ReadHead(101, nil)
-	s = plugin.Step[ir.Event]{}
-	rd.Feed(plugin.RawEvent{Frame: []byte(warmDone)}, &s)
+	s = convert.Step[ir.Event]{}
+	rd.Feed(convert.RawEvent{Frame: []byte(warmDone)}, &s)
 	for _, ev := range []string{
 		`{"type":"response.created","response":{"id":"resp_1","model":"gpt-6.2-sol"}}`,
 		`{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"m1","role":"assistant","content":[]}}`,
 		`{"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":"hi"}`,
 	} {
-		s = plugin.Step[ir.Event]{}
-		rd.Feed(plugin.RawEvent{Frame: []byte(ev)}, &s)
+		s = convert.Step[ir.Event]{}
+		rd.Feed(convert.RawEvent{Frame: []byte(ev)}, &s)
 	}
 	if !s.Flush {
 		t.Fatal("应先有内容")
 	}
-	fin = plugin.Step[ir.Event]{}
-	if rd.Finish(&fin); fin.Signal.Then == plugin.RetrySame || hasStr(fin.Signal.Marks, codex.MarkWSFallback) || fin.Signal.Session != nil {
+	fin = convert.Step[ir.Event]{}
+	if rd.Finish(&fin); fin.Signal.Then == convert.RetrySame || hasStr(fin.Signal.Marks, codex.MarkWSFallback) || fin.Signal.Session != nil {
 		t.Fatalf("已输出后断了不该回退：%+v", fin.Signal)
 	}
 
 	// 上下文超限（正式请求）：不回退、不写状态。
-	_, rd, _ = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
+	_, rd, _ = codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), unitAttempt(official))
 	rd.ReadHead(101, nil)
-	s = plugin.Step[ir.Event]{}
-	rd.Feed(plugin.RawEvent{Frame: []byte(warmDone)}, &s)
-	s = plugin.Step[ir.Event]{}
-	rd.Feed(plugin.RawEvent{Frame: []byte(`{"type":"error","status":502,"code":"context_length_exceeded","message":"too long"}`)}, &s)
-	if s.Failure == nil || s.Failure.Status != 400 || s.Signal.Then != plugin.Return || s.Signal.Session != nil {
+	s = convert.Step[ir.Event]{}
+	rd.Feed(convert.RawEvent{Frame: []byte(warmDone)}, &s)
+	s = convert.Step[ir.Event]{}
+	rd.Feed(convert.RawEvent{Frame: []byte(`{"type":"error","status":502,"code":"context_length_exceeded","message":"too long"}`)}, &s)
+	if s.Failure == nil || s.Failure.Status != 400 || s.Signal.Then != convert.Return || s.Signal.Session != nil {
 		t.Fatalf("上下文超限：%+v %+v", s.Failure, s.Signal)
 	}
 }
@@ -421,17 +421,17 @@ func TestWSFallbackMarksCarried(t *testing.T) {
 				a = rawAttempt(official, mark, llm.MarkStripThinking)
 				a.StickyKey = ""
 			}
-			out, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
-			if err != nil || out.Transport != plugin.TransportHTTP {
+			out, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
+			if err != nil || out.Transport != convert.TransportHTTP {
 				t.Fatalf("mark=%s raw=%v 回退 HTTP：%v %v", mark, raw, out.Transport, err)
 			}
-			rd.ReadHead(200, plugin.Header{{Name: "x-codex-turn-state", Value: "ts-h"}})
-			v := rd.Classify(&plugin.ErrReply{Status: 400, Body: []byte(`{"error":{"code":"invalid_encrypted_content","message":"bad"}}`)})
-			if v.Signal.Then != plugin.RetrySame || !hasStr(v.Signal.Marks, mark) || !hasStr(v.Signal.Marks, llm.MarkStripThinking) || !hasStr(v.Signal.Marks, "turn_state=ts-h") {
+			rd.ReadHead(200, convert.Header{{Name: "x-codex-turn-state", Value: "ts-h"}})
+			v := rd.Classify(&convert.ErrReply{Status: 400, Body: []byte(`{"error":{"code":"invalid_encrypted_content","message":"bad"}}`)})
+			if v.Signal.Then != convert.RetrySame || !hasStr(v.Signal.Marks, mark) || !hasStr(v.Signal.Marks, llm.MarkStripThinking) || !hasStr(v.Signal.Marks, "turn_state=ts-h") {
 				t.Fatalf("mark=%s raw=%v 400 重试标记：%+v", mark, raw, v.Signal)
 			}
-			v = rd.Classify(&plugin.ErrReply{Status: 401, Body: []byte(`{"error":{"message":"unauthorized"}}`)})
-			if v.Signal.Then != plugin.RetrySame || !v.Signal.CredentialInvalid || !hasStr(v.Signal.Marks, mark) ||
+			v = rd.Classify(&convert.ErrReply{Status: 401, Body: []byte(`{"error":{"message":"unauthorized"}}`)})
+			if v.Signal.Then != convert.RetrySame || !v.Signal.CredentialInvalid || !hasStr(v.Signal.Marks, mark) ||
 				!hasStr(v.Signal.Marks, llm.MarkStripThinking) || !hasStr(v.Signal.Marks, llm.MarkRefreshed) {
 				t.Fatalf("mark=%s raw=%v 401 重试标记：%+v", mark, raw, v.Signal)
 			}
@@ -442,13 +442,13 @@ func TestWSFallbackMarksCarried(t *testing.T) {
 				rf = rawAttempt(official, mark, llm.MarkRefreshed)
 				rf.StickyKey = ""
 			}
-			_, rd, err = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), rf)
+			_, rd, err = codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), rf)
 			if err != nil {
 				t.Fatal(err)
 			}
 			rd.ReadHead(200, nil)
-			v = rd.Classify(&plugin.ErrReply{Status: 400, Body: []byte(`{"error":{"code":"invalid_encrypted_content","message":"bad"}}`)})
-			if v.Signal.Then != plugin.RetrySame || !hasStr(v.Signal.Marks, mark) || !hasStr(v.Signal.Marks, llm.MarkRefreshed) || !hasStr(v.Signal.Marks, llm.MarkStripThinking) {
+			v = rd.Classify(&convert.ErrReply{Status: 400, Body: []byte(`{"error":{"code":"invalid_encrypted_content","message":"bad"}}`)})
+			if v.Signal.Then != convert.RetrySame || !hasStr(v.Signal.Marks, mark) || !hasStr(v.Signal.Marks, llm.MarkRefreshed) || !hasStr(v.Signal.Marks, llm.MarkStripThinking) {
 				t.Fatalf("mark=%s raw=%v refreshed 后 400：%+v", mark, raw, v.Signal)
 			}
 		}
@@ -460,16 +460,16 @@ func TestWSFallbackMarksCarried(t *testing.T) {
 	}{{"", "turn_state=ts-old"}, {"ts-new", "turn_state=ts-old"}} {
 		a := unitAttempt(official, codex.MarkWSFallback, "turn_state=ts-old")
 		a.Start = time.Unix(1795491000, 0)
-		_, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+		_, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var h plugin.Header
+		var h convert.Header
 		if c.hdr != "" {
-			h = plugin.Header{{Name: "x-codex-turn-state", Value: c.hdr}}
+			h = convert.Header{{Name: "x-codex-turn-state", Value: c.hdr}}
 		}
 		rd.ReadHead(200, h)
-		v := rd.Classify(&plugin.ErrReply{Status: 400, Body: []byte(`{"error":{"code":"invalid_encrypted_content","message":"bad"}}`)})
+		v := rd.Classify(&convert.ErrReply{Status: 400, Body: []byte(`{"error":{"code":"invalid_encrypted_content","message":"bad"}}`)})
 		if !hasStr(v.Signal.Marks, codex.MarkWSFallback) || !hasStr(v.Signal.Marks, c.want) {
 			t.Fatalf("hdr=%q 标记：%+v", c.hdr, v.Signal)
 		}
@@ -489,28 +489,28 @@ func TestWSFallbackMarksCarried(t *testing.T) {
 func TestWSFallbackKeepsOldMarks(t *testing.T) {
 	// WS 无输出断连。
 	a := unitAttempt(official, llm.MarkStripThinking, llm.MarkRefreshed, "turn_state=old-ts")
-	_, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
+	_, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rd.ReadHead(101, nil)
-	var s plugin.Step[ir.Event]
-	rd.Feed(plugin.RawEvent{Frame: []byte(warmDone)}, &s)
-	s = plugin.Step[ir.Event]{}
+	var s convert.Step[ir.Event]
+	rd.Feed(convert.RawEvent{Frame: []byte(warmDone)}, &s)
+	s = convert.Step[ir.Event]{}
 	rd.Finish(&s)
-	if s.Signal.Then != plugin.RetrySame || !hasStr(s.Signal.Marks, llm.MarkStripThinking) || !hasStr(s.Signal.Marks, llm.MarkRefreshed) ||
+	if s.Signal.Then != convert.RetrySame || !hasStr(s.Signal.Marks, llm.MarkStripThinking) || !hasStr(s.Signal.Marks, llm.MarkRefreshed) ||
 		!hasStr(s.Signal.Marks, "turn_state=old-ts") || !hasStr(s.Signal.Marks, codex.MarkWSFallback) {
 		t.Fatalf("WS 临时失败旧标记：%+v", s.Signal)
 	}
 	// 握手 426 没给新 turn-state：保留旧标记（含旧 turn-state）。
 	b := unitAttempt(official, llm.MarkStripThinking, llm.MarkRefreshed, "turn_state=old-ts")
-	_, rd, err = codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), b)
+	_, rd, err = codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), b)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rd.ReadHead(426, nil)
-	v := rd.Classify(&plugin.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
-	if v.Signal.Then != plugin.RetrySame || !hasStr(v.Signal.Marks, llm.MarkStripThinking) || !hasStr(v.Signal.Marks, llm.MarkRefreshed) ||
+	v := rd.Classify(&convert.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
+	if v.Signal.Then != convert.RetrySame || !hasStr(v.Signal.Marks, llm.MarkStripThinking) || !hasStr(v.Signal.Marks, llm.MarkRefreshed) ||
 		!hasStr(v.Signal.Marks, "turn_state=old-ts") || !hasStr(v.Signal.Marks, codex.MarkWSDisable) {
 		t.Fatalf("426 旧标记：%+v", v.Signal)
 	}
@@ -529,13 +529,13 @@ func TestTUIStateAndFallback(t *testing.T) {
 	// TUI 主请求临时失败：清 TUI 字段、设 http_until_ms。
 	a := unitAttempt(official)
 	a.Start, a.Now = t0, t0
-	a.Session = &plugin.Session{Data: st, Held: true}
+	a.Session = &convert.Session{Data: st, Held: true}
 	out, rd := build(t, tuiReq("记住 391", "好", "数字是几？"), a)
-	if out.Transport != plugin.TransportWebSocket || !out.Reuse {
+	if out.Transport != convert.TransportWebSocket || !out.Reuse {
 		t.Fatalf("TUI 主请求要复用连接：%v reuse=%v", out.Transport, out.Reuse)
 	}
 	rd.ReadHead(101, nil)
-	var s plugin.Step[ir.Event]
+	var s convert.Step[ir.Event]
 	if rd.Finish(&s) || s.Signal.Session == nil || !hasStr(s.Signal.Marks, codex.MarkWSFallback) {
 		t.Fatalf("TUI 主请求临时失败：%+v", s.Signal)
 	}
@@ -550,9 +550,9 @@ func TestTUIStateAndFallback(t *testing.T) {
 		sa := unitAttempt(official)
 		sa.Class = class
 		sa.Start, sa.Now = t0.Add(time.Minute), t0.Add(time.Minute)
-		sa.Session = &plugin.Session{Data: failState}
+		sa.Session = &convert.Session{Data: failState}
 		out, hrd := build(t, tuiReq("记住 391", "好", "起个标题"), sa)
-		if out.Transport != plugin.TransportHTTP || !out.KeepSession || out.Reuse || out.Keep {
+		if out.Transport != convert.TransportHTTP || !out.KeepSession || out.Reuse || out.Keep {
 			t.Fatalf("%s 冷却期要 HTTP：%v keepS=%v reuse=%v keep=%v", class, out.Transport, out.KeepSession, out.Reuse, out.Keep)
 		}
 		hs := feedHTTPAnswer(t, hrd, "resp_side", "标题")
@@ -565,23 +565,23 @@ func TestTUIStateAndFallback(t *testing.T) {
 	sa := unitAttempt(official)
 	sa.Class = llm.ClassTitle
 	sa.Start, sa.Now = t0, t0
-	sa.Session = &plugin.Session{Data: st, Held: true}
+	sa.Session = &convert.Session{Data: st, Held: true}
 	out, srd := build(t, tuiReq("记住 391", "好", "起个标题"), sa)
-	if out.Transport != plugin.TransportWebSocket || !out.KeepSession {
+	if out.Transport != convert.TransportWebSocket || !out.KeepSession {
 		t.Fatalf("附带请求 WS：%v keepS=%v", out.Transport, out.KeepSession)
 	}
 	srd.ReadHead(101, nil)
-	s = plugin.Step[ir.Event]{}
-	if srd.Finish(&s) || s.Signal.Then != plugin.RetrySame || s.Signal.Session != nil || !hasStr(s.Signal.Marks, codex.MarkWSFallback) {
+	s = convert.Step[ir.Event]{}
+	if srd.Finish(&s) || s.Signal.Then != convert.RetrySame || s.Signal.Session != nil || !hasStr(s.Signal.Marks, codex.MarkWSFallback) {
 		t.Fatalf("附带请求 WS 失败：%+v", s.Signal)
 	}
 
 	// 冷却结束：TUI 主请求恢复 WS，成功写新 wsState 并清 fallback。
 	ra := unitAttempt(official)
 	ra.Start, ra.Now = t0.Add(300*time.Second), t0.Add(300*time.Second)
-	ra.Session = &plugin.Session{Data: failState}
+	ra.Session = &convert.Session{Data: failState}
 	out, rrd := build(t, tuiReq("记住 391", "好", "数字是几？"), ra)
-	if out.Transport != plugin.TransportWebSocket || out.Reuse {
+	if out.Transport != convert.TransportWebSocket || out.Reuse {
 		t.Fatalf("冷却结束要新开 WS：%v reuse=%v", out.Transport, out.Reuse)
 	}
 	st2 := feedWSAnswer(t, rrd, "resp_2", "391")
@@ -593,11 +593,11 @@ func TestTUIStateAndFallback(t *testing.T) {
 	// TUI 主请求握手 426：清旧 wsState、设 ws_disabled；随后 HTTP 保留禁用状态。
 	da := unitAttempt(official)
 	da.Start, da.Now = t0, t0
-	da.Session = &plugin.Session{Data: st}
+	da.Session = &convert.Session{Data: st}
 	_, drd := build(t, tuiReq("记住 391", "好", "数字是几？"), da)
 	drd.ReadHead(426, nil)
-	dv := drd.Classify(&plugin.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
-	if dv.Failure.Status != 426 || dv.Signal.Then != plugin.RetrySame || !hasStr(dv.Signal.Marks, codex.MarkWSDisable) || dv.Signal.Session == nil {
+	dv := drd.Classify(&convert.ErrReply{Status: 426, Body: []byte(`{"error":{"message":"upgrade required"}}`)})
+	if dv.Failure.Status != 426 || dv.Signal.Then != convert.RetrySame || !hasStr(dv.Signal.Marks, codex.MarkWSDisable) || dv.Signal.Session == nil {
 		t.Fatalf("TUI 426：%+v %+v", dv.Failure, dv.Signal)
 	}
 	if ds := parseFBState(t, dv.Signal.Session); !ds.WSDisable || ds.Resp != "" || ds.Props != "" || ds.UntilMS != 0 {
@@ -605,9 +605,9 @@ func TestTUIStateAndFallback(t *testing.T) {
 	}
 	ha := unitAttempt(official, dv.Signal.Marks...)
 	ha.Start, ha.Now = t0.Add(time.Minute), t0.Add(time.Minute)
-	ha.Session = &plugin.Session{Data: dv.Signal.Session}
+	ha.Session = &convert.Session{Data: dv.Signal.Session}
 	out, hrd := build(t, tuiReq("记住 391", "好", "数字是几？"), ha)
-	if out.Transport != plugin.TransportHTTP || !out.KeepSession {
+	if out.Transport != convert.TransportHTTP || !out.KeepSession {
 		t.Fatalf("TUI 426 后要 HTTP：%v keepS=%v", out.Transport, out.KeepSession)
 	}
 	hs := feedHTTPAnswer(t, hrd, "resp_h", "好")
@@ -618,9 +618,9 @@ func TestTUIStateAndFallback(t *testing.T) {
 	sa = unitAttempt(official)
 	sa.Class = llm.ClassTitle
 	sa.Start, sa.Now = t0.Add(time.Hour), t0.Add(time.Hour)
-	sa.Session = &plugin.Session{Data: hs.Session}
+	sa.Session = &convert.Session{Data: hs.Session}
 	out, hrd = build(t, tuiReq("记住 391", "好", "起个标题"), sa)
-	if out.Transport != plugin.TransportHTTP || !out.KeepSession {
+	if out.Transport != convert.TransportHTTP || !out.KeepSession {
 		t.Fatalf("附带请求禁用期要 HTTP：%v keepS=%v", out.Transport, out.KeepSession)
 	}
 	if hs2 := feedHTTPAnswer(t, hrd, "resp_side2", "标题"); hs2.Session != nil {
@@ -634,13 +634,13 @@ func TestHTTPFallbackRawState(t *testing.T) {
 	state := []byte(`{"http_until_ms":1795491300000}`)
 	a := rawAttempt(official, codex.MarkWSFallback)
 	a.Start, a.Now = t0.Add(time.Second), t0.Add(time.Second)
-	a.Session = &plugin.Session{Data: state}
-	out, rd, err := codex.Converter{}.Build(plugin.MidInput[ir.Request](nil, unitReq()), a)
-	if err != nil || out.Transport != plugin.TransportHTTP || !out.KeepSession {
+	a.Session = &convert.Session{Data: state}
+	out, rd, err := codex.Converter{}.Build(convert.MidInput[ir.Request](nil, unitReq()), a)
+	if err != nil || out.Transport != convert.TransportHTTP || !out.KeepSession {
 		t.Fatalf("raw HTTP 回退：%v %v keep=%v", out.Transport, err, out.KeepSession)
 	}
-	rd.ReadHead(200, plugin.Header{{Name: "Content-Type", Value: "text/event-stream"}})
-	var s plugin.Step[ir.Event]
+	rd.ReadHead(200, convert.Header{{Name: "Content-Type", Value: "text/event-stream"}})
+	var s convert.Step[ir.Event]
 	for _, m := range answer("resp_raw", "好") {
 		var ev struct {
 			Type string `json:"type"`
@@ -648,7 +648,7 @@ func TestHTTPFallbackRawState(t *testing.T) {
 		if err := json.Unmarshal([]byte(m), &ev); err != nil {
 			t.Fatal(err)
 		}
-		rd.Feed(plugin.RawEvent{Value: &sse.Event{Name: ev.Type, Data: jsonv.ParseBody([]byte(m))}}, &s)
+		rd.Feed(convert.RawEvent{Value: &sse.Event{Name: ev.Type, Data: jsonv.ParseBody([]byte(m))}}, &s)
 	}
 	if !rd.Finish(&s) || s.Session == nil {
 		t.Fatalf("raw HTTP 回退成功要交状态：complete? Session %q", s.Session)
@@ -662,14 +662,14 @@ func TestHTTPFallbackRawState(t *testing.T) {
 func TestTUILostPrevKeepsTurnState(t *testing.T) {
 	st := firstTurn(t)
 	a := unitAttempt(official)
-	a.Session = &plugin.Session{Data: st, Held: true}
+	a.Session = &convert.Session{Data: st, Held: true}
 	_, rd := build(t, tuiReq("记住 391", "好", "数字是几？"), a)
 	rd.ReadHead(101, nil)
-	var s plugin.Step[ir.Event]
-	rd.Feed(plugin.RawEvent{Frame: []byte(`{"type":"response.metadata","headers":{"x-codex-turn-state":"ts-lost"}}`)}, &s)
-	s = plugin.Step[ir.Event]{}
-	rd.Feed(plugin.RawEvent{Frame: []byte(`{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"previous_response_not_found","message":"Previous response with id 'resp_1' not found."}}`)}, &s)
-	if s.Failure == nil || s.Signal.Then != plugin.RetrySame || s.Signal.Times != 1 || s.Signal.Reason != "previous_response_not_found" {
+	var s convert.Step[ir.Event]
+	rd.Feed(convert.RawEvent{Frame: []byte(`{"type":"response.metadata","headers":{"x-codex-turn-state":"ts-lost"}}`)}, &s)
+	s = convert.Step[ir.Event]{}
+	rd.Feed(convert.RawEvent{Frame: []byte(`{"type":"error","status":400,"error":{"type":"invalid_request_error","code":"previous_response_not_found","message":"Previous response with id 'resp_1' not found."}}`)}, &s)
+	if s.Failure == nil || s.Signal.Then != convert.RetrySame || s.Signal.Times != 1 || s.Signal.Reason != "previous_response_not_found" {
 		t.Fatalf("lostPrev 信号：%+v %+v", s.Failure, s.Signal)
 	}
 	if !hasStr(s.Signal.Marks, "turn_state=ts-lost") {
@@ -680,9 +680,9 @@ func TestTUILostPrevKeepsTurnState(t *testing.T) {
 // TestTUIStateBadJSON：坏状态按空处理，但 TUI Build 不 panic。
 func TestTUIStateBadJSON(t *testing.T) {
 	a := unitAttempt(official)
-	a.Session = &plugin.Session{Data: []byte("{"), Held: true}
+	a.Session = &convert.Session{Data: []byte("{"), Held: true}
 	out, _ := build(t, tuiReq("hi"), a)
-	if out.Transport != plugin.TransportWebSocket || !out.Reuse {
+	if out.Transport != convert.TransportWebSocket || !out.Reuse {
 		t.Fatalf("坏状态但有连接：%v reuse=%v", out.Transport, out.Reuse)
 	}
 }

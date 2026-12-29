@@ -8,9 +8,7 @@ import (
 	"time"
 
 	"rosetta/admin"
-	"rosetta/conv/anthropic"
-	"rosetta/conv/antigravity"
-	"rosetta/conv/codex"
+
 	"rosetta/core"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
@@ -76,8 +74,6 @@ func (g *Gateway) LastProbe(id string) (time.Time, bool) {
 // 套餐（v4-plans）：Codex 的套餐在 wham/usage 的回复里顺路读（conv/codex plan.go）；Antigravity 的在 loadCodeAssist 的回复里；
 // Claude 订阅号的先发 Claude Code 启动时也发的 GET /api/oauth/profile（类别 plan_query，conv/anthropic plan.go）。
 // 查套餐失败不算查额度失败，只记日志。
-var quotaClass = map[string][]string{anthropic.NameSub: {llm.ClassPlanQuery, llm.ClassQuotaQuery},
-	codex.Name: {llm.ClassCardQuery, llm.ClassQuotaQuery}, antigravity.Name: {llm.ClassPlanQuery, llm.ClassQuotaQuery}}
 
 // probeTimeout 是一次管理员额度探测最多等多久。
 const probeTimeout = time.Minute
@@ -96,8 +92,8 @@ func (g *Gateway) Probe(ctx context.Context, id string) (admin.ProbeResult, erro
 		return admin.ProbeResult{}, fmt.Errorf("%w：账号 %s 不可用", admin.ErrProbeUnsupported, id)
 	}
 	var classes []string
-	if e, err := converterOf(g.Loader.Current(), info.acct); err == nil {
-		classes = quotaClass[e.Name]
+	if e, err := converterOf(info.acct); err == nil {
+		classes = e.Probe
 	}
 	if len(classes) == 0 {
 		return g.queryBalance(ctx, info.acct) // API key 号查账户余额（balance.go）；没有余额接口时不支持
@@ -159,12 +155,12 @@ func (g *Gateway) beforeAttempt(ctx context.Context, a *core.Attempt) {
 	if a.Class != llm.ClassMain || a.Op != "" {
 		return
 	}
-	o, ok := a.Opts.(*anthropic.SubOptions)
-	if !ok || o.ClaudeCode.AutoProbeAfter <= 0 {
+	o, ok := a.Opts.(llm.AutoProbe)
+	if !ok || o.AutoProbeInterval() <= 0 {
 		return
 	}
 	last, seen := g.LastProbe(a.Node)
-	if seen && g.now().Sub(last) < time.Duration(o.ClaudeCode.AutoProbeAfter)*time.Second {
+	if seen && g.now().Sub(last) < o.AutoProbeInterval() {
 		return
 	}
 	pctx, cancel := context.WithTimeout(ctx, autoProbeTimeout)
@@ -175,7 +171,7 @@ func (g *Gateway) beforeAttempt(ctx context.Context, a *core.Attempt) {
 	}
 	defer unlock()
 	last, seen = g.LastProbe(a.Node)
-	if seen && g.now().Sub(last) < time.Duration(o.ClaudeCode.AutoProbeAfter)*time.Second {
+	if seen && g.now().Sub(last) < o.AutoProbeInterval() {
 		return
 	}
 	_, err := g.probe(pctx, a.Node)

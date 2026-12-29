@@ -9,7 +9,7 @@ import (
 	"rosetta/sdk/opt"
 )
 
-// 插件选项（11-27）：改了 client_secret、刷新请求头、开通的路径和客户端头、接口请求头，刷新、开通的请求跟着变。
+// 平台选项（11-27）：改了 client_secret、刷新请求头、开通的路径和客户端头、接口请求头，刷新、开通的请求跟着变。
 func TestOptionsChangeRequests(t *testing.T) {
 	e := newEnv(t)
 	e.ex.opt.Settings = withSettings(func(o *antigravity.Options) {

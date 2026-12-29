@@ -29,7 +29,7 @@ func tokenServer(t *testing.T, rep core.Reporter, sse string) http.Handler {
 	snap := &core.Snapshot{Version: 1, Pools: []core.Pool{{Name: "p", Retry: core.RetryPolicy{MaxAttempts: 1}}},
 		Entries: coretest.EntriesFor("POST /v1/messages"),
 		Routes:  []core.Route{{EntryPath: "POST /v1/messages", Pool: "p"}},
-		Nodes: []core.Node{{ID: "ag01", Pool: "p", Converter: "ag", Weight: 1, Opts: perfOpts(t), Endpoint: core.Endpoint{BaseURL: "http://up.invalid"},
+		Nodes: []core.Node{{ID: "ag01", Pool: "p", Converter: "ag", Opts: perfOpts(t), Endpoint: core.Endpoint{BaseURL: "http://up.invalid"},
 			Attrs: core.Attrs{antigravity.AttrProject: "aicode-consumers"}}}}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)

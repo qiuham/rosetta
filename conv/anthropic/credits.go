@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 )
 
 // Claude 订阅号的查额度（类别 llm.ClassQuotaQuery）和用重置卡（类别 llm.ClassCardUse），v3-credits（11-27）。
@@ -44,28 +44,28 @@ import (
 const AttrOrgUUID = "organization_uuid"
 
 // accountHeader 是两个请求的头（见文件开头）。post 时多一个 Content-Length 占位。headers、pass_headers 选项照对话请求改。
-func accountHeader(o *SubOptions, post bool) plugin.Header {
+func accountHeader(o *SubOptions, post bool) convert.Header {
 	cc := &o.ClaudeCode
-	h := plugin.Header{{Name: "Accept", Value: cc.AccountAccept}, {Name: "Content-Type", Value: "application/json"}}
+	h := convert.Header{{Name: "Accept", Value: cc.AccountAccept}, {Name: "Content-Type", Value: "application/json"}}
 	if !o.ReplaceHeaders {
-		h = append(h, plugin.Field{Name: "User-Agent", Value: fillVersion(cc.CLIUserAgent, o.ClientVersion)})
+		h = append(h, convert.Field{Name: "User-Agent", Value: fillVersion(cc.CLIUserAgent, o.ClientVersion)})
 	}
-	h = append(h, plugin.Field{Name: "Authorization", Slot: plugin.SlotRequired}, plugin.Field{Name: "anthropic-beta", Value: cc.OAuthBeta})
+	h = append(h, convert.Field{Name: "Authorization", Slot: convert.SlotRequired}, convert.Field{Name: "anthropic-beta", Value: cc.OAuthBeta})
 	if post {
-		h = append(h, plugin.Field{Name: "Content-Length", Slot: plugin.SlotTransport})
+		h = append(h, convert.Field{Name: "Content-Length", Slot: convert.SlotTransport})
 	}
-	h = append(h, plugin.Field{Name: "Accept-Encoding", Value: cc.AccountEncoding}, plugin.Field{Name: "Host", Slot: plugin.SlotTransport})
+	h = append(h, convert.Field{Name: "Accept-Encoding", Value: cc.AccountEncoding}, convert.Field{Name: "Host", Slot: convert.SlotTransport})
 	return o.Apply(o.Pass(h, nil))
 }
 
 // buildUsage 组装查额度的请求。
-func buildUsage(o *SubOptions) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
-	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "GET", Path: o.ClaudeCode.UsagePath, Header: accountHeader(o, false), TLS: o.TLS},
+func buildUsage(o *SubOptions) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
+	return &convert.OutRequest{Transport: convert.TransportHTTP, Method: "GET", Path: o.ClaudeCode.UsagePath, Header: accountHeader(o, false), TLS: o.TLS},
 		sideReader(oauthUsageMeters), nil
 }
 
 // buildCardUse 组装用卡的请求。卡的编号、这次的编号在 a.RouteAttrs（llm.AttrCardID、llm.AttrUseID）。
-func buildCardUse(a *plugin.Attempt, o *SubOptions) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+func buildCardUse(a *convert.Attempt, o *SubOptions) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
 	org, grant, id := a.NodeAttrs[AttrOrgUUID], a.RouteAttrs[llm.AttrCardID], a.RouteAttrs[llm.AttrUseID]
 	if org == "" {
 		return nil, nil, errors.New("这个号没有组织编号，用不了重置卡（重新授权后再试）")
@@ -81,7 +81,7 @@ func buildCardUse(a *plugin.Attempt, o *SubOptions) (*plugin.OutRequest, plugin.
 	if err != nil {
 		return nil, nil, err
 	}
-	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: strings.ReplaceAll(o.ClaudeCode.ResetPath, "{org}", org),
+	return &convert.OutRequest{Transport: convert.TransportHTTP, Method: "POST", Path: strings.ReplaceAll(o.ClaudeCode.ResetPath, "{org}", org),
 		Header: accountHeader(o, true), Body: body, TLS: o.TLS}, sideReader(useResult), nil
 }
 
@@ -108,7 +108,7 @@ func allOf(s string, ok func(byte) bool) bool {
 
 // sideReader 是旁路请求（查用量、查套餐、用卡）的读者（ir.SideReader）：read 读回复体成计量；出错时只回错误，不摘除（见文件开头），
 // 文字取错误体（claude.ParseError）。
-func sideReader(read func([]plugin.Meter, []byte) []plugin.Meter) *ir.SideReader {
+func sideReader(read func([]convert.Meter, []byte) []convert.Meter) *ir.SideReader {
 	return &ir.SideReader{Read: read, Parse: claude.ParseError}
 }
 
@@ -139,7 +139,7 @@ type oauthUsage struct {
 }
 
 // oauthUsageMeters 读 /api/oauth/usage 的回复体 b（见文件开头），把窗口和卡接在 ms 后面。回复写不成 JSON 时什么都不交。
-func oauthUsageMeters(ms []plugin.Meter, b []byte) []plugin.Meter {
+func oauthUsageMeters(ms []convert.Meter, b []byte) []convert.Meter {
 	var v oauthUsage
 	if json.Unmarshal(b, &v) != nil {
 		return ms
@@ -222,7 +222,7 @@ func unixOf(s string) int64 {
 }
 
 // useResult 读用卡的回复：result 交成计量（llm.AppendUseResult）。回复读不懂时什么都不交（业务包当结果不明）。
-func useResult(ms []plugin.Meter, body []byte) []plugin.Meter {
+func useResult(ms []convert.Meter, body []byte) []convert.Meter {
 	var v struct {
 		Result *string `json:"result"`
 	}

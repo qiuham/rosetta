@@ -32,7 +32,7 @@ func TestSend(t *testing.T) {
 	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": stickyEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": sessUp{}}, Callers: anyCaller{}, Credentials: tokenCreds{}})
 	snap := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
-		Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: up.URL}}}}
+		Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: up.URL}}}}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestSendWriter(t *testing.T) {
 	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": stickyEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": sessUp{}}, Callers: anyCaller{}, Credentials: tokenCreds{}})
 	snap := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
-		Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: up.URL}}}}
+		Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: up.URL}}}}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)
 	}

@@ -4,8 +4,8 @@ import (
 	"strconv"
 	"strings"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
-	"rosetta/sdk/plugin"
 )
 
 // 用量窗口交成计量的写法见 llm.AppendQuota。例子：{codex.primary.minutes 300}、{codex.primary.used_permille 42500}、
@@ -22,8 +22,8 @@ var usageWindows = [...]usageHeaders{
 // usageMeters 读 x-codex-primary-*、x-codex-secondary-* 两个窗口（照以前 executor/openai.Usage）。点数余额 x-codex-credits-* 不读（用户 11-27 定）。
 // 已用百分比或窗口长度缺、写不成数、窗口长度不大于 0 的窗口跳过；reset-at 是 Unix 秒，缺了当作不知道。
 // 计量按尝试、替换。
-func usageMeters(h plugin.Header) []plugin.Meter {
-	var out []plugin.Meter
+func usageMeters(h convert.Header) []convert.Meter {
+	var out []convert.Meter
 	for _, w := range usageWindows {
 		pct, mins := first(h, w.percent), first(h, w.minutes)
 		if pct == "" || mins == "" {
@@ -49,7 +49,7 @@ func usageMeters(h plugin.Header) []plugin.Meter {
 }
 
 // first 是第一个同名头的值（以前按标准库的规范写法取第一个）。
-func first(h plugin.Header, k string) string {
+func first(h convert.Header, k string) string {
 	for _, f := range h {
 		if strings.EqualFold(f.Name, k) {
 			return f.Value

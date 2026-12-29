@@ -160,7 +160,7 @@ func (f *fake) exec(now func() time.Time) *Executor {
 	})
 }
 
-// tokenAt 是执行器读的插件选项：默认值（official.yaml），令牌地址换成 u，版本号取 version（nil 或返回空串时用默认的）。
+// tokenAt 是执行器读的平台选项：默认值（official.yaml），令牌地址换成 u，版本号取 version（nil 或返回空串时用默认的）。
 func tokenAt(u string, version func() string) func(cred.Account) *codex.Options {
 	o := codex.Defaults()
 	o.TokenURL = u

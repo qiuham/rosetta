@@ -6,7 +6,7 @@
 //	apikey  官方 api key。POST {base_url}/v1/messages?beta=true，鉴权头 x-api-key，默认身份只有 anthropic-version: 2023-06-01
 //	        （https://platform.claude.com/docs/en/api/overview、/versioning）。
 //	oauth   Claude 订阅号（Pro、Max）。同一个地址，鉴权头 Authorization: Bearer，anthropic-beta 一定带 oauth-2025-04-20，
-//	        拉模型清单的头是插件选项 api_headers（User-Agent 带 {version}）。令牌快过期或上游回 401 时刷新（oauth.go）。
+//	        拉模型清单的头是平台选项 api_headers（User-Agent 带 {version}）。令牌快过期或上游回 401 时刷新（oauth.go）。
 //
 // oauth 号的 anthropic-beta 再合并 oauth-2025-04-20。
 // 出处逐项见 docs/host.md 21.2。查 Claude Code 最新版本号、拉模型清单在 sync.go。
@@ -24,7 +24,7 @@ import (
 	"rosetta/sdk/cred"
 )
 
-// DefaultBaseURL 是号和插件设置都没写地址时的地址（单独用执行器时，例如测试）。网关里地址是号的生效地址。
+// DefaultBaseURL 是号和平台设置都没写地址时的地址（单独用执行器时，例如测试）。网关里地址是号的生效地址。
 const DefaultBaseURL = "https://api.anthropic.com"
 
 // APIVersion 是默认身份里的 anthropic-version。不跟最新的 2026-10-21 走：
@@ -46,7 +46,7 @@ type Options struct {
 	Creds     Store            // 凭据存哪（框架给）；必须给
 	NewTokens cred.NewTokens   // 建 oauth 号的令牌管家（框架给）；必须给
 	Now       func() time.Time // nil 时用 time.Now
-	// Settings 是号 acct 合并后的插件选项（anthropic-sub 的选项：版本号 client_version、令牌地址、client_id……，
+	// Settings 是号 acct 合并后的平台选项（anthropic-sub 的选项：版本号 client_version、令牌地址、client_id……，
 	// conv/anthropic 的 AccountAPI），框架给。登录时还没有号，acct 是空的。nil 时用默认值（official.yaml）。
 	Settings func(acct cred.Account) *conv.SubOptions
 }
@@ -58,8 +58,9 @@ type Executor struct {
 }
 
 var (
-	_ cred.Executor    = (*Executor)(nil)
-	_ cred.ModelLister = (*Executor)(nil)
+	_ cred.Executor       = (*Executor)(nil)
+	_ cred.ModelLister    = (*Executor)(nil)
+	_ cred.AccountOptions = (*conv.SubOptions)(nil)
 )
 
 // New 建一个执行器。opt.Creds、opt.NewTokens 必须给。
@@ -134,10 +135,10 @@ func withOAuthBeta(v string) string {
 	return strings.Join(append(out, parts[at:]...), ",")
 }
 
-// api 是号 acct 合并后的插件选项里替号发请求用的值（AccountAPI）。
+// api 是号 acct 合并后的平台选项里替号发请求用的值（AccountAPI）。
 func (e *Executor) api(acct cred.Account) *conv.AccountAPI { return e.opt.Settings(acct).API() }
 
-// version 是号 acct 生效的版本号（插件选项 client_version）。
+// version 是号 acct 生效的版本号（平台选项 client_version）。
 func (e *Executor) version(acct cred.Account) string { return e.opt.Settings(acct).ClientVersion }
 
 // seconds 把选项里的秒数换成时长。

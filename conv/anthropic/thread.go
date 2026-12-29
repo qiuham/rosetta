@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
@@ -24,7 +24,7 @@ import (
 //   - diagnostics.previous_message_id、billing 的 cc_prev_req 写上一个回复的编号（新开时只要前缀对得上也写）。
 // claude -p 和交互式一样（样本 p-unset/tool 第 2 个请求也是 continue；p-unset/two-turn/run-2 是新进程，create 但带上一条的编号）。
 //
-// 网关这边：Claude Code 指向本机时总发完整历史、不带 thread。网关用核心的会话状态（plugin.Session，按会话和节点存）
+// 网关这边：Claude Code 指向本机时总发完整历史、不带 thread。网关用核心的会话状态（convert.Session，按会话和节点存）
 // 记 threadState，下一个请求照上面的规则决定 continue 还是 create。状态只在内存里：换进程后第一个请求 create（设计稿 5.8）。
 // 只有主请求记、用 continue；下一句建议（followup-generation）只带上一条的编号（样本 tui-unset/two-turn/027）；摘要类、
 // 子代理不读也不记（推断）。
@@ -70,7 +70,7 @@ type threadPlan struct {
 }
 
 // plan 定这个请求怎么接（规则见文件开头）。
-func plan(st *plugin.Session, body *jsonv.Node, class reqClass, model, entrypoint string, now time.Time, ttl time.Duration) threadPlan {
+func plan(st *convert.Session, body *jsonv.Node, class reqClass, model, entrypoint string, now time.Time, ttl time.Duration) threadPlan {
 	msgs := body.Get("messages")
 	p := threadPlan{record: class == classMain}
 	if class != classMain && class != classFollowup {
@@ -121,7 +121,7 @@ func isNewPrompt(m *jsonv.Node) bool {
 }
 
 // matchPrev 对记下的状态：模型相同、客户端的历史以记下的为前缀、紧跟的是记下的那个回答时返回状态和那条回答；对不上时 ans 是 nil。
-func matchPrev(st *plugin.Session, msgs *jsonv.Node, ds []uint64, model, entrypoint string) (old threadState, ans *jsonv.Node) {
+func matchPrev(st *convert.Session, msgs *jsonv.Node, ds []uint64, model, entrypoint string) (old threadState, ans *jsonv.Node) {
 	if st == nil || json.Unmarshal(st.Data, &old) != nil || old.N <= 0 || old.N >= msgs.Len() || old.Model != model || old.Entry != entrypoint {
 		return old, nil
 	}
@@ -328,7 +328,7 @@ type replyTracker struct {
 func newReplyTracker() *replyTracker { return &replyTracker{h: sha256.New()} }
 
 // head 记回复头里的请求编号。
-func (t *replyTracker) head(h plugin.Header) { t.req = h.Get("Request-Id") }
+func (t *replyTracker) head(h convert.Header) { t.req = h.Get("Request-Id") }
 
 // feed 看一个 SSE 事件。
 func (t *replyTracker) feed(ev *sse.Event) {

@@ -4,89 +4,30 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
 
 	"rosetta/config"
 	"rosetta/core"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/llm/reg"
-	"rosetta/sdk/plugin"
+	"rosetta/store"
 )
 
-// 客户端插件（docs/plan-inbound.md）：一种客户端（Claude Code、Codex……）的接法，和上游插件对称。
-// 客户端插件登记客户端转换器（reg.Client），选项嵌 llm.ClientCommon：地址（paths）、密钥位置（key_from）、模型列表地址（models_paths）。
-// 网关按选项拼入口（core.Entry，一个地址一个），装进快照；插件设置改了，下一次拼快照入口就跟着换，不用重启。
-
-// clientOwners 是登记了客户端转换器的插件类型。上游插件表 plugins 不收它们。
-var clientOwners = func() map[string]bool {
-	m := map[string]bool{}
-	for _, e := range clientRegistry {
-		m[e.Plugin] = true
-	}
-	return m
-}()
-
-// clientPluginInfo 是一个客户端插件：元数据加上它的客户端转换器（按名字排序）。
-type clientPluginInfo struct {
-	reg.Plugin
-	convs []*reg.ClientConv
-}
-
-// clientPlugins 按插件类型汇总客户端转换器；clientRegistryErr 是不自洽的地方（转换器的插件没登记元数据）。
-var clientPlugins, clientRegistryErr = func() (map[string]*clientPluginInfo, error) {
-	m := map[string]*clientPluginInfo{}
-	for _, p := range pluginMeta {
-		if clientOwners[p.Name] {
-			m[p.Name] = &clientPluginInfo{Plugin: p}
-		}
-	}
-	var errs []error
-	for i := range clientRegistry {
-		e := &clientRegistry[i]
-		p, ok := m[e.Plugin]
-		if !ok {
-			errs = append(errs, fmt.Errorf("客户端转换器 %s 的插件 %s 没有登记元数据（reg.Plugin）", e.Name, e.Plugin))
-			continue
-		}
-		p.convs = append(p.convs, e)
-	}
-	return m, errors.Join(errs...)
-}()
-
-// metaOf 是插件类型 typ 的元数据（上游插件、客户端插件都查）；程序里没有时是 nil。
-func metaOf(typ string) *reg.Plugin {
-	if p := plugins[typ]; p != nil {
-		return &p.Plugin
-	}
-	if p := clientPlugins[typ]; p != nil {
-		return &p.Plugin
-	}
-	return nil
-}
-
-// clientPluginIDs 是本程序里全部客户端插件的编号，按插件的 Order 排（一样的按类型）。入口冲突时排前面的先占。
-func clientPluginIDs(cfg *config.Config) []string {
-	out := slices.DeleteFunc(cfg.PluginIDs(), func(id string) bool { return clientPlugins[cfg.PluginTypes[id]] == nil })
-	slices.SortStableFunc(out, func(a, b string) int {
-		ta, tb := cfg.PluginTypes[a], cfg.PluginTypes[b]
-		return cmp.Or(cmp.Compare(clientPlugins[ta].Order, clientPlugins[tb].Order), cmp.Compare(ta, tb))
-	})
-	return out
-}
-
-// clientOptions 按两层合出客户端转换器 e 的选项：转换器默认值（第 1 层，official.yaml）→ 插件设置（第 2 层，只留 e 声明了的键）。
-// 客户端插件没有号，所以没有第 3 层。
+// clientOptions 按两层合出客户端转换器 e 的选项：转换器默认值（第 1 层，official.yaml）→ 客户端设置（第 2 层，只留 e 声明了的键）。
+// 客户端没有号，所以没有第 3 层。
 func clientOptions(cfg *config.Config, id string, e *reg.ClientConv) (any, error) {
-	layers, err := settingsLayer(cfg, id, optionKeysOf("client/"+e.Name, e.Schema))
+	layers, err := settingsLayer(cfg.Clients[id], optionKeysOf("client/"+e.Name, e.Schema))
 	if err != nil {
 		return nil, err
 	}
 	o, err := e.Load(layers...)
 	if err != nil {
-		return nil, fmt.Errorf("插件 %s 的设置（客户端转换器 %s）：%w", id, e.Name, err)
+		return nil, fmt.Errorf("客户端 %s 的设置（客户端转换器 %s）：%w", id, e.Name, err)
 	}
 	return o, nil
 }
@@ -99,22 +40,31 @@ func clientCommon(o any) *llm.ClientCommon {
 	return nil
 }
 
-// reservedPaths 是网关自己的地址：客户端插件的地址不能和它们撞（管理接口、健康检查、状态、同步）。
+// 按客户端声明的先后决定共享模型列表地址的默认响应格式。
+func orderedClients() []*reg.ClientConv {
+	return slices.SortedFunc(maps.Values(clientConvByName), func(a, b *reg.ClientConv) int {
+		return cmp.Or(cmp.Compare(a.Order, b.Order), cmp.Compare(a.Name, b.Name))
+	})
+}
+
+// reservedPaths 是网关自己的地址：客户端的地址不能和它们撞（管理接口、健康检查、状态、同步）。
 var reservedPaths = []string{"/api/", "GET /healthz", "GET /status", "POST /sync"}
 
 // entryTable 是一份配置拼出的入口：交给核心的入口，每个入口的操作，模型列表的地址。
 type entryTable struct {
-	entries   []core.Entry
-	ops       map[string]string         // 入口路径 → 操作（plugin.Operator 说的，例 count_tokens）；对话是空串
-	models    map[string][]modelClient  // 模型列表地址 → 写了它的客户端，按插件的先后
-	harnesses map[string][]*reg.Harness // 入口路径 → 它的插件适用的客户端（harnessesOf），认请求是哪个客户端发的
+	view  core.View
+	nodes map[string]nodeInfo
+	rules map[string]store.RoutingRule
+
+	entries []core.Entry
+	ops     map[string]string        // 入口路径 → 操作（convert.Operator 说的，例 count_tokens）；对话是空串
+	models  map[string][]modelClient // 模型列表地址 → 写了它的客户端，按客户端的先后
 	// modelsMux 只用来按请求找模型列表地址（Handler 返回的 pattern 是 models 的键），处理不用它的。
 	modelsMux *http.ServeMux
 }
 
 // modelsAt 是请求 r 对上的模型列表地址的客户端（当前快照的）；不是模型列表地址时是 nil。
-func (g *Gateway) modelsAt(r *http.Request) []modelClient {
-	t := g.entries.Load()
+func (t *entryTable) modelsAt(r *http.Request) []modelClient {
 	if t == nil {
 		return nil
 	}
@@ -144,25 +94,25 @@ var clientConvByName = func() map[string]*reg.ClientConv {
 
 // modelClient 是写了某个模型列表地址的客户端转换器。
 type modelClient struct {
-	lister plugin.ModelLister
-	common *llm.ClientCommon
-	client core.Client[ir.Request, ir.Event]
+	fallback bool
+	name     string
+	lister   convert.ModelLister
+	common   *llm.ClientCommon
+	client   core.Client[ir.Request, ir.Event]
 }
 
-// buildEntries 按客户端插件的选项拼入口：每个客户端转换器的每个地址一个入口，模型列表的地址按地址归拢。
+// buildEntries 按客户端的选项拼入口：每个客户端转换器的每个地址一个入口，模型列表的地址按地址归拢。
 // 查：选项要嵌 llm.ClientCommon；地址不许重复、不许和网关自己的地址撞（http.ServeMux 的写法里撞了也算），不许在 /api/ 下；
-// 写了模型列表地址的转换器要实现 plugin.ModelLister。撞了的地址先不用，别的照常（拼快照时只记 Warn）。
+// 写了模型列表地址的转换器要实现 convert.ModelLister。冲突时拒绝加载新配置。
 func buildEntries(cfg *config.Config) (*entryTable, error) {
-	b := &entryBuilder{t: &entryTable{ops: map[string]string{}, models: map[string][]modelClient{}, harnesses: map[string][]*reg.Harness{},
+	b := &entryBuilder{t: &entryTable{ops: map[string]string{}, models: map[string][]modelClient{},
 		modelsMux: http.NewServeMux()},
 		mux: http.NewServeMux(), owner: map[string]string{}}
 	for _, p := range reservedPaths {
 		b.claim(p, rosettaItself)
 	}
-	for _, id := range clientPluginIDs(cfg) {
-		for _, e := range clientPlugins[cfg.PluginTypes[id]].convs {
-			b.add(cfg, id, e)
-		}
+	for _, e := range orderedClients() {
+		b.add(cfg, e.Name, e)
 	}
 	return b.t, errors.Join(b.errs...)
 }
@@ -196,9 +146,9 @@ func (b *entryBuilder) claim(pattern, who string) bool {
 	return true
 }
 
-// add 加上插件 id 的客户端转换器 e 的入口和模型列表地址。
+// add 加上客户端 id 的客户端转换器 e 的入口和模型列表地址。
 func (b *entryBuilder) add(cfg *config.Config, id string, e *reg.ClientConv) {
-	who := fmt.Sprintf("插件 %s（客户端转换器 %s）", id, e.Name)
+	who := fmt.Sprintf("客户端 %s（客户端转换器 %s）", id, e.Name)
 	o, err := clientOptions(cfg, id, e)
 	if err != nil {
 		b.errs = append(b.errs, err)
@@ -209,21 +159,20 @@ func (b *entryBuilder) add(cfg *config.Config, id string, e *reg.ClientConv) {
 		b.errs = append(b.errs, fmt.Errorf("%s 的选项没有嵌 llm.ClientCommon", who))
 		return
 	}
-	op, _ := e.Client.(plugin.Operator)
-	hs := harnessesOf(cfg, id)
+	op, _ := e.Client.(convert.Operator)
 	for _, p := range c.Paths {
 		if !b.claim(p, who) {
 			continue
 		}
 		b.t.entries = append(b.t.entries, core.Entry{Path: p, Client: e.Name, Opts: o})
-		b.t.harnesses[p] = hs
+
 		if op != nil {
 			b.t.ops[p] = op.Op(pathOf(p))
 		}
 	}
-	lister, ok := e.Client.(plugin.ModelLister)
+	lister, ok := e.Client.(convert.ModelLister)
 	if len(c.ModelsPaths) > 0 && !ok {
-		b.errs = append(b.errs, fmt.Errorf("%s 写了模型列表地址，但它不会写模型列表（没实现 plugin.ModelLister）", who))
+		b.errs = append(b.errs, fmt.Errorf("%s 写了模型列表地址，但它不会写模型列表（没实现 convert.ModelLister）", who))
 		return
 	}
 	for _, p := range c.ModelsPaths {
@@ -233,7 +182,11 @@ func (b *entryBuilder) add(cfg *config.Config, id string, e *reg.ClientConv) {
 			}
 			b.t.modelsMux.Handle(p, http.NotFoundHandler())
 		}
-		b.t.models[p] = append(b.t.models[p], modelClient{lister: lister, common: c, client: e.Client})
+		if e.DefaultModels && slices.ContainsFunc(b.t.models[p], func(m modelClient) bool { return m.fallback }) {
+			b.errs = append(b.errs, fmt.Errorf("地址 %s 有多个默认模型列表格式", p))
+			continue
+		}
+		b.t.models[p] = append(b.t.models[p], modelClient{fallback: e.DefaultModels, name: id, lister: lister, common: c, client: e.Client})
 	}
 }
 
@@ -256,29 +209,15 @@ func tryHandle(mux *http.ServeMux, pattern string) (err error) {
 	return nil
 }
 
-// checkClients 是配置加载时对客户端插件设置的检查（checkOptions 调）：不许写 base_url、count_tokens（那是上游插件的），
-// 键要是转换器声明了的，选项能加载、校验，拼出的入口不冲突。
 func checkClients(cfg *config.Config) error {
-	if err := errors.Join(clientRegistryErr, harnessErr); err != nil {
-		return err
-	}
 	var errs []error
-	for _, id := range clientPluginIDs(cfg) {
-		if cfg.SettingsOf(id).HostSettings != (config.HostSettings{}) {
-			errs = append(errs, fmt.Errorf("插件 %s 是客户端插件，设置里不能写 base_url、count_tokens", id))
-		}
-		var keys []map[string]bool
-		for _, e := range clientPlugins[cfg.PluginTypes[id]].convs {
-			keys = append(keys, optionKeysOf("client/"+e.Name, e.Schema))
-		}
-		if err := unknownKeysOf(cfg, id, keys); err != nil {
+	for _, e := range orderedClients() {
+		if err := unknownKeysOf(cfg.Clients[e.Name], "客户端 "+e.Name, []map[string]bool{optionKeysOf("client/"+e.Name, e.Schema)}); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	if _, err := buildEntries(cfg); err != nil {
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
+	_, err := buildEntries(cfg)
+	return errors.Join(append(errs, err)...)
 }
 
 // keyOf 按入口 e 的密钥位置（llm.ClientCommon.KeyFrom）从请求 r 读出 rosetta 的密钥，和这几个请求头（转给上游前要去掉）。
@@ -298,27 +237,27 @@ func keyOf(r *http.Request, c *llm.ClientCommon) (key string, headers []string) 
 // defaultKeyFrom 是网关自己的地址读密钥的位置。
 var defaultKeyFrom = &llm.ClientCommon{KeyFrom: []llm.KeySource{{Header: "X-Api-Key"}, {Header: "Authorization", Scheme: "Bearer"}}}
 
-// harnessOf 认请求 r（从入口 path 进来的）是哪个客户端发的（detectHarness）；认不出是空串。
-func (g *Gateway) harnessOf(path string, r *http.Request) string {
-	if t := g.entries.Load(); t != nil {
-		return detectHarness(t.harnesses[path], r.Header)
-	}
-	return ""
-}
-
-// ClientPaths 是每个客户端插件现在接的地址（插件编号 → 当前快照的入口地址，按插件设置里的先后）：插件页显示。
+// ClientPaths 返回当前快照实际生效的入口。
 func (g *Gateway) ClientPaths() map[string][]string {
 	out := map[string][]string{}
-	t := g.entries.Load()
-	if t == nil {
-		return out
-	}
-	cfg := g.Loader.Current()
-	for _, e := range t.entries {
-		if c := clientConvByName[e.Client]; c != nil {
-			id := cfg.IDOfType(c.Plugin)
-			out[id] = append(out[id], e.Path)
+	if t := g.entries.Load(); t != nil {
+		for _, e := range t.entries {
+			out[e.Client] = append(out[e.Client], e.Path)
 		}
 	}
 	return out
+}
+
+// 先看各家的明确匹配，再用共享地址的默认格式。只有一个客户端时直接用它。
+func modelClientFor(mcs []modelClient, h convert.Header) modelClient {
+	fallback := mcs[0]
+	for _, mc := range mcs {
+		if mc.lister.Match(h) {
+			return mc
+		}
+		if mc.fallback {
+			fallback = mc
+		}
+	}
+	return fallback
 }

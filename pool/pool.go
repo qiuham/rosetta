@@ -54,6 +54,7 @@ func ParseReason(s string) (Reason, bool) {
 // Cooldown 是一条冷却记录。Model 为空是整个账号；非空只冷却这个路由键（模型）。
 type Cooldown struct {
 	Account string
+	Gen     uint64 // 账号的世代（account.Account.Gen）：同名重建的号不沿用旧号的冷却；0 表示不知道
 	Model   string
 	Until   time.Time
 	Reason  Reason
@@ -62,10 +63,12 @@ type Cooldown struct {
 }
 
 type coolKey struct {
-	account, model string
+	account string
+	gen     uint64
+	model   string
 }
 
-func keyOf(c Cooldown) coolKey { return coolKey{c.Account, c.Model} }
+func keyOf(c Cooldown) coolKey { return coolKey{c.Account, c.Gen, c.Model} }
 
 // Pool 是账号池。并发安全。账号表不存在这里：每个请求从数据库读进内存的那份（store.Roster）传进来。
 type Pool struct {
@@ -74,8 +77,8 @@ type Pool struct {
 	saved CooldownStore              // 见 Persist；nil 表示只在内存里
 	log   *slog.Logger
 	mu    sync.Mutex
-	cool  map[coolKey]Cooldown // 按（账号，模型）记；model 空是整个账号
-	next  map[string]int       // 每个上游轮到第几个账号
+	cool  map[coolKey]Cooldown // 按（账号，世代，模型）记；model 空是整个账号
+	next  map[string]int       // 每个平台轮到第几个账号
 
 	// 和存储同步（见 syncEvery）。seq 是本进程改冷却的次数；mod 记每条冷却最后一次在本进程改时的 seq：
 	// 重读开始以后本进程又改过的条目不拿读到的盖（读的时候本进程的新冷却可能还没写进存储）。
@@ -105,7 +108,7 @@ func (p *Pool) SetProbe(f func(account.Account) bool) { p.probe = f }
 // CooldownStore 存冷却。store.Store 满足它。
 type CooldownStore interface {
 	SaveCooldown(ctx context.Context, c store.Cooldown) error
-	ClearCooldowns(ctx context.Context, account string) error
+	ClearCooldowns(ctx context.Context, account string, gen uint64) error
 	Cooldowns(ctx context.Context, now time.Time) ([]store.Cooldown, error)
 }
 
@@ -123,7 +126,7 @@ func (p *Pool) Persist(ctx context.Context, st CooldownStore, log *slog.Logger) 
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, c := range cs {
-		k := coolKey{c.Account, c.Model}
+		k := coolKey{c.Account, c.Gen, c.Model}
 		p.cool[k] = fromStore(c)
 		if c.Level > 0 {
 			p.levels[k] = c.Level
@@ -134,7 +137,7 @@ func (p *Pool) Persist(ctx context.Context, st CooldownStore, log *slog.Logger) 
 }
 
 func fromStore(c store.Cooldown) Cooldown {
-	return Cooldown{Account: c.Account, Model: c.Model, Until: c.Until, Reason: Reason(c.Reason), Rule: c.Rule, Level: c.Level}
+	return Cooldown{Account: c.Account, Gen: c.Gen, Model: c.Model, Until: c.Until, Reason: Reason(c.Reason), Rule: c.Rule, Level: c.Level}
 }
 
 // touch 记本进程改了 key 的冷却（拿着 mu 调用）。
@@ -169,7 +172,7 @@ func (p *Pool) sync(now time.Time) {
 	}
 	fresh := make(map[coolKey]bool, len(cs))
 	for _, c := range cs {
-		k := coolKey{c.Account, c.Model}
+		k := coolKey{c.Account, c.Gen, c.Model}
 		fresh[k] = true
 		if p.mod[k] <= from {
 			p.cool[k] = fromStore(c)
@@ -206,7 +209,7 @@ func (e *AllCoolingError) Error() string {
 	return fmt.Sprintf("账号都在冷却，最早 %s 恢复（%s）", e.Until.Format(time.RFC3339), e.Reason)
 }
 
-// Pick 从 accts（同一个插件的号，按加入的先后）里轮流挑一个：跳过 exclude 里的、跳过在冷却的。
+// Pick 从 accts（同一个平台的号，按加入的先后）里轮流挑一个：跳过 exclude 里的、跳过在冷却的。
 // 失败时返回 ErrNoAccount、ErrAllExcluded 或 *AllCoolingError。
 // 没被排除的账号一个都没有时返回 ErrAllExcluded（本请求里已经有真实错误可回）。
 // 例子：cx01、cx02 两个号，cx01 在冷却，就挑 cx02。
@@ -217,11 +220,11 @@ func (p *Pool) Pick(accts []account.Account, exclude map[string]bool) (account.A
 	}
 	now := p.now()
 	p.sync(now)
-	up := accts[0].Plugin
+	up := accts[0].Platform
 	var lifted *Cooldown // 查过凭据提前撤掉的冷却：放开锁以后在存储里也撤掉
 	defer func() {
 		if lifted != nil {
-			p.persist(coolKey{lifted.Account, ""}, &Cooldown{Account: lifted.Account, Until: now, Reason: lifted.Reason, Rule: lifted.Rule})
+			p.persist(keyOf(*lifted), &Cooldown{Account: lifted.Account, Gen: lifted.Gen, Until: now, Reason: lifted.Reason, Rule: lifted.Rule})
 		}
 	}()
 	p.mu.Lock()
@@ -233,7 +236,7 @@ func (p *Pool) Pick(accts []account.Account, exclude map[string]bool) (account.A
 		if exclude[a.ID] {
 			continue
 		}
-		k := coolKey{a.ID, ""}
+		k := coolKey{a.ID, a.Gen, ""}
 		if c, ok := p.cool[k]; ok {
 			if now.Before(c.Until) && !(c.Reason == ReasonAuth && p.probe != nil && p.probe(a)) {
 				if earliest == nil || c.Until.Before(earliest.Until) {
@@ -320,14 +323,14 @@ func (p *Pool) CoolBackoff(c Cooldown, base, max time.Duration) {
 	p.persist(k, nil)
 }
 
-// ResetLevel 清掉这个账号和这个模型的连续退避级数（这次请求成功后调用）。
-func (p *Pool) ResetLevel(account, model string) {
+// ResetLevel 清掉这个账号（世代 gen）和这个模型的连续退避级数（这次请求成功后调用）。
+func (p *Pool) ResetLevel(account string, gen uint64, model string) {
 	if account == "" {
 		return
 	}
-	keys := []coolKey{{account, ""}}
+	keys := []coolKey{{account, gen, ""}}
 	if model != "" {
-		keys = append(keys, coolKey{account, model})
+		keys = append(keys, coolKey{account, gen, model})
 	}
 	var changed []Cooldown
 	p.mu.Lock()
@@ -343,14 +346,14 @@ func (p *Pool) ResetLevel(account, model string) {
 	p.mu.Unlock()
 	if len(changed) > 0 {
 		for _, c := range changed {
-			p.persist(coolKey{c.Account, c.Model}, nil)
+			p.persist(keyOf(c), nil)
 		}
 	}
 }
 
 // persist 把 key 当前的最新状态写进存储（Persist 给了的话）：先串行拿 persistMu，再读内存最新值，避免并发保存乱序
 // 把数据库覆盖回旧级数/旧时刻。内存里没有这条时用 fallback（例：提前撤掉冷却时写一条已到期的记录）。
-// 写失败只记 Warn。
+// 存储说没有这一代的号（删了，或删了又加）时内存里的也删掉；别的写失败只记 Warn。
 func (p *Pool) persist(k coolKey, fallback *Cooldown) {
 	if p.saved == nil {
 		return
@@ -366,16 +369,16 @@ func (p *Pool) persist(k coolKey, fallback *Cooldown) {
 	if !ok {
 		return
 	}
-	p.saveRaw(c)
-}
-
-// saveRaw 把一条冷却写进存储；调用方拿着 persistMu。
-func (p *Pool) saveRaw(c Cooldown) {
-	if p.saved == nil {
+	err := p.saved.SaveCooldown(context.Background(), store.Cooldown{Account: c.Account, Gen: c.Gen, Model: c.Model, Until: c.Until,
+		Reason: string(c.Reason), Rule: c.Rule, Level: c.Level})
+	if errors.Is(err, store.ErrNotFound) {
+		p.mu.Lock()
+		delete(p.cool, k)
+		delete(p.levels, k)
+		p.mu.Unlock()
+		p.log.Info("号已删或已重建，旧号的冷却不算", "account", c.Account, "gen", c.Gen, "model", c.Model)
 		return
 	}
-	err := p.saved.SaveCooldown(context.Background(), store.Cooldown{Account: c.Account, Model: c.Model, Until: c.Until,
-		Reason: string(c.Reason), Rule: c.Rule, Level: c.Level})
 	if err != nil {
 		p.log.Warn("冷却没写进数据库", "account", c.Account, "model", c.Model, "err", err)
 	}
@@ -408,14 +411,14 @@ func (p *Pool) Sync() { p.sync(p.now()) }
 
 // Relieve 提前撤掉一个账号的全部冷却（账号级和按模型的）并清零它的退避级数；例：重新登录或人工启用后。
 // 存储里也一起删掉（ClearCooldowns）。没在冷却就什么都不做。
-func (p *Pool) Relieve(id string) {
+func (p *Pool) Relieve(id string, gen uint64) {
 	now := p.now()
 	p.persistMu.Lock()
 	defer p.persistMu.Unlock()
 	p.mu.Lock()
 	had := false
 	for k, c := range p.cool {
-		if k.account != id {
+		if k.account != id || k.gen != gen {
 			continue
 		}
 		if now.Before(c.Until) {
@@ -425,14 +428,36 @@ func (p *Pool) Relieve(id string) {
 		p.touch(k)
 	}
 	for k := range p.levels {
-		if k.account == id {
+		if k.account == id && k.gen == gen {
 			delete(p.levels, k)
 		}
 	}
 	p.mu.Unlock()
 	if had && p.saved != nil {
-		if err := p.saved.ClearCooldowns(context.Background(), id); err != nil {
+		if err := p.saved.ClearCooldowns(context.Background(), id, gen); err != nil {
 			p.log.Warn("撤掉账号冷却没写进数据库", "account", id, "err", err)
+		}
+	}
+}
+
+// ForgetGeneration 只清理已重建账号的旧世代，不按名字清掉同名新号的冷却。
+func (p *Pool) ForgetGeneration(id string, gen uint64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	stale := func(k coolKey) bool { return k.account == id && k.gen == gen }
+	for k := range p.cool {
+		if stale(k) {
+			delete(p.cool, k)
+		}
+	}
+	for k := range p.levels {
+		if stale(k) {
+			delete(p.levels, k)
+		}
+	}
+	for k := range p.mod {
+		if stale(k) {
+			delete(p.mod, k)
 		}
 	}
 }

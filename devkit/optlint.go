@@ -1,3 +1,4 @@
+// Package devkit 是开发时的检查：选项不遗漏（optlint）。
 package devkit
 
 import (
@@ -15,12 +16,12 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// 选项不遗漏的检查（名字暂定 optlint；用户 11-27 定“插件里每一个值都做成选项，只有请求的结构留代码”）。
+// 选项不遗漏的检查（名字暂定 optlint；用户 11-27 定“转换器里每一个值都做成选项，只有请求的结构留代码”）。
 //
-// 扫插件包的非测试代码，找出像“值”的字面量：
+// 扫转换器和执行器包的非测试代码，找出像“值”的字面量：
 //   - url：字符串里有 http://、https://、ws://、wss://（地址、授权地址、令牌地址……）；
-//   - header：请求头的值写死在代码里：plugin.Field{Value: "…"}、opt.Set(h, 名字, "…")；
-//   - path：上游请求的路径写死：plugin.OutRequest{Path: "…"}；
+//   - header：请求头的值写死在代码里：convert.Field{Value: "…"}、opt.Set(h, 名字, "…")；
+//   - path：上游请求的路径写死：convert.OutRequest{Path: "…"}；
 //   - duration：time.Duration 常量：5 * time.Minute、time.Second、time.Duration(30)。
 //
 // 不在白名单（Allow，文件 devkit/optlint-allow.yaml）里的就算漏了：要么改成选项（默认值写进 official.yaml），
@@ -46,9 +47,9 @@ type Allow struct {
 func (a Allow) key() string { return a.File + "\x00" + a.Kind + "\x00" + a.Text }
 func (h Hit) key() string   { return h.File + "\x00" + h.Kind + "\x00" + h.Text }
 
-// PluginDirs 是要查的插件包（相对仓库根）：conv/ 下全部的包，加上插件的执行器（框架自己的 executor、executor/oauth 不算），
-// 加上插件登记的通用上游所在的 SDK 格式包（sdk/format/*，v5-deepseek 从 conv/anthropic、conv/codex、conv/chat 搬去）。
-func PluginDirs(root string) ([]string, error) {
+// ConvDirs 是要查的包（相对仓库根）：conv/ 下全部的包，加上各平台的执行器（框架自己的 executor、executor/oauth 不算），
+// 加上平台登记的通用上游所在的 SDK 格式包（sdk/format/*，v5-deepseek 从 conv/anthropic、conv/codex、conv/chat 搬去）。
+func ConvDirs(root string) ([]string, error) {
 	es, err := os.ReadDir(filepath.Join(root, "conv"))
 	if err != nil {
 		return nil, err
@@ -137,15 +138,15 @@ func classify(n ast.Node) (kind, text string, descend bool) {
 	return "", "", true
 }
 
-// literalHit：plugin.Field{Value: "…"} 是请求头的值；plugin.OutRequest{Path: "…"} 是路径。
+// literalHit：convert.Field{Value: "…"} 是请求头的值；convert.OutRequest{Path: "…"} 是路径。
 func literalHit(x *ast.CompositeLit) (string, string, bool) {
 	switch typeName(x.Type) {
-	case "plugin.Field":
+	case "convert.Field":
 		if v, ok := str(field(x, "Value")); ok && v != "" {
 			name, _ := str(field(x, "Name"))
 			return "header", name + ": " + v, true
 		}
-	case "plugin.OutRequest":
+	case "convert.OutRequest":
 		if v, ok := str(field(x, "Path")); ok && v != "" {
 			return "path", v, true
 		}

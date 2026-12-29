@@ -6,10 +6,10 @@ import (
 	"testing"
 
 	"rosetta/core/coretest"
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 	"rosetta/testsupport/fakeag"
 )
 
@@ -37,8 +37,8 @@ func once(t *testing.T, entry string, c coretest.AttemptCase, opts func(string) 
 		}
 	}
 	c.EntryPath = entry
-	entries := map[string]plugin.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}, "POST /v1/responses": responses.Client{}}
-	coretest.Attempt(t, entries, plugin.Upstream[ir.Request, ir.Event](withProject{}), opts, []coretest.AttemptCase{c})
+	entries := map[string]convert.Client[ir.Request, ir.Event]{"POST /v1/messages": claude.Client{}, "POST /v1/responses": responses.Client{}}
+	coretest.Attempt(t, entries, convert.Upstream[ir.Request, ir.Event](withProject{}), opts, []coretest.AttemptCase{c})
 	if got == nil {
 		t.FailNow()
 	}

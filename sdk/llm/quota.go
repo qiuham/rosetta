@@ -3,10 +3,10 @@ package llm
 import (
 	"strings"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
-// 额度窗口（名字暂定）。转换器从上游的回复里读出额度窗口，交成计量（plugin.Meter）；业务包按这里的写法认出来、记进数据库。
+// 额度窗口（名字暂定）。转换器从上游的回复里读出额度窗口，交成计量（convert.Meter）；业务包按这里的写法认出来、记进数据库。
 // 核心只转交计量，不认这些名字。一个窗口交三个数：
 //
 //	<窗口>.minutes        窗口长度（分钟）；0 表示上游没说（例：Antigravity 每个模型的 quotaInfo）
@@ -34,20 +34,20 @@ type QuotaWindow struct {
 }
 
 // AppendQuota 把窗口 w 写成计量，接在 ms 后面。name 是窗口名（不含 @ 和后面的部分），例 "codex.primary"。
-func AppendQuota(ms []plugin.Meter, name string, w QuotaWindow) []plugin.Meter {
+func AppendQuota(ms []convert.Meter, name string, w QuotaWindow) []convert.Meter {
 	if w.Scope != "" {
 		name += "@" + w.Scope
 	}
-	ms = append(ms, plugin.Meter{Name: name + quotaMinutes, Value: int64(w.Minutes)},
-		plugin.Meter{Name: name + quotaUsed, Value: int64(w.UsedPercent*1000 + 0.5)})
+	ms = append(ms, convert.Meter{Name: name + quotaMinutes, Value: int64(w.Minutes)},
+		convert.Meter{Name: name + quotaUsed, Value: int64(w.UsedPercent*1000 + 0.5)})
 	if w.ResetAt > 0 {
-		ms = append(ms, plugin.Meter{Name: name + quotaReset, Value: w.ResetAt})
+		ms = append(ms, convert.Meter{Name: name + quotaReset, Value: w.ResetAt})
 	}
 	return ms
 }
 
 // Quotas 从计量里认出额度窗口，按 .minutes 出现的先后。别的计量（例：token 数）不管。
-func Quotas(ms []plugin.Meter) []QuotaWindow {
+func Quotas(ms []convert.Meter) []QuotaWindow {
 	var out []QuotaWindow
 	for _, m := range ms {
 		name, ok := strings.CutSuffix(m.Name, quotaMinutes)

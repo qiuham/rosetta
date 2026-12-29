@@ -12,15 +12,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
-// fakeSources 是假的发布渠道：npm、GitHub releases、agy 的 manifest 都在一个 httptest 里。回复全是合成的。
+// fakeSources 是假的发布渠道：npm、GitHub releases、Antigravity CLI 的 manifest 都在一个 httptest 里。回复全是合成的。
 type fakeSources struct {
 	mu       sync.Mutex
 	npm      map[string]string // 包名 → latest 的 version；没有的包回 404
 	releases map[string][]rel  // 仓库（owner/name）→ 版本列表，新的在前；/latest 回第一个正式版
-	agy      string            // manifest 的 version；空时回 404
+	agy      string            // Antigravity CLI manifest 的 version；空时回 404
 	paths    []string
 	srv      *httptest.Server
 }
@@ -99,7 +98,7 @@ func fakeLocal(m map[string]string) func(context.Context, string) (string, error
 	}
 }
 
-var ours = map[string]string{"Claude Code": "2.1.358", "Codex": "0.180.0", "agy": "1.5.16"}
+var ours = map[string]string{"claude_code": "2.1.358", "codex_cli": "0.180.0", "antigravity_cli": "1.5.16"}
 
 func check(t *testing.T, f *fakeSources, local map[string]string) ([]Row, string) {
 	t.Helper()
@@ -118,9 +117,9 @@ func TestCheckTable(t *testing.T) {
 	f.agy = "1.5.17"
 	rows, out := check(t, f, map[string]string{"claude": "2.1.358", "agy": "1.5.16"})
 	want := []Row{
-		{Name: "Claude Code", Ours: "2.1.358", Latest: "2.1.359", Local: "2.1.358", Status: StatusBehind + "（本机要先升到 2.1.359）"},
-		{Name: "Codex", Ours: "0.180.0", Latest: "0.180.0", LocalErr: "没装", Status: StatusSame},
-		{Name: "agy", Ours: "1.5.16", Latest: "1.5.17", Local: "1.5.16", Status: StatusBehind + "（本机要先升到 1.5.17）"},
+		{Client: "claude_code", Ours: "2.1.358", Latest: "2.1.359", Local: "2.1.358", Status: StatusBehind + "（本机要先升到 2.1.359）"},
+		{Client: "codex_cli", Ours: "0.180.0", Latest: "0.180.0", LocalErr: "没装", Status: StatusSame},
+		{Client: "antigravity_cli", Ours: "1.5.16", Latest: "1.5.17", Local: "1.5.16", Status: StatusBehind + "（本机要先升到 1.5.17）"},
 	}
 	for i, w := range want {
 		if rows[i] != w {
@@ -128,7 +127,7 @@ func TestCheckTable(t *testing.T) {
 		}
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 4 || !strings.HasPrefix(lines[0], "上游") || !strings.Contains(lines[0], "rosetta 照的") ||
+	if len(lines) != 4 || !strings.HasPrefix(lines[0], "客户端") || !strings.Contains(lines[0], "rosetta 照的") ||
 		!strings.Contains(lines[1], "2.1.359") || !strings.Contains(lines[2], "没装") || !strings.Contains(lines[3], "1.5.17") {
 		t.Fatalf("表：\n%s", out)
 	}
@@ -142,46 +141,16 @@ func TestCheckTable(t *testing.T) {
 }
 
 func checkTableMore(t *testing.T, f *fakeSources) {
-	// 本机已经升到最新：只写“落后：要重录样本”，不提升级本机。agy 查不到、本机比照的新：提一句。
+	// 本机已经升到最新：只写“落后：要重录样本”，不提升级本机。Antigravity CLI 查不到、本机比照的新：提一句。
 	f.agy = ""
 	rows, _ := check(t, f, map[string]string{"claude": "2.1.359", "agy": "1.5.17"})
 	if rows[0].Status != StatusBehind || rows[2].Status != StatusUnknown+"（本机 1.5.17 比照的新）" {
 		t.Fatalf("状态：%q %q", rows[0].Status, rows[2].Status)
 	}
-	// 管理网页不读本机版本（Local 为 nil）。
+	// 不读本机版本（Local 为 nil）。
 	rows = Check(context.Background(), f.sources()[:1], Deps{HTTP: f.srv.Client(), Ours: func(c string) string { return ours[c] }})
 	if rows[0].Local != "" || rows[0].LocalErr != "" || rows[0].Latest != "2.1.359" {
 		t.Fatalf("不读本机版本：%+v", rows[0])
-	}
-}
-
-// 表的写法：客户端不空不重复、方式只认 json 和 github、地址是 http(s)。Defaults 本身要合规矩。
-func TestValidateSources(t *testing.T) {
-	if err := Validate(Defaults); err != nil {
-		t.Fatalf("Defaults：%v", err)
-	}
-	bad := []Source{{Client: "A", Kind: KindJSON, URL: "https://x"}, {Client: "A", Kind: "npm", URL: "ftp://x"}, {Kind: KindGitHub, URL: "http://x"}}
-	err := Validate(bad)
-	for _, want := range []string{"第 2 行：客户端 A 重复", "方式要是 json 或 github", "地址要以", "第 3 行：客户端不能为空"} {
-		if err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("要报“%s”：%v", want, err)
-		}
-	}
-}
-
-// 存、读检查结果；没查过时是空的。
-func TestSaveLoad(t *testing.T) {
-	dir := t.TempDir()
-	if s := Load(dir); s.CheckedAt != "" || len(s.Clients) != 0 {
-		t.Fatalf("没查过：%+v", s)
-	}
-	at := time.Date(2026, 11, 27, 10, 0, 0, 0, time.FixedZone("CST", 8*3600))
-	if err := Save(dir, []Row{{Name: "Claude Code", Latest: "2.1.359"}, {Name: "agy", LatestErr: "回 404"}}, at); err != nil {
-		t.Fatal(err)
-	}
-	s := Load(dir)
-	if s.CheckedAt != "2026-11-27T10:00:00+08:00" || s.Clients["Claude Code"].Latest != "2.1.359" || s.Clients["agy"].Error != "回 404" {
-		t.Fatalf("读回来：%+v", s)
 	}
 }
 
@@ -196,8 +165,8 @@ func TestCheckFailures(t *testing.T) {
 	if !strings.Contains(rows[1].LatestErr, "没有 rust-v 开头的正式版") {
 		t.Fatalf("没有正式版：%+v", rows[1])
 	}
-	if !strings.Contains(out, "Claude Code 查官方最新版失败：") || !strings.Contains(out, "Codex 查官方最新版失败：") ||
-		!strings.Contains(out, "agy 查官方最新版失败") {
+	if !strings.Contains(out, "claude_code 查官方最新版失败：") || !strings.Contains(out, "codex_cli 查官方最新版失败：") ||
+		!strings.Contains(out, "antigravity_cli 查官方最新版失败") {
 		t.Fatalf("失败原因：\n%s", out)
 	}
 	f.npm["@anthropic-ai/claude-code"] = "latest"

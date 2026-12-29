@@ -10,17 +10,17 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/jsonw"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 )
 
 // buildSub 是 anthropic-sub 的 Build（照官方 Claude Code 组装，见 official.go）。
-func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
-	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.MessagesPath, TLS: o.TLS}
+func buildSub(in convert.Input[ir.Request], a *convert.Attempt, o *SubOptions) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
+	out := &convert.OutRequest{Transport: convert.TransportHTTP, Method: "POST", Path: o.MessagesPath, TLS: o.TLS}
 	b := &ccBuild{o: o, a: a}
 	if in.Raw != nil {
 		b.client = in.Raw.Header
@@ -43,7 +43,7 @@ func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*p
 		if in.Raw == nil {
 			return nil, nil, fmt.Errorf("anthropic 数 token 缺少原文")
 		}
-		out.Path, out.Body = o.CountPath, b.passRaw(in.Raw.Body)
+		out.Path, out.Body = o.CountPath, b.passRaw(in.Raw.Body, nil)
 		b.cloaked = !o.isClaudeCode(in.Raw.Header)
 		b.session = sessionOf(b.client, a)
 		out.Header = b.headers(true)
@@ -54,7 +54,7 @@ func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*p
 	var raw []byte
 	var dec *claude.Decoder
 	if rawInput(in, a) {
-		raw = b.passRaw(in.Raw.Body)
+		raw = b.passRaw(in.Raw.Body, o.Params)
 	} else {
 		mid, err := in.Request()
 		if err != nil {
@@ -83,22 +83,22 @@ func buildSub(in plugin.Input[ir.Request], a *plugin.Attempt, o *SubOptions) (*p
 		track: tr, plan: tp}, nil
 }
 
-// passRaw 对 Claude 原文应用同格式选项：model_map、system_prompt、重试标记 strip_thinking。
-func (b *ccBuild) passRaw(raw []byte) []byte {
+// passRaw 对 Claude 原文应用同格式选项：换模型名、system_prompt、params（数 token 的接口不收，传 nil）、重试标记 strip_thinking。
+func (b *ccBuild) passRaw(raw []byte, params map[string]float64) []byte {
 	body, _, _ := claude.Codec{}.PassRequest(raw, claude.PassOptions{
-		ModelMap: b.o.ModelMap, SystemPrompt: b.o.SystemPrompt,
+		Model: llm.PassModel(b.a, &b.o.Common, raw), SystemPrompt: b.o.SystemPrompt, Params: params,
 		StripThinking: slices.Contains(b.a.Marks, llm.MarkStripThinking),
 	})
 	return body
 }
 
 // isClaudeCode 报告请求头像 Claude Code 发的（数 token 没有 billing 块，按头认；UA 前缀是选项 claude_code.cli_ua_prefix）。
-func (o *SubOptions) isClaudeCode(h plugin.Header) bool {
+func (o *SubOptions) isClaudeCode(h convert.Header) bool {
 	return h.Has("X-Claude-Code-Session-Id") || bytes.HasPrefix([]byte(h.Get("User-Agent")), []byte(o.ClaudeCode.CLIPrefix))
 }
 
 // rawInput 报告这次请求从客户端原文走（正常 Claude 入口请求；业务旁路没有原文体）。
-func rawInput(in plugin.Input[ir.Request], a *plugin.Attempt) bool {
+func rawInput(in convert.Input[ir.Request], a *convert.Attempt) bool {
 	return in.Raw != nil && len(in.Raw.Body) > 0 && (a.ClientFormat == string(llm.FormatClaude) || a.ClientFormat == "")
 }
 

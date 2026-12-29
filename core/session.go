@@ -2,6 +2,7 @@ package core
 
 import (
 	"container/list"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -30,13 +31,15 @@ type sessionEntry struct {
 	s   Session
 }
 
-// sessions 是会话状态表：键 → 链表里的一项（最近用的在前）。并发安全。
-// 留着的连接另放一张表（held、heldLRU，见 held.go），同一把锁。
+// bindingEntry 是一条会话绑定：节点带世代，同一编号删了又建不算原来的节点。
 type bindingEntry struct {
-	key, node string
-	at        time.Time
+	key  string
+	node nodeKey
+	at   time.Time
 }
 
+// sessions 是会话状态表：键 → 链表里的一项（最近用的在前）。并发安全。
+// 留着的连接另放一张表（held、heldLRU，见 held.go），同一把锁。
 type sessions struct {
 	mu  sync.Mutex
 	m   map[string]*list.Element
@@ -44,7 +47,7 @@ type sessions struct {
 	max int
 	ttl time.Duration
 
-	// 粘性键 → 账号节点编号：成功后绑定，失败按信号决定改绑；TTL、上限同会话状态。
+	// 粘性键 → 节点：成功后绑定，失败换节点后按 SessionPolicy.RebindOn 决定改不改；上限同会话状态。
 	bindings map[string]*list.Element
 	bindLRU  *list.List
 
@@ -70,11 +73,11 @@ func newSessions(limit int, ttl time.Duration, heldMax int, heldIdle time.Durati
 }
 
 // sessionKey 是一条会话在一个节点上的键。粘性键为空时没有会话（返回空串）。
-func sessionKey(caller, sticky, node string) string {
+func sessionKey(caller, sticky, node string, gen uint64) string {
 	if sticky == "" {
 		return ""
 	}
-	return caller + "\x00" + sticky + "\x00" + node
+	return caller + "\x00" + sticky + "\x00" + strconv.FormatUint(gen, 10) + "\x00" + node
 }
 
 // get 取状态；没有或过期时返回 nil（过期的顺手删掉）。
@@ -140,32 +143,29 @@ func (t *sessions) len() int {
 	return t.lru.Len()
 }
 
-// bound 取粘性键绑定的节点编号；没有或过期返回空串（过期的顺手删掉）。
-func (t *sessions) bound(sticky string, now time.Time) string {
-	if sticky == "" {
-		return ""
+// bound 取粘性键绑定的节点；没有或绑定后过了 ttl（0 表示同会话状态）返回 false（过期的顺手删掉）。
+func (t *sessions) bound(sticky string, now time.Time, ttl time.Duration) (nodeKey, bool) {
+	if ttl <= 0 {
+		ttl = t.ttl
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	e := t.bindings[sticky]
 	if e == nil {
-		return ""
+		return nodeKey{}, false
 	}
 	b := e.Value.(*bindingEntry)
-	if now.Sub(b.at) > t.ttl {
+	if now.Sub(b.at) > ttl {
 		t.bindLRU.Remove(e)
 		delete(t.bindings, sticky)
-		return ""
+		return nodeKey{}, false
 	}
 	t.bindLRU.MoveToFront(e)
-	return b.node
+	return b.node, true
 }
 
-// bindSticky 绑定粘性键到节点；满了丢最久没用的。
-func (t *sessions) bindSticky(sticky, node string, now time.Time) {
-	if sticky == "" || node == "" {
-		return
-	}
+// bind 绑定粘性键到节点；满了丢最久没用的。
+func (t *sessions) bind(sticky string, node nodeKey, now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if e := t.bindings[sticky]; e != nil {
@@ -179,18 +179,5 @@ func (t *sessions) bindSticky(sticky, node string, now time.Time) {
 		old := t.bindLRU.Back()
 		t.bindLRU.Remove(old)
 		delete(t.bindings, old.Value.(*bindingEntry).key)
-	}
-}
-
-// unbindSticky 删掉粘性键的绑定。
-func (t *sessions) unbindSticky(sticky string) {
-	if sticky == "" {
-		return
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if e := t.bindings[sticky]; e != nil {
-		t.bindLRU.Remove(e)
-		delete(t.bindings, sticky)
 	}
 }

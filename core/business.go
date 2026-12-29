@@ -5,14 +5,14 @@ import (
 	"net/http"
 	"time"
 
-	"rosetta/sdk/plugin"
+	"rosetta/sdk/convert"
 )
 
 // 业务包实现的接口。核心不知道调用方、凭据、记录怎么存。
 
 // Callers 认调用方。认不出时返回 *Failure（例：401），核心用入口转换器写出。
 type Callers interface {
-	// Lookup 认出调用方。e 是请求进来的入口：业务包按它的选项读密钥（例：客户端插件设置的 key_from）。
+	// Lookup 认出调用方。e 是请求进来的入口：业务包按它的选项读密钥（例：客户端设置的 key_from）。
 	Lookup(r *http.Request, e *Entry) (Caller, *Failure)
 }
 
@@ -51,7 +51,7 @@ type CredError struct {
 	Err     error   // 原因，只进日志
 	// SignalKind、Reason 是给核心信号用的语义和原因（空时按凭据不可用：KindAuth / "credential"）。
 	// 并发满这类暂时发不出去的原因用 KindCapacity / "concurrency"，不要冒充鉴权失败。
-	SignalKind plugin.Kind
+	SignalKind convert.Kind
 	Reason     string
 }
 
@@ -79,6 +79,7 @@ type Record struct {
 	Model     string // 最后一次尝试实际发给上游的模型名（转换器在 OutRequest.Model 给的；空时业务包按 RouteKey 算）
 	Class     string // 请求类别（Inspect.Class）
 	Node      string // 最后一次尝试的节点
+	Gen       uint64 // 最后一次尝试的节点世代
 	Attempts  int
 	Status    int // 回给客户端的状态码；客户端断开时 0
 	Outcome   Outcome
@@ -111,7 +112,7 @@ type Reporter interface {
 }
 
 // EjectInfo 是一次摘除的完整信息：key 为空表示摘整个节点；非空表示只摘这个路由键（模型）。
-// Kind 是 sdk/plugin 里的语义大类；BackoffBase/Max 非零时由业务层按连续冷却次数算退避时长。
+// Kind 是 sdk/convert 里的语义大类；BackoffBase/Max 非零时由业务层按连续冷却次数算退避时长。
 type EjectInfo struct {
 	Key                     string
 	Until                   time.Time

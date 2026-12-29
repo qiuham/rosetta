@@ -9,7 +9,7 @@ import (
 	"rosetta/sdk/opt"
 )
 
-// 插件详情页改版（v5-detail）：每个插件的每个选项都标了分组（opt.Sections，标签 section=），网页按它画目录，不靠猜。
+// 平台详情页改版（v5-detail）：每个平台的每个选项都标了分组（opt.Sections，标签 section=），网页按它画目录，不靠猜。
 // 结构字段写了 section 就整个放进那一组（例 TLS 档案、余额查询）；没写时它的字段各自要写（例 Claude Code、agy 下面的字段）。
 func TestEveryOptionHasSection(t *testing.T) {
 	schemas := map[string][]byte{}
@@ -24,7 +24,7 @@ func TestEveryOptionHasSection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	schemas["插件设置的宿主键"] = host
+	schemas["平台设置的宿主键"] = host
 	for name, b := range schemas {
 		var s map[string]any
 		if err := json.Unmarshal(b, &s); err != nil {

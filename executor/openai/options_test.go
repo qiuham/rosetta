@@ -12,7 +12,7 @@ import (
 	"rosetta/sdk/opt"
 )
 
-// 插件选项（11-27）：改了 client_id、刷新的 scope 和头、提前刷新、授权地址，刷新请求、登录地址跟着变。
+// 平台选项（11-27）：改了 client_id、刷新的 scope 和头、提前刷新、授权地址，刷新请求、登录地址跟着变。
 func TestOptionsChangeRequests(t *testing.T) {
 	f := newFake(t)
 	o := codex.Defaults()

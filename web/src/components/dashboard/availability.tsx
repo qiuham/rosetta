@@ -3,7 +3,7 @@ import { ChevronRightIcon } from "lucide-react"
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 
 import { Segmented } from "@/components/segmented"
-import { PlatformTag } from "@/components/plugin-tag"
+import { PlatformTag } from "@/components/platform-tag"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { api, type AvailabilitySlot } from "@/api/client"

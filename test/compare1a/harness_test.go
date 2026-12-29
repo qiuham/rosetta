@@ -120,7 +120,7 @@ func newCore(t testing.TB, up core.Upstream[ir.Request, ir.Event], base string, 
 	})
 	err := s.Apply(&core.Snapshot{Version: 1,
 		Pools:   []core.Pool{{Name: "codex", Retry: core.RetryPolicy{MaxAttempts: maxAttempts}}},
-		Nodes:   []core.Node{{ID: node, Pool: "codex", Endpoint: core.Endpoint{BaseURL: base}, Converter: "codex", Weight: 1}},
+		Nodes:   []core.Node{{ID: node, Pool: "codex", Endpoint: core.Endpoint{BaseURL: base}, Converter: "codex"}},
 		Entries: coretest.EntriesFor("POST /v1/messages", "POST /v1/responses"),
 		Routes: []core.Route{{EntryPath: "POST /v1/messages", Pool: "codex"},
 			{EntryPath: "POST /v1/responses", Pool: "codex"}}})

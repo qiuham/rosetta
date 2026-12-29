@@ -345,7 +345,7 @@ func newCore(t testing.TB, v variant, base string) http.Handler {
 		Pools: []core.Pool{{Name: "up", Retry: core.RetryPolicy{MaxAttempts: 3, MaxWait: time.Second},
 			Timeouts: core.Timeouts{FirstByte: 5 * time.Second, Idle: 5 * time.Second}}},
 		Nodes: []core.Node{{ID: acctID, Gen: 1, Pool: "up", Endpoint: core.Endpoint{BaseURL: base + v.prefix}, Converter: v.conv,
-			Opts: options(t, v), Weight: 1}}}
+			Opts: options(t, v)}}}
 	for _, p := range paths {
 		snap.Routes = append(snap.Routes, core.Route{EntryPath: p, Pool: "up"})
 		snap.Entries = append(snap.Entries, coretest.EntriesFor(p)...)

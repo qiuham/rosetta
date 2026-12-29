@@ -12,7 +12,7 @@ import (
 	"rosetta/sdk/cred"
 )
 
-// 网页登录（cred.Login）照 CPA internal/auth/antigravity：授权地址、取邮箱的地址、scope、回调地址是插件选项
+// 网页登录（cred.Login）照 CPA internal/auth/antigravity：授权地址、取邮箱的地址、scope、回调地址是平台选项
 // （auth_url、userinfo_url、auth_scope、redirect_uri，默认值和出处在 conv/antigravity/official.yaml）。
 // 登录换完令牌以后取邮箱、开通项目的上限同开通（选项 provision_timeout）。
 
@@ -21,7 +21,7 @@ var _ cred.Login = (*Executor)(nil)
 // AuthURL 见 cred.Login。参数照 CPA antigravity/auth.go 第 217 到 229 行 BuildAuthURL：access_type=offline、
 // prompt=consent（每次都发 refresh token）。CPA 不用 PKCE，这里也不用：challenge 不写进地址（sub2api 用，差别写进报告）。
 func (e *Executor) AuthURL(state, _ string) string {
-	api := e.api(cred.Account{}) // 还没有号：值取插件设置
+	api := e.api(cred.Account{}) // 还没有号：值取平台设置
 	q := url.Values{
 		"access_type":   {"offline"},
 		"client_id":     {api.ClientID},
@@ -43,7 +43,7 @@ func (e *Executor) AuthURL(state, _ string) string {
 // CPA 第 2、3 步失败时整个登录失败；这里第 2 步（取邮箱）失败也报错（邮箱是认号的依据，不能留空）；
 // 第 3 步项目拿不到先留空（项目第一次用时再开通）。
 func (e *Executor) Redeem(ctx context.Context, client *http.Client, code, _, _ string) (cred.Redeemed, error) {
-	var acct cred.Account // 还没有号：值取插件设置
+	var acct cred.Account // 还没有号：值取平台设置
 	api := e.api(acct)
 	body, _, err := e.postToken(ctx, client, acct, url.Values{
 		"code":          {code},

@@ -6,10 +6,10 @@ import (
 	"rosetta/sdk/cred"
 )
 
-// Report 是一个插件的号的模型清单状态。/status 和 POST /sync 的回复里用它，rosetta sync 按它打印。
+// Report 是一个平台的号的模型清单状态。/status 和 POST /sync 的回复里用它，rosetta sync 按它打印。
 type Report struct {
-	Plugin   string          `json:"plugin"`
-	Accounts []AccountReport `json:"accounts"` // 这个插件当前启用的号，按加入的先后
+	Platform string          `json:"platform"`
+	Accounts []AccountReport `json:"accounts"` // 这个平台当前启用的号，按加入的先后
 	Models   int             `json:"models"`   // 各号清单的并集有几个模型
 }
 
@@ -32,7 +32,7 @@ func beijingTime(t time.Time) string {
 	return t.In(beijing).Format(time.DateTime)
 }
 
-// Reports 是全部插件的状态，按插件名排序。withModels 为真时带每个号的完整清单。
+// Reports 是全部平台的状态，按平台名排序。withModels 为真时带每个号的完整清单。
 func (c *Catalog) Reports(withModels bool) []Report {
 	out := []Report{}
 	for _, u := range c.ordered() {
@@ -41,14 +41,14 @@ func (c *Catalog) Reports(withModels bool) []Report {
 	return out
 }
 
-func (c *Catalog) report(u *upstream, withModels bool) Report {
-	r := Report{Plugin: u.name, Accounts: []AccountReport{}}
+func (c *Catalog) report(u *plat, withModels bool) Report {
+	r := Report{Platform: u.name, Accounts: []AccountReport{}}
 	u.mu.RLock()
 	defer u.mu.RUnlock()
 	r.Models = len(u.slugs)
 	for _, a := range c.accountsOf(u.name) {
 		ar := AccountReport{Account: a.ID}
-		if st := u.accounts[a.ID]; st != nil {
+		if st := u.accounts[a.ID]; st != nil && st.Gen == a.Gen {
 			ar.Count, ar.FetchedAt, ar.Error = len(st.Models), beijingTime(st.FetchedAt), st.Error
 			if withModels {
 				ar.Models = st.Models

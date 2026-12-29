@@ -5,30 +5,30 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
-	"rosetta/sdk/plugin"
 )
 
 // 加了 advisor 工具就要带 advisor-tool-2026-03-01 beta：客户端没发时补（11-24 真实验证：用 key 登录的 Claude Code 不发这个 beta，
 // 上游回 400）；thread: continue 不发工具时也要带（服务端的会话里有 advisor 工具）。
 func TestAdvisorBeta(t *testing.T) {
 	o := SubDefaults()
-	client := plugin.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, sdk-cli)"},
+	client := convert.Header{{Name: "User-Agent", Value: "claude-cli/2.1.358 (external, sdk-cli)"},
 		{Name: "Anthropic-Beta", Value: "claude-code-20250219,interleaved-thinking-2025-05-14"}}
 	body := `{"model":"m","messages":[{"role":"user","content":"hi"}],"system":[{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.358.abc; cc_entrypoint=sdk-cli;"}],` +
 		`"tools":[{"name":"Bash","description":"d","input_schema":{"type":"object"}}],"thinking":{"type":"adaptive"},"stream":true}`
 	for _, cont := range []bool{false, true} {
-		a := &plugin.Attempt{RequestID: "r", Now: time.Unix(10, 0)}
+		a := &convert.Attempt{RequestID: "r", Now: time.Unix(10, 0)}
 		b := &ccBuild{o: &o, a: a, client: client}
 		if cont { // 记下的状态对得上：continue，不发工具
-			first := &ccBuild{o: &o, a: &plugin.Attempt{RequestID: "r0"}, client: client}
+			first := &ccBuild{o: &o, a: &convert.Attempt{RequestID: "r0"}, client: client}
 			if _, _, err := first.assemble([]byte(body)); err != nil {
 				t.Fatal(err)
 			}
 			tr := newReplyTracker()
 			tr.msg, tr.req, tr.done = "msg_1", "req_1", true
 			put(tr.h, "Tok")
-			a.Session = &plugin.Session{Data: tr.state(&first.thread), At: time.Unix(5, 0)}
+			a.Session = &convert.Session{Data: tr.state(&first.thread), At: time.Unix(5, 0)}
 			body = strings.Replace(body, `"content":"hi"}]`, `"content":"hi"},{"role":"assistant","content":[{"type":"text","text":"ok"}]},{"role":"user","content":"again"}]`, 1)
 		}
 		out, tp, err := b.assemble([]byte(body))

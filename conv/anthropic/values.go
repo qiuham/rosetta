@@ -22,7 +22,7 @@ import (
 //
 // 不转 accept、accept-encoding、content-type：Accept、Content-Type 是固定头；Accept-Encoding 没写时转换器补（fixed）。
 //
-// 回复头：回复直通时能转给客户端的上游回复头（plugin.Head.Keep）。只留客户端要用、又说不出是哪个号的头：Content-Type（分流式和
+// 回复头：回复直通时能转给客户端的上游回复头（convert.Head.Keep）。只留客户端要用、又说不出是哪个号的头：Content-Type（分流式和
 // 整包）、Cache-Control（流式回复的 no-cache）、Retry-After、Retry-After-Ms、X-Should-Retry（官方 SDK 按它们决定重不重试）。
 // 别的全去（Request-Id、Anthropic-Organization-Id、Anthropic-Ratelimit-*、Cf-Ray 等）。用白名单不用黑名单：上游以后加新的身份头
 // 也不会漏出去。做法同 sub2api（internal/util/responseheaders 的 defaultAllowed）。逐跳的头和长度、压缩由核心另外去。

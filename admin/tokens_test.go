@@ -37,7 +37,7 @@ func addTokenRecords(t *testing.T, e *env) {
 	at, err := time.Parse(time.RFC3339, "2026-11-20T10:00:00+08:00")
 	must(t, err)
 	r := func(id, model, account, key string, tk *store.Tokens) store.RequestRecord {
-		return store.RequestRecord{At: at, RequestID: id, Key: key, User: "tester", Model: model, Plugin: "openai", Account: account,
+		return store.RequestRecord{At: at, RequestID: id, Key: key, User: "tester", Model: model, Platform: "openai", Account: account,
 			Attempts: 1, Status: 200, Millis: 100, Tokens: tk}
 	}
 	must(t, e.st.AddRequests(context.Background(), []store.RequestRecord{

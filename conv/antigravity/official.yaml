@@ -1,10 +1,10 @@
 # Antigravity 转换器的第 1 层默认值（设计稿 6.4、7.2）：照官方 agy 1.5.18 组装用的值。结构在 Go（agy.go、request.go、parts.go）。
-# 1.6.4 的原生 Google OAuth 样本还没录；1.6.4 的版本号、UA cl=、提示原文和新增 labels 只作为插件设置（第 2 层）显式启用，
+# 1.6.4 的原生 Google OAuth 样本还没录；1.6.4 的版本号、UA cl=、提示原文和新增 labels 只作为平台设置（第 2 层）显式启用，
 # 默认仍用已录样本验证过的 1.5.18。升级流程：重新录样本 → 跑第四关 → 改这里和资源（scripts/agy-prompt.py）。
 # 版本号跟这里走（rosetta 不查、不同步版本号；官方升级用 rosetta official check 看）。
 client_version: 1.5.18
-# 不放模型名映射（用户 11-26 定，照 CPA：插件默认值不放映射，不配就原名发）。要把 Claude Code 的 claude-* 换成
-# agy 的模型，在插件设置或号的设置里写 model_map，例 {"claude-*": gemini-4-neon-high}；加号时网页按号的模型清单推荐一份。
+# 不放模型名映射（用户 11-26 定，照 CPA：默认值不放映射，不配就原名发）。要把 Claude Code 的 claude-* 换成
+# agy 的模型，在平台设置或号的设置里写 model_map，例 {"claude-*": gemini-4-neon-high}；加号时网页按号的模型清单推荐一份。
 system_prompt:
   remove:
     - {prefix: "x-anthropic-billing-header:"} # Claude Code 的计费头不发（设计稿 6.7）
@@ -42,15 +42,10 @@ agy:
   # 官方原文的各段：空着用上面资源里的原文（网页上“载入原文”后能改）。占位：system 有 {{workspace}}、{{home}}、
   # {{conversation_id}}，metadata 有 {{time}}，settings_change 有 {{model}}，system_message 有 {{timestamp}}。
   prompt_text: {}
-  # 请求头的名字、值、先后（样本每个对话请求都一样）。Host、Content-Length 由传输写，Authorization 是凭据，只占位置。
-  # User-Agent 的 {version} 换成 client_version；agy 是 Go 写的，Accept-Encoding: gzip 是 Go 标准库自己加的（回复的 gzip 核心解）。
-  headers:
-    - {name: Host}
-    - {name: User-Agent, value: "antigravity/cli/{version} (aidev_client; os_type=linux; arch=amd64; cl=1030252320; auth_method=consumer)"}
-    - {name: Content-Length}
-    - {name: Authorization}
-    - {name: Content-Type, value: application/json}
-    - {name: Accept-Encoding, value: gzip}
+  # User-Agent 的 {version} 换成 client_version；cl 是 agy 的构建号，换版本时跟着改
+  user_agent: "antigravity/cli/{version} (aidev_client; os_type=linux; arch=amd64; cl=1030252320; auth_method=consumer)"
+  # 请求头的先后（样本每个对话请求都一样）
+  header_order: [Host, User-Agent, Content-Length, Authorization, Content-Type, Accept-Encoding]
   # labels 里另加的固定键值：和算出来的键一起按键名排；值写空则不发这个键（1.5.18 起有，-p、交互式、prod 都是这个值；1.5.16 没有）
   labels:
     trajectory_source: CORTEX_TRAJECTORY_SOURCE_CLI

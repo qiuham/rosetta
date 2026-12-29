@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 )
 
 // 报告“要用户定的事”里属于 Anthropic 的两件能在 YAML 里改（上游的 options，第 2 层；errors 是整张换）：
@@ -24,10 +24,10 @@ func TestErrorsConfigurable(t *testing.T) {
 		t.Fatal(err)
 	}
 	rate := []byte(`{"type":"error","error":{"type":"rate_limit_error","message":"Error"}}`)
-	if s := signal(&o.Common, &plugin.Attempt{Now: now})(429, nil, rate); s.Then != plugin.RetrySame || s.Wait != time.Second {
+	if s := signal(&o.Common, &convert.Attempt{Now: now})(429, nil, rate); s.Then != convert.RetrySame || s.Wait != time.Second {
 		t.Errorf("不带头的 429：%+v", s)
 	}
-	if s := signal(&o.Common, &plugin.Attempt{Now: now})(529, nil, nil); s.Then != plugin.RetryOther || !s.EjectUntil.Equal(now.Add(time.Minute)) {
+	if s := signal(&o.Common, &convert.Attempt{Now: now})(529, nil, nil); s.Then != convert.RetryOther || !s.EjectUntil.Equal(now.Add(time.Minute)) {
 		t.Errorf("529：%+v", s)
 	}
 }
@@ -43,40 +43,40 @@ func TestDefaultErrors(t *testing.T) {
 		cases := []struct {
 			name   string
 			status int
-			hdr    plugin.Header
+			hdr    convert.Header
 			body   string
 			marks  []string
-			then   plugin.Then
+			then   convert.Then
 			eject  time.Duration
 			wait   time.Duration
 			reason string
 		}{
-			{"401", 401, nil, `{"type":"error","error":{"type":"authentication_error","message":"x"}}`, nil, plugin.RetrySame, 0, 0, llm.PresetCredentialInvalid},
+			{"401", 401, nil, `{"type":"error","error":{"type":"authentication_error","message":"x"}}`, nil, convert.RetrySame, 0, 0, llm.PresetCredentialInvalid},
 			{"401 刷新过", 401, nil, `{"type":"error","error":{"type":"authentication_error","message":"x"}}`, []string{llm.MarkRefreshed},
-				plugin.RetryOther, 30 * time.Minute, 0, llm.PresetCredentialInvalid},
-			{"403", 403, nil, `{"type":"error","error":{"type":"permission_error","message":"x"}}`, nil, plugin.RetryOther, 30 * time.Minute, 0, llm.PresetCooldown},
-			{"5 小时窗口被拒", 429, plugin.Header{{Name: "anthropic-ratelimit-unified-status", Value: "rejected"},
+				convert.RetryOther, 30 * time.Minute, 0, llm.PresetCredentialInvalid},
+			{"403", 403, nil, `{"type":"error","error":{"type":"permission_error","message":"x"}}`, nil, convert.RetryOther, 30 * time.Minute, 0, llm.PresetCooldown},
+			{"5 小时窗口被拒", 429, convert.Header{{Name: "anthropic-ratelimit-unified-status", Value: "rejected"},
 				{Name: "anthropic-ratelimit-unified-5h-status", Value: "rejected"}, {Name: "anthropic-ratelimit-unified-5h-reset", Value: unix(2 * time.Hour)},
 				{Name: "anthropic-ratelimit-unified-7d-status", Value: "allowed"}, {Name: "anthropic-ratelimit-unified-7d-reset", Value: unix(90 * time.Hour)},
-				{Name: "anthropic-ratelimit-unified-reset", Value: unix(2 * time.Hour)}}, rate, nil, plugin.RetryOther, 2 * time.Hour, 0, llm.PresetUsageLimit},
-			{"两个窗口都被拒取晚的", 429, plugin.Header{{Name: "anthropic-ratelimit-unified-5h-status", Value: "rejected"},
+				{Name: "anthropic-ratelimit-unified-reset", Value: unix(2 * time.Hour)}}, rate, nil, convert.RetryOther, 2 * time.Hour, 0, llm.PresetUsageLimit},
+			{"两个窗口都被拒取晚的", 429, convert.Header{{Name: "anthropic-ratelimit-unified-5h-status", Value: "rejected"},
 				{Name: "anthropic-ratelimit-unified-5h-reset", Value: unix(2 * time.Hour)},
 				{Name: "anthropic-ratelimit-unified-7d-status", Value: "rejected"}, {Name: "anthropic-ratelimit-unified-7d-reset", Value: unix(50 * time.Hour)}},
-				rate, nil, plugin.RetryOther, 50 * time.Hour, 0, llm.PresetUsageLimit},
-			{"超额计费周期的边界不用", 429, plugin.Header{{Name: "anthropic-ratelimit-unified-status", Value: "rejected"},
+				rate, nil, convert.RetryOther, 50 * time.Hour, 0, llm.PresetUsageLimit},
+			{"超额计费周期的边界不用", 429, convert.Header{{Name: "anthropic-ratelimit-unified-status", Value: "rejected"},
 				{Name: "anthropic-ratelimit-unified-reset", Value: unix(200 * time.Hour)}, {Name: "anthropic-ratelimit-unified-overage-reset", Value: unix(200 * time.Hour)},
 				{Name: "anthropic-ratelimit-unified-representative-claim", Value: "overage"}, {Name: "Retry-After", Value: "5"}},
-				rate, nil, plugin.RetrySame, 0, 5 * time.Second, llm.PresetRetryAfter},
-			{"只有 Retry-After", 429, plugin.Header{{Name: "Retry-After", Value: "12"}}, rate, nil, plugin.RetrySame, 0, 12 * time.Second, llm.PresetRetryAfter},
-			{"什么都没给的 429", 429, plugin.Header{{Name: "x-should-retry", Value: "true"}}, rate, nil, plugin.RetryOther, time.Second, 0, llm.PresetCooldownBackoff},
-			{"529", 529, nil, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`, nil, plugin.RetryOther, 0, 0, llm.PresetRetryOther},
-			{"500", 500, nil, `{"type":"error","error":{"type":"api_error","message":"x"}}`, nil, plugin.RetryOther, 0, 0, llm.PresetRetryOther},
+				rate, nil, convert.RetrySame, 0, 5 * time.Second, llm.PresetRetryAfter},
+			{"只有 Retry-After", 429, convert.Header{{Name: "Retry-After", Value: "12"}}, rate, nil, convert.RetrySame, 0, 12 * time.Second, llm.PresetRetryAfter},
+			{"什么都没给的 429", 429, convert.Header{{Name: "x-should-retry", Value: "true"}}, rate, nil, convert.RetryOther, time.Second, 0, llm.PresetCooldownBackoff},
+			{"529", 529, nil, `{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}`, nil, convert.RetryOther, 0, 0, llm.PresetRetryOther},
+			{"500", 500, nil, `{"type":"error","error":{"type":"api_error","message":"x"}}`, nil, convert.RetryOther, 0, 0, llm.PresetRetryOther},
 			{"组织停用", 400, nil, `{"type":"error","error":{"type":"invalid_request_error","message":"This organization has been disabled."}}`, nil,
-				plugin.RetryOther, plugin.MaxEject, 0, "disable: This organization has been disabled"},
-			{"别的 400 回错", 400, nil, `{"type":"error","error":{"type":"invalid_request_error","message":"bad"}}`, nil, plugin.Return, 0, 0, ""},
+				convert.RetryOther, convert.MaxEject, 0, "disable: This organization has been disabled"},
+			{"别的 400 回错", 400, nil, `{"type":"error","error":{"type":"invalid_request_error","message":"bad"}}`, nil, convert.Return, 0, 0, ""},
 		}
 		for _, x := range cases {
-			s := signal(o, &plugin.Attempt{Now: now, Marks: x.marks})(x.status, x.hdr, []byte(x.body))
+			s := signal(o, &convert.Attempt{Now: now, Marks: x.marks})(x.status, x.hdr, []byte(x.body))
 			var eject time.Duration
 			if !s.EjectUntil.IsZero() {
 				eject = s.EjectUntil.Sub(now)

@@ -21,7 +21,7 @@ import (
 //   - 标签 jsonschema:"…" 写网页和校验用的说明（逗号分开；值里不能有英文逗号）：
 //     title=中文名（网页上显示它，不显示英文键名）、description=一句说明、
 //     enum=值（可写几个；写成 enum=local:本地估 时冒号后面是网页上显示的中文，写进 x-enum-titles）、minimum=…、maximum=…、
-//     section=connection（网页上放在哪一组，写进 x-section；组见 Sections，同一个选项在所有插件里永远同一组）、
+//     section=connection（网页上放在哪一组，写进 x-section；组见 Sections，同一个选项在所有转换器里永远同一组）、
 //     order=10（组内的先后，数小的在前，写进 x-section-order；没写的排在组的最后，按字段先后）、
 //     unit=秒（数的单位，写进 x-unit；网页按它把秒显示成分钟、小时）、
 //     keytitle=…、valuetitle=…（映射两列的中文名，写进 x-key-title、x-value-title）、
@@ -29,7 +29,7 @@ import (
 //     original（长文字，空着表示用资源里的官方原文，写进 x-original；原文由 Originals 交出，网页“载入原文”用）、
 //     secret（敏感值，例 client secret：网页只显示后 4 位，写进 x-secret）、
 //     ordered（有先后的字符串列表，例请求头顺序：网页用编号行，能上移下移、批量粘贴，写进 x-ordered）、
-//     catalog（模型目录：映射的键是模型名，写进 x-catalog；插件页拿它和号同步到的模型清单比，提示新模型）。
+//     catalog（模型目录：映射的键是模型名，写进 x-catalog；接入设置页拿它和号同步到的模型清单比，提示新模型）。
 //   - 结构字段写了 section 时整个结构放在那一组（例 TLS 档案）；没写时网页把它的字段按各自的 section 分到各组
 //     （例 Google 的 agy：请求头顺序在“请求头”，提示文字在“系统提示”）。叶子字段都没写 section 时放进“其他”。
 //   - 根上写 x-sections：组的先后和中文名（Sections），网页按它排目录。
@@ -56,7 +56,7 @@ type Section struct {
 	Title string `json:"title"`
 }
 
-// Sections 是设置页的组，按一次请求的先后排（插件详情页改版方案“分组”，用户 11-27 批）：
+// Sections 是设置页的组，按一次请求的先后排（接入设置页改版方案“分组”，用户 11-27 批）：
 // 连接（地址、路径、发送方式、TLS）→ 模型（白名单、映射、排除、模型目录）→ 请求头（头、顺序、UA）→ 身份（客户端版本、设备、会话）
 // → 请求体（参数、beta、计费块、工具）→ 系统提示 → 错误处理 → 登录与刷新（OAuth 地址、client_id、提前刷新）
 // → 额度（查额度、重置卡、余额、套餐）→ 其他。

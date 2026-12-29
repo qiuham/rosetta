@@ -16,8 +16,8 @@ export function statusOf(a: Account): AccountStatus {
   return a.cooldown && !a.cooldown.model ? "limited" : "active"
 }
 
-/** 能查额度的号：平台 anthropic、openai、antigravity 的 OAuth 号，和有余额接口的 API key 号（v4-billing）。服务端对别的号回 400。 */
-export const canProbe = (a: Account) => a.auth === "oauth" && ["anthropic", "openai", "antigravity"].includes(a.platform) || a.balance_query !== null
+/** 能查额度的号：平台 anthropic、openai、google 的 OAuth 号，和有余额接口的 API key 号（v4-billing）。服务端对别的号回 400。 */
+export const canProbe = (a: Account) => a.auth === "oauth" && ["anthropic", "openai", "google"].includes(a.platform) || a.balance_query !== null
 
 export type StatusFilter = "all" | AccountStatus
 export type AuthFilter = "all" | AuthKind
@@ -45,7 +45,7 @@ export function sortAccounts(list: Account[], key: SortKey) {
   return out.sort((a, b) => by[key](a, b) || a.id.localeCompare(b.id, "en", { numeric: true }))
 }
 
-/** 搜索：名字、邮箱、插件、备注、冷却原因、凭据状态、停用原因里有这段字（不分大小写）。 */
+/** 搜索：名字、邮箱、平台、备注、冷却原因、凭据状态、停用原因里有这段字（不分大小写）。 */
 export function matches(a: Account, q: string) {
   if (!q) return true
   const s = q.toLowerCase()
@@ -135,7 +135,7 @@ export function balanceView(a: Account) {
   return { text: formatMoney(balance, currency), tone: balanceTextClass[level], word: levelWord[level], at }
 }
 
-/** 号自己的设置项的中文名（Account.overrides 里不是插件选项的几项）；插件选项的中文名照选项的 Schema（CardActions.titles）。 */
+/** 号自己的设置项的中文名（Account.overrides 里不是平台选项的几项）；平台选项的中文名照选项的 Schema（CardActions.titles）。 */
 export const overrideNames: Record<string, string> = { base_url: "地址", headers: "请求头", max_concurrency: "并发数", disable_cooling: "关闭冷却" }
 
 /**

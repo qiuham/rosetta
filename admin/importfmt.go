@@ -41,7 +41,7 @@ type importItem struct {
 	// Carried 是带过来的设置：原字段名 → 写进号的哪一项（note、proxy、max_concurrency、headers、options）。
 	Carried []carried
 	Dropped []dropped       // 没带过来的字段
-	Fail    string          // 失败的原因（认不出、缺令牌、没有对应的插件）
+	Fail    string          // 失败的原因（认不出、缺令牌、没有对应的平台）
 	Skip    string          // 跳过的原因（zip 里不是 .json 的文件）
 	used    map[string]bool // 读过的原字段（带过来的、已列进 Dropped 的），剩下的再看要不要列进 Dropped
 }
@@ -64,8 +64,8 @@ const (
 	maxZipEntry = 1 << 20
 )
 
-// parseSource 认一份上传的内容（一个文件或贴的一段 JSON）。name 是文件名（贴的写“粘贴”）；hint 是加号对话框里选的插件，
-// 只给 rosetta 自己的凭据用（它不写插件）。zip 按内容认（开头是 PK\x03\x04），不看扩展名。
+// parseSource 认一份上传的内容（一个文件或贴的一段 JSON）。name 是文件名（贴的写“粘贴”）；hint 是加号对话框里选的平台，
+// 只给 rosetta 自己的凭据用（它不写平台）。zip 按内容认（开头是 PK\x03\x04），不看扩展名。
 func parseSource(name string, data []byte, hint string) []importItem {
 	if bytes.HasPrefix(data, []byte("PK\x03\x04")) {
 		return parseZip(name, data, hint)
@@ -163,7 +163,7 @@ func badJSON(b []byte, err error) string {
 //   - sub2api：有 accounts 数组（导出的 {"type":"sub2api-data","proxies","accounts"}，或批量建号的 {"accounts"}），
 //     或导入接口的正文 {"data": {…}}，或单个号 {"platform","credentials"}；
 //   - CPA：有 type 字段（认证文件都写 type，例 claude、codex、antigravity）；
-//   - rosetta：有 access_token、refresh_token 或 api_key，没有 type；插件用 hint。
+//   - rosetta：有 access_token、refresh_token 或 api_key，没有 type；平台用 hint。
 func parseObject(key, name string, m map[string]any, raw []byte, hint string) []importItem {
 	if d, ok := m["data"].(map[string]any); ok {
 		if _, ok := d["accounts"]; ok {
@@ -190,11 +190,11 @@ func parseObject(key, name string, m map[string]any, raw []byte, hint string) []
 }
 
 // parseRosetta 读 rosetta 自己的凭据 JSON（同 rosetta account add --credentials，store.ParseCredential）。
-// 它不写插件，用加号对话框里选的插件 hint。
+// 它不写平台，用加号对话框里选的平台 hint。
 func parseRosetta(key, name string, raw []byte, hint string) importItem {
 	it := importItem{Key: key, Format: formatRosetta, Name: name}
 	if hint == "" {
-		it.Fail = "凭证未指定插件，请先选择插件"
+		it.Fail = "凭证未指定平台，请先选择平台"
 		return it
 	}
 	c, auth, err := cred.Parse(raw)
@@ -202,12 +202,12 @@ func parseRosetta(key, name string, raw []byte, hint string) importItem {
 		it.Fail = err.Error()
 		return it
 	}
-	it.Acct, it.Cred = store.Account{Plugin: hint, Auth: auth}, c
+	it.Acct, it.Cred = store.Account{Platform: hint, Auth: auth}, c
 	return it
 }
 
-// cpaPlugins 是 CPA 认证文件的 type → rosetta 插件。别的 type（gemini、kimi、xai……）rosetta 没有对应的插件。
-var cpaPlugins = map[string]string{"claude": "anthropic", "codex": "openai", "antigravity": "google"}
+// cpaPlatforms 是 CPA 认证文件的 type → rosetta 平台。别的 type（gemini、kimi、xai……）rosetta 没有对应的平台。
+var cpaPlatforms = map[string]string{"claude": "anthropic", "codex": "openai", "antigravity": "google"}
 
 // cpaQuiet 是 CPA 认证文件里令牌、身份和记账用的字段：读进凭据或不用带，不算“没带过来”。
 // 出处：CLIProxyAPI internal/auth/claude/token.go（ClaudeTokenStorage）、internal/auth/codex/token.go（第 241 到 261 行）、
@@ -219,7 +219,7 @@ var cpaQuiet = []string{"type", "access_token", "refresh_token", "id_token", "em
 // parseCPA 读 CPA 的认证文件（一个号一个 JSON，type 说是哪家）。设置见 cpaSettings、cpaOptions。
 func parseCPA(key, name string, m map[string]any, typ string) importItem {
 	it := importItem{Key: key, Format: formatCPA, Name: name}
-	plugin, ok := cpaPlugins[typ]
+	platform, ok := cpaPlatforms[typ]
 	if !ok {
 		it.Fail = fmt.Sprintf("不支持 CPA 的 %s 账号", typ)
 		return it
@@ -227,7 +227,7 @@ func parseCPA(key, name string, m map[string]any, typ string) importItem {
 	c := store.Credential{AccessToken: str(m, "access_token"), RefreshToken: str(m, "refresh_token"), IDToken: str(m, "id_token"),
 		Email: str(m, "email"), ProjectID: str(m, "project_id"), OrganizationUUID: str(m, "organization_uuid"),
 		OrganizationName: str(m, "organization_name"), ExpiresAt: timeOf(m["expired"])}
-	switch plugin {
+	switch platform {
 	case "anthropic":
 		c.AccountID = str(m, "account_uuid")
 		if ids, ok := m["claude_device_ids"].([]any); ok && len(ids) > 0 {
@@ -240,7 +240,7 @@ func parseCPA(key, name string, m map[string]any, typ string) importItem {
 		it.Fail = err.Error()
 		return it
 	}
-	it.Acct, it.Cred = store.Account{Plugin: plugin, Auth: account.AuthOAuth}, c
+	it.Acct, it.Cred = store.Account{Platform: platform, Auth: account.AuthOAuth}, c
 	cpaSettings(&it, m)
 	cpaOptions(&it, m)
 	for _, k := range slices.Sorted(maps.Keys(m)) {
@@ -315,7 +315,7 @@ func cpaReason(k string) string {
 	return "不支持此项"
 }
 
-// sub2apiPlatforms 是 sub2api 登录类（oauth）号的平台 → rosetta 插件。
+// sub2apiPlatforms 是 sub2api 登录类（oauth）号的平台 → rosetta 平台。
 var sub2apiPlatforms = map[string]string{"anthropic": "anthropic", "openai": "openai", "antigravity": "google"}
 
 // sub2apiQuietTop、sub2apiQuietCred、sub2apiQuietExtra 是 sub2api 账号里读进号、凭据或不用带的字段，不算“没带过来”。
@@ -384,9 +384,9 @@ func sub2apiProxy(p map[string]any) (string, string) {
 	return k, u.String()
 }
 
-// parseSub2apiAccount 读 sub2api 的一个号（DataAccount 或 CreateAccountRequest）：按类型认插件（sub2apiOAuth、sub2apiKey），
+// parseSub2apiAccount 读 sub2api 的一个号（DataAccount 或 CreateAccountRequest）：按类型认平台（sub2apiOAuth、sub2apiKey），
 // 再读设置（sub2apiSettings），剩下有值的字段列进“没带过来”。setup-token 没有刷新令牌；bedrock、service_account 这类
-// rosetta 没有对应的插件。
+// rosetta 没有对应的平台。
 func parseSub2apiAccount(key string, m map[string]any, proxies map[string]string) importItem {
 	it := importItem{Key: key, Format: formatSub2api, Name: str(m, "name")}
 	platform, typ := str(m, "platform"), str(m, "type")
@@ -409,7 +409,7 @@ func parseSub2apiAccount(key string, m map[string]any, proxies map[string]string
 	leftovers(&it, "", m, sub2apiQuietTop)
 	leftovers(&it, "credentials.", cred, sub2apiQuietCred)
 	quietExtra := []string{}
-	if it.Acct.Plugin == "anthropic" {
+	if it.Acct.Platform == "anthropic" {
 		quietExtra = sub2apiQuietExtra
 	}
 	leftovers(&it, "extra.", extra, quietExtra)
@@ -417,15 +417,15 @@ func parseSub2apiAccount(key string, m map[string]any, proxies map[string]string
 }
 
 // sub2apiOAuth 读登录号：anthropic → anthropic（邮箱、账号编号、组织在 extra 里），openai → openai，antigravity → google。
-func sub2apiOAuth(it *importItem, platform string, cred, extra map[string]any) {
-	plugin, ok := sub2apiPlatforms[platform]
+func sub2apiOAuth(it *importItem, from string, cred, extra map[string]any) {
+	platform, ok := sub2apiPlatforms[from]
 	if !ok {
-		it.Fail = fmt.Sprintf("不支持 sub2api 的 %s OAuth 账号", platform)
+		it.Fail = fmt.Sprintf("不支持 sub2api 的 %s OAuth 账号", from)
 		return
 	}
 	c := store.Credential{AccessToken: str(cred, "access_token"), RefreshToken: str(cred, "refresh_token"),
 		IDToken: str(cred, "id_token"), Email: str(cred, "email"), ProjectID: str(cred, "project_id"), ExpiresAt: timeOf(cred["expires_at"])}
-	switch plugin {
+	switch platform {
 	case "anthropic":
 		c.AccountID, c.OrganizationUUID = str(extra, "account_uuid"), str(extra, "org_uuid")
 		if c.Email == "" {
@@ -440,12 +440,11 @@ func sub2apiOAuth(it *importItem, platform string, cred, extra map[string]any) {
 		it.Fail = err.Error()
 		return
 	}
-	it.Acct, it.Cred = store.Account{Plugin: plugin, Auth: account.AuthOAuth}, c
+	it.Acct, it.Cred = store.Account{Platform: platform, Auth: account.AuthOAuth}, c
 }
 
-// sub2apiKey 读 API key 号（apikey、upstream）：anthropic 不写地址或写官方地址 → anthropic 的 API key 号；别的平台（deepseek……）
-// 按平台挂适用它的插件（planner.decide），格式记 chat（插件没有 chat 格式时用它的第一种），地址照写（不写用插件的默认地址）。
-// 写了别的地址的 anthropic、openai 号没有插件适用（v5-deepseek 去掉了兼容接口），不导入，原因“暂无插件”；antigravity、gemini 不支持。
+// sub2apiKey 读 API key 号（apikey、upstream）：平台照写（在不在、收不收 key 由 planner.decide 查），格式和地址见 sub2apiProtocol；
+// anthropic 只收官方地址的；antigravity、gemini 不支持。
 func sub2apiKey(it *importItem, platform string, cred map[string]any) {
 	k := str(cred, "api_key")
 	if k == "" {
@@ -456,13 +455,11 @@ func sub2apiKey(it *importItem, platform string, cred map[string]any) {
 	it.Cred = store.Credential{AccessToken: k, State: store.StateOK}
 	switch platform {
 	case "anthropic":
-		if base == "" || strings.TrimRight(base, "/") == "https://api.anthropic.com" {
-			it.Acct = store.Account{Plugin: "anthropic", Auth: account.AuthAPIKey}
+		if base != "" && strings.TrimRight(base, "/") != "https://api.anthropic.com" {
+			it.Fail = "不支持自定义地址的 Anthropic API Key 账号"
 			return
 		}
-		it.Fail = NoPlugin
-	case "openai":
-		it.Fail = NoPlugin
+		it.Acct = store.Account{Platform: platform, Auth: account.AuthAPIKey}
 	case "antigravity", "gemini":
 		it.Fail = fmt.Sprintf("不支持 sub2api 的 %s API Key 账号", platform)
 	default:
@@ -476,7 +473,7 @@ func sub2apiKey(it *importItem, platform string, cred map[string]any) {
 // GetAnthropicProtocolBaseURL：anthropic 协议的地址是 base_url，上游路径 {base}/v1/messages；responses 协议用供应商默认端点，
 // 不看 base_url；base_url 是 Chat Completions 的地址）：
 //   - anthropic：格式 claude，地址照写（例 https://api.deepseek.com/anthropic）。
-//   - responses：格式 responses，地址空着（用插件的默认地址）。
+//   - responses：格式 responses，地址空着（用平台的默认地址）。
 //   - chat_completions、adaptive、没写：格式 chat，地址照 openAIBase 补 /v1（adaptive 的 base_url 也是 Chat Completions 地址）。
 func sub2apiProtocol(protocol, base string) (format, baseURL string) {
 	switch strings.TrimSpace(protocol) {
@@ -490,9 +487,6 @@ func sub2apiProtocol(protocol, base string) (format, baseURL string) {
 	}
 	return "chat", base
 }
-
-// NoPlugin 是号的平台没有插件适用时的原因（导入时不导入；迁移时停用）。
-const NoPlugin = "暂无插件"
 
 // sub2apiSettings 读 sub2api 号的设置：notes → 备注，concurrency → 并发上限，
 // proxy_key → 代理（按导出里的 proxies 找地址），credentials.model_mapping → 模型映射（sub2api 也是客户端名字 → 上游名字，

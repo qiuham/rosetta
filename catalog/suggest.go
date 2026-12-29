@@ -7,7 +7,7 @@ import (
 )
 
 // 推荐的模型名映射（暂定名）：加号时按号拉到的模型清单算一份，网页预填，用户可改可删（用户 11-26 定，照 sub2api 的体验）。
-// 只给建议，不写进任何设置；规则和插件无关，只看清单里的名字。
+// 只给建议，不写进任何设置；规则和平台无关，只看清单里的名字。
 //
 // 出处：sub2api 的预设映射 frontend/src/composables/useModelWhitelist.ts 第 397 到 435 行（“Opus 5.5→High”：
 // claude-opus-5-5 → claude-opus-5-5-high；“4 Argon→High”；“Haiku→Sonnet”：claude-haiku-* → sonnet），

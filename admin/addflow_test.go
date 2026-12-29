@@ -38,30 +38,28 @@ func (r checkResult) fields() string {
 func TestCheckNewAccount(t *testing.T) {
 	e := newEnv(t, nil)
 	cases := map[string]string{
-		`{"id":"cx01","plugin":"p_a00002"}`:                                                     "id",
-		`{"id":"cx 3","plugin":"p_a00002"}`:                                                     "id",
-		`{"id":"cx03","plugin":"p_a00002","proxy":"127.0.0.1:1080"}`:                            "proxy",
-		`{"id":"cx03","plugin":"p_a00002","options":"model_mapp: {}"}`:                          "options",
-		`{"id":"cx03","plugin":"p_a00002","auth":"apikey"}`:                                     "plugin",
-		`{"id":"ds01","plugin":"p_a00004","auth":"apikey"}`:                                     "plugin",
-		`{"id":"ds01","plugin":"p_a00004","auth":"apikey","format":"claude","platform":"kimi"}`: "platform",
-		`{"id":"ds01","plugin":"p_a00004","auth":"apikey","format":"claude","platform":"nope"}`: "platform",
-		`{"id":"cx03","plugin":"p_a00002","platform":"anthropic"}`:                              "platform",
-		`{"id":"cx03","plugin":"p_a00002","max_concurrency":-1}`:                                "max_concurrency",
-		`{"id":"cx03","plugin":"p_a00002","headers":{"Authorization":"x"}}`:                     "headers",
+		`{"id":"cx01","platform":"openai"}`:                                 "id",
+		`{"id":"cx 3","platform":"openai"}`:                                 "id",
+		`{"id":"cx03","platform":"openai","proxy":"127.0.0.1:1080"}`:        "proxy",
+		`{"id":"cx03","platform":"openai","options":"model_mapp: {}"}`:      "options",
+		`{"id":"cx03","platform":"openai","auth":"apikey"}`:                 "platform",
+		`{"id":"ds01","platform":"deepseek","auth":"apikey"}`:               "platform",
+		`{"id":"cx03","platform":"nope"}`:                                   "platform",
+		`{"id":"cx03","platform":"openai","max_concurrency":-1}`:            "max_concurrency",
+		`{"id":"cx03","platform":"openai","headers":{"Authorization":"x"}}`: "headers",
 	}
 	for body, want := range cases {
 		if r := e.check(body); r.OK || r.fields() != want {
 			t.Errorf("%s：%+v，要只有 %s 有问题", body, r, want)
 		}
 	}
-	// 插件有这个格式的默认地址，号上不写地址、不写平台（插件只适用一个平台）也行。
+	// 平台有这个格式的默认地址，号上不写地址也行。
 	for _, f := range []string{"chat", "claude", "responses"} {
-		if r := e.check(`{"id":"ds01","plugin":"p_a00004","auth":"apikey","format":"` + f + `"}`); !r.OK {
+		if r := e.check(`{"id":"ds01","platform":"deepseek","auth":"apikey","format":"` + f + `"}`); !r.OK {
 			t.Errorf("%s 格式有默认地址：%+v", f, r)
 		}
 	}
-	r := e.check(`{"id":"cx03","plugin":"p_a00002","proxy":"socks5://127.0.0.1:1080","options":"{\"model_map\":{\"claude-*\":\"gpt-6.1-sol\"}}"}`)
+	r := e.check(`{"id":"cx03","platform":"openai","proxy":"socks5://127.0.0.1:1080","options":"{\"model_map\":{\"claude-*\":\"gpt-6.1-sol\"}}"}`)
 	if !r.OK || len(r.Problems) != 0 {
 		t.Fatalf("都对：%+v", r)
 	}
@@ -114,7 +112,7 @@ func TestSyncAccount(t *testing.T) {
 		t.Fatalf("没有的号：%d", code)
 	}
 	// 刚加的号马上能拉（加号对话框的结果页紧接着拉）：先追上快照。
-	add := `{"id":"cx03","plugin":"p_a00002","credentials":"{\"access_token\":\"test-access-x\",\"refresh_token\":\"test-refresh-x\"}"}`
+	add := `{"id":"cx03","platform":"openai","credentials":"{\"access_token\":\"test-access-x\",\"refresh_token\":\"test-refresh-x\"}"}`
 	if code, b := e.do(http.MethodPost, "/api/accounts", e.admin, add); code != http.StatusCreated {
 		t.Fatalf("加号：%d %s", code, b)
 	}
@@ -151,7 +149,7 @@ func TestAccountOverrides(t *testing.T) {
 	}
 }
 
-// 批量改优先级、代理：和改一个号同一套检查，代理写错的每个号都失败、不写。
+// 批量改代理：和改一个号同一套检查，代理写错的每个号都失败、不写。
 func TestBatchProxy(t *testing.T) {
 	e := newEnv(t, nil)
 	if rs := e.batch(`{"ids":["cx01"],"action":"proxy","proxy":"ftp://x"}`); len(rs) != 1 || rs[0].OK || !strings.Contains(rs[0].Error, "代理") {
@@ -169,36 +167,36 @@ func TestBatchProxy(t *testing.T) {
 	}
 }
 
-// 推荐映射：号拉到清单前用插件的起点表（antigravity 有，codex 没有），拉到以后按清单算；没有的插件、号 404，号不是这个插件的 400。
+// 推荐映射：号拉到清单前用平台的起点表（google 有，openai 没有），拉到以后按清单算；没有的平台、号 404，号不是这个平台的 400。
 func TestSuggestedMap(t *testing.T) {
 	e := newEnv(t, nil)
 	type body struct {
-		Plugin, Account, Source string
-		Models                  int
-		Map                     map[string]string
+		Platform, Account, Source string
+		Models                    int
+		Map                       map[string]string
 	}
 	var b body
-	e.get("/api/suggested-map?plugin=p_a00003", &b)
+	e.get("/api/suggested-map?platform=google", &b)
 	if b.Source != "default" || b.Map["claude-opus-5-5"] != "claude-opus-5-5-high" || b.Map["gpt-6"] != "" {
 		t.Fatalf("起点表：%+v", b)
 	}
 	b = body{}
-	e.get("/api/suggested-map?plugin=p_a00002&account=cx01", &b)
+	e.get("/api/suggested-map?platform=openai&account=cx01", &b)
 	if b.Source != "none" || b.Map == nil || len(b.Map) != 0 || b.Account != "cx01" {
 		t.Fatalf("codex 没有起点表、cx01 还没清单：%+v", b)
 	}
 	if code, raw := e.do(http.MethodPost, "/api/accounts/cx01/sync", e.admin, ""); code != http.StatusOK {
 		t.Fatalf("拉清单：%d %s", code, raw)
 	}
-	e.get("/api/suggested-map?plugin=p_a00002&account=cx01", &b)
+	e.get("/api/suggested-map?platform=openai&account=cx01", &b)
 	if b.Source != "models" || b.Models == 0 || b.Map == nil {
 		t.Fatalf("按清单：%+v", b)
 	}
 	for path, want := range map[string]int{
 		"/api/suggested-map":                              http.StatusBadRequest,
-		"/api/suggested-map?plugin=nope":                  http.StatusNotFound,
-		"/api/suggested-map?plugin=p_a00002&account=cx09": http.StatusNotFound,
-		"/api/suggested-map?plugin=p_a00003&account=cx01": http.StatusBadRequest,
+		"/api/suggested-map?platform=nope":                http.StatusNotFound,
+		"/api/suggested-map?platform=openai&account=cx09": http.StatusNotFound,
+		"/api/suggested-map?platform=google&account=cx01": http.StatusBadRequest,
 	} {
 		if code, raw := e.do(http.MethodGet, path, e.admin, ""); code != want {
 			t.Errorf("%s：%d %s，要 %d", path, code, raw, want)

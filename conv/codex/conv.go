@@ -9,13 +9,14 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/llm/reg"
+	"rosetta/sdk/llm/reg/icon"
 	"rosetta/sdk/llm/session"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
@@ -143,6 +144,9 @@ func (o *Options) Validate() error {
 	if err := o.Common.Validate(Presets); err != nil {
 		errs = append(errs, err)
 	}
+	if err := o.ValidateParams(nil); err != nil { // Codex 后端不收这几个参数（effort.go 的 dropUnsent）
+		errs = append(errs, err)
+	}
 	if err := o.CheckFixed(fixed); err != nil {
 		errs = append(errs, err)
 	}
@@ -178,8 +182,8 @@ func (o *Options) shapeOf(baseURL string) shape {
 
 // httpRequest 是走 HTTP 的上游请求和读者。本该走 WebSocket、这次改走了 HTTP 时（shapeFor），
 // 请求带 KeepSession；ownsState 时包一层读者，用动态 tracker 管回退/禁用和 turn-state，成功读完后交合并状态。
-func (o *Options) httpRequest(h plugin.Header, body []byte, a *plugin.Attempt, rd codexReader, ownsState bool, tracker *turnTracker) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
-	out := &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.ResponsesPath, Header: h, Body: body, UpstreamStream: true, TLS: o.TLS}
+func (o *Options) httpRequest(h convert.Header, body []byte, a *convert.Attempt, rd codexReader, ownsState bool, tracker *turnTracker) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
+	out := &convert.OutRequest{Transport: convert.TransportHTTP, Method: "POST", Path: o.ResponsesPath, Header: h, Body: body, UpstreamStream: true, TLS: o.TLS}
 	if o.shapeOf(a.BaseURL) == shapeWS { // 本该走 WebSocket、这次回退到 HTTP
 		out.KeepSession = true // 回退再失败也保留会话里的回退/禁用状态
 		if !ownsState || tracker == nil {
@@ -206,7 +210,7 @@ func (o *Options) httpRequest(h plugin.Header, body []byte, a *plugin.Attempt, r
 //   - 这个节点上的会话正处在临时回退期（a.Start 早于 http_until_ms）或 426 整会话禁用（ws_disabled）。
 //
 // 冷却在请求开始时看 a.Start（同一请求内后续尝试不弹回 WebSocket）；到 a.Start == deadline 恢复 WebSocket。
-func (o *Options) shapeFor(a *plugin.Attempt) shape {
+func (o *Options) shapeFor(a *convert.Attempt) shape {
 	sh := o.shapeOf(a.BaseURL)
 	if sh != shapeWS {
 		return sh
@@ -284,21 +288,22 @@ var Presets = llm.Presets(llm.PresetUsageLimit, llm.PresetUsageWindow, llm.Prese
 	llm.PresetCredentialInvalid, llm.PresetStripThinking, llm.PresetReturn, llm.PresetCooldown, llm.PresetCooldownBackoff,
 	llm.PresetModelMissing, llm.PresetDisable)
 
-// Converter 是 Codex 上游转换器，实现 plugin.Upstream[ir.Request, ir.Event]。零值可用。
+// Converter 是 Codex 上游转换器，实现 convert.Upstream[ir.Request, ir.Event]。零值可用。
 type Converter struct{}
 
-// Plugin 是 codex 转换器所属的插件名。
-const Plugin = "openai"
+// PlatformName 是 codex 转换器所属的平台名。
+const PlatformName = "openai"
 
-// OpenAIPlugin 是插件 openai 的元数据（约定见 rosetta/sdk/llm/reg）：适用平台 OpenAI（平台目录里的）。
-var OpenAIPlugin = reg.Plugin{Name: Plugin, Title: "OpenAI", Version: "1.0.0", Client: "Codex", Order: -20,
-	Platforms: []string{"openai"}}
+// Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。颜色照 sub2api（frontend/src/components/admin/channel/types.ts 的 emerald）。
+var Platform = reg.Platform{Name: PlatformName, Title: "OpenAI", Client: "codex_cli", Order: -20, Icon: icon.OpenAI, IconDark: icon.OpenAIDark,
+	Color: "#10b981"}
 
 // Codex 是 codex 转换器的登记（约定见 rosetta/sdk/llm/reg）。连接照官方 Codex 0.180.0 的档案建（conn.go）。
-var Codex = reg.Upstream[Options]{Name: Name, Converter: Converter{}, Defaults: Defaults, Plugin: Plugin, Executor: "openai", Auth: reg.OAuth,
-	Fixed: fixed, BaseURL: "https://chatgpt.com/backend-api/codex"}
+var Codex = reg.Upstream[Options]{Name: Name, Converter: Converter{}, Defaults: Defaults, Platform: PlatformName, Executor: "openai", Auth: reg.OAuth,
+	Fixed: fixed, BaseURL: "https://chatgpt.com/backend-api/codex",
+	Probe: []string{llm.ClassCardQuery, llm.ClassQuotaQuery}, ResetCard: true}
 
-var _ plugin.Upstream[ir.Request, ir.Event] = Converter{}
+var _ convert.Upstream[ir.Request, ir.Event] = Converter{}
 
 // Format 返回 responses。
 func (Converter) Format() string { return string(llm.FormatResponses) }
@@ -307,8 +312,8 @@ func rawReply(entryFormat string, clientStream bool) bool {
 	return entryFormat == string(llm.FormatResponses) && clientStream
 }
 
-// Build 见 plugin.Upstream。每次尝试从只读的中间值重新生成：复制一份再改。查额度（类别 quota_query）另组装（quota.go），查卡、用卡（credit_query、card_use）也是（credits.go）。
-func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+// Build 见 convert.Upstream。每次尝试从只读的中间值重新生成：复制一份再改。查额度（类别 quota_query）另组装（quota.go），查卡、用卡（credit_query、card_use）也是（credits.go）。
+func (Converter) Build(in convert.Input[ir.Request], a *convert.Attempt) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
 	o := opt.Of[Options](a)
 	if o == nil {
 		o = defaultOptions
@@ -328,14 +333,14 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 	}
 	r := mid.Clone()
 	r.SessionID, r.UpstreamSession, r.Account = a.StickyKey, sess, a.Node
-	r.Model = o.MapModel(r.Model)
+	r.Model = llm.UpstreamModel(a, &o.Common, r.Model)
 	ir.ApplySystem(r, &o.Common)
 	for _, m := range a.Marks {
 		if m == MarkStripThinking {
 			ir.StripThinking(r)
 		}
 	}
-	tui := interactive(mid, in.Raw, a.ClientFormat, o)
+	tui := interactive(mid, a, o)
 	ownsState := !tui || mainClass(a.Class)
 	x := newIDs(seed, a.Node, a.Start, a.Now)
 	turn := turnOf(r, x)
@@ -362,7 +367,7 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 	if err != nil {
 		return nil, nil, err
 	}
-	var client plugin.Header
+	var client convert.Header
 	if in.Raw != nil {
 		client = in.Raw.Header
 	}
@@ -389,7 +394,7 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 		main = mk(&ir.Request{}, nil)
 	}
 	wr := &wsReader{warm: mk(&ir.Request{}, nil), main: main, body: body, raw: raw, now: a.Now, cooldown: fallbackCooldown(o), ownsState: ownsState, marks: a.Marks, turnState: token, tracker: tracker}
-	out := &plugin.OutRequest{Transport: plugin.TransportWebSocket, Path: o.ResponsesPath, TLS: o.TLS}
+	out := &convert.OutRequest{Transport: convert.TransportWebSocket, Path: o.ResponsesPath, TLS: o.TLS}
 	if !ownsState {
 		out.KeepSession = true // TUI 附带请求失败不抹主会话状态（保留的是主会话已有状态，不代表附带请求能更新它）
 	}
@@ -402,7 +407,7 @@ func (Converter) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.
 }
 
 // tuiWS 填交互式主请求的 WebSocket 请求：同一会话一条连接一直开着，接得上就只发增量（规则见 tui.go）。
-func tuiWS(out *plugin.OutRequest, wr *wsReader, h headers, client plugin.Header, s *plugin.Session, body *officialBody) {
+func tuiWS(out *convert.OutRequest, wr *wsReader, h headers, client convert.Header, s *convert.Session, body *officialBody) {
 	p := planWS(s, body)
 	wr.plan, wr.track, out.Keep = &p, newReplyTracker(), true
 	switch {
@@ -433,7 +438,7 @@ type headers struct {
 	installation     bool   // 官方 OAuth 目标：握手/HTTP 请求带 x-codex-installation-id 头
 }
 
-func field(name, value string) plugin.Field { return plugin.Field{Name: name, Value: value} }
+func field(name, value string) convert.Field { return convert.Field{Name: name, Value: value} }
 
 // userAgent 按选项 user_agent 的模板拼（默认照官方 get_codex_user_agent：originator/版本 (平台) 终端 (originator; 版本)）。
 func (h headers) userAgent() string {
@@ -443,11 +448,11 @@ func (h headers) userAgent() string {
 }
 
 // reorder 把头按 order 的先后排（头名不分大小写）；order 里没有的头按原来的先后排在最后。
-func reorder(h plugin.Header, order []string) plugin.Header {
+func reorder(h convert.Header, order []string) convert.Header {
 	if len(order) == 0 {
 		return h
 	}
-	out := make(plugin.Header, 0, len(h))
+	out := make(convert.Header, 0, len(h))
 	used := make([]bool, len(h))
 	for _, name := range order {
 		for i, f := range h {
@@ -473,13 +478,13 @@ func reorder(h plugin.Header, order []string) plugin.Header {
 // x-codex-exclude-stream-fields 和 x-codex-exclude 默认非空时生成、不受 replace_headers 影响（Wire 留空则不写，
 // 通用 headers 选项仍可显式添加）；replace_headers 时不写身份头（user-agent、originator、version、x-codex-beta-features、x-codex-routing-hint）。
 // 客户端转来的头（pass_headers）和 headers 选项改同名的值，新加的排在最后。
-func (h headers) ws(client plugin.Header) plugin.Header {
+func (h headers) ws(client convert.Header) convert.Header {
 	o, x := h.o, h.x
 	ident := !o.ReplaceHeaders
-	t := func(name string) plugin.Field { return plugin.Field{Name: name, Slot: plugin.SlotTransport} }
-	out := make(plugin.Header, 0, 24)
+	t := func(name string) convert.Field { return convert.Field{Name: name, Slot: convert.SlotTransport} }
+	out := make(convert.Header, 0, 24)
 	out = append(out, t("Host"), t("Connection"), t("Upgrade"), t("Sec-WebSocket-Version"), t("Sec-WebSocket-Key"),
-		plugin.Field{Name: "chatgpt-account-id", Slot: plugin.SlotOptional}, plugin.Field{Name: "authorization", Slot: plugin.SlotRequired})
+		convert.Field{Name: "chatgpt-account-id", Slot: convert.SlotOptional}, convert.Field{Name: "authorization", Slot: convert.SlotRequired})
 	if o.ExcludeStreamFields != "" {
 		out = append(out, field("x-codex-exclude-stream-fields", o.ExcludeStreamFields))
 	}
@@ -513,10 +518,10 @@ func (h headers) ws(client plugin.Header) plugin.Header {
 // x-codex-exclude-stream-fields、x-codex-exclude 默认非空时写、不受 replace_headers 影响（位置按源码插入顺序推断）。
 // 没有 version、x-codex-routing-hint；请求体不压缩。
 // replace_headers 时不写身份头（x-codex-beta-features、x-openai-internal-codex-responses-lite、originator、user-agent）。
-func (h headers) http(client plugin.Header) plugin.Header {
+func (h headers) http(client convert.Header) convert.Header {
 	o, x := h.o, h.x
 	ident := !o.ReplaceHeaders
-	out := make(plugin.Header, 0, 24)
+	out := make(convert.Header, 0, 24)
 	if o.ExcludeStreamFields != "" {
 		out = append(out, field("x-codex-exclude-stream-fields", o.ExcludeStreamFields))
 	}
@@ -535,7 +540,7 @@ func (h headers) http(client plugin.Header) plugin.Header {
 	}
 	out = append(out, field("x-client-request-id", x.thread), field("session-id", x.thread), field("thread-id", x.thread),
 		field("accept", o.Accept), field("content-type", "application/json"),
-		plugin.Field{Name: "authorization", Slot: plugin.SlotRequired}, plugin.Field{Name: "chatgpt-account-id", Slot: plugin.SlotOptional})
+		convert.Field{Name: "authorization", Slot: convert.SlotRequired}, convert.Field{Name: "chatgpt-account-id", Slot: convert.SlotOptional})
 	if ident {
 		out = append(out, field("originator", h.orig))
 		if h.installation {
@@ -543,8 +548,8 @@ func (h headers) http(client plugin.Header) plugin.Header {
 		}
 		out = append(out, field("user-agent", h.userAgent()))
 	}
-	out = append(out, field("accept-encoding", o.AcceptEncoding), plugin.Field{Name: "host", Slot: plugin.SlotTransport},
-		plugin.Field{Name: "content-length", Slot: plugin.SlotTransport})
+	out = append(out, field("accept-encoding", o.AcceptEncoding), convert.Field{Name: "host", Slot: convert.SlotTransport},
+		convert.Field{Name: "content-length", Slot: convert.SlotTransport})
 	return o.Apply(o.Pass(reorder(out, o.HTTPHeaderOrder), client))
 }
 
@@ -555,7 +560,7 @@ type reader struct {
 	created   int64  // 上游没给创建时刻时用收到请求的时刻
 	now       time.Time
 	marks     []string // 这次尝试带着的重试标记（错误表的预设要看，例：凭据刷新过）
-	hdr       plugin.Header
+	hdr       convert.Header
 	errs      *llm.Common  // 错误表
 	turnState string       // 本轮已接受的 x-codex-turn-state（OnceLock）
 	tracker   *turnTracker // 拥有状态时：写回 Step.Session / 失败状态；nil 时只本地记重试标记
@@ -575,15 +580,15 @@ func (r *reader) observeTurn(tok string) {
 	}
 }
 
-// ReadHead 见 plugin.UpstreamReader：读用量窗口；回复一律按 SSE 切。
-func (r *reader) ReadHead(_ int, h plugin.Header) plugin.Head {
+// ReadHead 见 convert.UpstreamReader：读用量窗口；回复一律按 SSE 切。
+func (r *reader) ReadHead(_ int, h convert.Header) convert.Head {
 	r.hdr = h
 	r.observeTurn(h.Get("x-codex-turn-state"))
-	return plugin.Head{Framer: sse.Framer, Meter: usageMeters(h)}
+	return convert.Head{Framer: sse.Framer, Meter: usageMeters(h)}
 }
 
-// Feed 见 plugin.UpstreamReader。坏的事件跳过（以前 pipeline 记一条日志后跳过）。
-func (r *reader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+// Feed 见 convert.UpstreamReader。坏的事件跳过（以前 pipeline 记一条日志后跳过）。
+func (r *reader) Feed(ev convert.RawEvent, out *convert.Step[ir.Event]) {
 	evs, err := r.dec.Feed(sse.Of(ev))
 	if err != nil {
 		return
@@ -591,7 +596,7 @@ func (r *reader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
 	r.emit(evs, out)
 }
 
-func (r *reader) emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
+func (r *reader) emit(evs []ir.Event, out *convert.Step[ir.Event]) {
 	for i := range evs {
 		if m := evs[i].Message; evs[i].Kind == ir.EvMessageStart && m != nil {
 			if m.ID == "" {
@@ -610,16 +615,16 @@ func (r *reader) emit(evs []ir.Event, out *plugin.Step[ir.Event]) {
 	if fl := r.dec.Failure(); fl != nil {
 		sig := withTurnState(carryRetryMarks(classify(r.errs, fl.Status, r.hdr, fl.Body, r.now, r.marks), r.marks), r.turnState)
 		info := responses.ParseError(fl.Status, fl.Body)
-		if sig.Kind == plugin.KindDisabled {
+		if sig.Kind == convert.KindDisabled {
 			info = responses.ParseErrorNoContext(fl.Status, fl.Body)
 		}
-		out.Failure = &plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}
+		out.Failure = &convert.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}
 		out.Signal = sig
 	}
 }
 
-// Finish 见 plugin.UpstreamReader。
-func (r *reader) Finish(out *plugin.Step[ir.Event]) bool {
+// Finish 见 convert.UpstreamReader。
+func (r *reader) Finish(out *convert.Step[ir.Event]) bool {
 	evs, complete := r.dec.Finish()
 	r.emit(evs, out)
 	if complete && out.Failure == nil && r.tracker != nil {
@@ -631,22 +636,22 @@ func (r *reader) Finish(out *plugin.Step[ir.Event]) bool {
 	return complete
 }
 
-// FailureSession 见 plugin.FailureState：失败也要写回本轮新拿到的 turn-state 等状态变化。
+// FailureSession 见 convert.FailureState：失败也要写回本轮新拿到的 turn-state 等状态变化。
 func (r *reader) FailureSession() []byte { return r.tracker.failureBytes() }
 
-// Classify 见 plugin.UpstreamReader。
-func (r *reader) Classify(e *plugin.ErrReply) plugin.Verdict {
+// Classify 见 convert.UpstreamReader。
+func (r *reader) Classify(e *convert.ErrReply) convert.Verdict {
 	sig := withTurnState(carryRetryMarks(classify(r.errs, e.Status, e.Header, e.Body, r.now, r.marks), r.marks), r.turnState)
 	info := responses.ParseError(e.Status, e.Body)
-	if sig.Kind == plugin.KindDisabled {
+	if sig.Kind == convert.KindDisabled {
 		info = responses.ParseErrorNoContext(e.Status, e.Body)
 	}
-	return plugin.Verdict{Signal: sig, Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
+	return convert.Verdict{Signal: sig, Failure: convert.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
 }
 
 // ReplayWS 同 Replay，但读 WebSocket 的回复：先读预热的回复，预热结束时发 frame，再读正式请求的回复
 // （raw 为真时是回复直通的读者）。给对照测试用：同一条回复流走 WebSocket 时，客户端看到的要和 HTTP 时相同。
-func ReplayWS(r *ir.Request, a *plugin.Attempt, raw bool, frame []byte) plugin.UpstreamReader[ir.Event] {
+func ReplayWS(r *ir.Request, a *convert.Attempt, raw bool, frame []byte) convert.UpstreamReader[ir.Event] {
 	var main codexReader = &reader{dec: (responses.Codec{}).DecodeStream(r), id: a.RequestID, created: a.Start.Unix(), now: a.Now, marks: a.Marks, errs: &defaultOptions.Common}
 	if raw {
 		main = &rawReader{watch: responses.NewWatcher(), now: a.Now, marks: a.Marks, errs: &defaultOptions.Common}
@@ -657,6 +662,6 @@ func ReplayWS(r *ir.Request, a *plugin.Attempt, raw bool, frame []byte) plugin.U
 
 // Replay 返回一个读者，读“已经按 r 生成好的请求”的回复：r 的模型名、账号、工具名反向表都照用。
 // 给重放和对照测试用（设计稿 8.4 的 testkit.Stream、rosetta replay）；正常请求走 Build。
-func Replay(r *ir.Request, a *plugin.Attempt) plugin.UpstreamReader[ir.Event] {
+func Replay(r *ir.Request, a *convert.Attempt) convert.UpstreamReader[ir.Event] {
 	return &reader{dec: (responses.Codec{}).DecodeStream(r), id: a.RequestID, created: a.Start.Unix(), now: a.Now, marks: a.Marks, errs: &defaultOptions.Common}
 }

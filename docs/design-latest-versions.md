@@ -49,9 +49,9 @@
    - `ownsState = !tui || mainClass(a.Class)`：只有 exec 请求和 TUI main 读写/清除会话状态；TUI 附带请求（title/quota/followup/subagent）不写 `Step.Session`/`Signal.Session`（不破坏主会话的 `wsState`），读回退态、走 HTTP 回退时保持旧状态。实现时补强：附带请求所有传输路径都置 `OutRequest.KeepSession=true`（不只 HTTP 回退，保留的是主会话已有状态、不代表附带请求能更新它），否则附带请求在 WS 上无输出断连时 `settle` 会因没有新状态而忘掉主会话状态。
    - 字段合并/清理规则：WebSocket 临时失败或握手 426 时清掉 TUI `r/n/h/a/p`（连接连续性断了，旧 `wsState` 不再用），只留 fallback 字段；HTTP 回退成功保留会话里已有的 TUI/fallback 字段（不丢字段）；WebSocket 恢复成功清 `http_until_ms`/`ws_disabled`，TUI main 写新的 `wsState`，exec 保留其它字段只清 fallback。非 TUI WebSocket 成功也显式 `Step.Session` 写回清理后的状态（只有构造时状态带过 fallback 字段且 `track==nil` 且 `ownsState` 才清，避免 TUI 附带请求误抹主请求状态）。
 2. **核心的通用出口（不改 `Step.Session` 的“成功才落盘”契约）**
-   - `plugin.Step.Session []byte` 保持现状：仅尝试成功且读者给了值时写入；不把失败时的 `Step.Session` 落盘（防止 Anthropic/Antigravity/Codex 早期 `Feed` 写过的半成品状态被截断尝试误存）。
-   - 新增 `plugin.Signal.Session []byte`（可选）：转换器主动判定的失败（`Finish` 无输出断连、`Classify` 握手 426）在 `Signal` 里带完整新状态；`core.settle` 在 `res != nil && !res.canceled && res.sig.Session != nil` 时写入它（并照旧关闭借出的连接、清掉留着的连接 `forgetHeld`）。
-   - 新增 `plugin.OutRequest.KeepSession bool`：Codex 本该走 WS、本次改走 HTTP 时（以及 TUI 附带请求不拥有会话状态时）置真；`core.settle` 失败且没有 `Signal.Session` 时，若 `KeepSession` 为真就保留这个会话在节点上的旧状态（仍关闭借出的连接并 `forgetHeld`），否则照旧忘掉。一次覆盖 HTTP 回退遇建连失败、超时、客户端取消、非 2xx、SSE 失败、上下文超限等全部失败路径，不丢 `ws_disabled`/`http_until_ms`。
+   - `convert.Step.Session []byte` 保持现状：仅尝试成功且读者给了值时写入；不把失败时的 `Step.Session` 落盘（防止 Anthropic/Antigravity/Codex 早期 `Feed` 写过的半成品状态被截断尝试误存）。
+   - 新增 `convert.Signal.Session []byte`（可选）：转换器主动判定的失败（`Finish` 无输出断连、`Classify` 握手 426）在 `Signal` 里带完整新状态；`core.settle` 在 `res != nil && !res.canceled && res.sig.Session != nil` 时写入它（并照旧关闭借出的连接、清掉留着的连接 `forgetHeld`）。
+   - 新增 `convert.OutRequest.KeepSession bool`：Codex 本该走 WS、本次改走 HTTP 时（以及 TUI 附带请求不拥有会话状态时）置真；`core.settle` 失败且没有 `Signal.Session` 时，若 `KeepSession` 为真就保留这个会话在节点上的旧状态（仍关闭借出的连接并 `forgetHeld`），否则照旧忘掉。一次覆盖 HTTP 回退遇建连失败、超时、客户端取消、非 2xx、SSE 失败、上下文超限等全部失败路径，不丢 `ws_disabled`/`http_until_ms`。
    - HTTP 回退成功由包装读者在 `Finish` 成功时把编码后的状态交 `Step.Session`（保留原截止值；`ws_disabled` 时原样回写以刷新 `core.Session` 的 1 小时空闲 TTL；`http_until_ms` 不延长截止值）。`core.settle` 成功时照旧仅在 `Step.Session != nil` 时写入，nil 保持原状态；失败时只有 `Signal.Session` 或 `KeepSession` 才保留/更新状态，否则忘掉（Anthropic/antigravity 行为不变）。
    - `core.Session` 键仍是调用方+粘性键+节点：同节点 `RetrySame` 能看到状态；`RetryOther` 换节点后状态不可见（新节点按无状态处理，可尝试自己的 WS）；426 的“整会话禁用”近似为“这个节点上的会话”。状态随 `core.Session` 默认 1 小时空闲 TTL（活跃会话成功回写会刷新 `At`；闲置、进程重启、换节点后失效），注释和测试写清。
 3. **失败分类与状态转换**
@@ -121,7 +121,7 @@
    | TUI side | 不写 token | 不写 token（KeepSession 保留主状态） |
 
    - **只有最外层 reader 有落盘权**：WS 的 `warm`/`main` 内层 reader、HTTP fallback 包裹的内层 reader 都不写 `Step.Session`/`Signal.Session`，只共享同一个 tracker 的 `observe()` 与生效 token；避免内层覆盖外层 TUI/fallback 合并结果。
-   - **核心通用出口补一个可选接口**：`plugin.FailureState`（`FailureSession() []byte`）。`core` 在 `send` 失败（非取消）、`res.sig.Session == nil` 时检查 reader 是否实现它，非 nil 就赋给 `res.sig.Session` 再 `settle`。这样 HTTP 200 响应头先给 token、随后流截断（`Finish` 返回 incomplete、核心自己构造 Truncated/empty_body）或网络读错（`reading.broken`，不调 Finish）也能按 `tracker.dirty` 写回 token；没有新 token/状态变化时返回 nil，普通失败忘掉规则不变。`FailureState` 只负责状态字节，不改变核心原有 Failure/outcome/T信号语义。核心补对应单测（截断/读错/取消/普通失败）。
+   - **核心通用出口补一个可选接口**：`convert.FailureState`（`FailureSession() []byte`）。`core` 在 `send` 失败（非取消）、`res.sig.Session == nil` 时检查 reader 是否实现它，非 nil 就赋给 `res.sig.Session` 再 `settle`。这样 HTTP 200 响应头先给 token、随后流截断（`Finish` 返回 incomplete、核心自己构造 Truncated/empty_body）或网络读错（`reading.broken`，不调 Finish）也能按 `tracker.dirty` 写回 token；没有新 token/状态变化时返回 nil，普通失败忘掉规则不变。`FailureState` 只负责状态字节，不改变核心原有 Failure/outcome/T信号语义。核心补对应单测（截断/读错/取消/普通失败）。
    - `Signal.Session` 里写回的是合并后的整份 `wsState`：`observe`/fallback 变更先合并进 base；失败写回前 `clearTUI()`（避免保留失效的 `Resp`/`N`/`Hist`/`Reply`/`Props`，TUI main 的 fallback/426 本来就清 TUI）；成功写回换轮清掉旧 token 时如果 TUI/fallback 仍在，写出不带旧 `Turn`/`TurnState` 的合并状态。`TurnState` 新值只在本轮首次取得时写入。`KeepSession` 只在没有 `Signal.Session` 时兜底，有 `Signal.Session` 优先写新状态。
 5. **边界与不改**
    - 轮次边界用现有 `turnOf`（请求历史推算的 turn_id）近似官方客户端每轮一个 `ModelClientSession` 的生命周期；两个不同逻辑轮如果请求历史计数/turn_id 相同（例如完全相同的单条请求）会被当作同轮，这是无状态网关的已知边界。
@@ -143,7 +143,7 @@
 
 ### Batch D 实现记录（2026-12-24）
 
-- 新增核心可选接口 `plugin.FailureState`（`FailureSession() []byte`）：`core/attempt.go` 在 `send` 失败、非取消且 `res.sig.Session==nil` 时在 `c.enter/leave` 内取读者状态写回；不改变原有 Failure/outcome/信号语义，仍是失败关闭 borrowed/held 连接。核心补测试（`core/session_signal_test.go` 的 `hook`/`hooksig`：失败钩子写回、`Signal.Session` 优先）。
+- 新增核心可选接口 `convert.FailureState`（`FailureSession() []byte`）：`core/attempt.go` 在 `send` 失败、非取消且 `res.sig.Session==nil` 时在 `c.enter/leave` 内取读者状态写回；不改变原有 Failure/outcome/信号语义，仍是失败关闭 borrowed/held 连接。核心补测试（`core/session_signal_test.go` 的 `hook`/`hooksig`：失败钩子写回、`Signal.Session` 优先）。
 - `conv/codex/state.go`：`wsState` 加 `Turn`/`TurnState`（omitempty）；新增 `turnTracker`（OnceLock `observe`、换轮清 token、`dirty`、`clearFallback`/`setTempFallback`/`setDisabled`/`setTUI`、失败写回前 `clearTUI`）。老状态无 token 字节不变；换轮仅清 `Turn`/`TurnState` 保留 TUI/fallback。
 - `conv/codex/official.go`：`officialRequest` 接收 turn-state，WS `client_metadata` 非空才写 `x-codex-turn-state`；`officialBody` 记 `metaEnd/hasTurnState`，新增 `frameToken` 把预热响应 metadata 学到的 token 补进同次正式帧。
 - `conv/codex/conv.go`：Build 先算 `turnOf` 和 tracker；WS 握手头不再写 `x-codex-turn-state`（yaml `ws_header_order` 同步删）；HTTP 头继续写；`https?` fallback 的 `httpFallback` 改为动态 tracker（不存 `state []byte` 快照），仅最外层 reader 落盘；`reader`/`rawReader` 加 observe/Finish 成功写 `Step.Session`/`FailureSession`。
@@ -207,7 +207,7 @@ Rosetta 的 `client_metadata` 在 HTTP 请求体和 WS 帧里都已经写出 `x-
 
 ### 方案
 
-1. **生命周期映射**：一次网关请求在同一节点上（`plugin.Attempt.RequestID` + `a.Node`，同一次请求内的同节点重试、WS→HTTP 临时回退、401 刷新、strip_thinking 等都不变）当作一次逻辑 sampling；`sampling_request_id` 由 `uuidOf(4, "sampling", a.RequestID, a.Node)` 生成（UUIDv4 形状），`a.RequestID == ""` 时不生成（避免固定常量）。不同网关请求即使同一会话/同一轮也各自不同；RequestID 是核心按请求生成的不透明编号，不从对话内容推导。
+1. **生命周期映射**：一次网关请求在同一节点上（`convert.Attempt.RequestID` + `a.Node`，同一次请求内的同节点重试、WS→HTTP 临时回退、401 刷新、strip_thinking 等都不变）当作一次逻辑 sampling；`sampling_request_id` 由 `uuidOf(4, "sampling", a.RequestID, a.Node)` 生成（UUIDv4 形状），`a.RequestID == ""` 时不生成（避免固定常量）。不同网关请求即使同一会话/同一轮也各自不同；RequestID 是核心按请求生成的不透明编号，不从对话内容推导。
    - 同一请求若 `RetryOther` 换了节点，`a.Node` 变化会得到新 ID，不把同一个 sampling ID 发给两个账号（和 `session.Upstream`、`installation_id` 的节点隔离口径一致）。
    - TUI 的 title/followup/subagent 等附带请求也走 `officialRequest` 发 `/responses`，各自是一次 sampling，各有自己的 ID；只有 `quota_query`/`credit_query`/`card_use` 走 `sideRequest` 不走 `officialRequest`，不产生该字段。
    - 已知边界：客户端自己没有收到回复、重新发一条完全相同的 HTTP 请求时，rosetta 会当作新的逻辑 sampling，生成新值；官方进程内重试会复用旧值。这是无状态网关不能识别客户端重试的边界。当前一次 Build 只产生一次上游 sampling；若以后同一网关请求内会发多个上游 sampling，需要重新定义边界。

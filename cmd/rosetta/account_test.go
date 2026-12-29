@@ -7,20 +7,18 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 
-	"rosetta/app"
 	"rosetta/store"
 )
 
-// newConfDir 建一个配置目录：插件 openai 的插件设置写了模型白名单，数据库在 data/rosetta.db。
+// newConfDir 建一个配置目录：平台 openai 的设置写了模型白名单，数据库在 data/rosetta.db。
 func newConfDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	conf := "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplugin_settings:\n  openai: {models: [\"gpt-*\"]}\n"
+	conf := "listen: 127.0.0.1:0\ndatabase: data/rosetta.db\nplatforms:\n  openai: {models: [\"gpt-*\"]}\n"
 	if err := os.WriteFile(filepath.Join(dir, "rosetta.yaml"), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +56,7 @@ func addKey(t *testing.T, dir, name string) string {
 func addAccount(t *testing.T, dir, id string, extra ...string) {
 	t.Helper()
 	p := writeCredFile(t, t.TempDir(), id, nil)
-	args := append([]string{"add", dir, id, "--plugin", "openai", "--credentials", p}, extra...)
+	args := append([]string{"add", dir, id, "--platform", "openai", "--credentials", p}, extra...)
 	capture(t, func() error { return accountCmd(args) })
 }
 
@@ -80,7 +78,7 @@ func TestAccountCommands(t *testing.T) {
 	st := openDB(t, dir)
 	ctx := context.Background()
 	as, err := st.Accounts(ctx)
-	if err != nil || len(as) != 2 || as[0].Headers["X-Who"] != "cx01" || as[0].Headers["Version"] != "" || len(as[0].Headers) != 2 || !as[0].Enabled {
+	if err != nil || len(as) != 2 || as[0].Headers["X-Who"] != "cx01" || as[0].Headers["Version"] != "" || len(as[0].Headers) != 2 || !as[0].Enabled || as[0].Platform != "openai" {
 		t.Fatalf("数据库里的号：%+v %v", as, err)
 	}
 	if c, _ := st.Credential(ctx, "cx01"); c.RefreshToken != "test-refresh-cx01" || c.State != store.StateOK {
@@ -111,7 +109,7 @@ func checkList(t *testing.T, dir string, until time.Time) {
 	t.Helper()
 	out := capture(t, func() error { return accountList(os.Stdout, dir) })
 	bj := until.In(beijing).Format("01-02 15:04")
-	for _, want := range []string{"名字", "cx01  OpenAI  oauth  是", "12%", "40%（" + bj + " 重置）", bj + "（window_exhausted）", "北京时间"} {
+	for _, want := range []string{"名字", "平台", "cx01  openai  oauth  是", "12%", "40%（" + bj + " 重置）", bj + "（window_exhausted）", "北京时间"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("缺 %q：\n%s", want, out)
 		}
@@ -121,7 +119,7 @@ func checkList(t *testing.T, dir string, until time.Time) {
 	}
 }
 
-// account add 的错误：插件不对、认证方式不收、写了固定头、名字重复、凭据文件坏了或缺字段、号的设置写错。错误里不带令牌。
+// account add 的错误：平台不对（写显示名也不行）、格式不对、认证方式不收、写了固定头、名字重复、凭据文件坏了或缺字段、号的设置写错。错误里不带令牌。
 func TestAccountAddErrors(t *testing.T) {
 	dir := newConfDir(t)
 	addAccount(t, dir, "cx01")
@@ -136,17 +134,16 @@ func TestAccountAddErrors(t *testing.T) {
 		args []string
 		want string
 	}{
-		"插件不对":   {[]string{"add", dir, "cx09", "--plugin", "nope", "--credentials", good}, "没有插件 nope（有 Anthropic（p_"},
-		"平台不适用":  {[]string{"add", dir, "ds01", "--plugin", "deepseek", "--platform", "kimi", "--format", "claude", "--credentials", keyFile}, "不适用平台 \"kimi\""},
-		"格式不对":   {[]string{"add", dir, "ds01", "--plugin", "deepseek", "--format", "gemini", "--credentials", keyFile}, "接口格式须为"},
-		"号的设置写错": {[]string{"add", dir, "cx09", "--plugin", "openai", "--options", optsFile, "--credentials", good}, "nope"},
-		"固定头":    {[]string{"add", dir, "cx09", "--plugin", "openai", "--credentials", good, "--header", "authorization=x"}, "请求头 authorization 由插件设置"},
-		"编号重复":   {[]string{"add", dir, "cx01", "--plugin", "openai", "--credentials", good}, "已存在"},
-		"坏 JSON": {[]string{"add", dir, "cx09", "--plugin", "openai", "--credentials", bad}, "第 3 行不是合法的 JSON"},
-		"缺字段":    {[]string{"add", dir, "cx09", "--plugin", "openai", "--credentials", writeCredFile(t, tmp, "cx08", map[string]any{"refresh_token": ""})}, "缺 refresh_token"},
-		"缺选项":    {[]string{"add", dir, "cx09", "--credentials", good}, "--plugin"},
-		"编号写法":   {[]string{"add", dir, "cx 9", "--plugin", "openai", "--credentials", good}, "字母或数字开头"},
-		"旧插件名":   {[]string{"add", dir, "cx09", "--plugin", "codex", "--credentials", good}, "插件 codex 改名叫 openai 了"},
+		"平台不对":   {[]string{"add", dir, "cx09", "--platform", "nope", "--credentials", good}, "平台 nope 不在本程序里"},
+		"显示名不行":  {[]string{"add", dir, "cx09", "--platform", "OpenAI", "--credentials", good}, "平台 OpenAI 不在本程序里"},
+		"格式不对":   {[]string{"add", dir, "ds01", "--platform", "deepseek", "--format", "gemini", "--credentials", keyFile}, "接口格式须为"},
+		"号的设置写错": {[]string{"add", dir, "cx09", "--platform", "openai", "--options", optsFile, "--credentials", good}, "nope"},
+		"固定头":    {[]string{"add", dir, "cx09", "--platform", "openai", "--credentials", good, "--header", "authorization=x"}, "请求头 authorization 由平台设置"},
+		"编号重复":   {[]string{"add", dir, "cx01", "--platform", "openai", "--credentials", good}, "已存在"},
+		"坏 JSON": {[]string{"add", dir, "cx09", "--platform", "openai", "--credentials", bad}, "第 3 行不是合法的 JSON"},
+		"缺字段":    {[]string{"add", dir, "cx09", "--platform", "openai", "--credentials", writeCredFile(t, tmp, "cx08", map[string]any{"refresh_token": ""})}, "缺 refresh_token"},
+		"缺选项":    {[]string{"add", dir, "cx09", "--credentials", good}, "--platform"},
+		"编号写法":   {[]string{"add", dir, "cx 9", "--platform", "openai", "--credentials", good}, "字母或数字开头"},
 	}
 	for name, c := range cases {
 		err := accountCmd(c.args)
@@ -230,19 +227,19 @@ func TestCheckCredentials(t *testing.T) {
 	dir := newConfDir(t)
 	p := writeCredFile(t, t.TempDir(), "cx01", map[string]any{"state": "relogin"})
 	capture(t, func() error {
-		return accountCmd([]string{"add", dir, "cx01", "--plugin", "openai", "--credentials", p})
+		return accountCmd([]string{"add", dir, "cx01", "--platform", "openai", "--credentials", p})
 	})
 	addAccount(t, dir, "cx02")
 	if err := check([]string{dir}); err == nil || !strings.Contains(err.Error(), "1 个账号的凭据不能用") {
 		t.Fatalf("应查出 cx01：%v", err)
 	}
 	nodb := t.TempDir()
-	conf := "plugin_settings:\n  openai: {models: [\"gpt-*\"]}\n"
+	conf := "platforms:\n  openai: {models: [\"gpt-*\"]}\n"
 	if err := os.WriteFile(filepath.Join(nodb, "rosetta.yaml"), []byte(conf), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out := capture(t, func() error { return check([]string{nodb}) })
-	if !strings.Contains(out, "通过（写了插件设置的插件 1 个）") || !strings.Contains(out, "没写 database，不查凭据") {
+	if !strings.Contains(out, "通过（写了设置的平台 1 个、客户端 0 个）") || !strings.Contains(out, "没写 database，不查凭据") {
 		t.Fatalf("没写 database 时：\n%s", out)
 	}
 }
@@ -319,49 +316,23 @@ func TestAccountSetEnabled(t *testing.T) {
 	}
 }
 
-// --plugin 认插件编号、名称（不分大小写）、插件类型；名称和别的插件的类型撞了算歧义，报错要写编号。
-func TestAccountAddPluginNames(t *testing.T) {
+// --platform 写成 --platform openai 或 --platform=openai 都行，可以写在位置参数前后；数据库里记的是平台名。
+func TestAccountAddPlatformFlag(t *testing.T) {
 	dir := newConfDir(t)
-	cfg, err := app.LoadConfig(dir) // 加载时给插件配编号
-	if err != nil {
-		t.Fatal(err)
+	for i, args := range [][]string{
+		{"add", dir, "cx11", "--platform", "openai"},
+		{"add", "--platform=openai", dir, "cx12"},
+	} {
+		args = append(args, "--credentials", writeCredFile(t, t.TempDir(), fmt.Sprint("cx1", i+1), nil))
+		capture(t, func() error { return accountCmd(args) })
 	}
-	id := cfg.IDOfType("openai")
-	if !regexp.MustCompile(`^p_[0-9a-f]{6}$`).MatchString(id) {
-		t.Fatalf("openai 的编号：%q", id)
-	}
-	for i, p := range []string{id, "OpenAI", "openai", "  openai "} {
-		acct := fmt.Sprint("cx1", i)
-		cred := writeCredFile(t, t.TempDir(), acct, nil)
-		capture(t, func() error { return accountCmd([]string{"add", dir, acct, "--plugin", p, "--credentials", cred}) })
-	}
-	st := openDB(t, dir)
-	accts, err := st.Accounts(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	accts, err := openDB(t, dir).Accounts(context.Background())
+	if err != nil || len(accts) != 2 {
+		t.Fatalf("数据库里的号：%+v %v", accts, err)
 	}
 	for _, a := range accts {
-		if a.Plugin != id || a.Platform != "openai" {
-			t.Errorf("号 %s：插件 %q、平台 %q，要 %q、openai", a.ID, a.Plugin, a.Platform, id)
+		if a.Platform != "openai" {
+			t.Errorf("号 %s 的平台是 %q，要 openai", a.ID, a.Platform)
 		}
-	}
-	if len(accts) != 4 {
-		t.Fatalf("要 4 个号：%d", len(accts))
-	}
-	// DeepSeek 改名叫 openai：--plugin openai 对上两个插件（OpenAI 的类型、DeepSeek 的名称），要报歧义。
-	b, err := os.ReadFile(filepath.Join(dir, "plugins", "state.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b = []byte(strings.Replace(string(b), `"name": "DeepSeek"`, `"name": "openai"`, 1))
-	if err := os.WriteFile(filepath.Join(dir, "plugins", "state.json"), b, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	cred := writeCredFile(t, t.TempDir(), "cx19", nil)
-	if err := accountCmd([]string{"add", dir, "cx19", "--plugin", "openai", "--credentials", cred}); err == nil || !strings.Contains(err.Error(), "对上几个插件") {
-		t.Fatalf("有歧义要报错：%v", err)
-	}
-	if err := accountCmd([]string{"add", dir, "cx19", "--plugin", id, "--credentials", cred}); err != nil {
-		t.Fatalf("写编号就没有歧义：%v", err)
 	}
 }

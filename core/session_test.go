@@ -14,8 +14,8 @@ import (
 func TestSessionsTable(t *testing.T) {
 	now := time.Date(2026, 11, 24, 10, 0, 0, 0, time.UTC)
 	s := newSessions(2, time.Minute, 0, 0)
-	k1, k2, k3 := sessionKey("c", "s1", "n1"), sessionKey("c", "s2", "n1"), sessionKey("c", "s3", "n1")
-	if sessionKey("c", "", "n1") != "" {
+	k1, k2, k3 := sessionKey("c", "s1", "n1", 0), sessionKey("c", "s2", "n1", 0), sessionKey("c", "s3", "n1", 0)
+	if sessionKey("c", "", "n1", 0) != "" {
 		t.Fatal("粘性键为空时没有会话")
 	}
 	s.put("", []byte("x"), now)
@@ -26,7 +26,7 @@ func TestSessionsTable(t *testing.T) {
 	if g := s.get(k1, now); g == nil || string(g.Data) != "a" || !g.At.Equal(now) {
 		t.Fatalf("取回 %v", g)
 	}
-	if sessionKey("c", "s1", "n2") == k1 || sessionKey("d", "s1", "n1") == k1 {
+	if sessionKey("c", "s1", "n1", 1) == k1 || sessionKey("c", "s1", "n2", 0) == k1 || sessionKey("d", "s1", "n1", 0) == k1 {
 		t.Fatal("换节点、换调用方的键应该不同")
 	}
 	s.put(k1, []byte("b"), now)
@@ -108,7 +108,7 @@ func TestSessionAttempt(t *testing.T) {
 	s := New(Config[int, int]{Clients: map[string]Client[int, int]{"POST /x": stickyEntry{}},
 		Upstreams: map[string]Upstream[int, int]{"conv": sessUp{}}, Callers: anyCaller{}, Credentials: tokenCreds{}})
 	snap := &Snapshot{Pools: []Pool{{Name: "p", Retry: RetryPolicy{MaxAttempts: 1}}}, Entries: entriesFor("POST /x"), Routes: []Route{{EntryPath: "POST /x", Pool: "p"}},
-		Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Weight: 1, Endpoint: Endpoint{BaseURL: up.URL}}}}
+		Nodes: []Node{{ID: "n1", Pool: "p", Converter: "conv", Endpoint: Endpoint{BaseURL: up.URL}}}}
 	if err := s.Apply(snap); err != nil {
 		t.Fatal(err)
 	}

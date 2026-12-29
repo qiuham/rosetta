@@ -28,8 +28,8 @@ import (
 	"testing"
 	"time"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/netguard"
-	"rosetta/sdk/plugin"
 )
 
 // 第四关的连接层（设计稿 7.4 扩到连接层）：经核心的传输连到本机只收字节的 TLS 服务，记下 ClientHello，
@@ -44,7 +44,7 @@ import (
 //   - conn.tls.extensions#order：扩展顺序是每条连接随机的（例：rustls）。比集合，不比顺序；样本里至少两条连接的顺序不同才许用。
 //   - conn.h2：HTTP/2 的帧不比（见上）。
 
-// Hello 是解析出的 ClientHello。GREASE 值都换成 plugin.GREASE。
+// Hello 是解析出的 ClientHello。GREASE 值都换成 convert.GREASE。
 type Hello struct {
 	LegacyVersion uint16
 	Versions      []uint16
@@ -74,7 +74,7 @@ func isGREASE(v uint16) bool { return v&0x0f0f == 0x0a0a && v>>8 == v&0xff }
 
 func greased(v uint16) uint16 {
 	if isGREASE(v) {
-		return plugin.GREASE
+		return convert.GREASE
 	}
 	return v
 }
@@ -178,7 +178,7 @@ func bytesAfterLen(d []byte) []uint8 {
 // fingerprints 照 _tools/summarize.py 算 JA3（GREASE 去掉）和 JA4。
 func fingerprints(h *Hello) (string, string) {
 	ng := func(xs []uint16) []uint16 {
-		return slices.DeleteFunc(slices.Clone(xs), func(v uint16) bool { return v == plugin.GREASE })
+		return slices.DeleteFunc(slices.Clone(xs), func(v uint16) bool { return v == convert.GREASE })
 	}
 	join := func(xs []uint16) string {
 		s := make([]string, len(xs))
@@ -480,7 +480,7 @@ func NewTLSServer(t testing.TB, host string, alpn []string, h http.Handler) *TLS
 	return s
 }
 
-// Client 是连这个服务的客户端（给 plugin.Config.Client）：不管地址是什么都拨到本服务，只认本服务的根证书，不走代理。
+// Client 是连这个服务的客户端（给 convert.Config.Client）：不管地址是什么都拨到本服务，只认本服务的根证书，不走代理。
 func (s *TLSServer) Client() *http.Client {
 	tr := netguard.NewTransport()
 	tr.Proxy, tr.ForceAttemptHTTP2, tr.TLSClientConfig = nil, false, &tls.Config{RootCAs: s.Roots}

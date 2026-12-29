@@ -1,19 +1,19 @@
 # 完整例子配置（目录名暂定 all）
 
-这个目录是一份完整的配置：4 个插件的插件设置（`plugin_settings`）都写好了，号在管理网页上登录加进来，Claude Code 指到 rosetta 就能用。
+这个目录是一份完整的配置：4 个平台设置（`platforms`）都写好了，号在管理网页上登录加进来，Claude Code 指到 rosetta 就能用。
 
-| 插件 | 是什么 | 号怎么加 | 客户端写的模型名 |
+| 平台 | 是什么 | 号怎么加 | 客户端写的模型名 |
 |---|---|---|---|
 | `anthropic` | Claude 订阅号 Pro、Max | 网页“登录加号” | `claude-*`（Claude Code 默认就是） |
 | `openai` | Codex，ChatGPT 账号 | 网页“登录加号” | `gpt-*`，例 `gpt-6.1-sol` |
 | `google` | Antigravity，Google 账号 | 网页“登录加号” | `gemini-*`，例 `gemini-4-neon-high` |
 | `deepseek` | DeepSeek；格式 claude、responses 或 chat（地址按格式有默认值） | 命令行加 api key，号上写格式 | `deepseek-*` |
 
-同一个模型名几个号都接时，按号的优先级挑：数小的先用，同一优先级的号轮流用（照 CPA）。
-插件默认值不放模型名映射（用户 11-26 定，照 CPA）：不写 `model_map` 时模型名原样发，google 的号只接它清单里的名字。
-要让 google 的号也接 `claude-*`，在插件设置或号的设置里写映射，例 `model_map: {"claude-*": gemini-4-neon-high}`
+按模型名匹配第一条启用的路由规则，再按阶段选择目标。没有命中规则时，默认在可接该模型的账号间轮转。
+平台默认值不放模型名映射（用户 11-26 定，照 CPA）：不写 `model_map` 时模型名原样发，google 的号只接它清单里的名字。
+要让 google 的号也接 `claude-*`，在平台设置或号的设置里写映射，例 `model_map: {"claude-*": gemini-4-neon-high}`
 （网页加号时按号的模型清单推荐一份）。写了以后它和 anthropic 的号都接 `claude-*`；想让它只在 anthropic 的号都不能用时顶上，
-加 google 号时写大一点的优先级（例 `--priority 10`，网页上同理）。
+把 `anthropic` 和 `google` 分别放在 `claude-*` 路由的第一、第二阶段。
 
 下面的命令都在仓库根目录执行。`$DIR` 指 `examples/all`。
 
@@ -35,9 +35,9 @@ scripts/build.sh
 
 ## 3. 放官方原文的资源
 
-两个插件要官方客户端的原文（提示、工具说明）。原文不进仓库，用自己录的官方样本生成，放进本目录的 `resources/`（`resources/` 不进 git）：
+两个平台要官方客户端的原文（提示、工具说明）。原文不进仓库，用自己录的官方样本生成，放进本目录的 `resources/`（`resources/` 不进 git）：
 
-1. Claude 订阅号（插件 `anthropic`）：
+1. Claude 订阅号（平台 `anthropic`）：
 
    ```
    scripts/cc-subscriber-extras.py <样本>/tui-unset/two-turn/023-v1_messages.req.body \
@@ -45,7 +45,7 @@ scripts/build.sh
      > examples/all/resources/claude-code/2.1.358/subscriber-extras.json
    ```
 
-2. Antigravity（插件 `google`），同 `examples/antigravity/README.md` 第 5 步：
+2. Antigravity（平台 `google`），同 `examples/antigravity/README.md` 第 5 步：
 
    ```
    scripts/agy-prompt.py <样本>/p-unset/plain/023-v1internal:streamGenerateContent.req.body \
@@ -54,7 +54,7 @@ scripts/build.sh
      > examples/all/resources/agy/1.5.18/prompt.json
    ```
 
-缺文件时加载配置就报错，报出缺的资源名（写了这个插件的插件设置时）。没写插件设置、也没有号用的插件，它的资源不用放；有号用它而缺资源时，这个号先不用，`rosetta check` 和加号时报出缺哪个资源。
+缺文件时加载配置就报错，报出缺的资源名（写了这个平台设置时）。没写平台设置、也没有号用的平台，它的资源不用放；有号用它而缺资源时，这个号先不用，`rosetta check` 和加号时报出缺哪个资源。
 
 放好以后查一遍配置：
 
@@ -62,7 +62,7 @@ scripts/build.sh
 ./rosetta check examples/all
 ```
 
-打印“通过（写了插件设置的插件 4 个）”就对了。
+确认配置检查通过。
 
 ## 4. 起服务
 
@@ -75,7 +75,7 @@ scripts/build.sh
 ## 5. 浏览器登录管理网页，登录加号
 
 1. 打开 `http://127.0.0.1:8080/`，用第 2 步的名字和密码登录。
-2. 到“账号”页，点“登录加号”，选插件（Anthropic、OpenAI 或 Google），填名字（例 `cc01`、`cx01`、`ag01`），点“开始”。
+2. 到“账号”页，点“登录加号”，选平台（Anthropic、OpenAI 或 Google），填名字（例 `cc01`、`cx01`、`ag01`），点“开始”。
 3. 点“打开登录页”，在新标签页里登录 Claude、ChatGPT 或 Google 的账号。
 4. 登录完，浏览器跳到一个打不开的 `localhost` 地址。这是正常的：把地址栏里整段地址复制下来。
    - Claude：`http://localhost:54545/callback?code=…&state=…`
@@ -99,22 +99,21 @@ DeepSeek 不用 OAuth 登录，号是 DeepSeek 发的 api key。写一个 JSON �
 ```
 
 ```
-./rosetta account add examples/all ds01 --plugin deepseek --format claude --credentials secrets/ds01.json
+./rosetta account add examples/all ds01 --platform deepseek --format claude --credentials secrets/ds01.json
 ```
 
 加进数据库以后删掉这个文件。
 
-不写 `--base-url` 时用插件的默认地址：格式 `claude` 是 `https://api.deepseek.com/anthropic`，`chat`、`responses` 是
+不写 `--base-url` 时用平台的默认地址：格式 `claude` 是 `https://api.deepseek.com/anthropic`，`chat`、`responses` 是
 `https://api.deepseek.com`（DeepSeek 官方文档）。格式 `chat`：rosetta 发 `POST {地址}/chat/completions`，鉴权头 `Authorization: Bearer`，
 模型清单 `GET {地址}/models`：
 
 ```
-./rosetta account add examples/all ds02 --plugin deepseek --format chat --credentials secrets/ds02.json
+./rosetta account add examples/all ds02 --platform deepseek --format chat --credentials secrets/ds02.json
 ```
 
 - Claude Code、Codex 发来的请求经中间格式换成 chat 请求；用 chat 格式的客户端（`POST /v1/chat/completions`）发来的原样转发。
 - 号的设置里写别名（例 `model_map: {"claude-*": deepseek-v4}`）时，三种格式都真的换模型名，原样转发时也换。
-- Kimi、智谱这些平台暂无插件（v5-deepseek 去掉了“兼容接口”插件）：管理网页的添加账号里灰掉；要用就写一个插件上传（docs/plugin-dev.md）。
 
 ## 7. 建 key，让 Claude Code 指过来
 
@@ -136,7 +135,7 @@ DeepSeek 不用 OAuth 登录，号是 DeepSeek 发的 api key。写一个 JSON �
    claude
    ```
 
-   能用哪些模型名，看管理网页的插件页（每个号的模型清单）。haiku 档不换的话，Claude Code 的后台请求（起标题等）会走接 `claude-*` 的号（优先级最小的那层）。
+   能用哪些模型名，看管理网页的接入设置页（每个号的模型清单）。haiku 档不换的话，Claude Code 的后台请求（起标题等）会走接 `claude-*` 的号（优先级最小的那层）。
 
 4. 用 Codex：同上，把模型名换成 `gpt-*` 的，例 `ANTHROPIC_DEFAULT_OPUS_MODEL=gpt-6.1-sol`。
 5. 用 DeepSeek：同上，模型名写 `deepseek-*` 的，例 `ANTHROPIC_DEFAULT_OPUS_MODEL=deepseek-chat`（推断，没核实 DeepSeek 的 Anthropic 地址收哪些模型名）。
@@ -151,8 +150,8 @@ DeepSeek 不用 OAuth 登录，号是 DeepSeek 发的 api key。写一个 JSON �
 
 | 文件 | 内容 |
 |---|---|
-| `rosetta.yaml` | 监听地址、数据库、4 个插件的插件设置、限制 |
+| `rosetta.yaml` | 监听地址、数据库、4 个平台设置、限制 |
 | `resources/` | 官方原文的资源（第 3 步）；不进 git |
 | `data/` | 数据库：号（每个号的完整配置）、凭据、用户、key、冷却、版本号和模型清单、用量、请求记录；不进 git |
 
-各插件更细的说明：Codex 见 `examples/codex/README.md`，Antigravity 见 `examples/antigravity/README.md`。
+各平台更细的说明：Codex 见 `examples/codex/README.md`，Antigravity 见 `examples/antigravity/README.md`。

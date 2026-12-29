@@ -14,12 +14,12 @@ import (
 	"rosetta/sdk/cred"
 )
 
-// 网页登录（cred.Login）照 CPA internal/auth/claude/anthropic_auth.go：地址、回调地址、client_id、scope 是插件选项
+// 网页登录（cred.Login）照 CPA internal/auth/claude/anthropic_auth.go：地址、回调地址、client_id、scope 是平台选项
 // （auth_url、redirect_uri、client_id、auth_scope，默认值在 conv/anthropic/official.yaml）；地址参数照第 347 到 356 行。
 
 var _ cred.Login = (*Executor)(nil)
 
-// AuthURL 见 cred.Login。还没有号，值取插件设置（e.api 的空号）。参数和顺序照 CPA GenerateAuthURL
+// AuthURL 见 cred.Login。还没有号，值取平台设置（e.api 的空号）。参数和顺序照 CPA GenerateAuthURL
 // （url.Values.Encode 按名字排序，同 CPA）。
 func (e *Executor) AuthURL(state, challenge string) string {
 	api := e.api(cred.Account{})
@@ -70,7 +70,7 @@ type codeReply struct {
 //
 // device_id 不在这里生成：第一次用时生成（identity.go）。
 func (e *Executor) Redeem(ctx context.Context, client *http.Client, code, verifier, state string) (cred.Redeemed, error) {
-	var acct cred.Account // 还没有号：值取插件设置
+	var acct cred.Account // 还没有号：值取平台设置
 	api := e.api(acct)
 	if c, s, ok := strings.Cut(code, "#"); ok {
 		code = c
@@ -98,7 +98,7 @@ func (e *Executor) Redeem(ctx context.Context, client *http.Client, code, verifi
 		c.Email = cmp.Or(p.Account.Email, c.Email)
 		c.OrganizationUUID = cmp.Or(p.Organization.UUID, c.OrganizationUUID)
 		c.OrganizationName = cmp.Or(p.Organization.Name, c.OrganizationName)
-		plan = conv.PlanName(e.opt.Settings(acct).Plans, p.raw) // 同一个回复顺路认订阅套餐（插件选项 plans）
+		plan = conv.PlanName(e.opt.Settings(acct).Plans, p.raw) // 同一个回复顺路认订阅套餐（平台选项 plans）
 	}
 	return cred.Redeemed{Credential: c, Plan: plan}, nil
 }

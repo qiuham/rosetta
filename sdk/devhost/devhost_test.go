@@ -10,17 +10,17 @@ import (
 	"strings"
 	"testing"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/cred"
 	"rosetta/sdk/format/chat"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
 	"rosetta/sdk/llm/reg"
 	"rosetta/sdk/opt"
-	"rosetta/sdk/plugin"
 	"rosetta/sdk/sse"
 )
 
-// 测试用的最小插件：chat 格式的上游，路径和 User-Agent 在选项里（同 rosetta plugin new 的骨架）。
+// 测试用的最小转换器：chat 格式的上游，路径和 User-Agent 在选项里。
 
 type testOptions struct {
 	llm.Common `yaml:",inline"`
@@ -36,7 +36,7 @@ func testDefaults() testOptions {
 type testConv struct{}
 
 func (testConv) Format() string { return string(llm.FormatChat) }
-func (testConv) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.OutRequest, plugin.UpstreamReader[ir.Event], error) {
+func (testConv) Build(in convert.Input[ir.Request], a *convert.Attempt) (*convert.OutRequest, convert.UpstreamReader[ir.Event], error) {
 	o := opt.Of[testOptions](a)
 	mid, err := in.Request()
 	if err != nil {
@@ -47,36 +47,36 @@ func (testConv) Build(in plugin.Input[ir.Request], a *plugin.Attempt) (*plugin.O
 	if err != nil {
 		return nil, nil, err
 	}
-	h := append(o.Pass(plugin.Header{{Name: "User-Agent", Value: o.UserAgent}}, in.Raw.Header), plugin.Field{Name: "Authorization", Slot: plugin.SlotRequired},
-		plugin.Field{Name: "Content-Type", Value: "application/json"}, plugin.Field{Name: "Host", Slot: plugin.SlotTransport})
-	return &plugin.OutRequest{Transport: plugin.TransportHTTP, Method: "POST", Path: o.Path, Header: h, Body: body, UpstreamStream: true},
+	h := append(o.Pass(convert.Header{{Name: "User-Agent", Value: o.UserAgent}}, in.Raw.Header), convert.Field{Name: "Authorization", Slot: convert.SlotRequired},
+		convert.Field{Name: "Content-Type", Value: "application/json"}, convert.Field{Name: "Host", Slot: convert.SlotTransport})
+	return &convert.OutRequest{Transport: convert.TransportHTTP, Method: "POST", Path: o.Path, Header: h, Body: body, UpstreamStream: true},
 		&testReader{dec: (chat.Codec{}).DecodeStream(r)}, nil
 }
 
 type testReader struct{ dec *chat.Decoder }
 
-func (r *testReader) ReadHead(_ int, h plugin.Header) plugin.Head {
+func (r *testReader) ReadHead(_ int, h convert.Header) convert.Head {
 	if strings.HasPrefix(h.Get("Content-Type"), "text/event-stream") {
-		return plugin.Head{Framer: sse.Framer}
+		return convert.Head{Framer: sse.Framer}
 	}
-	return plugin.Head{}
+	return convert.Head{}
 }
-func (r *testReader) Feed(ev plugin.RawEvent, out *plugin.Step[ir.Event]) {
+func (r *testReader) Feed(ev convert.RawEvent, out *convert.Step[ir.Event]) {
 	evs := r.dec.Feed(sse.Of(ev))
 	out.Events, out.Flush = append(out.Events, evs...), ir.HasContent(evs)
 }
-func (r *testReader) Finish(out *plugin.Step[ir.Event]) bool {
+func (r *testReader) Finish(out *convert.Step[ir.Event]) bool {
 	evs, ok := r.dec.Finish()
 	out.Events, out.Flush = append(out.Events, evs...), ir.HasContent(evs)
 	return ok
 }
-func (r *testReader) Classify(e *plugin.ErrReply) plugin.Verdict {
+func (r *testReader) Classify(e *convert.ErrReply) convert.Verdict {
 	info := chat.ParseError(e.Status, e.Body)
-	return plugin.Verdict{Signal: plugin.Signal{Then: plugin.RetryOther, Reason: "test"},
-		Failure: plugin.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
+	return convert.Verdict{Signal: convert.Signal{Then: convert.RetryOther, Reason: "test"},
+		Failure: convert.Failure{Status: info.Status, Code: string(info.Type), Message: info.Message, Detail: info}}
 }
 
-var testDef = reg.Upstream[testOptions]{Name: "t-chat", Converter: testConv{}, Defaults: testDefaults, Plugin: "t", Executor: "deepseek",
+var testDef = reg.Upstream[testOptions]{Name: "t-chat", Converter: testConv{}, Defaults: testDefaults, Platform: "t", Executor: "deepseek",
 	Auth: reg.APIKey, BaseURL: "https://api.example.invalid"}
 
 const chunk = `{"id":"c1","object":"chat.completion.chunk","created":1795491000,"model":"m1","choices":`
@@ -137,7 +137,7 @@ func TestRoundTrip(t *testing.T) {
 		} {
 			req, _ := http.NewRequest("POST", srv.URL+c.path, strings.NewReader(c.body))
 			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-Api-Key", "client-key") // 调用方的 key：不转给插件
+			req.Header.Set("X-Api-Key", "client-key") // 调用方的 key：不转给转换器
 			req.Header.Set("X-Trace", "t1")           // pass_headers 写了：转给上游
 			res, err := http.DefaultClient.Do(req)
 			if err != nil {
@@ -161,7 +161,7 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// TestUpstreamError：上游回错误时插件 Classify，客户端拿到本格式的错误，日志里有插件给的信号。
+// TestUpstreamError：上游回错误时转换器 Classify，客户端拿到本格式的错误，日志里有转换器给的信号。
 func TestUpstreamError(t *testing.T) {
 	var seen http.Request
 	var seenBody []byte
@@ -183,7 +183,7 @@ func TestUpstreamError(t *testing.T) {
 // TestPrepareAndChecks：Prepare 不发出去；凭据缺必填的槽、认证方式对不上、选项写错都报出来。
 func TestPrepareAndChecks(t *testing.T) {
 	h := newHost(t, "http://127.0.0.1:1/base", &bytes.Buffer{})
-	p, err := h.Prepare(PathMessages, &plugin.Req{Method: "POST", Path: "/v1/messages", Body: []byte(`{"model":"m1","max_tokens":9,"messages":[{"role":"user","content":"hi"}]}`)})
+	p, err := h.Prepare(PathMessages, &convert.Req{Method: "POST", Path: "/v1/messages", Body: []byte(`{"model":"m1","max_tokens":9,"messages":[{"role":"user","content":"hi"}]}`)})
 	if err != nil || p.Target != "/base/v2/chat/completions" || Redact(p.Header) != "User-Agent: t-cli/1.0 | Authorization: <已隐去 20 字节> | Content-Type: application/json" {
 		t.Fatalf("%v %+v %s", err, p, Redact(p.Header))
 	}
@@ -191,7 +191,7 @@ func TestPrepareAndChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := empty.Prepare(PathMessages, &plugin.Req{Body: []byte(`{"model":"m1","max_tokens":9,"messages":[]}`)}); err == nil || !strings.Contains(err.Error(), "必填的 Authorization") {
+	if _, err := empty.Prepare(PathMessages, &convert.Req{Body: []byte(`{"model":"m1","max_tokens":9,"messages":[]}`)}); err == nil || !strings.Contains(err.Error(), "必填的 Authorization") {
 		t.Fatalf("没凭据：%v", err)
 	}
 	if _, err := New(Config{Conv: reg.OfUpstream(testDef), Auth: cred.AuthOAuth}); err == nil {

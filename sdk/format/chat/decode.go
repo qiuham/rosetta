@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"strings"
 
+	"rosetta/sdk/convert"
 	"rosetta/sdk/jsonv"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/ir"
-	"rosetta/sdk/plugin"
 )
 
 // 入口方向：客户端的 chat 请求 → 中间格式。
@@ -19,12 +19,13 @@ import (
 type requestInfo struct {
 	Model        string
 	Stream       bool
-	IncludeUsage bool // stream_options.include_usage
+	IncludeUsage bool   // stream_options.include_usage
+	Effort       string // reasoning_effort
 	SessionCands map[string]string
 }
 
 // peek 只读 model、stream、stream_options.include_usage 和会话标识候选。
-func (Codec) peek(body jsonv.Body, h plugin.Header) (requestInfo, error) {
+func (Codec) peek(body jsonv.Body, h convert.Header) (requestInfo, error) {
 	n, err := topObject(body)
 	if err != nil {
 		return requestInfo{}, err
@@ -41,7 +42,8 @@ func (Codec) peek(body jsonv.Body, h plugin.Header) (requestInfo, error) {
 	if err != nil {
 		return requestInfo{}, err
 	}
-	return requestInfo{Model: m.Str(), Stream: stream, IncludeUsage: usage, SessionCands: sessionCands(n, h)}, nil
+	return requestInfo{Model: m.Str(), Stream: stream, IncludeUsage: usage,
+		Effort: jsonv.StrField(n, "reasoning_effort"), SessionCands: sessionCands(n, h)}, nil
 }
 
 // topObject 取请求体的 JSON 对象。不是 JSON 对象时回错，错误文字给客户端看。
@@ -88,7 +90,7 @@ var sessionHeaders = []struct {
 }
 
 // sessionCands 读会话标识候选：几个请求头和 body.prompt_cache_key。
-func sessionCands(n *jsonv.Node, h plugin.Header) map[string]string {
+func sessionCands(n *jsonv.Node, h convert.Header) map[string]string {
 	var c map[string]string
 	put := func(k, v string) {
 		if c == nil {
@@ -126,7 +128,7 @@ func sessionCands(n *jsonv.Node, h plugin.Header) map[string]string {
 //	别的顶层字段                            → Ext[chat]（认得的进 Known，不认得的进 Unknown）
 //
 // 返回的错误是客户端的错（回 400）。
-func (Codec) DecodeRequest(body jsonv.Body, h plugin.Header) (*ir.Request, error) {
+func (Codec) DecodeRequest(body jsonv.Body, h convert.Header) (*ir.Request, error) {
 	n, err := topObject(body)
 	if err != nil {
 		return nil, err
