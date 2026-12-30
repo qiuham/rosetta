@@ -375,7 +375,7 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 			aliTokens[key] = tok
 			aliTokenMu.Unlock()
 		}
-		raw, err := aliGateway(ctx, client, tok.token, site)
+		raw, err := aliGateway(ctx, client, tok.token, site, aliUsageAPI, nil)
 		if err == errAliNotLogged {
 			if try == 0 {
 				if !refreshed {
@@ -395,6 +395,17 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 			return fail(fmt.Errorf("百炼 Token Plan 没有返回额度窗口（可能是不限量或不是个人 Token Plan）"))
 		}
 		plan := aliReadPlan(raw)
+		commodity := "sfm_tokenplansolo_public_cn"
+		if site.region != "cn-beijing" {
+			commodity = "sfm_tokenplansolo_public_intl"
+		}
+		if sub, serr := aliGateway(ctx, client, tok.token, site, aliSubscriptionAPI, map[string]any{
+			"queryInstanceInfoRequest": map[string]any{"commodityCode": commodity},
+		}); serr == nil {
+			if tier := aliReadTier(sub); tier != "" {
+				plan = tier
+			}
+		}
 		if plan == "" {
 			plan = "Token Plan"
 		}
@@ -443,10 +454,11 @@ func aliNonce() string {
 }
 
 const (
-	aliACSAction  = "GenerateCLIAccessToken"
-	aliACSVersion = "2026-02-10"
-	aliACSPath    = "/modelstudio/cli/generateAccessToken"
-	aliUsageAPI   = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage"
+	aliACSAction       = "GenerateCLIAccessToken"
+	aliACSVersion      = "2026-02-10"
+	aliACSPath         = "/modelstudio/cli/generateAccessToken"
+	aliUsageAPI        = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/usage"
+	aliSubscriptionAPI = "zeldaHttp.apikeyMgr./tokenplan/personal/api/v2/subscription"
 )
 
 func aliMintToken(ctx context.Context, client *http.Client, ak, sk, securityToken string, site aliSite, now time.Time) (string, error) {
@@ -485,14 +497,15 @@ func aliMintToken(ctx context.Context, client *http.Client, ak, sk, securityToke
 	return "", fmt.Errorf("阿里云 %s 失败：HTTP %d %s", aliACSAction, res.StatusCode, aliSnippet(raw))
 }
 
-func aliGateway(ctx context.Context, client *http.Client, token string, site aliSite) ([]byte, error) {
-	params, _ := json.Marshal(map[string]any{
-		"Api": aliUsageAPI, "V": "1.0",
-		"Data": map[string]any{"cornerstoneParam": map[string]any{
-			"protocol": "V2", "console": "ONE_CONSOLE", "productCode": "p_efm", "switchUserType": 3, "consoleSite": "BAILIAN_ALIYUN"}},
-	})
+func aliGateway(ctx context.Context, client *http.Client, token string, site aliSite, api string, data map[string]any) ([]byte, error) {
+	payload := map[string]any{"cornerstoneParam": map[string]any{
+		"protocol": "V2", "console": "ONE_CONSOLE", "productCode": "p_efm", "switchUserType": 3, "consoleSite": "BAILIAN_ALIYUN"}}
+	for k, v := range data {
+		payload[k] = v
+	}
+	params, _ := json.Marshal(map[string]any{"Api": api, "V": "1.0", "Data": payload})
 	form := url.Values{"params": {string(params)}, "region": {site.region}}
-	u := "https://" + site.gateway + "/cli/api.json?action=" + site.action + "&product=sfm_bailian&api=" + url.QueryEscape(aliUsageAPI)
+	u := "https://" + site.gateway + "/cli/api.json?action=" + site.action + "&product=sfm_bailian&api=" + url.QueryEscape(api)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader([]byte(form.Encode())))
 	if err != nil {
 		return nil, err
@@ -557,6 +570,31 @@ func aliReadPlan(raw []byte) string {
 	}
 	s, _ := m["planName"].(string)
 	return strings.TrimSpace(s)
+}
+
+// aliReadTier 读 Token Plan 订阅信息里的档位 specCode（lite/essential/standard/pro）转成显示名；读不到返回空。
+func aliReadTier(raw []byte) string {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return ""
+	}
+	code, _ := m["specCode"].(string)
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return ""
+	}
+	switch strings.ToLower(code) {
+	case "lite":
+		return "Lite"
+	case "essential":
+		return "Essential"
+	case "standard":
+		return "Standard"
+	case "pro":
+		return "Pro"
+	default:
+		return strings.ToUpper(code[:1]) + strings.ToLower(code[1:])
+	}
 }
 
 func aliReadWindows(raw []byte) []llm.QuotaWindow {

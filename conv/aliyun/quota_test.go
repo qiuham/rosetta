@@ -108,11 +108,23 @@ func TestOAuthExchangeAndFetch(t *testing.T) {
 			if r.Form.Get("region") != "cn-beijing" {
 				t.Errorf("region：%s", r.Form.Get("region"))
 			}
-			data := map[string]any{
-				"per5HourPercentage": 0.1, "per5HourResetTime": 1798624900916,
-				"per1WeekPercentage": 0.2, "per1WeekResetTime": 1798712153984,
-				"per1MonthPercentage": 0.3, "per1MonthResetTime": 1800000000000,
-				"planName": "Token Plan 个人版",
+			api := r.URL.Query().Get("api")
+			var data map[string]any
+			switch api {
+			case aliUsageAPI:
+				data = map[string]any{
+					"per5HourPercentage": 0.1, "per5HourResetTime": 1798624900916,
+					"per1WeekPercentage": 0.2, "per1WeekResetTime": 1798712153984,
+					"per1MonthPercentage": 0.3, "per1MonthResetTime": 1800000000000,
+					"planName": "Token Plan",
+				}
+			case aliSubscriptionAPI:
+				if !strings.Contains(r.Form.Get("params"), "sfm_tokenplansolo_public_cn") {
+					t.Errorf("订阅查询参数：%s", r.Form.Get("params"))
+				}
+				data = map[string]any{"status": "VALID", "specCode": "pro", "endTime": 1800000000000}
+			default:
+				t.Errorf("api：%s", api)
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"success": true, "DataV2": map[string]any{"data": map[string]any{"data": data}}}})
 		default:
@@ -132,7 +144,7 @@ func TestOAuthExchangeAndFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Plan != "Token Plan 个人版" || len(got.Windows) != 3 || got.Windows[0].Minutes != 300 || got.Windows[1].UsedPercent < 19.9 || got.Windows[2].Minutes != llm.MinutesMonth {
+	if got.Plan != "Pro" || len(got.Windows) != 3 || got.Windows[0].Minutes != 300 || got.Windows[1].UsedPercent < 19.9 || got.Windows[2].Minutes != llm.MinutesMonth {
 		t.Fatalf("解析：%+v", got)
 	}
 	if got.Credential == nil || got.Credential.OAuthRefreshToken != "rt2" || got.Credential.OAuthAccessToken != "at2" || got.Credential.OAuthExpiresAt.Unix() != 4600 {
