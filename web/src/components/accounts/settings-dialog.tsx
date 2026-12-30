@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { LoadError } from "@/components/states"
 import { AuthTag, BillingTag, PlatformTag, PresetTag } from "@/components/platform-tag"
 import { TableFrame } from "@/components/data-table"
+import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -285,18 +286,22 @@ function ModelsTab({ account: a }: { account: Account }) {
         <TableFrame>
           <Table className="table-fixed text-xs">
             <TableHeader className="bg-muted/50">
-              <TableRow><TableHead>模型</TableHead><TableHead className="w-20">可见性</TableHead><TableHead className="w-24">最低版本</TableHead></TableRow>
+              <TableRow><TableHead>模型</TableHead></TableRow>
             </TableHeader>
             <TableBody>
               {models.map((m) => (
                 <TableRow key={m.slug}>
-                  <TableCell className="truncate font-mono">{m.slug}</TableCell>
-                  <TableCell className="text-muted-foreground">{m.visibility === "hide" ? "隐藏" : m.visibility}</TableCell>
-                  <TableCell className="text-muted-foreground tabular-nums">{m.min_version || "—"}</TableCell>
+                  <TableCell className="truncate font-mono">
+                    {m.slug}
+                    {m.visibility === "hide" ? (
+                      <Badge variant="outline" className="ml-2 h-5 px-1.5 align-middle text-[11px] font-normal text-muted-foreground"
+                        title="上游标记为隐藏：不在默认模型清单里显示，仍可调用">隐藏</Badge>
+                    ) : null}
+                  </TableCell>
                 </TableRow>
               ))}
               {models.length === 0 ? (
-                <TableRow><TableCell colSpan={3} className="h-16 text-center text-sm text-muted-foreground">{data?.models.length ? "没有匹配的模型" : "暂无模型"}</TableCell></TableRow>
+                <TableRow><TableCell className="h-16 text-center text-sm text-muted-foreground">{data?.models.length ? "没有匹配的模型" : "暂无模型"}</TableCell></TableRow>
               ) : null}
             </TableBody>
           </Table>
