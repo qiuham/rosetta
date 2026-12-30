@@ -521,12 +521,20 @@ const impl: Record<EndpointKey, Impl> = {
   "POST /accounts/{id}/query-oauth/start": (c) => {
     const a = accounts.find((x) => x.id === param(c, "id"))
     if (!a) return fail(404, "账号不存在")
+    const preset = settings.get(a.id)?.preset ?? a.preset
+    if (a.platform === "minimax" && preset === "minimax_token_plan") {
+      return json<C.QueryOAuthStarted>({ url: "https://account.minimax.cn/oauth2/device/verify?code=MOCK", state: "mock", expires_at: stamp(Date.now() + 10 * MIN), flow: "device", user_code: "MOCK" })
+    }
     return json<C.QueryOAuthStarted>({ url: "https://signin.aliyun.com/oauth2/v1/auth?state=mock", state: "mock", expires_at: stamp(Date.now() + 10 * MIN) })
   },
   "POST /accounts/{id}/query-oauth/finish": async (c) => {
     const a = accounts.find((x) => x.id === param(c, "id"))
     if (!a) return fail(404, "账号不存在")
     const b = await body<C.QueryOAuthFinish>(c)
+    if (b?.state) {
+      a.queryOAuth = true
+      return json<C.QueryOAuthFinished>({ account: a.id })
+    }
     if (!b?.callback?.includes("code=")) return fail(400, "回调 URL 缺少 code 或 state")
     a.queryOAuth = true
     return json<C.QueryOAuthFinished>({ account: a.id })

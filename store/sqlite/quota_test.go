@@ -94,6 +94,18 @@ func TestBillingPresetUsageAndQueryCredential(t *testing.T) {
 	if ps, _ := st.Plans(ctx); len(ps) != 0 {
 		t.Fatalf("查询没给套餐名要清旧套餐：%+v", ps)
 	}
+	if err := st.ReplaceQuota(ctx, "gl01", as[0].Gen, []store.Usage{}, &store.Plan{Account: "gl01", Gen: as[0].Gen, Name: "Pro", SeenAt: now}, &until); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveQueryOAuth(ctx, "gl01", "", "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.Credential(ctx, "gl01"); got.QueryOAuthRefreshToken != "" || got.QueryOAuthAccessToken != "" || !got.SubscriptionUntil.IsZero() {
+		t.Fatalf("解除授权要清凭据和订阅到期：%+v", got)
+	}
+	if ps, _ := st.Plans(ctx); len(ps) != 0 {
+		t.Fatalf("解除授权要清套餐：%+v", ps)
+	}
 	if err := st.UpdateAccount(ctx, "gl01", store.AccountChange{Preset: ptr("bailian_api"), Billing: bptr(account.BillingMetered)}); err != nil {
 		t.Fatal(err)
 	}
@@ -108,3 +120,31 @@ func TestBillingPresetUsageAndQueryCredential(t *testing.T) {
 
 func ptr(s string) *string                    { return &s }
 func bptr(b account.Billing) *account.Billing { return &b }
+
+// 解除 OAuth 查询凭据时，本来就没有查询凭据的账号（例 Codex 订阅号）不能被清掉套餐名和订阅到期日。
+func TestClearQueryOAuthOnlyWhenHadCredentials(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	until := time.Unix(1800000000, 0)
+	if err := st.AddAccount(ctx, store.Account{ID: "cx01", Platform: "openai", Auth: account.AuthOAuth, Billing: account.BillingSubscription, Enabled: true},
+		store.Credential{AccessToken: "a", State: store.StateOK, SubscriptionUntil: until}); err != nil {
+		t.Fatal(err)
+	}
+	as, _ := st.Accounts(ctx)
+	if err := st.SavePlans(ctx, []store.Plan{{Account: "cx01", Gen: as[0].Gen, Name: "Max 20x", SeenAt: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SaveQueryOAuth(ctx, "cx01", "", "", time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.Credential(ctx, "cx01"); !got.SubscriptionUntil.Equal(until) {
+		t.Fatalf("没有查询凭据不该清订阅到期：%+v", got)
+	}
+	if ps, _ := st.Plans(ctx); len(ps) != 1 || ps[0].Name != "Max 20x" {
+		t.Fatalf("没有查询凭据不该清套餐：%+v", ps)
+	}
+}

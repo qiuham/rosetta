@@ -72,6 +72,8 @@ type oauthStarted struct {
 	URL       string  `json:"url"`
 	State     string  `json:"state"`
 	ExpiresAt *string `json:"expires_at"`
+	Flow      string  `json:"flow,omitempty"`      // 查询凭据设备码授权：device；不写按回调方式
+	UserCode  string  `json:"user_code,omitempty"` // 设备码授权给用户看的用户码
 }
 
 // oauthStart 开始一次登录，回授权地址。错误：400 编号写法、平台不支持网页登录、代理写错、号不是 oauth 号；404 重新登录的号没有；
@@ -169,12 +171,14 @@ func random(n int) string {
 // （code=…&state=…），或 Claude 回调页给的 code#state。
 type oauthFinishBody struct {
 	Callback string `json:"callback"`
+	State    string `json:"state"` // 查询凭据的设备码授权用：start 返回的 state；callback 方式不用
 }
 
 type oauthFinished struct {
 	Account string `json:"account"`
 	Email   string `json:"email"`
 	Plan    string `json:"plan"`
+	Pending bool   `json:"pending,omitempty"` // 设备码授权：用户还没在授权页确认
 }
 
 // oauthFail 写错误回复，并记一行 Warn（只记状态码和给人看的原因，不记回调地址、code、state、verifier）。

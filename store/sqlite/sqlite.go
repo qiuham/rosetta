@@ -619,6 +619,28 @@ func (d *DB) updateCredential(ctx context.Context, account, query string, args .
 
 // SaveQueryOAuth 见 store.Store。
 func (d *DB) SaveQueryOAuth(ctx context.Context, account, refreshToken, accessToken string, expiresAt time.Time) error {
+	if refreshToken == "" && accessToken == "" {
+		return d.inTx(ctx, func(tx *sql.Tx) error {
+			var had int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM credentials WHERE account = ? AND (query_oauth_refresh_token <> '' OR query_oauth_access_token <> '')`, account).Scan(&had); err != nil {
+				return err
+			}
+			res, err := tx.ExecContext(ctx, `UPDATE credentials SET query_oauth_refresh_token = '', query_oauth_access_token = '',
+	query_oauth_expires_at = 0, updated_at = ? WHERE account = ?`, nowMillis(), account)
+			if err = mustAffect(res, err); err != nil {
+				return fmt.Errorf("账号 %s 的凭据：%w", account, err)
+			}
+			if had > 0 {
+				if _, err := tx.ExecContext(ctx, `UPDATE credentials SET subscription_until = 0 WHERE account = ?`, account); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, `DELETE FROM plans WHERE account = ?`, account); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
 	res, err := d.db.ExecContext(ctx, `UPDATE credentials SET query_oauth_refresh_token = ?, query_oauth_access_token = ?,
 	query_oauth_expires_at = ?, updated_at = ? WHERE account = ?`,
 		refreshToken, accessToken, millis(expiresAt), nowMillis(), account)

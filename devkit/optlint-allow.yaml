@@ -230,3 +230,35 @@
   kind: duration
   text: time.Minute
   why: 结构：OAuth access token 提前 1 分钟刷新，避免临界过期
+- file: conv/minimax/oauth.go
+  kind: url
+  text: https://account.minimax.cn
+  why: 结构：MiniMax Code 官方 OAuth 国内站端点（固定，不随号地址变）
+- file: conv/minimax/oauth.go
+  kind: url
+  text: https://account.minimax.io
+  why: 结构：MiniMax Code 官方 OAuth 国际站端点（固定）
+- file: conv/minimax/oauth.go
+  kind: url
+  text: https://agent.minimax.cn
+  why: 结构：MiniMax Code 官方 matrix 账号接口国内站域名（固定，多个候选按序回退）
+- file: conv/minimax/oauth.go
+  kind: url
+  text: https://agent.minimaxi.com
+  why: 结构：MiniMax Code 官方 matrix 账号接口国内站候选域名（固定）
+- file: conv/minimax/oauth.go
+  kind: url
+  text: https://code.minimax.cn
+  why: 结构：MiniMax Code 官方 matrix 账号接口国内站候选域名（固定）
+- file: conv/minimax/oauth.go
+  kind: url
+  text: https://agent.minimax.io
+  why: 结构：MiniMax Code 官方 matrix 账号接口国际站域名（固定，多个候选按序回退）
+- file: conv/minimax/oauth.go
+  kind: url
+  text: https://code.minimax.io
+  why: 结构：MiniMax Code 官方 matrix 账号接口国际站候选域名（固定）
+- file: conv/minimax/oauth.go
+  kind: duration
+  text: time.Minute
+  why: 结构：OAuth access token 提前 1 分钟刷新，避免临界过期（同百炼）

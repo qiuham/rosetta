@@ -17,7 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AccountForm } from "@/components/accounts/account-form"
 import { ChangeList, changedItems, fillOriginals, inheritedOf, pruneLayer, type JSONSchema, type Layer } from "@/components/options-form"
 import { changesOf, draftOf, type AccountDraft, type Change } from "@/components/accounts/draft"
-import { api, type Account, type AccountUpdate, type OAuthStarted, type Problem } from "@/api/client"
+import { api, type Account, type AccountUpdate, type Problem, type QueryOAuthStarted } from "@/api/client"
 import { converterOf, usePlatformDetail } from "@/components/accounts/platform"
 import { formatLabel, platformDoc, platformLabel, presetNeedsQueryCredential } from "@/lib/vendor"
 import { href } from "@/lib/router"
@@ -37,16 +37,24 @@ export function PlatformSettingsLink({ platform, className, onLeave }: { platfor
   )
 }
 
-/** 百炼 Token Plan 的阿里云 OAuth 查询凭据授权：开始授权 → 浏览器登录 → 粘贴回调 URL → 完成；可解除授权。 */
+/**
+ * Token Plan 的 OAuth 查询凭据授权（百炼阿里云用回调方式，MiniMax 用设备码方式）：
+ * 开始授权 → 在浏览器里授权 → 粘贴回调 URL 或点“完成授权”轮询 → 保存；可解除授权。
+ */
 function QueryOAuthSection({ account: a, onSaved }: { account: Account; onSaved: () => void }) {
   const guard = useGuard()
-  const [started, setStarted] = React.useState<OAuthStarted | null>(null)
+  const minimax = a.platform === "minimax"
+  const provider = minimax ? "MiniMax" : "阿里云"
+  const purpose = minimax ? "MiniMax Token Plan 套餐等级和到期日" : "百炼 Token Plan 额度和套餐名"
+  const [started, setStarted] = React.useState<QueryOAuthStarted | null>(null)
   const [callback, setCallback] = React.useState("")
+  const [hint, setHint] = React.useState("")
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState("")
   const start = async () => {
     setBusy(true)
     setError("")
+    setHint("")
     try {
       setCallback("")
       setStarted(await guard(() => api.queryOAuthStart(a.id)))
@@ -57,11 +65,18 @@ function QueryOAuthSection({ account: a, onSaved }: { account: Account; onSaved:
     }
   }
   const finish = async () => {
+    if (!started) return
+    const device = started.flow === "device"
     setBusy(true)
     setError("")
+    setHint("")
     try {
-      await guard(() => api.queryOAuthFinish(a.id, { callback: callback.trim() }))
-      toast.success("已授权阿里云")
+      const r = await guard(() => api.queryOAuthFinish(a.id, device ? { state: started.state } : { callback: callback.trim() }))
+      if (device && r.pending) {
+        setHint(`还没在 ${provider} 页面确认授权，确认后再点“完成授权”`)
+        return
+      }
+      toast.success(`已授权${provider}`)
       setStarted(null)
       setCallback("")
       onSaved()
@@ -79,6 +94,7 @@ function QueryOAuthSection({ account: a, onSaved }: { account: Account; onSaved:
       toast.success("已解除授权")
       setStarted(null)
       setCallback("")
+      setHint("")
       onSaved()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -99,40 +115,60 @@ function QueryOAuthSection({ account: a, onSaved }: { account: Account; onSaved:
     <div className="rounded-md border p-3 text-sm" data-slot="query-oauth">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="font-medium">阿里云 OAuth 授权</div>
-          <div className="text-xs text-muted-foreground">{a.query_oauth ? "已授权，可查询百炼 Token Plan 额度和套餐名" : "授权后才能查询百炼 Token Plan 额度和套餐名"}</div>
+          <div className="font-medium">{provider} OAuth 授权</div>
+          <div className="text-xs text-muted-foreground">{a.query_oauth ? `已授权，可查询${purpose}` : `授权后才能查询${purpose}`}</div>
         </div>
         <div className="flex gap-2">
           <Button size="sm" variant={a.query_oauth ? "outline" : "default"} disabled={busy} onClick={() => void start()}>
-            <LogInIcon data-icon="inline-start" />{a.query_oauth ? "重新授权" : "授权阿里云"}
+            <LogInIcon data-icon="inline-start" />{a.query_oauth ? "重新授权" : `授权${provider}`}
           </Button>
           {a.query_oauth ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void clear()}>解除授权</Button> : null}
         </div>
       </div>
       {started ? (
         <div className="mt-3 grid gap-3">
-          <ol className="grid gap-2 text-xs">
-            <li className="grid gap-2">
-              <span><b>1.</b> 打开授权页完成阿里云登录（跳到 127.0.0.1:12345/oauth/callback 打不开是正常的）</span>
-              <div className="flex flex-wrap gap-2">
-                <Button size="xs" nativeButton={false} render={<a href={started.url} target="_blank" rel="noreferrer" />}>
-                  <ExternalLinkIcon data-icon="inline-start" />打开链接
-                </Button>
-                <Button size="xs" variant="outline" onClick={() => void copy()}><CopyIcon data-icon="inline-start" />复制链接</Button>
-              </div>
-            </li>
-            <li className="grid gap-2">
-              <span><b>2.</b> 复制浏览器地址栏里的完整回调 URL，粘贴到这里</span>
-              <Textarea className="h-16 font-mono text-xs" placeholder="http://127.0.0.1:12345/oauth/callback?code=…&state=…"
-                value={callback} onChange={(e) => setCallback(e.target.value)} />
-            </li>
-          </ol>
+          {started.flow === "device" ? (
+            <ol className="grid gap-2 text-xs">
+              <li className="grid gap-2">
+                <span><b>1.</b> 打开授权页，在 {provider} 页面登录并确认授权
+                  {started.user_code ? <>（用户码 <code className="font-mono">{started.user_code}</code>）</> : null}
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="xs" nativeButton={false} render={<a href={started.url} target="_blank" rel="noreferrer" />}>
+                    <ExternalLinkIcon data-icon="inline-start" />打开链接
+                  </Button>
+                  <Button size="xs" variant="outline" onClick={() => void copy()}><CopyIcon data-icon="inline-start" />复制链接</Button>
+                </div>
+              </li>
+              <li><b>2.</b> 确认后回到这里点“完成授权”；还没确认时会提示稍后再试</li>
+            </ol>
+          ) : (
+            <ol className="grid gap-2 text-xs">
+              <li className="grid gap-2">
+                <span><b>1.</b> 打开授权页完成阿里云登录（跳到 127.0.0.1:12345/oauth/callback 打不开是正常的）</span>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="xs" nativeButton={false} render={<a href={started.url} target="_blank" rel="noreferrer" />}>
+                    <ExternalLinkIcon data-icon="inline-start" />打开链接
+                  </Button>
+                  <Button size="xs" variant="outline" onClick={() => void copy()}><CopyIcon data-icon="inline-start" />复制链接</Button>
+                </div>
+              </li>
+              <li className="grid gap-2">
+                <span><b>2.</b> 复制浏览器地址栏里的完整回调 URL，粘贴到这里</span>
+                <Textarea className="h-16 font-mono text-xs" placeholder="http://127.0.0.1:12345/oauth/callback?code=…&state=…"
+                  value={callback} onChange={(e) => setCallback(e.target.value)} />
+              </li>
+            </ol>
+          )}
           <div className="flex gap-2">
-            <Button size="sm" disabled={busy || !callback.trim()} onClick={() => void finish()}>{busy ? <Spinner data-icon="inline-start" /> : null}完成授权</Button>
-            <Button size="sm" variant="ghost" onClick={() => { setStarted(null); setCallback(""); setError("") }}>取消</Button>
+            <Button size="sm" disabled={busy || (started.flow !== "device" && !callback.trim())} onClick={() => void finish()}>
+              {busy ? <Spinner data-icon="inline-start" /> : null}完成授权
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => { setStarted(null); setCallback(""); setHint(""); setError("") }}>取消</Button>
           </div>
         </div>
       ) : null}
+      {hint ? <p className="mt-2 text-xs break-words text-muted-foreground">{hint}</p> : null}
       {error ? <p className="mt-2 text-xs break-words text-destructive">{error}</p> : null}
     </div>
   )

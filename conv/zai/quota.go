@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
+	"time"
 
 	"rosetta/sdk/llm"
 )
@@ -152,12 +154,104 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 		return llm.QuotaReading{}, fmt.Errorf("智谱额度回复里没有 5 小时/周窗口")
 	}
 	out := llm.QuotaReading{Plan: zaiPlanName(data.Level)}
+	if until, ok := zaiSubscriptionUntil(ctx, client, origin, t.APIKey); ok {
+		out.SubscriptionUntil, out.SubscriptionUntilKnown = until, true
+	}
 	for _, m := range []int{llm.MinutesFiveHour, llm.MinutesWeek} {
 		if w, ok := windows[m]; ok {
 			out.Windows = append(out.Windows, w)
 		}
 	}
 	return out, nil
+}
+
+// zaiSubscriptionUntil 查智谱 Coding Plan 当前订阅的到期时刻（/api/biz/subscription/list，API Key 即可查）；
+// 这个接口是可选信息，失败不影响额度查询。
+func zaiSubscriptionUntil(ctx context.Context, client *http.Client, origin, apiKey string) (time.Time, bool) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/api/biz/subscription/list?pageSize=9999&pageNum=1", nil)
+	if err != nil {
+		return time.Time{}, false
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Accept", "application/json")
+	if client == nil {
+		client = http.DefaultClient
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return time.Time{}, false
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil || res.StatusCode >= 300 {
+		return time.Time{}, false
+	}
+	var body struct {
+		Code    int
+		Success *bool
+		Data    []struct {
+			Status          string `json:"status"`
+			Valid           string `json:"valid"`
+			NextRenewTime   string `json:"nextRenewTime"`
+			InCurrentPeriod bool   `json:"inCurrentPeriod"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(raw, &body) != nil || body.Code != 0 && body.Code != 200 || body.Success != nil && !*body.Success {
+		return time.Time{}, false
+	}
+	type sub struct {
+		status, valid, next string
+		current             bool
+	}
+	subs := make([]sub, 0, len(body.Data))
+	for _, x := range body.Data {
+		subs = append(subs, sub{strings.ToUpper(strings.TrimSpace(x.Status)), x.Valid, x.NextRenewTime, x.InCurrentPeriod})
+	}
+	// 只认明确的 VALID 订阅：优先当前周期且有效的，其次第一条有效的；没有有效订阅时不知道。
+	pick := -1
+	for _, want := range []func(sub) bool{
+		func(x sub) bool { return x.current && x.status == "VALID" },
+		func(x sub) bool { return x.status == "VALID" },
+	} {
+		for i, x := range subs {
+			if want(x) {
+				pick = i
+				break
+			}
+		}
+		if pick >= 0 {
+			break
+		}
+	}
+	if pick < 0 {
+		return time.Time{}, false
+	}
+	x := subs[pick]
+	if t := zaiParseDate(x.valid); !t.IsZero() {
+		return t, true
+	}
+	if t := zaiParseDate(x.next); !t.IsZero() {
+		return t, true
+	}
+	return time.Time{}, false
+}
+
+var zaiDateRe = regexp.MustCompile(`\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}:\d{2})?`)
+
+// zaiParseDate 读 valid 或 nextRenewTime：valid 可能是 "起-止" 区间（取终止时刻）或单日期；都按北京时间。
+func zaiParseDate(s string) time.Time {
+	ms := zaiDateRe.FindAllString(strings.TrimSpace(s), -1)
+	if len(ms) == 0 {
+		return time.Time{}
+	}
+	s = ms[len(ms)-1]
+	loc := time.FixedZone("CST", 8*3600)
+	for _, layout := range []string{"2006-01-02 15:04:05", "2006-01-02"} {
+		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
 }
 
 func zaiPlanName(level string) string {

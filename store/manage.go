@@ -203,7 +203,7 @@ type AccountStatus struct {
 	Usage             []Usage   // 每个窗口的最新用量（带看到的时刻），按 Scope、窗口长度排序
 	Credits           Credits   // 重置卡、账户余额；没存过时 CardsAt、BalanceAt 是零值
 	Plan              Plan      // 订阅套餐；没认出过时 Name 为空
-	// QueryOAuth 表示这个号已经用阿里云 OAuth 授权了额度查询凭据。
+	// QueryOAuth 表示这个号已经用 OAuth 授权了额度查询凭据（百炼、MiniMax 套餐查询用）。
 	QueryOAuth bool
 }
 

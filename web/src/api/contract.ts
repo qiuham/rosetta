@@ -320,10 +320,10 @@ export type Account = {
   plan: string
   /** 套餐是哪个时刻查到的；没认出过是 null。 */
   plan_at: Stamp
-  /** 这个号能查什么：quota、balance、unsupported；usage_hint 是提示（如需要授权阿里云 OAuth）。 */
+  /** 这个号能查什么：quota、balance、unsupported；usage_hint 是提示（如需要授权 OAuth）。 */
   usage_capability: UsageCapability
   usage_hint?: string
-  /** 已经用阿里云 OAuth 授权了额度查询凭据（百炼 Token Plan 查额度用）。 */
+  /** 已经用 OAuth 授权了查询凭据（百炼查额度、MiniMax 查套餐用）。 */
   query_oauth: boolean
   /** 上次刷新令牌的时刻（请求里、后台、手动的都算）；没刷过是 null。11-26 v2-refresh 加。 */
   refreshed_at: Stamp
@@ -592,12 +592,19 @@ export type OAuthStarted = { url: string; state: string; expires_at: Stamp }
 export type OAuthFinish = { callback: string }
 export type OAuthFinished = { account: string; email: string; plan: string }
 
-// ───────────── 账号的阿里云 OAuth 查询凭据 ─────────────
-/** POST /api/accounts/{id}/query-oauth/start —— 管理员。回阿里云授权地址（state、PKCE 由服务端生成）。 */
-export type QueryOAuthStarted = { url: string; state: string; expires_at: Stamp }
-/** POST /api/accounts/{id}/query-oauth/finish —— 管理员。callback 是授权后浏览器地址栏的完整回调 URL。 */
-export type QueryOAuthFinish = { callback: string }
-export type QueryOAuthFinished = { account: string }
+// ───────────── 账号的 OAuth 查询凭据 ─────────────
+/**
+ * POST /api/accounts/{id}/query-oauth/start —— 管理员。开始 OAuth 查询凭据授权（百炼用回调方式，MiniMax 用设备码方式）。
+ * 回授权地址、state、过期时刻；flow=device 时还回 user_code，finish 要带 state 反复轮询。
+ */
+export type QueryOAuthStarted = { url: string; state: string; expires_at: Stamp; flow?: "device"; user_code?: string }
+/**
+ * POST /api/accounts/{id}/query-oauth/finish —— 管理员。
+ * 回调方式写 callback（授权后浏览器地址栏的完整回调 URL）；设备码方式写 state（start 返回的）。
+ */
+export type QueryOAuthFinish = { callback?: string; state?: string }
+/** 设备码还没在授权页确认时 pending 为 true；授权完成并保存查询凭据后没有 pending。 */
+export type QueryOAuthFinished = { account: string; pending?: boolean }
 
 // ───────────────────────────── 请求记录 ─────────────────────────────
 

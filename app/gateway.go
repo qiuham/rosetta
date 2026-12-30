@@ -157,8 +157,9 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 	}
 	adm := admin.New(admin.Deps{Converters: docs, Types: g.typeDocs, Loader: l, Store: st, Catalog: cat, Now: o.Now, Log: o.Log,
 		Files: o.AdminFiles, Updater: g.update, Restart: g.Restart, Probe: g.Probe, BalanceQuery: g.BalanceQuery, UsageCapability: g.UsageCapability,
-		QueryOAuthStart: g.QueryOAuthStart, QueryOAuthFinish: g.QueryOAuthFinish, QueryOAuthClear: g.QueryOAuthClear,
-		UseCard: g.UseCard, Login: g.login, Relogin: g.Relogin,
+		QueryOAuthStart: g.QueryOAuthStart, QueryOAuthFinish: g.QueryOAuthFinish, QueryOAuthDevicePoll: g.QueryOAuthDevicePoll,
+		QueryOAuthClear: g.QueryOAuthClear,
+		UseCard:         g.UseCard, Login: g.login, Relogin: g.Relogin,
 		AddAccount: func(ctx context.Context, a store.Account, c store.Credential, presetExplicit bool) error {
 			return AddAccount(ctx, st, l.Current(), a, c, presetExplicit)
 		},

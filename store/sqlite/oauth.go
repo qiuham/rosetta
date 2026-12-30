@@ -72,3 +72,44 @@ FROM oauth_logins WHERE state = ?`, state).Scan(&l.State, &l.Platform, &l.Accoun
 	}
 	return &l, false, nil
 }
+
+// PeekOAuthLogin 见 store.Store：取一行但不删；过期或不是 user 的语义同 TakeOAuthLogin。
+func (d *DB) PeekOAuthLogin(ctx context.Context, state, user string, now time.Time) (*store.OAuthLogin, bool, error) {
+	var l store.OAuthLogin
+	var relogin int
+	var created, expires int64
+	found := false
+	err := d.inTx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT state, platform, account, relogin, verifier, user_name, settings, proxy, created_at, expires_at
+FROM oauth_logins WHERE state = ?`, state).Scan(&l.State, &l.Platform, &l.Account, &relogin, &l.Verifier, &l.User,
+			&l.Settings, &l.Proxy, &created, &expires)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !fromMillis(expires).After(now) {
+			_, err = tx.ExecContext(ctx, `DELETE FROM oauth_logins WHERE state = ?`, state)
+			l = store.OAuthLogin{}
+			return err
+		}
+		found = true
+		l.Relogin = relogin != 0
+		l.CreatedAt, l.ExpiresAt = fromMillis(created), fromMillis(expires)
+		return nil
+	})
+	if err != nil || !found {
+		return nil, false, err
+	}
+	if l.User != user {
+		return &l, true, nil
+	}
+	return &l, false, nil
+}
+
+// DeleteOAuthLogin 见 store.Store。
+func (d *DB) DeleteOAuthLogin(ctx context.Context, state string) error {
+	_, err := d.db.ExecContext(ctx, `DELETE FROM oauth_logins WHERE state = ?`, state)
+	return err
+}

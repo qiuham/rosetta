@@ -1174,6 +1174,21 @@ func oauthLogins(t *testing.T, s store.Store) {
 	if got, forbidden, err = s.TakeOAuthLogin(ctx, "st-1", "boss", at.Add(3*time.Second)); err != nil || got != nil || forbidden {
 		t.Fatalf("再取一次应该没有：%+v %v %v", got, forbidden, err)
 	}
+	// Peek 不删行；不是发起人时 forbidden=true 且不删；Delete 删掉。
+	must(t, s.SaveOAuthLogin(ctx, l, at))
+	if got, forbidden, err := s.PeekOAuthLogin(ctx, "st-1", "other", at.Add(time.Second)); err != nil || got == nil || !forbidden {
+		t.Fatalf("Peek 别的管理员：%+v %v %v", got, forbidden, err)
+	}
+	if got, forbidden, err := s.PeekOAuthLogin(ctx, "st-1", "boss", at.Add(time.Second)); err != nil || got == nil || forbidden || got.State != "st-1" {
+		t.Fatalf("Peek 本人：%+v %v %v", got, forbidden, err)
+	}
+	if got, forbidden, err := s.PeekOAuthLogin(ctx, "st-1", "boss", at.Add(2*time.Second)); err != nil || got == nil || forbidden {
+		t.Fatalf("Peek 不删行：%+v %v %v", got, forbidden, err)
+	}
+	must(t, s.DeleteOAuthLogin(ctx, "st-1"))
+	if got, _, err := s.PeekOAuthLogin(ctx, "st-1", "boss", at.Add(2*time.Second)); err != nil || got != nil {
+		t.Fatalf("Delete 后没有：%+v %v", got, err)
+	}
 
 	// 过期（expires_at == now 也算过期）；过期时就算不是本人也返回没有。
 	l2 := l

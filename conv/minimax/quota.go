@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"rosetta/sdk/llm"
 )
@@ -124,7 +125,24 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 			if len(ws) == 0 {
 				return llm.QuotaReading{}, fmt.Errorf("MiniMax 回复里没有可显示的额度窗口（可能两个窗口都不限量或字段缺失）")
 			}
-			return llm.QuotaReading{Windows: ws}, nil
+			reading := llm.QuotaReading{Windows: ws}
+			if t.Credential.OAuthRefreshToken != "" {
+				site, ok := minimaxSiteOf(t.BaseURL)
+				if !ok {
+					return llm.QuotaReading{}, fmt.Errorf("地址不是 MiniMax 入口")
+				}
+				now := t.Now
+				if now.IsZero() {
+					now = time.Now()
+				}
+				plan, until, updated, merr := minimaxMembership(ctx, client, site, t.Credential, now)
+				if merr != nil {
+					// 套餐接口失败不影响 API Key 查到的额度窗口；套餐名置空、到期时刻当未知（保留库里已有的），刷新后的 OAuth 凭据照常写回。
+					return llm.QuotaReading{Windows: ws, Credential: updated}, nil
+				}
+				reading.Plan, reading.SubscriptionUntil, reading.SubscriptionUntilKnown, reading.Credential = plan, until, true, updated
+			}
+			return reading, nil
 		}
 	}
 	return llm.QuotaReading{}, fmt.Errorf("MiniMax 额度回复里没有 general 的额度窗口：%s", minimaxSnippet(raw))

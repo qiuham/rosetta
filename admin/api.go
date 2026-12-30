@@ -58,10 +58,10 @@ type accountItem struct {
 	// Plan 是订阅套餐的显示名（平台认出的，例 Max 20x、Pro 5x、Ultra）；没认出过是空串。PlanAt 是哪个时刻看到的。
 	Plan   string  `json:"plan"`
 	PlanAt *string `json:"plan_at"`
-	// UsageCapability 是这个号能查什么：quota、balance、unsupported；UsageHint 是提示（如需要授权阿里云 OAuth）。
+	// UsageCapability 是这个号能查什么：quota、balance、unsupported；UsageHint 是提示（如需要授权 OAuth）。
 	UsageCapability string `json:"usage_capability"`
 	UsageHint       string `json:"usage_hint,omitempty"`
-	// QueryOAuth 表示已经用阿里云 OAuth 授权了额度查询凭据（百炼 Token Plan 查额度用）。
+	// QueryOAuth 表示已经用 OAuth 授权了额度查询凭据（百炼查额度、MiniMax 查套餐用）。
 	QueryOAuth bool `json:"query_oauth"`
 	Models     int  `json:"models"` // 模型清单里几个模型；没同步过是 0
 	// MaxConcurrency 是这个号同时最多几个请求：号自己写了用号的，否则是配置的 limits.max_concurrency；0 表示不限。

@@ -13,6 +13,7 @@
 #              暂时允许同一个转换器的执行器导入自己的转换器（converter_pairs；合成一个转换器包以后删）。
 #   转换器     conv/... 另有标准库白名单（9.2）：只许下面 std_ok 里的；别的（os、net、unsafe、reflect、runtime 等）一律拦。
 #             额度适配器（订阅套餐查额度，v4-presets）要用 HTTP 和进程内 token 缓存，白名单加了 context、io、net/http、net/url、regexp、sync、crypto/hmac、crypto/rand。
+#             crypto/md5 是 MiniMax Code matrix 账号接口签名协议要用的（官方客户端就是 MD5），不是做安全哈希。
 # 比设计稿 9.2 多两个：encoding/json（中间格式的工具参数是 json.RawMessage，转换器要用它的类型和 Valid、Unmarshal，不做 IO）；
 # embed（第 1 层默认值 official.yaml 用 go:embed 编进程序，设计稿 6.4；编译时读，运行时不做 IO）。
 # 要状态码文字、HTTP 日期用 convert.StatusText、convert.ParseTime；schema 缓存用 sdk/llm/schema.Cache；零复制写字符串用 sdk/jsonw。
@@ -63,7 +64,7 @@ for p in $(go list $converters); do
 done
 
 # 转换器：标准库白名单、不许第三方包。
-std_ok='^(bytes|strings|strconv|unicode(/.*)?|encoding/base64|encoding/hex|encoding/json|crypto/sha256|crypto/hmac|crypto/rand|math|slices|maps|sort|errors|fmt|time|embed|context|io|net/http|net/url|regexp|sync)$'
+std_ok='^(bytes|strings|strconv|unicode(/.*)?|encoding/base64|encoding/hex|encoding/json|crypto/sha256|crypto/hmac|crypto/md5|crypto/rand|math|slices|maps|sort|errors|fmt|time|embed|context|io|net/http|net/url|regexp|sync)$'
 for p in $(go list ./conv/... 2>/dev/null); do
   for imp in $(go list -f '{{join .Imports "\n"}}' "$p"); do
     case "$imp" in

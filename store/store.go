@@ -123,6 +123,11 @@ type Store interface {
 	// TakeOAuthLogin 在一个写事务里按 state 取出这一行并删掉（一次性）。没有或 now 时已过期返回 nil；这一行的
 	// User 不是 user 时不删，返回这一行和 forbidden=true（计划 5.4 第 7 条，照 CPA/sub2api）。
 	TakeOAuthLogin(ctx context.Context, state, user string, now time.Time) (l *OAuthLogin, forbidden bool, err error)
+	// PeekOAuthLogin 按 state 取这一行但不删（设备码 OAuth 轮询要反复看）。过期的删掉并返回 nil；这一行的
+	// User 不是 user 时不删，返回这一行和 forbidden=true。
+	PeekOAuthLogin(ctx context.Context, state, user string, now time.Time) (l *OAuthLogin, forbidden bool, err error)
+	// DeleteOAuthLogin 删掉一条还没完成的 OAuth 登录/授权状态。没有时也不报错。
+	DeleteOAuthLogin(ctx context.Context, state string) error
 
 	// SaveCooldown 记下一个账号（或账号的某个模型）的冷却，盖掉它以前的那条。账号没有、或 c.Gen 对不上时不写，返回 ErrNotFound。
 	SaveCooldown(ctx context.Context, c Cooldown) error
@@ -153,7 +158,8 @@ type Store interface {
 
 	// SavePlans 记下几个账号的订阅套餐（业务包从回复里读到的）。每个账号只留一行；比已存的旧的不改；账号已删、Gen 对不上的跳过。
 	SavePlans(ctx context.Context, ps []Plan) error
-	// SaveQueryOAuth 写一个账号的阿里云 OAuth 查询凭据（refresh token、access token、过期时刻）；传空串和零值清掉。账号没有时回 ErrNotFound。
+	// SaveQueryOAuth 写一个账号的 OAuth 查询凭据（refresh token、access token、过期时刻）；传空串和零值清掉
+	// （清掉时同事务删掉从 OAuth 查到的套餐名和订阅到期时刻）。账号没有时回 ErrNotFound。
 	SaveQueryOAuth(ctx context.Context, account, refreshToken, accessToken string, expiresAt time.Time) error
 	// ReplaceQueryOAuth 只在库里存着的 refresh token 仍是 fromRefreshToken 时写回刷新后的凭据（避免在途查询复活已解除/重新授权的凭据）。
 	// 返回是否写入了；账号没有或 token 已变返回 false，不报错。

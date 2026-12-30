@@ -401,12 +401,14 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 			commodity = "sfm_tokenplansolo_public_intl"
 		}
 		var until time.Time
+		untilKnown := false
 		if sub, serr := aliGateway(ctx, client, tok.token, site, aliSubscriptionAPI, map[string]any{
 			"queryInstanceInfoRequest": map[string]any{"commodityCode": commodity},
 		}); serr == nil {
 			plan, until = aliReadSubscription(sub)
+			untilKnown = true
 		}
-		return llm.QuotaReading{Windows: ws, Plan: plan, SubscriptionUntil: until, Credential: updated}, nil
+		return llm.QuotaReading{Windows: ws, Plan: plan, SubscriptionUntil: until, SubscriptionUntilKnown: untilKnown, Credential: updated}, nil
 	}
 }
 

@@ -196,7 +196,7 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
               {settings}
             </div>
           ) : settingProblems.length ? <p className="text-xs text-destructive">更多设置有错误</p> : null}
-          {needsQueryOAuth ? <p className="text-xs text-muted-foreground">保存后在账号设置里授权阿里云 OAuth，才能查询订阅额度</p> : null}
+          {needsQueryOAuth ? <p className="text-xs text-muted-foreground">{type.name === "minimax" ? "保存后在账号设置里授权 MiniMax OAuth，才能显示套餐等级和到期日" : "保存后在账号设置里授权阿里云 OAuth，才能查询订阅额度"}</p> : null}
         </>
       )}
       {expanded && settingProblems.map((p, i) => <p key={i} className="text-xs break-words text-destructive">{p}</p>)}

@@ -151,8 +151,9 @@ func (g *Gateway) probeQuota(ctx context.Context, id string) (admin.ProbeResult,
 		plan = &store.Plan{Account: id, Gen: info.acct.Gen, Name: reading.Plan, SeenAt: now}
 	}
 	var until *time.Time
-	if !reading.SubscriptionUntil.IsZero() {
-		until = &reading.SubscriptionUntil
+	if reading.SubscriptionUntilKnown {
+		t := reading.SubscriptionUntil
+		until = &t
 	}
 	if err := g.Store.ReplaceQuota(ctx, id, info.acct.Gen, us, plan, until); err != nil {
 		return admin.ProbeResult{}, err
@@ -175,25 +176,35 @@ func windowsOf(ws []llm.QuotaWindow) []admin.ProbeWindow {
 	return out
 }
 
-// queryOAuthOf 是账号 id 的 OAuth 查询凭据授权能力（平台额度源要实现 llm.QuotaOAuthSource）。
+// queryOAuthOf 是账号 id 的 OAuth 查询凭据授权目标（平台额度源实现 QuotaOAuthSource 回调方式，或 QuotaDeviceOAuthSource 设备码方式）。
 // 从数据库读账号（不依赖 1 秒才更新的节点快照），刚加号/刚改预设也能马上授权；不在节点快照里时备用一个网页登录客户端。
-func (g *Gateway) queryOAuthOf(ctx context.Context, id string) (llm.QuotaOAuthSource, llm.QuotaTarget, *http.Client, error) {
+// queryOAuthAccount 是账号 id 的配置和平台额度源（不查快照、不查客户端）；平台不支持 OAuth 查询凭据时返回错误。
+func (g *Gateway) queryOAuthAccount(ctx context.Context, id string) (account.Account, *platformInfo, error) {
 	accts, err := g.Store.Accounts(ctx)
 	if err != nil {
-		return nil, llm.QuotaTarget{}, nil, err
+		return account.Account{}, nil, err
 	}
 	i := slices.IndexFunc(accts, func(a store.Account) bool { return a.ID == id })
 	if i < 0 {
-		return nil, llm.QuotaTarget{}, nil, fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
+		return account.Account{}, nil, fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
 	}
 	a := resolved(g.Loader.Current(), accts[i].Business())
 	p, ok := platforms[a.Platform]
 	if !ok || p.Quota == nil {
-		return nil, llm.QuotaTarget{}, nil, fmt.Errorf("账号 %s 的平台不支持额度查询授权", id)
+		return account.Account{}, nil, fmt.Errorf("账号 %s 的平台不支持额度查询授权", id)
 	}
-	src, ok := p.Quota.(llm.QuotaOAuthSource)
-	if !ok {
-		return nil, llm.QuotaTarget{}, nil, fmt.Errorf("账号 %s 的额度查询不支持 OAuth 授权", id)
+	if _, ok := p.Quota.(llm.QuotaOAuthSource); !ok {
+		if _, ok := p.Quota.(llm.QuotaDeviceOAuthSource); !ok {
+			return account.Account{}, nil, fmt.Errorf("账号 %s 的额度查询不支持 OAuth 授权", id)
+		}
+	}
+	return a, p, nil
+}
+
+func (g *Gateway) queryOAuthOf(ctx context.Context, id string) (llm.QuotaSource, llm.QuotaTarget, *http.Client, error) {
+	a, p, err := g.queryOAuthAccount(ctx, id)
+	if err != nil {
+		return nil, llm.QuotaTarget{}, nil, err
 	}
 	t := llm.QuotaTarget{BaseURL: a.BaseURL, Preset: a.Preset, Now: g.now()}
 	if sup := p.Quota.QuotaSupport(t); !sup.Supported {
@@ -202,7 +213,7 @@ func (g *Gateway) queryOAuthOf(ctx context.Context, id string) (llm.QuotaOAuthSo
 	if m := g.nodes.Load(); m != nil {
 		if info, ok := (*m)[id]; ok {
 			if cl, ok := g.accountClient(info.acct); ok {
-				return src, t, cl, nil
+				return p.Quota, t, cl, nil
 			}
 		}
 	}
@@ -210,39 +221,108 @@ func (g *Gateway) queryOAuthOf(ctx context.Context, id string) (llm.QuotaOAuthSo
 	if e, err := converterOf(a); err == nil {
 		http1 = e.HTTP1
 	}
-	return src, t, g.loginClient(core.Endpoint{HTTP1Only: http1, Proxy: a.Proxy}), nil
+	return p.Quota, t, g.loginClient(core.Endpoint{HTTP1Only: http1, Proxy: a.Proxy}), nil
 }
 
-// QueryOAuthStart 为账号 id 生成阿里云 OAuth 授权地址（state、PKCE challenge、redirectURI 由管理接口给）。
-func (g *Gateway) QueryOAuthStart(ctx context.Context, id, state, challenge, redirectURI string) (string, error) {
-	src, t, _, err := g.queryOAuthOf(ctx, id)
+// QueryOAuthStart 开始账号 id 的 OAuth 查询凭据授权：回调方式返回授权地址；设备码方式向 OAuth 服务申请设备码。
+func (g *Gateway) QueryOAuthStart(ctx context.Context, id, state, challenge, redirectURI string) (admin.QueryOAuthStartResult, error) {
+	src, t, cl, err := g.queryOAuthOf(ctx, id)
 	if err != nil {
-		return "", err
+		return admin.QueryOAuthStartResult{}, err
 	}
-	u, ok := src.OAuthAuthorizeURL(t, state, challenge, redirectURI)
+	if ds, ok := src.(llm.QuotaDeviceOAuthSource); ok {
+		ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+		auth, err := ds.DeviceOAuthStart(ctx, cl, t, challenge)
+		if err != nil {
+			return admin.QueryOAuthStartResult{}, err
+		}
+		return admin.QueryOAuthStartResult{URL: auth.URL, Flow: "device", UserCode: auth.UserCode, Pending: auth.Pending, ExpiresAt: auth.ExpiresAt}, nil
+	}
+	rs, ok := src.(llm.QuotaOAuthSource)
 	if !ok {
-		return "", fmt.Errorf("账号 %s 这个入口不支持阿里云 OAuth 授权", id)
+		return admin.QueryOAuthStartResult{}, fmt.Errorf("账号 %s 的额度查询不支持 OAuth 授权", id)
 	}
-	return u, nil
+	u, ok := rs.OAuthAuthorizeURL(t, state, challenge, redirectURI)
+	if !ok {
+		return admin.QueryOAuthStartResult{}, fmt.Errorf("账号 %s 这个入口不支持 OAuth 授权", id)
+	}
+	return admin.QueryOAuthStartResult{URL: u}, nil
 }
 
-// QueryOAuthFinish 用回调 code + PKCE verifier 换阿里云 OAuth 查询凭据并保存。
+// QueryOAuthFinish 用回调 code + PKCE verifier 换 OAuth 查询凭据并保存。
+// 和额度查询/解除授权共用按号锁：锁里重新读账号，换完就保存，不会和“解除授权”交错把凭据又写回去。
 func (g *Gateway) QueryOAuthFinish(ctx context.Context, id, code, verifier, redirectURI string) error {
+	unlock, ok := g.probeLock(ctx, id)
+	if !ok {
+		return fmt.Errorf("账号 %s 正在查询额度，等待超时", id)
+	}
+	defer unlock()
 	src, t, cl, err := g.queryOAuthOf(ctx, id)
 	if err != nil {
 		return err
 	}
+	rs, ok := src.(llm.QuotaOAuthSource)
+	if !ok {
+		return fmt.Errorf("账号 %s 的额度查询不支持回调方式 OAuth 授权", id)
+	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	cred, err := src.ExchangeOAuthCode(ctx, cl, t, code, verifier, redirectURI)
+	cred, err := rs.ExchangeOAuthCode(ctx, cl, t, code, verifier, redirectURI)
 	if err != nil {
 		return err
 	}
 	return g.Store.SaveQueryOAuth(ctx, id, cred.OAuthRefreshToken, cred.OAuthAccessToken, cred.OAuthExpiresAt)
 }
 
-// QueryOAuthClear 清掉账号 id 的阿里云 OAuth 查询凭据。
+// QueryOAuthDevicePoll 轮询一次设备码 OAuth 查询凭据授权；授权完成时保存凭据。
+// 轮询和保存都在按号锁里（同 QueryOAuthFinish），保存后再放开锁立即查一次额度。
+func (g *Gateway) QueryOAuthDevicePoll(ctx context.Context, id, pending, verifier string) (bool, error) {
+	unlock, ok := g.probeLock(ctx, id)
+	if !ok {
+		return false, fmt.Errorf("账号 %s 正在查询额度，等待超时", id)
+	}
+	done, err := func() (bool, error) {
+		defer unlock()
+		src, t, cl, err := g.queryOAuthOf(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		ds, ok := src.(llm.QuotaDeviceOAuthSource)
+		if !ok {
+			return false, fmt.Errorf("账号 %s 的额度查询不支持设备码 OAuth 授权", id)
+		}
+		pctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+		cred, done, err := ds.DeviceOAuthPoll(pctx, cl, t, pending, verifier)
+		if err != nil || !done {
+			return done, err
+		}
+		return true, g.Store.SaveQueryOAuth(pctx, id, cred.OAuthRefreshToken, cred.OAuthAccessToken, cred.OAuthExpiresAt)
+	}()
+	if err != nil || !done {
+		return done, err
+	}
+	// 授权后马上查一次：MiniMax 的套餐等级和到期日就在这次 OAuth 查询里出来；失败不影响授权结果。
+	g.catchUp(g.Rosters.Current(ctx))
+	if res, perr := g.probeQuota(ctx, id); perr != nil {
+		g.log.Warn("OAuth 授权后立即查额度失败", "account", id, "err", perr)
+	} else if res.Error != "" {
+		g.log.Warn("OAuth 授权后立即查额度失败", "account", id, "err", res.Error)
+	}
+	return true, nil
+}
+
+// QueryOAuthClear 清掉账号 id 的 OAuth 查询凭据（阿里云、MiniMax 共用）；和额度查询共用按号锁，免得在途查询把刚清掉的套餐写回来。
 func (g *Gateway) QueryOAuthClear(ctx context.Context, id string) error {
+	if _, _, err := g.queryOAuthAccount(ctx, id); err != nil {
+		return err
+	}
+	unlock, ok := g.probeLock(ctx, id)
+	if !ok {
+		return fmt.Errorf("账号 %s 正在查询额度，等待超时", id)
+	}
+	defer unlock()
 	return g.Store.SaveQueryOAuth(ctx, id, "", "", time.Time{})
 }
 

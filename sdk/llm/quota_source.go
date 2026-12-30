@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"time"
@@ -45,8 +46,11 @@ type QuotaSupport struct {
 type QuotaReading struct {
 	Windows []QuotaWindow
 	Plan    string
-	// SubscriptionUntil 是上游给出的订阅到期时刻（API Key 订阅号，如有）；零值表示不知道。
+	// SubscriptionUntil 是上游给出的订阅到期时刻；零值表示不知道。
 	SubscriptionUntil time.Time
+	// SubscriptionUntilKnown 表示这次查询明确拿到了订阅到期信息（即使 SubscriptionUntil 为零也要清掉旧值）；
+	// 为假时（例可选接口失败）不动库里已有的订阅到期时刻。
+	SubscriptionUntilKnown bool
 	// Credential 是适配器刷新过的查询凭据（例 OAuth access token），调用方要写回存储；nil 表示没变。
 	Credential *QuotaCredential
 }
@@ -63,6 +67,28 @@ type QuotaOAuthSource interface {
 	OAuthAuthorizeURL(t QuotaTarget, state, challenge, redirectURI string) (string, bool)
 	// ExchangeOAuthCode 用回调里的 code 换查询凭据（OAuth refresh/access token）。
 	ExchangeOAuthCode(ctx context.Context, client *http.Client, t QuotaTarget, code, verifier, redirectURI string) (QuotaCredential, error)
+}
+
+// QuotaDeviceAuth 是设备码 OAuth 授权（RFC 8628）开始后给用户看的东西和待轮询的不透明状态。
+type QuotaDeviceAuth struct {
+	URL       string    // 用户要打开的授权地址
+	UserCode  string    // 用户码（授权页没预填时给用户看）
+	Pending   string    // 不透明字符串，调用方原样保存，轮询时传回
+	ExpiresAt time.Time // 上游设备码的过期时刻；零值表示用默认期限
+}
+
+// 设备码 OAuth 的两个终态错误（授权被拒绝、授权已过期/状态失效）；管理接口据此消费待授权的状态，不再回写。
+var (
+	ErrQuotaOAuthDenied  = errors.New("授权被拒绝")
+	ErrQuotaOAuthExpired = errors.New("授权已过期，请重新开始")
+)
+
+// QuotaDeviceOAuthSource 是支持设备码 OAuth 授权查询凭据的额度源（目前是 MiniMax Token Plan）。
+type QuotaDeviceOAuthSource interface {
+	// DeviceOAuthStart 向 OAuth 服务申请设备码和用户码（PKCE challenge 由调用方生成）。
+	DeviceOAuthStart(ctx context.Context, client *http.Client, t QuotaTarget, challenge string) (QuotaDeviceAuth, error)
+	// DeviceOAuthPoll 轮询一次令牌端点；还没授权时 done=false；授权完成返回查询凭据。
+	DeviceOAuthPoll(ctx context.Context, client *http.Client, t QuotaTarget, pending, verifier string) (cred QuotaCredential, done bool, err error)
 }
 
 // QuotaWindowKind 是额度窗口的语义类型，给 API 和网页展示用，不靠 43200 之类的分钟数猜。

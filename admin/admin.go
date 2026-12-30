@@ -55,10 +55,12 @@ type Deps struct {
 	// UsageCapability 是这个号能查什么：quota、balance 或 unsupported，第二项是缺什么/怎么做的提示；
 	// 第二个参数是这个号有没有授权查询凭据（账号状态里读，不用回调去查库）。组装根给 Gateway.UsageCapability。
 	UsageCapability func(a account.Account, queryCred bool) (string, string)
-	// QueryOAuthStart / QueryOAuthFinish / QueryOAuthClear 是阿里云 OAuth 查询凭据的授权流程（bailian Token Plan 查额度用）。
-	QueryOAuthStart  func(ctx context.Context, id, state, challenge, redirectURI string) (string, error)
-	QueryOAuthFinish func(ctx context.Context, id, code, verifier, redirectURI string) error
-	QueryOAuthClear  func(ctx context.Context, id string) error
+	// QueryOAuthStart / QueryOAuthFinish / QueryOAuthDevicePoll / QueryOAuthClear 是 OAuth 查询凭据的授权流程
+	// （百炼、MiniMax Token Plan 查套餐信息用）：回调方式用 start + finish，设备码方式用 start + 反复 poll。
+	QueryOAuthStart      func(ctx context.Context, id, state, challenge, redirectURI string) (QueryOAuthStartResult, error)
+	QueryOAuthFinish     func(ctx context.Context, id, code, verifier, redirectURI string) error
+	QueryOAuthDevicePoll func(ctx context.Context, id, pending, verifier string) (done bool, err error)
+	QueryOAuthClear      func(ctx context.Context, id string) error
 	// UseCard 在一个号上用一张重置卡（POST /api/accounts/{id}/use-card），只发一次、不重试。组装根给 app 的 Gateway.UseCard；
 	// nil 时这个接口回 404。号没有能用的卡、不能用卡时返回包着 ErrCardUnsupported 的错误。
 	UseCard func(ctx context.Context, id string) (CardResult, error)
