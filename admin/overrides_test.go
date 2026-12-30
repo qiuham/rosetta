@@ -28,13 +28,4 @@ func TestOverridesIgnoreInheritedBaseURL(t *testing.T) {
 	if got := overrides(s, cfg, types); len(got) != 0 {
 		t.Fatalf("和平台设置一样不该算自定义：%v", got)
 	}
-	// API Key 订阅号没查到上游套餐名时用产品预设名兜底。
-	s.Billing = account.BillingSubscription
-	if got := displayPlan(s, types); got != "百炼 Token Plan" {
-		t.Fatalf("套餐名兜底：%q", got)
-	}
-	s.Plan.Name = "Pro"
-	if got := displayPlan(s, types); got != "Pro" {
-		t.Fatalf("上游套餐名优先：%q", got)
-	}
 }

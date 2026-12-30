@@ -394,7 +394,8 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 		if len(ws) == 0 {
 			return fail(fmt.Errorf("百炼 Token Plan 没有返回额度窗口（可能是不限量或不是个人 Token Plan）"))
 		}
-		plan := aliReadPlan(raw)
+		// 套餐档位只认订阅接口返回的 specCode；查不到就不显示套餐名（不用通用 Token Plan 或预设名兜底）。
+		plan := ""
 		commodity := "sfm_tokenplansolo_public_cn"
 		if site.region != "cn-beijing" {
 			commodity = "sfm_tokenplansolo_public_intl"
@@ -402,12 +403,7 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 		if sub, serr := aliGateway(ctx, client, tok.token, site, aliSubscriptionAPI, map[string]any{
 			"queryInstanceInfoRequest": map[string]any{"commodityCode": commodity},
 		}); serr == nil {
-			if tier := aliReadTier(sub); tier != "" {
-				plan = tier
-			}
-		}
-		if plan == "" {
-			plan = "Token Plan"
+			plan = aliReadTier(sub)
 		}
 		return llm.QuotaReading{Windows: ws, Plan: plan, Credential: updated}, nil
 	}
@@ -561,16 +557,6 @@ func aliGateway(ctx context.Context, client *http.Client, token string, site ali
 }
 
 var aliWindowField = regexp.MustCompile(`^per(\d+)(Hour|Day|Week|Month)(Percentage|ResetTime)$`)
-
-// aliReadPlan 读控制台回复里的套餐名（planName 字段，没有时返回空，由调用方兜底）。
-func aliReadPlan(raw []byte) string {
-	var m map[string]any
-	if json.Unmarshal(raw, &m) != nil {
-		return ""
-	}
-	s, _ := m["planName"].(string)
-	return strings.TrimSpace(s)
-}
 
 // aliReadTier 读 Token Plan 订阅信息里的档位 specCode（lite/essential/standard/pro）转成显示名；读不到返回空。
 func aliReadTier(raw []byte) string {
