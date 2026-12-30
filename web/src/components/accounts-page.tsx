@@ -295,7 +295,21 @@ export function AccountsPage() {
 
       <TestDialog key={testing?.join(",") ?? ""} ids={testing} onOpenChange={(o) => { if (!o) setTesting(null) }} onDone={reload} />
       <SettingsDialog account={settingsAccount} tab={settings?.tab ?? "basic"} onTab={(tab) => setSettings((s) => s && { ...s, tab })}
-        onOpenChange={(o) => { if (!o) setSettings(null) }} onSaved={reload}
+        onOpenChange={(o) => { if (!o) setSettings(null) }}
+        onSaved={(newID) => {
+          if (newID && settings) {
+            const old = settings.id
+            setSettings(null)
+            setSelected((prev) => {
+              if (!prev.has(old)) return prev
+              const next = new Set(prev)
+              next.delete(old)
+              next.add(newID)
+              return next
+            })
+          }
+          reload()
+        }}
         onRelogin={(a) => { setSettings(null); setRound((n) => n + 1); setAdding({ relogin: { id: a.id, platform: a.platform } }) }} />
       <AddDialog key={`a${round}`} open={adding !== null} onOpenChange={(o) => { if (!o) setAdding(null) }} relogin={adding?.relogin}
         onChanged={changed} onView={(id) => { setQ(id); setView({ tab: "all", status: "all", auth: "all", billing: "all" }) }} />

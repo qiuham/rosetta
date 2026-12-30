@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"rosetta/store"
@@ -114,4 +115,89 @@ func (d *DB) ReorderRoutingRules(ctx context.Context, ids []int64) error {
 		}
 		return bump(ctx, tx)
 	})
+}
+
+// rewriteRoutingTargets 把路由规则里 type 为 typ 的目标 target_id 按 renames 换名；touch 为真时同时改 updated_at。
+func rewriteRoutingTargets(ctx context.Context, tx *sql.Tx, typ string, renames map[string]string, touch bool) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, stages FROM routing_rules`)
+	if err != nil {
+		return fmt.Errorf("读路由规则：%w", err)
+	}
+	type update struct {
+		id  int64
+		txt string
+	}
+	var updates []update
+	for rows.Next() {
+		var id int64
+		var stages string
+		if err := rows.Scan(&id, &stages); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("读路由规则：%w", err)
+		}
+		dec := json.NewDecoder(strings.NewReader(stages))
+		dec.UseNumber()
+		var list []map[string]any
+		if err := dec.Decode(&list); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("路由规则 %d 的 stages 读不懂：%w", id, err)
+		}
+		changed := false
+		for _, st := range list {
+			targets, _ := st["targets"].([]any)
+			kept := make([]any, 0, len(targets))
+			seen := map[string]bool{}
+			for _, t := range targets {
+				m, _ := t.(map[string]any)
+				if m != nil {
+					if m["type"] == typ {
+						if idv, ok := m["target_id"].(string); ok {
+							if nv, ok := renames[idv]; ok {
+								m["target_id"] = nv
+								changed = true
+							}
+						}
+					}
+					if typv, ok := m["type"].(string); ok {
+						if idv, ok := m["target_id"].(string); ok {
+							key := typv + "\x00" + idv
+							if seen[key] {
+								changed = true
+								continue
+							}
+							seen[key] = true
+						}
+					}
+				}
+				kept = append(kept, t)
+			}
+			if len(kept) != len(targets) {
+				st["targets"] = kept
+			}
+		}
+		if !changed {
+			continue
+		}
+		out, err := json.Marshal(list)
+		if err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("路由规则 %d 写不回去：%w", id, err)
+		}
+		updates = append(updates, update{id, string(out)})
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("读路由规则：%w", err)
+	}
+	_ = rows.Close()
+	for _, u := range updates {
+		if touch {
+			if _, err := tx.ExecContext(ctx, `UPDATE routing_rules SET stages = ?, updated_at = ? WHERE id = ?`, u.txt, nowMillis(), u.id); err != nil {
+				return fmt.Errorf("改路由规则 %d：%w", u.id, err)
+			}
+		} else if _, err := tx.ExecContext(ctx, `UPDATE routing_rules SET stages = ? WHERE id = ?`, u.txt, u.id); err != nil {
+			return fmt.Errorf("改路由规则 %d：%w", u.id, err)
+		}
+	}
+	return nil
 }

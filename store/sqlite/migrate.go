@@ -3,9 +3,9 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
-	"strings"
+
+	"rosetta/store"
 )
 
 // baseVersion 是下面 migrations 第一项的版本号。更早的表结构（按插件编号记号的）不在这里升级：
@@ -328,65 +328,5 @@ func migrateOne(ctx context.Context, db *sql.DB, version int, stmts string) erro
 // renameRoutingPlatforms 把路由规则里平台目标的旧平台名换成新名（第 33 版平台改名）。
 // 只改 type 是 platform 的目标，账号目标的名字不动。
 func renameRoutingPlatforms(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id, stages FROM routing_rules`)
-	if err != nil {
-		return fmt.Errorf("读路由规则：%w", err)
-	}
-	type update struct {
-		id  int64
-		txt string
-	}
-	var updates []update
-	renames := map[string]string{"bailian": "aliyun", "kimi": "moonshot", "zhipu": "zai"}
-	for rows.Next() {
-		var id int64
-		var stages string
-		if err := rows.Scan(&id, &stages); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("读路由规则：%w", err)
-		}
-		dec := json.NewDecoder(strings.NewReader(stages))
-		dec.UseNumber()
-		var list []map[string]any
-		if err := dec.Decode(&list); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("路由规则 %d 的 stages 读不懂：%w", id, err)
-		}
-		changed := false
-		for _, st := range list {
-			targets, _ := st["targets"].([]any)
-			for _, t := range targets {
-				m, _ := t.(map[string]any)
-				if m == nil || m["type"] != "platform" {
-					continue
-				}
-				if idv, ok := m["target_id"].(string); ok {
-					if nv, ok := renames[idv]; ok {
-						m["target_id"] = nv
-						changed = true
-					}
-				}
-			}
-		}
-		if !changed {
-			continue
-		}
-		out, err := json.Marshal(list)
-		if err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("路由规则 %d 写不回去：%w", id, err)
-		}
-		updates = append(updates, update{id, string(out)})
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return fmt.Errorf("读路由规则：%w", err)
-	}
-	_ = rows.Close()
-	for _, u := range updates {
-		if _, err := tx.ExecContext(ctx, `UPDATE routing_rules SET stages = ? WHERE id = ?`, u.txt, u.id); err != nil {
-			return fmt.Errorf("改路由规则 %d：%w", u.id, err)
-		}
-	}
-	return nil
+	return rewriteRoutingTargets(ctx, tx, store.RoutingPlatform, map[string]string{"bailian": "aliyun", "kimi": "moonshot", "zhipu": "zai"}, false)
 }

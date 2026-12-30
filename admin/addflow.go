@@ -25,6 +25,7 @@ type Problem struct {
 // 例：{"id":"ds01","platform":"deepseek","auth":"apikey","format":"claude","base_url":"https://api.deepseek.com/anthropic","proxy":"socks5://127.0.0.1:1080"}。
 type checkBody struct {
 	ID       string       `json:"id"`
+	NewID    *string      `json:"new_id"` // 查已有号的改动时，顺便查改名后的新名称；nil 表示不改名
 	Platform string       `json:"platform"`
 	Auth     account.Auth `json:"auth"` // 新号的认证方式：oauth（默认）或 apikey
 	accountSettingsBody
@@ -40,7 +41,7 @@ type checkResult struct {
 // 查已有的号时号不在回 404。
 func (a *Admin) check(w http.ResponseWriter, r *http.Request) {
 	var b checkBody
-	if !readBody(w, r, &b, `{"id", "platform", "auth", "proxy", …}`) {
+	if !readBody(w, r, &b, `{"id", "new_id", "platform", "auth", "proxy", …}`) {
 		return
 	}
 	var ps []Problem
@@ -50,7 +51,9 @@ func (a *Admin) check(w http.ResponseWriter, r *http.Request) {
 		b.apply(&x)
 		ps, err = a.d.CheckNew(r.Context(), x, b.Preset != nil)
 	} else {
-		ps, err = a.d.CheckChange(r.Context(), b.ID, b.change())
+		ch := b.change()
+		ch.RenameTo = b.NewID
+		ps, err = a.d.CheckChange(r.Context(), b.ID, ch)
 	}
 	if err != nil {
 		if isStoreError(err) {

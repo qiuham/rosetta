@@ -30,7 +30,7 @@ func openStore(dir string) (*config.Config, store.Store, error) {
 	return cfg, st, err
 }
 
-// accountCmd 是 rosetta account add|list|del|set。
+// accountCmd 是 rosetta account add|list|del|set|rename。
 func accountCmd(args []string) error {
 	if len(args) < 2 {
 		return errUsage
@@ -56,6 +56,18 @@ func accountCmd(args []string) error {
 		})
 	case "set":
 		return accountSet(args[1:])
+	case "rename":
+		if len(args) != 4 {
+			return errUsage
+		}
+		dir, from, to := args[1], args[2], args[3]
+		return withStore(dir, func(cfg *config.Config, st store.Store) error {
+			if err := app.UpdateAccount(context.Background(), st, cfg, from, store.AccountChange{RenameTo: &to}); err != nil {
+				return fmt.Errorf("改账号 %s 的名字：%w", from, err)
+			}
+			fmt.Printf("把账号 %s 改名为 %s（凭据、冷却、模型清单、用量、请求记录、路由规则一起改了）\n", from, to)
+			return nil
+		})
 	}
 	return errUsage
 }

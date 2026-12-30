@@ -163,7 +163,15 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 			return AddAccount(ctx, st, l.Current(), a, c, presetExplicit)
 		},
 		UpdateAccount: func(ctx context.Context, id string, ch store.AccountChange) error {
-			return UpdateAccount(ctx, st, l.Current(), id, ch)
+			if err := UpdateAccount(ctx, st, l.Current(), id, ch); err != nil {
+				return err
+			}
+			if ch.RenameTo != nil && *ch.RenameTo != id {
+				cat.RenameAccount(id, *ch.RenameTo)
+				g.Pool.RenameAccount(id, *ch.RenameTo)
+				g.renameProbe(id, *ch.RenameTo)
+			}
+			return nil
 		},
 		CheckNew: func(ctx context.Context, a store.Account, presetExplicit bool) ([]admin.Problem, error) {
 			return CheckNew(ctx, st, l.Current(), a, presetExplicit)

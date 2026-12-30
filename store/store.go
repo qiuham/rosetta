@@ -57,6 +57,9 @@ type Store interface {
 	// UpdateAccount 改号的设置（ch 里非 nil 的项；平台和认证方式不能改），修订号加一。账号没有时返回 ErrNotFound。
 	// 管理网页的“设置”和 rosetta account set 用它。
 	// 计费方式或产品预设变了时，同一个事务里删掉账号存下的额度快照和套餐名。
+	// RenameTo 不为 nil 且和 id 不同时在同一个事务里改名：账号、凭据、额度、冷却、模型清单、请求记录和路由规则里的账号目标
+	// 一起换到新名字；新名字已有返回 ErrExists。
+	// MaxConcurrency、Enabled 也在同一个事务里写：Enabled 为真是人工启用（一起清掉停用原因和冷却），为假是人工停用。
 	UpdateAccount(ctx context.Context, id string, ch AccountChange) error
 	// SetAccountIdentity 改账号层的身份覆盖（Account.Identity，整个换；nil 或空表示都用自动的值），修订号加一。
 	// 账号没有时返回 ErrNotFound。管理网页第 3 步的表单用它。
@@ -229,6 +232,9 @@ type AccountChange struct {
 	Options        *string
 	Headers        *map[string]string // 整个换；空映射表示没有
 	DisableCooling *bool
+	RenameTo       *string // 改成新名字（和 id 不同时生效）；所有引用跟着改
+	MaxConcurrency *int    // 并发上限（0 表示用配置的）；不能是负数
+	Enabled        *bool   // 人工启用（true，一起清掉停用原因和冷却）或人工停用（false）
 }
 
 // ReasonManualDisable 是人工停用（暂停，见 Account.Paused）时写的原因。

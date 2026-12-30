@@ -59,6 +59,26 @@ func TestPickRoundRobin(t *testing.T) {
 	}
 }
 
+// 改名：内存里的冷却跟着挪到新名字下，新名字照样在冷却。
+func TestRenameAccount(t *testing.T) {
+	c := newClock()
+	p := New(c.now)
+	p.Cool(Cooldown{Account: "a1", Gen: 2, Until: c.now().Add(time.Hour), Reason: ReasonWindowExhausted})
+	p.RenameAccount("a1", "b1")
+	act := p.Active()
+	if len(act) != 1 || act[0].Account != "b1" || act[0].Gen != 2 {
+		t.Fatalf("改名后的冷却：%+v", act)
+	}
+	as := accts("b1")
+	as[0].Gen = 2
+	if _, err := p.Pick(as, nil); !errors.As(err, new(*AllCoolingError)) {
+		t.Fatalf("新名字应还在冷却：%v", err)
+	}
+	if act := p.Active(); len(act) != 1 || act[0].Account != "b1" {
+		t.Fatalf("旧名字不该留着：%+v", act)
+	}
+}
+
 func TestPickErrors(t *testing.T) {
 	c := newClock()
 	p := New(c.now)

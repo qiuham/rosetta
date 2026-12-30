@@ -430,20 +430,22 @@ export type ImportAccount = { id: string; platform: string; credentials: string 
 
 /**
  * PATCH /api/accounts/{id} —— 管理员。已实现（和 rosetta account set 同一组函数）。只改写了的字段。
+ * id 写新名称表示改名（账号、凭据、用量、请求记录、路由规则里的账号目标一起改；新名字已有回 409）。
  * enabled=true 是手动启用：一起撤掉冷却、清掉停用原因；enabled=false 是人工停用。max_concurrency 写 0 表示用配置的。
  * 号的设置先和加号同一套检查，不过就一项都不改。平台、认证方式不能改（写了回 400）。
- * 成功 204。错误：400 并发是负数、设置不对；404 没有这个号。
+ * 成功 204。错误：400 并发是负数、名称或设置不对；404 没有这个号；409 新名字已有。
  */
-export type AccountUpdate = { enabled?: boolean } & AccountSettings
+export type AccountUpdate = { id?: string; enabled?: boolean } & AccountSettings
 
 /**
  * POST /api/accounts/check —— 管理员。11-26 step4-accounts-ui 加。当场查，不写库：
  *   - 写了 platform：查要新加的号（名字写法、名字已有、地址、格式、代理写法、请求头、号的设置），和加号同一套检查；
- *   - 没写 platform：查对已有的号 id 的改动，和 PATCH 同一套检查。号没有回 404。
+ *   - 没写 platform：查对已有的号 id 的改动，和 PATCH 同一套检查（写了 new_id 时顺便查改名后的名称）。号没有回 404。
  * 总回 200，问题按项放在 problems 里（field 同字段名：id、platform、base_url、format、proxy、headers、options、max_concurrency）。
  * 例：{"id":"ds01","platform":"deepseek","auth":"apikey","format":"claude","base_url":"https://api.deepseek.com/anthropic"}
+ * 例（改名）：{"id":"ds01","new_id":"ds02"}
  */
-export type AccountCheck = { id: string; platform?: string; auth?: AuthKind } & AccountSettings
+export type AccountCheck = { id: string; new_id?: string; platform?: string; auth?: AuthKind } & AccountSettings
 export type Problem = { field: string; message: string }
 export type CheckResult = { ok: boolean; problems: Problem[] }
 

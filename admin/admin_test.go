@@ -454,6 +454,91 @@ func TestUpdateAccountSettings(t *testing.T) {
 	}
 }
 
+// 账号改名（PATCH 写 id，check 写 new_id）：所有引用跟着改；重名、写法不对报错且不改；平台、认证方式照旧不能改。
+func TestRenameAccount(t *testing.T) {
+	e := newEnv(t, nil)
+	type checkRes struct {
+		OK       bool
+		Problems []struct {
+			Field   string `json:"field"`
+			Message string `json:"message"`
+		}
+	}
+	check := func(body string) checkRes {
+		t.Helper()
+		code, raw := e.do(http.MethodPost, "/api/accounts/check", e.admin, body)
+		if code != http.StatusOK {
+			t.Fatalf("check %s：%d %s", body, code, raw)
+		}
+		var r checkRes
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := check(`{"id":"cx01","new_id":"cx02"}`); r.OK || len(r.Problems) != 1 || r.Problems[0].Field != "id" || !strings.Contains(r.Problems[0].Message, "已存在") {
+		t.Fatalf("重名检查：%+v", r)
+	}
+	if r := check(`{"id":"cx01","new_id":"bad name"}`); r.OK || len(r.Problems) != 1 || r.Problems[0].Field != "id" {
+		t.Fatalf("写法检查：%+v", r)
+	}
+	if r := check(`{"id":"cx01","new_id":"cx01-new","note":"改名了"}`); !r.OK {
+		t.Fatalf("可以改的名字：%+v", r)
+	}
+	if code, b := e.do(http.MethodPatch, "/api/accounts/cx01", e.admin, `{"id":"cx01-new","note":"改名了"}`); code != http.StatusNoContent {
+		t.Fatalf("改名：%d %s", code, b)
+	}
+	var body struct{ Accounts []accountItem }
+	e.get("/api/accounts", &body)
+	if len(body.Accounts) != 2 || body.Accounts[0].ID != "cx01-new" || body.Accounts[0].Note != "改名了" ||
+		body.Accounts[0].Email != "cx01@example.invalid" || len(body.Accounts[0].Usage) != 1 {
+		t.Fatalf("改名后的账号：%+v", body.Accounts)
+	}
+	rs, err := e.st.Requests(context.Background(), store.RequestQuery{RequestFilter: store.RequestFilter{Account: "cx01-new"}, Limit: 10})
+	if err != nil || len(rs) == 0 {
+		t.Fatalf("请求记录要跟着改：%+v %v", rs, err)
+	}
+	if code, _ := e.do(http.MethodGet, "/api/accounts/cx01/models", e.admin, ""); code != http.StatusNotFound {
+		t.Fatalf("旧名字查模型应 404：%d", code)
+	}
+	if code, b := e.do(http.MethodPatch, "/api/accounts/cx01-new", e.admin, `{"id":"cx02"}`); code != http.StatusConflict {
+		t.Fatalf("改到已有名字应 409：%d %s", code, b)
+	}
+	if code, b := e.do(http.MethodPatch, "/api/accounts/cx01-new", e.admin, `{"id":"bad name"}`); code != http.StatusBadRequest || !strings.Contains(b, "名称") {
+		t.Fatalf("写法不对应 400：%d %s", code, b)
+	}
+	if code, _ := e.do(http.MethodPatch, "/api/accounts/cx01-new", e.admin, `{"id":"cx02"}`); code != http.StatusConflict {
+		t.Fatalf("再试重名：%d", code)
+	}
+	// 同一事务：并发上限不合法或重名时改名和别的项都不能落地。
+	if code, _ := e.do(http.MethodPatch, "/api/accounts/cx01-new", e.admin, `{"id":"cx01-bad","max_concurrency":-1}`); code != http.StatusBadRequest {
+		t.Fatalf("并发负数应 400：%d", code)
+	}
+	if code, _ := e.do(http.MethodPatch, "/api/accounts/cx01-new", e.admin, `{"id":"cx02","max_concurrency":9}`); code != http.StatusConflict {
+		t.Fatalf("改名重名应 409：%d", code)
+	}
+	e.get("/api/accounts", &body)
+	if a := body.Accounts[0]; a.ID != "cx01-new" {
+		t.Fatalf("失败不该改名：%+v", a)
+	}
+	// 改名和并发、启用一起写。
+	if code, b := e.do(http.MethodPatch, "/api/accounts/cx01-new", e.admin, `{"id":"cx01-moved","max_concurrency":3,"enabled":false}`); code != http.StatusNoContent {
+		t.Fatalf("改名并发一起写：%d %s", code, b)
+	}
+	var moved struct {
+		Accounts []struct {
+			ID             string
+			MaxConcurrency int `json:"max_concurrency"`
+			Enabled        bool
+			Paused         bool
+		}
+	}
+	e.get("/api/accounts", &moved)
+	if a := moved.Accounts[0]; a.ID != "cx01-moved" || a.MaxConcurrency != 3 || a.Enabled || !a.Paused {
+		t.Fatalf("改名并停用以后：%+v", a)
+	}
+}
+
 // 导入账号和删号：和 rosetta account add/del 同一组检查；错误里不带凭据内容。
 func TestImportAndDeleteAccount(t *testing.T) {
 	e := newEnv(t, nil)

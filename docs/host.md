@@ -1950,7 +1950,7 @@ rosetta key set <配置目录> <名字> --user <用户>
 | `GET /api/overview` | 号数、启用数、冷却中的号数；今天（北京时间 0 点起）的请求数和失败数；最近 24 小时按小时的请求数和失败数（24 段） |
 | `GET /api/accounts` | 账号、平台、认证方式、配置、状态、模型数、额度和并发上限 |
 | `POST /api/accounts` | 导入号：`{"id", "platform", "credentials": "<凭据 JSON 原文>", "note"?, "proxy"?, "base_url"?, "format"?, "options"?, "headers"?}`（api key 号写 `{"api_key": "…"}`），检查同 `rosetta account add`；成功 201 |
-| `PATCH /api/accounts/{id}` | 改号，同 `rosetta account set`：`{"enabled"?, "max_concurrency"?, "note"?, "proxy"?, "base_url"?, "format"?, "options"?, "headers"?}`；写 `platform`、`auth` 回 400（建号后不能改）；`enabled: true` 一起撤冷却、清停用原因；成功 204 |
+| `PATCH /api/accounts/{id}` | 改号，同 `rosetta account set`：`{"id"?, "enabled"?, "max_concurrency"?, "note"?, "proxy"?, "base_url"?, "format"?, "options"?, "headers"?}`；`id` 写新名称是改名（所有引用一起改，新名字已有回 409）；写 `platform`、`auth` 回 400（建号后不能改）；`enabled: true` 一起撤冷却、清停用原因；成功 204 |
 | `DELETE /api/accounts/{id}` | 删号，同 `rosetta account del`；成功 204 |
 | `POST /api/accounts/batch` | 批量：`{"ids": [...], "action": "enable" \| "disable" \| "delete"}`，和 PATCH、DELETE 同一组函数；一个号一个号地做，回 200 和每个号的结果 `{"results": [{"id", "ok", "error"?}]}`，没有的号只让它自己失败；action 不对、ids 为空回 400（照 sub2api 的 BatchDelete） |
 | `POST /api/accounts/import/preview` | 批量导入的预览（11-26 v2-import，暂定）：`{"platform"?, "sources": [{"name", "data": "<base64>"}], "names"?: {行的 key: 名字}, "skip"?: [行的 key]}`。认 rosetta 凭据（平台用 `platform`）、CPA 认证文件（`type` claude/codex/antigravity → anthropic/openai/google）、sub2api 导出（平台 + 类型认平台；API key 号 → anthropic 或 compatible），JSON 文件、zip、贴的 JSON 都行；回每行 `{"key", "format", "platform", "auth", "name", "email", "action": "add" \| "update" \| "skip" \| "fail", "account", "reason"?, "carried", "dropped", "renamed"}`，不写库 |

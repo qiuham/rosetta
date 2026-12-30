@@ -412,7 +412,21 @@ func (d *DB) SetAccountIdentity(ctx context.Context, id string, identity map[str
 
 // UpdateAccount 见 store.Store。
 func (d *DB) UpdateAccount(ctx context.Context, id string, ch store.AccountChange) error {
+	if ch.RenameTo != nil {
+		if err := store.CheckName("名称", *ch.RenameTo); err != nil {
+			return err
+		}
+	}
+	if ch.MaxConcurrency != nil && *ch.MaxConcurrency < 0 {
+		return fmt.Errorf("账号 %s 的并发上限不能是负数：%d", id, *ch.MaxConcurrency)
+	}
 	return d.inTx(ctx, func(tx *sql.Tx) error {
+		if ch.RenameTo != nil && *ch.RenameTo != id {
+			// 改父表 accounts.id 和子表外键在同一事务里做：把外键检查推迟到提交时，提交时两边已经一致。
+			if _, err := tx.ExecContext(ctx, `PRAGMA defer_foreign_keys = ON`); err != nil {
+				return err
+			}
+		}
 		if err := updateAccount(ctx, tx, id, ch); err != nil {
 			return err
 		}
@@ -422,6 +436,8 @@ func (d *DB) UpdateAccount(ctx context.Context, id string, ch store.AccountChang
 
 // updateAccount 在事务里改 ch 里非 nil 的项。一项都没有时只查号在不在。
 // 计费方式或产品预设变了，旧的额度快照和套餐名在同一个事务里删掉。
+// RenameTo 变化时把账号和所有引用（凭据、租约、冷却、模型清单、用量、点数、套餐、待完成的网页登录、请求记录、路由规则里的账号目标）
+// 一起换到新名字。
 func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountChange) error {
 	oldBilling, oldPreset := "", ""
 	snapshots := ch.Billing != nil || ch.Preset != nil
@@ -453,6 +469,18 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 	if ch.DisableCooling != nil {
 		add("disable_cooling", boolInt(*ch.DisableCooling))
 	}
+	if ch.MaxConcurrency != nil {
+		add("max_concurrency", *ch.MaxConcurrency)
+	}
+	if ch.Enabled != nil {
+		if *ch.Enabled {
+			add("enabled", 1)
+			add("disabled_reason", "")
+		} else {
+			add("enabled", 0)
+			add("disabled_reason", store.ReasonManualDisable)
+		}
+	}
 	if ch.Headers != nil {
 		h := []byte("{}")
 		if len(*ch.Headers) > 0 {
@@ -474,6 +502,11 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 	if err != nil {
 		return err
 	}
+	if ch.Enabled != nil && *ch.Enabled {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM cooldowns WHERE account = ?`, id); err != nil {
+			return err
+		}
+	}
 	if snapshots {
 		newBilling, newPreset := oldBilling, oldPreset
 		if ch.Billing != nil {
@@ -492,6 +525,28 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 			if _, err := tx.ExecContext(ctx, `UPDATE credentials SET query_oauth_refresh_token = '', query_oauth_access_token = '', query_oauth_expires_at = 0, subscription_until = 0, updated_at = ? WHERE account = ?`, nowMillis(), id); err != nil {
 				return err
 			}
+		}
+	}
+	if ch.RenameTo != nil && *ch.RenameTo != id {
+		to := *ch.RenameTo
+		res, err := tx.ExecContext(ctx, `UPDATE accounts SET id = ? WHERE id = ?`, to, id)
+		if isConstraint(err) {
+			return fmt.Errorf("账号 %s：%w", to, store.ErrExists)
+		}
+		if err = mustAffect(res, err); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
+			}
+			return err
+		}
+		for _, table := range []string{"credentials", "refresh_leases", "cooldowns", "account_models", "usage", "credits",
+			"plans", "oauth_logins", "requests"} {
+			if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET account = ? WHERE account = ?`, to, id); err != nil {
+				return err
+			}
+		}
+		if err := rewriteRoutingTargets(ctx, tx, store.RoutingAccount, map[string]string{id: to}, true); err != nil {
+			return err
 		}
 	}
 	return nil

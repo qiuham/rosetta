@@ -260,17 +260,18 @@ func (a *Admin) deleteAccount(w http.ResponseWriter, r *http.Request) {
 
 // updateAccountBody 是 PATCH /api/accounts/{id} 的正文；没写的不改。平台、认证方式建号后不能改，写了回 400。
 type updateAccountBody struct {
+	ID       *string `json:"id"`       // 新名称（改名）；不写不改
 	Enabled  *bool   `json:"enabled"`  // true 启用（一起撤冷却、清停用原因，store.EnableAccount）；false 人工停用
 	Platform *string `json:"platform"` // 不能改：写了回 400
 	Auth     *string `json:"auth"`     // 不能改：写了回 400
 	accountSettingsBody
 }
 
-// updateAccount 改号：启用、停用、并发上限、号的设置（备注、代理、地址、格式、号的设置、请求头）。
+// updateAccount 改号：启用、停用、改名、并发上限、号的设置（备注、代理、地址、格式、号的设置、请求头）。
 // 号的设置先和加号同一套检查（Deps.UpdateAccount），不过就一项都不改。
 func (a *Admin) updateAccount(w http.ResponseWriter, r *http.Request) {
 	var b updateAccountBody
-	if !readBody(w, r, &b, `{"enabled", "max_concurrency", "disable_cooling", "note", "proxy", "base_url", "format", "preset", "billing", "options", "headers"}`) {
+	if !readBody(w, r, &b, `{"id", "enabled", "max_concurrency", "disable_cooling", "note", "proxy", "base_url", "format", "preset", "billing", "options", "headers"}`) {
 		return
 	}
 	if b.Platform != nil || b.Auth != nil {
@@ -282,31 +283,15 @@ func (a *Admin) updateAccount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "并发数不能是负数")
 		return
 	}
-	if ch := b.change(); ch != (store.AccountChange{}) {
+	ch := b.change()
+	ch.RenameTo, ch.MaxConcurrency, ch.Enabled = b.ID, b.MaxConcurrency, b.Enabled
+	if ch != (store.AccountChange{}) {
 		if err := a.d.UpdateAccount(ctx, id, ch); err != nil {
 			if isStoreError(err) {
 				a.storeError(w, "保存账号 "+id, err)
 			} else {
 				writeError(w, http.StatusBadRequest, "保存账号 "+id+" 失败："+err.Error())
 			}
-			return
-		}
-	}
-	if b.MaxConcurrency != nil {
-		if err := a.d.Store.SetAccountMaxConcurrency(ctx, id, *b.MaxConcurrency); err != nil {
-			a.storeError(w, "保存账号 "+id, err)
-			return
-		}
-	}
-	if b.Enabled != nil {
-		var err error
-		if *b.Enabled {
-			err = store.EnableAccount(ctx, a.d.Store, id, a.d.Now())
-		} else {
-			err = a.d.Store.SetAccountEnabled(ctx, id, false, store.ReasonManualDisable)
-		}
-		if err != nil {
-			a.storeError(w, "保存账号 "+id, err)
 			return
 		}
 	}

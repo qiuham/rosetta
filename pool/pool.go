@@ -409,6 +409,36 @@ func (p *Pool) Active() []Cooldown {
 // Sync 离上次从存储重读冷却超过 1 秒时重读一次（别的工作进程定的、撤的冷却 1 秒内看到）。新核心每秒拼快照前调。
 func (p *Pool) Sync() { p.sync(p.now()) }
 
+// RenameAccount 把内存里号 from 的冷却和退避级数挪到 to 下（账号改名后网关调用；数据库里的行由 store.UpdateAccount 一起改）。
+// 没来得及挪的旧条目会在每秒从数据库重读冷却时清掉。
+func (p *Pool) RenameAccount(from, to string) {
+	p.persistMu.Lock()
+	defer p.persistMu.Unlock()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	move := func(k coolKey) coolKey { return coolKey{account: to, gen: k.gen, model: k.model} }
+	for k, c := range p.cool {
+		if k.account != from {
+			continue
+		}
+		delete(p.cool, k)
+		c.Account = to
+		p.cool[move(k)] = c
+	}
+	for k, v := range p.levels {
+		if k.account == from {
+			delete(p.levels, k)
+			p.levels[move(k)] = v
+		}
+	}
+	for k, v := range p.mod {
+		if k.account == from {
+			delete(p.mod, k)
+			p.mod[move(k)] = v
+		}
+	}
+}
+
 // Relieve 提前撤掉一个账号的全部冷却（账号级和按模型的）并清零它的退避级数；例：重新登录或人工启用后。
 // 存储里也一起删掉（ClearCooldowns）。没在冷却就什么都不做。
 func (p *Pool) Relieve(id string, gen uint64) {

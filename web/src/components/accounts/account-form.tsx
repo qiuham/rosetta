@@ -35,7 +35,7 @@ export function AccountField({ label, hint, problem, children, htmlFor, required
  * 号的设置表单（设计稿第一节第 3 步、第二节“设置”）：基本信息，加设置表单（同平台设置页的 OptionsForm：同一套分组和控件，
  * 对话框里目录收成顶上一排分组按钮）。加号和号的“设置”对话框用同一套；加号时设置表单收在“更多设置”里。
  * 上一层是平台设置（含默认值）：空着的项显示上一层的值（灰色），只把改了的写进号的设置。
- * 平台、认证方式建号后不能改（父组件显示），名字不能改；接口格式加号时在“认证方式”那一步选（多格式的平台），改号时在这里改。
+ * 平台、认证方式建号后不能改（父组件显示）；名字可以改（所有引用跟着改）；接口格式加号时在“认证方式”那一步选（多格式的平台），改号时在这里改。
  */
 export function AccountForm({ mode, type, detail, converter, draft, onDraft, problems }: {
   mode: "new" | "edit"
@@ -167,8 +167,8 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
   return (
     <div className="grid gap-4">
       <AccountField label="名称" required htmlFor="af-id" problem={problem("id")}
-        hint={edit ? "创建后不可修改" : "字母、数字、_ . -"}>
-        <Input id="af-id" autoComplete="off" spellCheck={false} disabled={edit} placeholder="ag01" value={draft.id} onChange={(e) => set("id", e.target.value)} />
+        hint={edit ? "改名后路由规则和请求记录里的账号名一起改" : "字母、数字、_ . -"}>
+        <Input id="af-id" autoComplete="off" spellCheck={false} placeholder="ag01" value={draft.id} onChange={(e) => set("id", e.target.value)} />
       </AccountField>
       <AccountField label="备注" htmlFor="af-note" problem={problem("note")}>
         <Input id="af-note" autoComplete="off" value={draft.note} onChange={(e) => set("note", e.target.value)} />

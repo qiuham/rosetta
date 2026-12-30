@@ -247,10 +247,25 @@ func CheckNew(ctx context.Context, st store.Store, cfg *config.Config, a store.A
 
 // prepareChange 把改动叠到号 id 上、推导预设和计费方式，做和写库前一样的检查（弄错的项按字段返回）。
 // 返回写库前的原号和归一化后的新号。
-func prepareChange(ctx context.Context, st store.Store, cfg *config.Config, id string, ch store.AccountChange) (store.Account, account.Account, []admin.Problem, error) {
+func prepareChange(ctx context.Context, st store.Store, cfg *config.Config, id string, ch store.AccountChange, checkRenameDup bool) (store.Account, account.Account, []admin.Problem, error) {
 	old, s, err := changed(ctx, st, id, ch)
 	if err != nil {
 		return old, account.Account{}, nil, err
+	}
+	var namePs []admin.Problem
+	if ch.RenameTo != nil && *ch.RenameTo != id {
+		to := *ch.RenameTo
+		if err := store.CheckName("名称", to); err != nil {
+			namePs = append(namePs, admin.Problem{Field: "id", Message: err.Error()})
+		} else if checkRenameDup {
+			accts, err := st.Accounts(ctx)
+			if err != nil {
+				return old, account.Account{}, nil, err
+			}
+			if slices.ContainsFunc(accts, func(x store.Account) bool { return x.ID == to }) {
+				namePs = append(namePs, admin.Problem{Field: "id", Message: "名称 " + to + " 已存在"})
+			}
+		}
 	}
 	a := s.Business()
 	// 只改预设、没写计费方式时，按新预设里匹配当前认证方式的默认计费方式推导，不拿旧 billing 硬套新预设；
@@ -274,14 +289,14 @@ func prepareChange(ctx context.Context, st store.Store, cfg *config.Config, id s
 	// 显式传了 preset（包括空串“不使用预设”）就不按地址自动补预设；没传时也只有原来预设和计费都空才补。
 	infer := ch.Preset == nil && a.Preset == "" && a.Billing == ""
 	if ps := normalizeAccount(&a, infer); len(ps) > 0 {
-		return old, a, ps, nil
+		return old, a, append(namePs, ps...), nil
 	}
-	return old, a, checkFields(cfg, resolved(cfg, a)), nil
+	return old, a, append(namePs, checkFields(cfg, resolved(cfg, a))...), nil
 }
 
 // CheckChange 查对号 id 的改动 ch（不写库），同 UpdateAccount 写库前的检查。号没有时返回 store.ErrNotFound。
 func CheckChange(ctx context.Context, st store.Store, cfg *config.Config, id string, ch store.AccountChange) ([]admin.Problem, error) {
-	_, _, ps, err := prepareChange(ctx, st, cfg, id, ch)
+	_, _, ps, err := prepareChange(ctx, st, cfg, id, ch, true)
 	if err != nil {
 		return nil, err
 	}
@@ -315,9 +330,17 @@ func AddAccount(ctx context.Context, st store.Store, cfg *config.Config, a store
 }
 
 // UpdateAccount 改号的设置（rosetta account set 和管理网页的“设置”用它）：先把改动叠到号现在的值上，
-// 和加号同一套检查（checkAccount），过了才写进数据库。号没有时返回 store.ErrNotFound。
+// 和加号同一套检查（checkAccount），过了才写进数据库。只改启用/停用、并发上限时不用查设置。号没有时返回 store.ErrNotFound。
 func UpdateAccount(ctx context.Context, st store.Store, cfg *config.Config, id string, ch store.AccountChange) error {
-	_, acct, ps, err := prepareChange(ctx, st, cfg, id, ch)
+	if ch.RenameTo != nil && *ch.RenameTo == id {
+		ch.RenameTo = nil
+	}
+	settingsChanged := ch.Note != nil || ch.Proxy != nil || ch.BaseURL != nil || ch.Format != nil || ch.Preset != nil ||
+		ch.Billing != nil || ch.Options != nil || ch.Headers != nil || ch.DisableCooling != nil || ch.RenameTo != nil
+	if !settingsChanged {
+		return st.UpdateAccount(ctx, id, ch)
+	}
+	_, acct, ps, err := prepareChange(ctx, st, cfg, id, ch, false)
 	if err != nil {
 		return err
 	}

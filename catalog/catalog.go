@@ -146,6 +146,31 @@ func (c *Catalog) AccountModels(a account.Account) (slugs []string, at time.Time
 	return slugs, st.FetchedAt
 }
 
+// RenameAccount 把内存里号 from 的清单挪到名字 to 下（账号改名后网关调用；数据库里的行由 store.UpdateAccount 一起改）。
+// 没拉过清单的号不用管；别的进程改的名由自动补拉兜底。
+func (c *Catalog) RenameAccount(from, to string) {
+	for _, u := range c.plats {
+		u.mu.Lock()
+		if a, ok := u.accounts[from]; ok {
+			delete(u.accounts, from)
+			u.accounts[to] = a
+			if b, ok := u.retry[from]; ok {
+				delete(u.retry, from)
+				u.retry[to] = b
+			}
+			u.slugs = union(u.accounts)
+			u.mu.Unlock()
+			c.gen.Add(1)
+			continue
+		}
+		if _, ok := u.retry[from]; ok {
+			u.retry[to] = u.retry[from]
+			delete(u.retry, from)
+		}
+		u.mu.Unlock()
+	}
+}
+
 // accountsOf 是平台 name 当前启用的号，按加入的先后。
 func (c *Catalog) accountsOf(name string) []account.Account {
 	var out []account.Account

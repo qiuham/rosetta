@@ -146,6 +146,24 @@ func TestSyncModels(t *testing.T) {
 	}
 }
 
+// 改名：内存里号自己的清单挪到新名字下，并集不变。
+func TestRenameAccount(t *testing.T) {
+	c, _ := newTwoAccounts(t)
+	if _, err := c.Sync(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	c.RenameAccount("cx02", "cx02-new")
+	if ms, at := c.AccountModels(account.Account{ID: "cx02-new", Platform: "openai"}); strings.Join(ms, ",") != "gpt-6.2-sol,codex-auto-review" || at.IsZero() {
+		t.Fatalf("改名后的清单：%v %v", ms, at)
+	}
+	if ms, at := c.AccountModels(account.Account{ID: "cx02", Platform: "openai"}); ms != nil || !at.IsZero() {
+		t.Fatalf("旧名字不该还有清单：%v %v", ms, at)
+	}
+	if !slices.Contains(models(c, "openai"), "gpt-6.2-sol") {
+		t.Fatalf("并集不该丢：%v", models(c, "openai"))
+	}
+}
+
 // 某个号拉失败保留上次的清单；点名不存在的平台报错。
 func TestSyncFailures(t *testing.T) {
 	c, s := newTwoAccounts(t)

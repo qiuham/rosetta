@@ -28,6 +28,7 @@ func Run(t *testing.T, open Open) {
 	}{
 		{"账号和凭据", accounts},
 		{"号的设置", accountSettings},
+		{"账号改名", accountRename},
 		{"删号连带删", deleteCascades},
 		{"凭据改写", credentials},
 		{"项目编号和令牌分开写", projectAndTokens},
@@ -131,6 +132,102 @@ func accountSettings(t *testing.T, s store.Store) {
 	must(t, err)
 	if len(as) != 1 || as[0].Gen == want.Gen {
 		t.Fatalf("即便创建时间相同，删号重建也要换世代：%+v", as)
+	}
+}
+
+// accountRename：改名在一个事务里把账号和全部引用（凭据、冷却、模型清单、用量、点数、套餐、待完成的网页登录、
+// 请求记录、路由规则里的账号目标）换到新名字；平台目标不动；重名、写法不对报错且不改任何东西。
+func accountRename(t *testing.T, s store.Store) {
+	add(t, s, "old", "up-a")
+	add(t, s, "other", "up-b")
+	var genOld uint64
+	as, err := s.Accounts(ctx)
+	must(t, err)
+	for _, a := range as {
+		if a.ID == "old" {
+			genOld = a.Gen
+		}
+	}
+	must(t, s.SaveCooldown(ctx, store.Cooldown{Account: "old", Gen: genOld, Model: "", Until: at.Add(time.Hour), Reason: "window_exhausted", Rule: "r", Level: 1}))
+	must(t, s.SaveAccountModels(ctx, store.AccountModels{Account: "old", Models: json.RawMessage(`[{"slug":"m1"}]`), FetchedAt: at}))
+	must(t, s.SaveUsage(ctx, []store.Usage{{Gen: genOld, Account: "old", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10}, SeenAt: at}}))
+	must(t, s.SaveCredits(ctx, []store.Credits{{Account: "old", Balance: 2, HasBalance: true, BalanceAt: at}}))
+	must(t, s.SavePlans(ctx, []store.Plan{{Account: "old", Gen: genOld, Name: "Pro", SeenAt: at}}))
+	must(t, s.AddRequests(ctx, []store.RequestRecord{{At: at, RequestID: "r1", Account: "old", Status: 200},
+		{At: at, RequestID: "r2", Account: "other", Status: 200}}))
+	must(t, s.SaveOAuthLogin(ctx, store.OAuthLogin{State: "st-rename", Platform: "p-a", Account: "old", User: "boss",
+		CreatedAt: at, ExpiresAt: at.Add(10 * time.Minute)}, at))
+	rule := &store.RoutingRule{Pattern: "*", Enabled: true, Stages: []store.RoutingStage{{Targets: []store.RoutingTarget{
+		{Type: store.RoutingAccount, TargetID: "old", Weight: 1}, {Type: store.RoutingPlatform, TargetID: "old", Weight: 1}}}}}
+	must(t, s.SaveRoutingRule(ctx, rule))
+	dup := &store.RoutingRule{Pattern: "dup", Stages: []store.RoutingStage{{Targets: []store.RoutingTarget{
+		{Type: store.RoutingAccount, TargetID: "old", Weight: 1}, {Type: store.RoutingAccount, TargetID: "renamed", Weight: 2}}}}}
+	must(t, s.SaveRoutingRule(ctx, dup))
+	rev, _ := s.Revision(ctx)
+	to := "renamed"
+	must(t, s.UpdateAccount(ctx, "old", store.AccountChange{RenameTo: &to}))
+	if now, _ := s.Revision(ctx); now != rev+1 {
+		t.Fatalf("改名修订号加一：%d → %d", rev, now)
+	}
+	as, err = s.Accounts(ctx)
+	must(t, err)
+	if len(as) != 2 || as[0].ID != "renamed" || as[0].Gen != genOld {
+		t.Fatalf("改名后的账号：%+v", as)
+	}
+	if _, err := s.Credential(ctx, "old"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("旧名字的凭据应没有：%v", err)
+	}
+	if c, err := s.Credential(ctx, "renamed"); err != nil || c.AccessToken != "test-access-old" {
+		t.Fatalf("新名字的凭据：%+v %v", c, err)
+	}
+	if cs, _ := s.Cooldowns(ctx, at); len(cs) != 1 || cs[0].Account != "renamed" {
+		t.Fatalf("冷却跟着改：%+v", cs)
+	}
+	if ms, _ := s.AccountModels(ctx); len(ms) != 1 || ms[0].Account != "renamed" {
+		t.Fatalf("模型清单跟着改：%+v", ms)
+	}
+	if us, _ := s.Usage(ctx); len(us) != 1 || us[0].Account != "renamed" {
+		t.Fatalf("用量跟着改：%+v", us)
+	}
+	if got, want := creditsText(t, s), "renamed [] 0 2"; got != want {
+		t.Fatalf("点数跟着改：%s，要 %s", got, want)
+	}
+	if ps, _ := s.Plans(ctx); len(ps) != 1 || ps[0].Account != "renamed" {
+		t.Fatalf("套餐跟着改：%+v", ps)
+	}
+	rs, err := s.Requests(ctx, store.RequestQuery{RequestFilter: store.RequestFilter{Account: "renamed"}, Limit: 10})
+	must(t, err)
+	if len(rs) != 1 || rs[0].RequestID != "r1" {
+		t.Fatalf("请求记录跟着改：%+v", rs)
+	}
+	if rs, _ := s.Requests(ctx, store.RequestQuery{RequestFilter: store.RequestFilter{Account: "old"}, Limit: 10}); len(rs) != 0 {
+		t.Fatalf("旧名字的请求记录应没有：%+v", rs)
+	}
+	if l, forbidden, err := s.TakeOAuthLogin(ctx, "st-rename", "boss", at.Add(time.Second)); err != nil || forbidden || l == nil || l.Account != "renamed" {
+		t.Fatalf("待完成的网页登录跟着改：%+v %v %v", l, forbidden, err)
+	}
+	rules, err := s.RoutingRules(ctx)
+	must(t, err)
+	if len(rules) != 2 || rules[0].Stages[0].Targets[0].TargetID != "renamed" || rules[0].Stages[0].Targets[1].TargetID != "old" {
+		t.Fatalf("路由规则只改账号目标：%+v", rules)
+	}
+	if ts := rules[1].Stages[0].Targets; len(ts) != 1 || ts[0].TargetID != "renamed" {
+		t.Fatalf("改名后同阶段重复的账号目标要去重：%+v", ts)
+	}
+	// 重名、写法不对报错且不改任何东西、不加修订号。
+	rev, _ = s.Revision(ctx)
+	if err := s.UpdateAccount(ctx, "renamed", store.AccountChange{RenameTo: ptr("other")}); !errors.Is(err, store.ErrExists) {
+		t.Fatalf("改到已有名字应返回 ErrExists：%v", err)
+	}
+	if err := s.UpdateAccount(ctx, "renamed", store.AccountChange{RenameTo: ptr("bad name")}); err == nil {
+		t.Fatal("写法不对应报错")
+	}
+	if now, _ := s.Revision(ctx); now != rev {
+		t.Fatalf("失败的不加修订号：%d → %d", rev, now)
+	}
+	as, _ = s.Accounts(ctx)
+	if len(as) != 2 || as[0].ID != "renamed" || as[1].ID != "other" {
+		t.Fatalf("失败不该改名：%+v", as)
 	}
 }
 
@@ -1270,3 +1367,5 @@ func clearCooldowns(t *testing.T, s store.Store) {
 	}
 	must(t, s.ClearCooldowns(ctx, "not-there", 0))
 }
+
+func ptr(s string) *string { return &s }

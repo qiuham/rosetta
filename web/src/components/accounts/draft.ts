@@ -1,5 +1,5 @@
 import { optionsText, same, type Layer } from "@/components/options-form"
-import type { Account, AccountSettings, BillingKind, Problem, TypeItem } from "@/api/client"
+import type { Account, AccountSettings, AccountUpdate, BillingKind, Problem, TypeItem } from "@/api/client"
 
 /**
  * 号的设置表单的草稿（加号第 3 步、号的“设置”对话框共用）。数字先存成文字，保存时再换。
@@ -66,9 +66,10 @@ export function settingsOf(d: AccountDraft): AccountSettings {
 }
 
 /** 一项改动：给“保存前显示差异”用。 */
-export type Change = { field: keyof AccountSettings; label: string; before: string; after: string }
+export type Change = { field: "id" | keyof AccountSettings; label: string; before: string; after: string }
 
-const labels: Record<keyof AccountSettings, string> = {
+const labels: Record<"id" | keyof AccountSettings, string> = {
+  id: "名称",
   note: "备注", proxy: "代理", base_url: "地址", format: "接口格式", preset: "产品预设", billing: "计费方式",
   max_concurrency: "并发数", disable_cooling: "关闭冷却", headers: "请求头", options: "更多设置",
 }
@@ -81,12 +82,18 @@ const show = (v: unknown) => {
 }
 
 /** 号 a 改成草稿 d 要改哪几项：只列改了的，PATCH 也只发这几项（同 rosetta account set）。 */
-export function changesOf(a: Account, d: AccountDraft): { patch: AccountSettings; changes: Change[] } {
+export function changesOf(a: Account, d: AccountDraft): { patch: AccountUpdate; changes: Change[] } {
   const before = settingsOf(draftOf(a))
   const after = settingsOf(d)
-  const patch: AccountSettings = {}
+  const patch: AccountUpdate = {}
   const changes: Change[] = []
-  for (const k of Object.keys(labels) as (keyof AccountSettings)[]) {
+  const id = d.id.trim()
+  if (id !== a.id) {
+    patch.id = id
+    changes.push({ field: "id", label: labels.id, before: a.id, after: id })
+  }
+  for (const k of Object.keys(labels) as ("id" | keyof AccountSettings)[]) {
+    if (k === "id") continue
     let b: unknown = before[k]
     let x: unknown = after[k]
     if (k === "options") {

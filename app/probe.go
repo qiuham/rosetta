@@ -49,6 +49,18 @@ func (g *Gateway) probed(id string, at time.Time) {
 	}
 }
 
+// renameProbe 把号 from 最近一次探测的时刻挪到 to（账号改名后网关调用）。
+func (g *Gateway) renameProbe(from, to string) {
+	g.probes.mu.Lock()
+	defer g.probes.mu.Unlock()
+	if at, ok := g.probes.at[from]; ok {
+		delete(g.probes.at, from)
+		if prev, exists := g.probes.at[to]; !exists || at.After(prev) {
+			g.probes.at[to] = at
+		}
+	}
+}
+
 // LastProbe 是号 id 最近一次额度探测的时刻；这个进程里没探测过时返回 false。
 func (g *Gateway) LastProbe(id string) (time.Time, bool) {
 	g.probes.mu.Lock()

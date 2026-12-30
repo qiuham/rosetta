@@ -91,6 +91,8 @@ func usage() {
   rosetta account del <配置目录> <名字>
   rosetta account set <配置目录> <名字> [--enabled true|false] [--max-concurrency <数>] [号的设置，同 add]
                                    （启用时一起撤冷却；并发上限 0 表示用 limits.max_concurrency；平台、认证方式不能改）
+  rosetta account rename <配置目录> <名字> <新名字>
+                                   （改名；凭据、用量、请求记录、路由规则里的账号目标一起改）
   rosetta user add <配置目录> <名字> [--admin] [--note 说明]   （--admin 要输两次密码，能登录管理网页）
   rosetta user set <配置目录> <名字> [--admin true|false] [--enabled true|false] [--note 说明]
   rosetta user passwd <配置目录> <名字>

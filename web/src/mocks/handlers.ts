@@ -494,9 +494,21 @@ const impl: Record<EndpointKey, Impl> = {
     if (!a) return fail(404, "账号不存在")
     const b = (await body<C.AccountUpdate>(c)) ?? {}
     if (b.max_concurrency !== undefined && b.max_concurrency < 0) return fail(400, "max_concurrency 不能是负数")
+    const oldId = a.id
+    if (b.id !== undefined && b.id !== oldId) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(b.id)) return fail(400, `保存账号 ${oldId} 失败：名称 "${b.id}" 须以字母或数字开头，只能包含字母、数字、_ . -`)
+      if (accounts.some((x) => x.id === b.id)) return fail(409, `保存账号 ${oldId} 失败：账号 ${b.id}：已存在`)
+      a.id = b.id
+      const moved = settings.get(oldId)
+      if (moved) {
+        settings.delete(oldId)
+        settings.set(b.id, moved)
+      }
+      for (const r of requests) if (r.account === oldId) r.account = b.id
+    }
     if (b.enabled !== undefined) setEnabled(a, b.enabled)
     if (b.max_concurrency !== undefined) a.maxConcurrency = b.max_concurrency
-    const { enabled: _e, max_concurrency: _m, ...rest } = b
+    const { id: _id, enabled: _e, max_concurrency: _m, ...rest } = b
     settings.set(a.id, { ...settings.get(a.id), ...rest })
     return noContent()
   },
@@ -571,6 +583,10 @@ const impl: Record<EndpointKey, Impl> = {
         if (!b.base_url?.trim() && !defaultBase) problems.push({ field: "base_url", message: "请填写地址" })
       }
     } else if (!accounts.some((a) => a.id === b.id)) return fail(404, `检查账号 ${b.id} 失败：账号 ${b.id} 不存在`)
+    else if (b.new_id !== undefined && b.new_id !== b.id) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(b.new_id)) problems.push({ field: "id", message: `名称 "${b.new_id}" 须以字母或数字开头，只能包含字母、数字、_ . -` })
+      else if (accounts.some((a) => a.id === b.new_id)) problems.push({ field: "id", message: `名称 ${b.new_id} 已存在` })
+    }
     if (b.proxy && !/^(https?|socks5h?):\/\/./.test(b.proxy)) problems.push({ field: "proxy", message: `代理 "${b.proxy}" 写法不对：要写 http://主机:端口、https://…、socks5://… 或 socks5h://…` })
     const options = parseSettings(b.options)
     if (b.options?.trim() && !options) problems.push({ field: "options", message: "设置：模拟数据只支持 JSON" })

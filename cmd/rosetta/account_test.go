@@ -285,6 +285,33 @@ func TestAccountSetMaxConcurrency(t *testing.T) {
 	}
 }
 
+// account rename：改名后名字、凭据都跟着改；重名、写法不对、没有的号报错。
+func TestAccountRename(t *testing.T) {
+	dir := newConfDir(t)
+	addAccount(t, dir, "cx01")
+	addAccount(t, dir, "cx02")
+	st := openDB(t, dir)
+	ctx := context.Background()
+	if out := capture(t, func() error { return accountCmd([]string{"rename", dir, "cx01", "cx01-new"}) }); !strings.Contains(out, "改名为 cx01-new") {
+		t.Fatalf("输出：%s", out)
+	}
+	if as, _ := st.Accounts(ctx); len(as) != 2 || as[0].ID != "cx01-new" {
+		t.Fatalf("改名后：%+v", as)
+	}
+	if c, err := st.Credential(ctx, "cx01-new"); err != nil || c.RefreshToken != "test-refresh-cx01" {
+		t.Fatalf("凭据：%+v %v", c, err)
+	}
+	if err := accountCmd([]string{"rename", dir, "cx01-new", "cx02"}); err == nil || !strings.Contains(err.Error(), "已存在") {
+		t.Fatalf("重名：%v", err)
+	}
+	if err := accountCmd([]string{"rename", dir, "cx01-new", "bad name"}); err == nil || !strings.Contains(err.Error(), "名称") {
+		t.Fatalf("写法不对：%v", err)
+	}
+	if err := accountCmd([]string{"rename", dir, "cx09", "cx09-new"}); err == nil || !strings.Contains(err.Error(), "不存在") {
+		t.Fatalf("没有的号：%v", err)
+	}
+}
+
 // account set --enabled：停用写“人工停用”，list 显示原因；启用清掉原因、撤掉冷却（被上游停用的号人工确认后用）。
 func TestAccountSetEnabled(t *testing.T) {
 	dir := newConfDir(t)

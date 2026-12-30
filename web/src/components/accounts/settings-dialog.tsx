@@ -17,7 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AccountForm } from "@/components/accounts/account-form"
 import { ChangeList, changedItems, fillOriginals, inheritedOf, pruneLayer, type JSONSchema, type Layer } from "@/components/options-form"
 import { changesOf, draftOf, type AccountDraft, type Change } from "@/components/accounts/draft"
-import { api, type Account, type AccountSettings, type OAuthStarted, type Problem } from "@/api/client"
+import { api, type Account, type AccountUpdate, type OAuthStarted, type Problem } from "@/api/client"
 import { converterOf, usePlatformDetail } from "@/components/accounts/platform"
 import { formatLabel, platformDoc, platformLabel, presetNeedsQueryCredential } from "@/lib/vendor"
 import { href } from "@/lib/router"
@@ -144,12 +144,12 @@ function QueryOAuthSection({ account: a, onSaved }: { account: Account; onSaved:
  * 保存：先查（POST /accounts/check，和 PATCH 同一套检查），不过就不写；过了显示改了哪几项（改前、改后），确认后才 PATCH，
  * 只发改了的项。
  */
-function SettingsTab({ account: a, onSaved, onLeave }: { account: Account; onSaved: () => void; onLeave: () => void }) {
+function SettingsTab({ account: a, onSaved, onLeave }: { account: Account; onSaved: (newID?: string) => void; onLeave: () => void }) {
   const guard = useGuard()
   const { detail, error: detailError, retry } = usePlatformDetail(a.platform)
   const [draft, setDraft] = React.useState<AccountDraft>(() => draftOf(a))
   const [problems, setProblems] = React.useState<Problem[]>([])
-  const [confirm, setConfirm] = React.useState<{ patch: AccountSettings; changes: Change[]; removed: string[] } | null>(null)
+  const [confirm, setConfirm] = React.useState<{ patch: AccountUpdate; changes: Change[]; removed: string[] } | null>(null)
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState("")
   const type = platformDoc(a.platform)
@@ -171,7 +171,8 @@ function SettingsTab({ account: a, onSaved, onLeave }: { account: Account; onSav
     }
     setBusy(true)
     try {
-      const r = await guard(() => api.checkAccount({ id: a.id, ...d.patch }))
+      const { id: newId, ...settings } = d.patch
+      const r = await guard(() => api.checkAccount({ id: a.id, ...(newId !== undefined ? { new_id: newId } : {}), ...settings }))
       setProblems(r.problems)
       if (r.ok) {
         const newProps = (converter?.schema as JSONSchema | undefined)?.properties ?? {}
@@ -192,7 +193,7 @@ function SettingsTab({ account: a, onSaved, onLeave }: { account: Account; onSav
       await guard(() => api.updateAccount(a.id, confirm.patch))
       toast.success("已保存")
       setConfirm(null)
-      onSaved()
+      onSaved(confirm.patch.id)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -239,7 +240,7 @@ function SettingsTab({ account: a, onSaved, onLeave }: { account: Account; onSav
         <dt className="text-muted-foreground">认证方式</dt><dd><AuthTag auth={a.auth} /></dd>
         <dt className="text-muted-foreground">计费方式</dt><dd><BillingTag billing={a.billing} /></dd>
       </dl>
-      {presetNeedsQueryCredential(a.platform, a.preset) ? <QueryOAuthSection account={a} onSaved={onSaved} /> : null}
+      {presetNeedsQueryCredential(a.platform, a.preset) ? <QueryOAuthSection account={a} onSaved={() => onSaved()} /> : null}
       <AccountForm mode="edit" type={type} detail={detail} converter={converter} draft={draft} onDraft={(d) => { setDraft(d); setProblems([]) }}
         problems={problems} />
       {error ? <p className="text-sm break-words text-destructive">{error}</p> : null}
@@ -340,7 +341,7 @@ export function SettingsDialog({ account, tab, onTab, onOpenChange, onSaved, onR
   tab: SettingsTab
   onTab: (t: SettingsTab) => void
   onOpenChange: (open: boolean) => void
-  onSaved: () => void
+  onSaved: (newID?: string) => void
   onRelogin: (a: Account) => void
 }) {
   return (
