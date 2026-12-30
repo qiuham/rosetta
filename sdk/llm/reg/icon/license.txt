@@ -2,7 +2,7 @@
 
 *.svg 拷自 CPA 管理网页（Cli-Proxy-API-Management-Center，src/assets/icons/，MIT 许可，Copyright (c) 2026 Router-For.ME），
 它们原出自 LobeHub 的 lobe-icons（MIT 许可，Copyright (c) 2023 LobeHub）。
-minimax.svg、zai.svg、moonshot.svg、alibabacloud.svg 直接取自 lobe-icons 的图标（同一 MIT 许可）；moonshot.svg、zai.svg 里的 currentColor 换成了各自平台的品牌色。
+minimax.svg、zai.svg、moonshot.svg、alibabacloud.svg 直接取自 lobe-icons 的图标（同一 MIT 许可）；moonshot.svg、zai.svg 是黑色版本，*_dark.svg 是深色主题用的白色版本（原图 currentColor）。
 各图标里的品牌标志归各自公司所有，这里只用来标出是哪个平台、哪个客户端。
 
 MIT License

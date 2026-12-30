@@ -20,8 +20,12 @@ var (
 	MiniMax string
 	//go:embed zai.svg
 	Zai string
+	//go:embed zai_dark.svg
+	ZaiDark string
 	//go:embed moonshot.svg
 	Moonshot string
+	//go:embed moonshot_dark.svg
+	MoonshotDark string
 	//go:embed alibabacloud.svg
 	AlibabaCloud string
 )

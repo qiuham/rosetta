@@ -37,7 +37,7 @@ const (
 )
 
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。
-var Platform = reg.Platform{Name: PlatformName, Title: "Moonshot", Order: 40, Icon: icon.Moonshot, Color: "#1783ff",
+var Platform = reg.Platform{Name: PlatformName, Title: "Moonshot", Order: 40, Icon: icon.Moonshot, IconDark: icon.MoonshotDark, Color: "#1783ff",
 	Presets: []reg.Preset{
 		{ID: "kimi_code", Title: "Kimi Code", Description: "Kimi Code 订阅套餐（api.kimi.com/coding）",
 			Modes:       []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingSubscription}},
