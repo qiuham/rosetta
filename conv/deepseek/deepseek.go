@@ -40,7 +40,14 @@ const (
 )
 
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。
-var Platform = reg.Platform{Name: PlatformName, Title: "DeepSeek", Order: 10, Icon: icon.DeepSeek, Color: "#4d6bfe"}
+var Platform = reg.Platform{Name: PlatformName, Title: "DeepSeek", Order: 10, Icon: icon.DeepSeek, Color: "#4d6bfe",
+	Presets: []reg.Preset{
+		{ID: "deepseek_api", Title: "DeepSeek API", Description: "DeepSeek 官方 API Key，按量计费",
+			Modes:       []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingMetered}},
+			BaseURLs:    map[string]string{"claude": anthropicURL, "chat": openaiURL, "responses": openaiURL},
+			UsageDriver: "balance_api"},
+	},
+}
 
 // ClaudeOptions 是 deepseek-claude 的选项：claude 格式的通用上游的选项，加余额查询。
 type ClaudeOptions struct {

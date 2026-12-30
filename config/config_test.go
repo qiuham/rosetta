@@ -324,7 +324,7 @@ func TestCheckNames(t *testing.T) {
 		{"anthropic: {count_tokens: local}", ""},
 		{"openai: {count_tokens: upstream}", "platforms：openai 的 count_tokens 写了 upstream，只有吃 claude 格式的平台能转发"},
 		{"openai: {count_tokens: remote}", "platforms：openai 的 count_tokens 要写 local 或 upstream"},
-		{"kimi: {}", "platforms：平台 kimi 不在本程序里（有 anthropic、compatible、google、openai）"},
+		{"mystery: {}", "platforms：平台 mystery 不在本程序里（有 anthropic、compatible、google、openai）"},
 	} {
 		_, err := compile(t, "platforms:\n  "+c.conf+"\n")
 		if c.want == "" {
@@ -348,7 +348,7 @@ func TestCheckNames(t *testing.T) {
 	if _, err := loadWith(t, "platforms: {minimax: {}}\nclients: {pi: {}}\n", w); err != nil {
 		t.Errorf("登记了就该认：%v", err)
 	}
-	if _, err := loadWith(t, "platforms: {kimi: {}}\nclients: {kimi_cli: {}}\n", Wiring{}); err != nil {
+	if _, err := loadWith(t, "platforms: {mystery: {}}\nclients: {kimi_cli: {}}\n", Wiring{}); err != nil {
 		t.Errorf("Wiring 零值不查名字：%v", err)
 	}
 }
@@ -395,10 +395,10 @@ func TestSessionAndStrategy(t *testing.T) {
 func TestLoader(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, File)
-	if err := os.WriteFile(p, []byte("platforms: {kimi: {}}\n"), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte("platforms: {mystery: {}}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewLoader(dir, testWiring(), nil, nil); err == nil || !strings.Contains(err.Error(), "平台 kimi 不在本程序里") {
+	if _, err := NewLoader(dir, testWiring(), nil, nil); err == nil || !strings.Contains(err.Error(), "平台 mystery 不在本程序里") {
 		t.Fatalf("第一次读失败应该报错：%v", err)
 	}
 	if err := os.WriteFile(p, []byte(good), 0o600); err != nil {

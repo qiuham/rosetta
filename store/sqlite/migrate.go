@@ -3,7 +3,9 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // baseVersion 是下面 migrations 第一项的版本号。更早的表结构（按插件编号记号的）不在这里升级：
@@ -192,6 +194,72 @@ CREATE TABLE routing_rules (
 	updated_at   BIGINT NOT NULL
 );
 `,
+	// 第 33 版：账号计费方式和产品预设；平台改名（bailian→aliyun、kimi→moonshot、zhipu→zai）；凭据加可选查询凭据列。
+	`
+ALTER TABLE accounts ADD COLUMN preset TEXT NOT NULL DEFAULT '';
+ALTER TABLE accounts ADD COLUMN billing TEXT NOT NULL DEFAULT '';
+ALTER TABLE credentials ADD COLUMN query_access_key_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE credentials ADD COLUMN query_secret_access_key TEXT NOT NULL DEFAULT '';
+
+UPDATE accounts SET platform = CASE platform
+	WHEN 'bailian' THEN 'aliyun'
+	WHEN 'kimi' THEN 'moonshot'
+	WHEN 'zhipu' THEN 'zai'
+	ELSE platform END;
+
+-- 默认先保守设为按量；订阅入口按旧地址/Key 证据识别，认不出的不猜成订阅。
+UPDATE accounts SET billing = 'subscription' WHERE billing = '' AND auth = 'oauth';
+UPDATE accounts SET billing = 'metered' WHERE billing = '';
+UPDATE accounts SET preset = 'claude_sub' WHERE preset = '' AND platform = 'anthropic' AND auth = 'oauth';
+UPDATE accounts SET preset = 'anthropic_api' WHERE preset = '' AND platform = 'anthropic' AND auth <> 'oauth';
+UPDATE accounts SET preset = 'chatgpt_codex' WHERE preset = '' AND platform = 'openai' AND auth = 'oauth';
+UPDATE accounts SET preset = 'antigravity' WHERE preset = '' AND platform = 'google' AND auth = 'oauth';
+UPDATE accounts SET preset = 'deepseek_api' WHERE preset = '' AND platform = 'deepseek';
+
+UPDATE accounts SET billing = 'subscription', preset = 'bailian_token_plan'
+	WHERE preset = '' AND platform = 'aliyun' AND lower(base_url) LIKE '%token-plan.%maas.aliyuncs.com%';
+UPDATE accounts SET billing = 'subscription', preset = 'qianwen_token_plan'
+	WHERE preset = '' AND platform = 'aliyun' AND lower(base_url) LIKE '%token-plan.maas.qianwenaiapi.com%';
+UPDATE accounts SET billing = 'subscription', preset = 'qwencloud_token_plan'
+	WHERE preset = '' AND platform = 'aliyun' AND lower(base_url) LIKE '%token-plan.maas.qwencloudapi.com%';
+UPDATE accounts SET preset = 'bailian_api'
+	WHERE preset = '' AND platform = 'aliyun' AND lower(base_url) LIKE '%dashscope.aliyuncs.com%';
+
+UPDATE accounts SET billing = 'subscription', preset = 'bailian_token_plan'
+	WHERE preset = '' AND platform = 'aliyun' AND base_url = ''
+		AND EXISTS (SELECT 1 FROM credentials c WHERE c.account = accounts.id AND c.access_token LIKE 'sk-sp-%');
+
+UPDATE accounts SET preset = 'zai_api'
+	WHERE preset = '' AND platform = 'zai' AND lower(base_url) LIKE '%/api/paas/v4%';
+UPDATE accounts SET billing = 'subscription', preset = 'glm_coding_plan'
+	WHERE preset = '' AND platform = 'zai' AND (
+		base_url = '' OR
+		lower(base_url) LIKE '%open.bigmodel.cn/api/coding/%' OR lower(base_url) LIKE '%open.bigmodel.cn/api/anthropic%' OR
+		lower(base_url) LIKE '%open.bigmodel.cn/api/v1%' OR lower(base_url) LIKE '%api.z.ai/api/coding/%' OR
+		lower(base_url) LIKE '%api.z.ai/api/anthropic%');
+UPDATE accounts SET preset = 'moonshot_api'
+	WHERE preset = '' AND platform = 'moonshot' AND (lower(base_url) LIKE '%api.moonshot.cn%' OR lower(base_url) LIKE '%api.moonshot.ai%');
+UPDATE accounts SET billing = 'subscription', preset = 'kimi_code'
+	WHERE preset = '' AND platform = 'moonshot' AND (base_url = '' OR lower(base_url) LIKE '%api.kimi.com/coding%'
+		OR EXISTS (SELECT 1 FROM credentials c WHERE c.account = accounts.id AND c.access_token LIKE 'sk-kimi-%'));
+UPDATE accounts SET billing = 'subscription', preset = 'minimax_token_plan'
+	WHERE preset = '' AND platform = 'minimax' AND EXISTS (SELECT 1 FROM credentials c WHERE c.account = accounts.id AND c.access_token LIKE 'sk-cp-%');
+UPDATE accounts SET preset = 'minimax_api'
+	WHERE preset = '' AND platform = 'minimax';
+
+UPDATE requests SET platform = CASE platform
+	WHEN 'bailian' THEN 'aliyun'
+	WHEN 'kimi' THEN 'moonshot'
+	WHEN 'zhipu' THEN 'zai'
+	ELSE platform END;
+
+UPDATE oauth_logins SET platform = CASE platform
+	WHEN 'bailian' THEN 'aliyun'
+	WHEN 'kimi' THEN 'moonshot'
+	WHEN 'zhipu' THEN 'zai'
+	ELSE platform END;
+
+`,
 }
 
 // migrate 把表结构升到最新。每个版本一个事务；事务一开始就拿写锁（_txlock=immediate），
@@ -238,8 +306,79 @@ func migrateOne(ctx context.Context, db *sql.DB, version int, stmts string) erro
 	if _, err := tx.ExecContext(ctx, stmts); err != nil {
 		return err
 	}
+	if version == 33 {
+		if err := renameRoutingPlatforms(ctx, tx); err != nil {
+			return err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, version, nowMillis()); err != nil {
 		return err
 	}
 	return tx.Commit()
+}
+
+// renameRoutingPlatforms 把路由规则里平台目标的旧平台名换成新名（第 33 版平台改名）。
+// 只改 type 是 platform 的目标，账号目标的名字不动。
+func renameRoutingPlatforms(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `SELECT id, stages FROM routing_rules`)
+	if err != nil {
+		return fmt.Errorf("读路由规则：%w", err)
+	}
+	type update struct {
+		id  int64
+		txt string
+	}
+	var updates []update
+	renames := map[string]string{"bailian": "aliyun", "kimi": "moonshot", "zhipu": "zai"}
+	for rows.Next() {
+		var id int64
+		var stages string
+		if err := rows.Scan(&id, &stages); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("读路由规则：%w", err)
+		}
+		dec := json.NewDecoder(strings.NewReader(stages))
+		dec.UseNumber()
+		var list []map[string]any
+		if err := dec.Decode(&list); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("路由规则 %d 的 stages 读不懂：%w", id, err)
+		}
+		changed := false
+		for _, st := range list {
+			targets, _ := st["targets"].([]any)
+			for _, t := range targets {
+				m, _ := t.(map[string]any)
+				if m == nil || m["type"] != "platform" {
+					continue
+				}
+				if idv, ok := m["target_id"].(string); ok {
+					if nv, ok := renames[idv]; ok {
+						m["target_id"] = nv
+						changed = true
+					}
+				}
+			}
+		}
+		if !changed {
+			continue
+		}
+		out, err := json.Marshal(list)
+		if err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("路由规则 %d 写不回去：%w", id, err)
+		}
+		updates = append(updates, update{id, string(out)})
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return fmt.Errorf("读路由规则：%w", err)
+	}
+	_ = rows.Close()
+	for _, u := range updates {
+		if _, err := tx.ExecContext(ctx, `UPDATE routing_rules SET stages = ? WHERE id = ?`, u.txt, u.id); err != nil {
+			return fmt.Errorf("改路由规则 %d：%w", u.id, err)
+		}
+	}
+	return nil
 }

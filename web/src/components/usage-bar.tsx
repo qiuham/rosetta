@@ -17,14 +17,14 @@ const usageGrid = (fill: boolean) =>
  * 一个额度窗口一行：窗口名、条、百分比、多久后重置（短写法 2d13h，悬停看重置时刻）。
  * 例：[5 小时] ▇▇▁▁▁ 12%  2h13m；没看到过这个窗口：[5 小时] ▁▁▁▁▁ —。颜色按已用的四档（lib/billing.ts）：绿、黄、红、深红。
  */
-export function UsageBar({ minutes, usage, fill = false }: { minutes: number; usage?: UsageWindow; fill?: boolean }) {
+export function UsageBar({ minutes, usage, fill = false, kind }: { minutes: number; usage?: UsageWindow; fill?: boolean; kind?: string }) {
   const percent = usage ? Math.max(0, Math.min(100, usage.used_percent)) : 0
   const level = usageLevel(percent)
-  const name = windowName(minutes)
+  const name = windowName(minutes, kind)
   const left = usage?.reset_at ? (formatLeft(usage.reset_at) ?? "已重置") : ""
   return (
     <div className={usageGrid(fill)} data-slot="usage-row" title={usage?.reset_at ? `${formatShort(usage.reset_at)} 重置` : undefined}>
-      <Badge variant="secondary" className={cn("w-full justify-center rounded px-1 text-[11px]", windowTone(minutes).badge)}>{name}</Badge>
+      <Badge variant="secondary" className={cn("w-full justify-center rounded px-1 text-[11px]", windowTone(minutes, kind).badge)}>{name}</Badge>
       <Progress value={percent} aria-label={name}
         className={cn("min-w-0 [&_[data-slot=progress-track]]:h-1.5 [&_[data-slot=progress-track]]:bg-foreground/10", usageBarClass[level])} />
       <span className={cn("text-right font-medium tabular-nums", usage ? usageTextClass[level] : "text-muted-foreground")}>
@@ -39,15 +39,15 @@ export function UsageBar({ minutes, usage, fill = false }: { minutes: number; us
  * 列表里的紧凑写法（11-29，照 sub2api 账号列表的用量格）：一个窗口一小行，窗口名不加底色、条短而细、字小。
  * 例：5h ▇▁▁ 23% 2h13m。没看到过这个窗口：条是空的，百分比写 —。
  */
-export function UsageMini({ minutes, usage }: { minutes: number; usage?: UsageWindow }) {
+export function UsageMini({ minutes, usage, kind }: { minutes: number; usage?: UsageWindow; kind?: string }) {
   const percent = usage ? Math.max(0, Math.min(100, usage.used_percent)) : 0
   const level = usageLevel(percent)
-  const name = windowName(minutes)
+  const name = windowName(minutes, kind)
   const left = usage?.reset_at ? (formatLeft(usage.reset_at) ?? "已重置") : ""
   return (
-    <div className="grid grid-cols-[1.25rem_3rem_2rem_3rem] items-center gap-x-1.5 text-[11px] leading-4" data-slot="usage-mini"
+    <div className="grid grid-cols-[2rem_3rem_2rem_3rem] items-center gap-x-1.5 text-[11px] leading-4" data-slot="usage-mini"
       title={usage?.reset_at ? `${formatShort(usage.reset_at)} 重置` : undefined}>
-      <span className={cn("font-medium", windowTone(minutes).text)}>{name}</span>
+      <span className={cn("font-medium", windowTone(minutes, kind).text)}>{name}</span>
       <Progress value={percent} aria-label={name}
         className={cn("min-w-0 [&_[data-slot=progress-track]]:h-1 [&_[data-slot=progress-track]]:bg-foreground/10", usageBarClass[level])} />
       <span className={cn("text-right tabular-nums", usage ? usageTextClass[level] : "text-muted-foreground")}>

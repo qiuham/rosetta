@@ -1,9 +1,9 @@
 import { KeyRoundIcon, ShieldCheckIcon } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
-import type { AuthKind, PlatformDoc } from "@/api/client"
+import type { AuthKind, BillingKind, PlatformDoc } from "@/api/client"
 import { cn } from "@/lib/utils"
-import { accountPlatform, platformColor, platformDoc, platformLabel, useClients, useTypes } from "@/lib/vendor"
+import { accountPlatform, platformColor, platformDoc, platformLabel, presetLabel, useClients, useTypes } from "@/lib/vendor"
 
 const svgURL = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
 
@@ -88,4 +88,25 @@ export function AuthTag({ auth }: { auth?: AuthKind }) {
 export function VendorDot({ platform }: { platform?: string }) {
   useTypes()
   return <span className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: platformColor(platform) }} />
+}
+
+
+/** 计费方式的标签：订阅套餐 / 按量计费（和认证方式分开，不能从 auth 推）。 */
+export function BillingTag({ billing }: { billing?: BillingKind }) {
+  if (!billing) return null
+  return (
+    <Badge variant="secondary" className="h-6 px-2.5 text-foreground/80" data-billing-tag={billing}>
+      {billing === "subscription" ? "订阅套餐" : "按量计费"}
+    </Badge>
+  )
+}
+
+/** 产品预设的标签：平台下有预设时显示它的显示名。 */
+export function PresetTag({ platform, preset }: { platform: string; preset?: string }) {
+  if (!preset) return null
+  return (
+    <Badge variant="outline" className="h-6 px-2.5 text-xs text-muted-foreground" data-preset-tag={preset}>
+      {presetLabel(platform, preset)}
+    </Badge>
+  )
 }

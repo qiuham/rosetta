@@ -3,7 +3,7 @@ import { LogInIcon, RefreshCwIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { LoadError } from "@/components/states"
-import { AuthTag, PlatformTag } from "@/components/platform-tag"
+import { AuthTag, BillingTag, PlatformTag, PresetTag } from "@/components/platform-tag"
 import { TableFrame } from "@/components/data-table"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
@@ -132,7 +132,9 @@ function SettingsTab({ account: a, onSaved, onLeave }: { account: Account; onSav
       <dl className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-2 text-sm">
         <dt className="text-muted-foreground">平台</dt>
         <dd className="flex flex-wrap items-center gap-2"><PlatformTag platform={a.platform} /><PlatformSettingsLink platform={a.platform} onLeave={onLeave} /></dd>
-        <dt className="text-muted-foreground">认证方式</dt><dd className="flex items-center gap-2"><AuthTag auth={a.auth} />{a.format ? <span className="text-xs text-muted-foreground">{formatLabel(a.format)}</span> : null}</dd>
+        <dt className="text-muted-foreground">产品预设</dt><dd className="flex flex-wrap items-center gap-2"><PresetTag platform={a.platform} preset={a.preset} />{a.format ? <span className="text-xs text-muted-foreground">{formatLabel(a.format)}</span> : null}</dd>
+        <dt className="text-muted-foreground">认证方式</dt><dd><AuthTag auth={a.auth} /></dd>
+        <dt className="text-muted-foreground">计费方式</dt><dd><BillingTag billing={a.billing} /></dd>
       </dl>
       <AccountForm mode="edit" type={type} detail={detail} converter={converter} draft={draft} onDraft={(d) => { setDraft(d); setProblems([]) }}
         problems={problems} />
@@ -205,7 +207,10 @@ function ModelsTab({ account: a }: { account: Account }) {
 /** “凭据”标签：状态、令牌到期、邮箱；重新登录。不显示令牌。 */
 function CredentialTab({ account: a, onRelogin }: { account: Account; onRelogin: () => void }) {
   const rows: [string, React.ReactNode][] = [
-    ["类型", a.auth === "apikey" ? "API Key" : "OAuth"],
+    ["平台", <PlatformTag key="platform" platform={a.platform} />],
+    ["预设", a.preset ? <PresetTag key="preset" platform={a.platform} preset={a.preset} /> : "—"],
+    ["认证方式", <AuthTag key="auth" auth={a.auth} />],
+    ["计费方式", <BillingTag key="billing" billing={a.billing} />],
     ["状态", credentialText(a.credential_state)],
     ["过期时间", a.expires_at ? formatShort(a.expires_at) : "永不过期"],
     a.auth === "apikey" ? ["密钥", a.key_hint || "—"] : ["邮箱", a.email || "—"],
@@ -237,7 +242,7 @@ export function SettingsDialog({ account, tab, onTab, onOpenChange, onSaved, onR
           <>
             <DialogHeader className="border-b p-4">
               <DialogTitle className="flex items-center gap-2">
-                {account.id}<PlatformTag platform={account.platform} /><AuthTag auth={account.auth} />
+                {account.id}<PlatformTag platform={account.platform} /><PresetTag platform={account.platform} preset={account.preset} /><AuthTag auth={account.auth} /><BillingTag billing={account.billing} />
               </DialogTitle>
               <DialogDescription>{[account.note, account.email || account.key_hint].filter(Boolean).join(" · ") || "—"}</DialogDescription>
             </DialogHeader>
@@ -248,7 +253,7 @@ export function SettingsDialog({ account, tab, onTab, onOpenChange, onSaved, onR
                 <TabsTrigger value="credential">凭证</TabsTrigger>
               </TabsList></div>
               <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                <TabsContent value="basic"><SettingsTab key={`${account.id}-${account.options}-${account.proxy}-${account.disable_cooling}`} account={account} onSaved={onSaved} onLeave={() => onOpenChange(false)} /></TabsContent>
+                <TabsContent value="basic"><SettingsTab key={`${account.id}-${account.options}-${account.proxy}-${account.disable_cooling}-${account.preset}-${account.billing}-${account.query_access_key_id}-${account.query_secret_saved}`} account={account} onSaved={onSaved} onLeave={() => onOpenChange(false)} /></TabsContent>
                 <TabsContent value="models"><ModelsTab account={account} /></TabsContent>
                 <TabsContent value="credential"><CredentialTab account={account} onRelogin={() => onRelogin(account)} /></TabsContent>
               </div>

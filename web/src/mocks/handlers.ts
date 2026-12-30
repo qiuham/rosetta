@@ -184,20 +184,35 @@ function toAccount(a: MockAccount, now: number): C.Account {
   const overrides = [...Object.keys(parsed ?? {}), ...(s.base_url ? ["base_url"] : []), ...(s.headers && Object.keys(s.headers).length ? ["headers"] : []),
     ...(a.maxConcurrency ? ["max_concurrency"] : [])].sort()
   const p = platformOf(a.platform)
+  const presetId = s.preset ?? a.preset ?? ""
+  const preset = p?.presets.find((x) => x.id === presetId)
+  const billing = s.billing ?? a.billing ?? (a.auth === "oauth" ? "subscription" : "metered")
+  const qak = s.query_access_key_id ?? a.queryAccessKeyId ?? ""
+  const qskSaved = qak === "" ? false : s.query_secret_access_key !== undefined ? s.query_secret_access_key !== "" : !!a.querySecretSaved
+  const aksk = !!preset?.usage_driver?.includes("aksk")
+  const capability: C.UsageCapability = a.auth === "oauth" ? "quota" : a.platform === "deepseek" ? "balance"
+    : billing === "subscription" && preset?.usage_driver && (!aksk || (qak && qskSaved)) ? "quota" : "unsupported"
+  const hint = billing === "subscription" && aksk && !(qak && qskSaved) ? "需要配置阿里云 AccessKey ID 和 SecretAccessKey" : ""
   return {
     id: a.id, note: s.note ?? "", proxy: s.proxy ?? "", base_url: s.base_url ?? "",
-    format: s.format ?? a.format ?? (p?.formats.length === 1 ? p.formats[0] : ""), platform: a.platform, options: s.options ?? "", headers: s.headers ?? {},
+    format: s.format ?? a.format ?? (p?.formats.length === 1 ? p.formats[0] : ""), platform: a.platform, preset: s.preset ?? a.preset ?? "",
+    options: s.options ?? "", headers: s.headers ?? {},
     models_fetched_at: a.credentialState === "relogin" ? null : stamp(a.fetchedAt), models_error: a.modelsError, settings: parsed, overrides,
-    auth: a.auth, enabled: a.enabled, paused: a.paused,
+    auth: a.auth, billing,
+    enabled: a.enabled, paused: a.paused,
     disabled_reason: a.enabled || a.paused ? "" : a.disabledReason,
     created_at: stamp(a.createdAt), credential_state: a.credentialState, email: a.email, key_hint: a.keyHint, expires_at: stamp(a.expiresAt),
     subscription_until: stamp(a.subscriptionUntil ?? null),
     plan: a.plan ?? "", plan_at: a.plan ? stamp(a.fetchedAt) : null,
+    usage_capability: capability, usage_hint: hint,
+    query_access_key_id: qak, query_secret_saved: qskSaved,
     refreshed_at: stamp(a.refreshedAt), refresh_error: a.refreshError,
     next_refresh_at: a.auth === "oauth" && (a.enabled || a.paused) && a.credentialState === "ok" && a.expiresAt
       ? stamp(a.refreshError ? now + 5 * 60_000 : a.expiresAt - 5 * 60_000) : null,
     cooldown: a.cooldown && a.cooldown.until > now ? { until: stamp(a.cooldown.until), reason: a.cooldown.reason, rule: a.cooldown.rule } : null,
-    usage: a.usage.map((u) => ({ scope: u.scope ?? "", window_minutes: u.minutes, used_percent: u.percent, reset_at: stamp(u.resetAt), seen_at: stamp(a.fetchedAt) })),
+    usage: a.usage.map((u) => ({ scope: u.scope ?? "", window_minutes: u.minutes,
+      window_kind: u.minutes === 300 ? "5h" : u.minutes === 10080 ? "7d" : u.minutes === 43200 ? "month" : u.minutes ? `${u.minutes}m` : "",
+      used_percent: u.percent, reset_at: stamp(u.resetAt), seen_at: stamp(a.fetchedAt) })),
     credits: { cards: a.credits?.cards ?? 0, cards_expire_at: stamp(a.credits?.expiresAt ?? null), cards_at: a.credits?.cards ? stamp(a.fetchedAt) : null,
       balance: a.credits?.balance ?? null, balance_at: a.credits?.balance != null ? stamp(a.fetchedAt) : null, currency: a.credits?.currency ?? "" },
     balance_query: balanceQueryOf(a),

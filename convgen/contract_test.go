@@ -5,17 +5,17 @@ import (
 	"strings"
 	"testing"
 
+	"rosetta/conv/aliyun"
 	"rosetta/conv/anthropic"
 	"rosetta/conv/antigravity"
 	"rosetta/conv/antigravitycli"
-	"rosetta/conv/bailian"
 	"rosetta/conv/claudecode"
 	"rosetta/conv/codex"
 	"rosetta/conv/codexcli"
 	"rosetta/conv/deepseek"
-	"rosetta/conv/kimi"
 	"rosetta/conv/minimax"
-	"rosetta/conv/zhipu"
+	"rosetta/conv/moonshot"
+	"rosetta/conv/zai"
 	"rosetta/sdk/cred"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/reg"
@@ -64,15 +64,15 @@ func TestNewPlatformIcons(t *testing.T) {
 		icon, dark string
 	}{
 		{"minimax", minimax.Platform.Icon, minimax.Platform.IconDark},
-		{"zhipu", zhipu.Platform.Icon, zhipu.Platform.IconDark},
-		{"kimi", kimi.Platform.Icon, kimi.Platform.IconDark},
-		{"bailian", bailian.Platform.Icon, bailian.Platform.IconDark},
+		{"zai", zai.Platform.Icon, zai.Platform.IconDark},
+		{"moonshot", moonshot.Platform.Icon, moonshot.Platform.IconDark},
+		{"aliyun", aliyun.Platform.Icon, aliyun.Platform.IconDark},
 	} {
 		if !strings.Contains(p.icon, "<svg") {
 			t.Errorf("%s 缺图标", p.name)
 		}
-		if p.name == "kimi" && !strings.Contains(p.dark, "<svg") {
-			t.Error("kimi 缺深色主题图标")
+		if p.name == "moonshot" && !strings.Contains(p.dark, "<svg") {
+			t.Error("moonshot 缺深色主题图标")
 		}
 	}
 }
@@ -95,15 +95,15 @@ func TestAbilities(t *testing.T) {
 		{reg.OfUpstream(minimax.Chat), "minimax", nil, false, false, false},
 		{reg.OfUpstream(minimax.Claude), "minimax", nil, false, false, false},
 		{reg.OfUpstream(minimax.Responses), "minimax", nil, false, false, false},
-		{reg.OfUpstream(zhipu.Chat), "zhipu", nil, false, false, false},
-		{reg.OfUpstream(zhipu.Claude), "zhipu", nil, false, false, false},
-		{reg.OfUpstream(zhipu.Responses), "zhipu", nil, false, false, false},
-		{reg.OfUpstream(kimi.Chat), "kimi", nil, false, false, false},
-		{reg.OfUpstream(kimi.Claude), "kimi", nil, false, false, false},
-		{reg.OfUpstream(kimi.Responses), "kimi", nil, false, false, false},
-		{reg.OfUpstream(bailian.Chat), "bailian", nil, false, false, false},
-		{reg.OfUpstream(bailian.Claude), "bailian", nil, false, false, false},
-		{reg.OfUpstream(bailian.Responses), "bailian", nil, false, false, false},
+		{reg.OfUpstream(zai.Chat), "zai", nil, false, false, false},
+		{reg.OfUpstream(zai.Claude), "zai", nil, false, false, false},
+		{reg.OfUpstream(zai.Responses), "zai", nil, false, false, false},
+		{reg.OfUpstream(moonshot.Chat), "moonshot", nil, false, false, false},
+		{reg.OfUpstream(moonshot.Claude), "moonshot", nil, false, false, false},
+		{reg.OfUpstream(moonshot.Responses), "moonshot", nil, false, false, false},
+		{reg.OfUpstream(aliyun.Chat), "aliyun", nil, false, false, false},
+		{reg.OfUpstream(aliyun.Claude), "aliyun", nil, false, false, false},
+		{reg.OfUpstream(aliyun.Responses), "aliyun", nil, false, false, false},
 	} {
 		o, err := c.conv.Load()
 		if err != nil {

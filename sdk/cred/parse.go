@@ -26,6 +26,9 @@ type credentialJSON struct {
 	// DeviceID 是官方客户端的设备编号，可以不写（第一次用时生成）。导入已有 Claude Code 号时写它 .claude.json 的 userID；
 	// 账号编号写 account_id（.claude.json 的 oauthAccount.accountUuid）。
 	DeviceID string `json:"device_id"`
+	// QueryAccessKeyID、QuerySecretAccessKey 是可选额度查询凭据（阿里云 AK/SK），只能和 api_key 一起写。
+	QueryAccessKeyID     string `json:"query_access_key_id"`
+	QuerySecretAccessKey string `json:"query_secret_access_key"`
 }
 
 // Parse 读凭据 JSON（rosetta account add --credentials 的文件内容，或管理网页导入的内容），返回凭据和凭据类型。
@@ -38,13 +41,23 @@ func Parse(b []byte) (Stored, Auth, error) {
 		return Stored{}, "", jsonError(b, err)
 	}
 	if f.APIKey != "" {
-		if f != (credentialJSON{APIKey: f.APIKey}) {
-			return Stored{}, "", errors.New("写了 api_key 就不能再写别的字段：api key 号的凭据只有 api_key 一项")
+		if f.AccessToken != "" || f.RefreshToken != "" || f.IDToken != "" || f.AccountID != "" || !f.ExpiresAt.IsZero() ||
+			f.State != "" || f.ProjectID != "" || f.Email != "" || f.DeviceID != "" {
+			return Stored{}, "", errors.New("写了 api_key 就不能再写别的字段：api key 号只写 api_key，以及可选的查询凭据")
+		}
+		if (f.QueryAccessKeyID == "") != (f.QuerySecretAccessKey == "") {
+			return Stored{}, "", errors.New("查询 AccessKey ID 和查询密钥要一起写")
 		}
 		if strings.ContainsAny(f.APIKey, "\r\n") {
 			return Stored{}, "", errors.New("api_key 里不能有换行")
 		}
-		return Stored{AccessToken: f.APIKey, State: StateOK}, AuthAPIKey, nil
+		if strings.ContainsAny(f.QueryAccessKeyID, "\r\n") || strings.ContainsAny(f.QuerySecretAccessKey, "\r\n") {
+			return Stored{}, "", errors.New("查询凭据里不能有换行")
+		}
+		return Stored{AccessToken: f.APIKey, State: StateOK, QueryAccessKeyID: f.QueryAccessKeyID, QuerySecretAccessKey: f.QuerySecretAccessKey}, AuthAPIKey, nil
+	}
+	if f.QueryAccessKeyID != "" || f.QuerySecretAccessKey != "" {
+		return Stored{}, "", errors.New("查询凭据只能和 api_key 一起写")
 	}
 	var missing []string
 	if f.AccessToken == "" {

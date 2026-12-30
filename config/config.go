@@ -261,6 +261,15 @@ func Parse(dir string, nodes map[string]*yaml.Node, w Wiring) (*Config, error) {
 			return nil, fmt.Errorf("%sclients 里 %s 的设置要写成映射（键: 值）", lineText(n.Line), name)
 		}
 	}
+	// 平台改名的兼容：旧平台名在 rosetta.yaml 里仍按新平台读；新名已写时保留新名。
+	for old, name := range map[string]string{"bailian": "aliyun", "kimi": "moonshot", "zhipu": "zai"} {
+		if ps, ok := c.Platforms[old]; ok {
+			if _, exists := c.Platforms[name]; !exists {
+				c.Platforms[name] = ps
+			}
+			delete(c.Platforms, old)
+		}
+	}
 	c.fill()
 	if c.Database != "" && !filepath.IsAbs(c.Database) {
 		c.Database = filepath.Join(dir, c.Database)

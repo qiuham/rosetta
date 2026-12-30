@@ -17,8 +17,8 @@ import (
 func TestImportFitsPlatform(t *testing.T) {
 	var added []store.Account
 	u := newUnit(t, unitYAML, func(d *Deps) {
-		d.CheckNew = func(context.Context, store.Account) ([]Problem, error) { return nil, nil }
-		d.AddAccount = func(_ context.Context, a store.Account, _ store.Credential) error {
+		d.CheckNew = func(context.Context, store.Account, store.Credential, bool) ([]Problem, error) { return nil, nil }
+		d.AddAccount = func(_ context.Context, a store.Account, _ store.Credential, _ bool) error {
 			added = append(added, a)
 			return nil
 		}
@@ -57,7 +57,7 @@ func TestImportFitsPlatform(t *testing.T) {
 func TestAccountPlatform(t *testing.T) {
 	var checked, added string
 	u := newUnit(t, unitYAML, func(d *Deps) {
-		d.CheckNew = func(_ context.Context, a store.Account) ([]Problem, error) {
+		d.CheckNew = func(_ context.Context, a store.Account, _ store.Credential, _ bool) ([]Problem, error) {
 			checked = "new " + a.ID + " " + a.Platform + " " + string(a.Auth)
 			return []Problem{{Field: "platform", Message: "x"}}, nil
 		}
@@ -65,7 +65,7 @@ func TestAccountPlatform(t *testing.T) {
 			checked = "change " + id
 			return nil, nil
 		}
-		d.AddAccount = func(_ context.Context, a store.Account, _ store.Credential) error {
+		d.AddAccount = func(_ context.Context, a store.Account, _ store.Credential, _ bool) error {
 			added = a.ID + " " + a.Platform + " " + string(a.Auth)
 			return nil
 		}
@@ -88,7 +88,7 @@ func TestAccountPlatform(t *testing.T) {
 		t.Errorf("查改号：%q", checked)
 	}
 	raw := u.do(http.MethodGet, "/api/accounts", "", http.StatusOK, nil)
-	if !strings.Contains(raw, `"id":"a1","platform":"p1","auth":"apikey"`) || strings.Contains(raw, `"legacy"`) || strings.Contains(raw, `"plugin"`) {
+	if !strings.Contains(raw, `"id":"a1","platform":"p1","preset":"","auth":"apikey","billing":"metered"`) || strings.Contains(raw, `"legacy"`) || strings.Contains(raw, `"plugin"`) {
 		t.Errorf("账号列表：%s", raw)
 	}
 }

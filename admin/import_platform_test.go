@@ -2,7 +2,7 @@ package admin_test
 
 import "testing"
 
-// 导入 sub2api 的 API Key 号：平台照写（deepseek、zhipu、kimi 地址照写、格式 chat）；本程序没有的平台、不收 key 的平台、
+// 导入 sub2api 的 API Key 号：平台照写（deepseek、zhipu 等旧平台别名映射到当前平台名；地址照写、格式 chat）；本程序没有的平台、不收 key 的平台、
 // 自定义地址的 anthropic 号不导入，写原因。
 func TestImportPlatform(t *testing.T) {
 	e, _ := newOAuthEnv(t)
@@ -22,8 +22,8 @@ func TestImportPlatform(t *testing.T) {
 		key("relay", "anthropic", "https://relay.example.invalid"),
 	}}
 	rows := postImport(t, e, true, map[string]any{"sources": []source{{Name: "粘贴", Data: jsonOf(map[string]any{"data": export})}}})
-	for k, w := range map[string]string{"粘贴#1": "add deepseek", "粘贴#2": "add zhipu", "粘贴#3": "add kimi",
-		"粘贴#4": "add minimax", "粘贴#5": "add bailian", "粘贴#6": "fail 暂不支持平台 mystery",
+	for k, w := range map[string]string{"粘贴#1": "add deepseek", "粘贴#2": "add zai", "粘贴#3": "add moonshot",
+		"粘贴#4": "add minimax", "粘贴#5": "add aliyun", "粘贴#6": "fail 暂不支持平台 mystery",
 		"粘贴#7": "fail 平台 OpenAI 不支持 apikey 账号", "粘贴#8": "add anthropic",
 		"粘贴#9": "fail 不支持自定义地址的 Anthropic API Key 账号"} {
 		got := rows[k].Action + " " + rows[k].Platform
@@ -38,16 +38,16 @@ func TestImportPlatform(t *testing.T) {
 	if a := as["ds"]; a.Platform != "deepseek" || a.Format != "chat" || a.BaseURL != "https://api.deepseek.com/v1" {
 		t.Errorf("号 ds：%+v", a)
 	}
-	if a := as["zp"]; a.Platform != "zhipu" || a.Format != "chat" || a.BaseURL != "https://open.bigmodel.cn/api/paas/v4" {
+	if a := as["zp"]; a.Platform != "zai" || a.Format != "chat" || a.BaseURL != "https://open.bigmodel.cn/api/paas/v4" {
 		t.Errorf("号 zp：%+v", a)
 	}
-	if a := as["km"]; a.Platform != "kimi" || a.Format != "chat" || a.BaseURL != "https://api.moonshot.cn/v1" {
+	if a := as["km"]; a.Platform != "moonshot" || a.Format != "chat" || a.BaseURL != "https://api.moonshot.cn/v1" {
 		t.Errorf("号 km：%+v", a)
 	}
 	if a := as["mm"]; a.Platform != "minimax" || a.Format != "chat" || a.BaseURL != "https://api.minimax.cn/v1" {
 		t.Errorf("号 mm：%+v", a)
 	}
-	if a := as["bl"]; a.Platform != "bailian" || a.Format != "chat" || a.BaseURL != "https://dashscope.aliyuncs.com/compatible-mode/v1" {
+	if a := as["bl"]; a.Platform != "aliyun" || a.Format != "chat" || a.BaseURL != "https://dashscope.aliyuncs.com/compatible-mode/v1" {
 		t.Errorf("号 bl：%+v", a)
 	}
 }

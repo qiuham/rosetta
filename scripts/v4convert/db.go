@@ -51,7 +51,7 @@ func settle(ctx context.Context, path string) error {
 
 // copied 是两边列名一样、整张照搬的表。
 // 不搬的：refresh_leases、oauth_logins（几分钟就过期，服务停着没有用）、upstream_versions（早就不用）、路由规则（写法不同）。
-var copied = []string{"users", "keys", "user_sessions", "credentials", "cooldowns", "account_models", "usage", "credits", "plans"}
+var copied = []string{"users", "keys", "user_sessions", "cooldowns", "account_models", "usage", "credits", "plans"}
 
 // 旧叫法 → 新叫法。平台、客户端只有这几个改了名，别的（已经没有号的平台、不再认的客户端）在请求记录里照旧留着。
 const (
@@ -180,17 +180,19 @@ func (c *converter) rules() error {
 
 // accounts 搬号，插件换成平台；google 号设置里的 agy.headers 并进 headers。
 func (c *converter) accounts() error {
-	rows, err := c.tx.QueryContext(c.ctx, `SELECT id, plugin, platform, options FROM old.accounts ORDER BY created_at, id`)
+	rows, err := c.tx.QueryContext(c.ctx, `SELECT a.id, a.plugin, a.platform, a.options, a.auth, a.base_url,
+	COALESCE((SELECT access_token FROM old.credentials c WHERE c.account = a.id), '')
+	FROM old.accounts a ORDER BY a.created_at, a.id`)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = rows.Close() }()
-	to, options := map[string]string{}, map[string]string{}
+	to, options, auths, bases, keys := map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}, map[string]string{}
 	var ids []string
 	var errs []error
 	for rows.Next() {
-		var id, plugin, platform, opts string
-		if err := rows.Scan(&id, &plugin, &platform, &opts); err != nil {
+		var id, plugin, platform, opts, auth, base, key string
+		if err := rows.Scan(&id, &plugin, &platform, &opts, &auth, &base, &key); err != nil {
 			return err
 		}
 		p, err := c.platformOf(id, plugin, platform)
@@ -198,7 +200,7 @@ func (c *converter) accounts() error {
 			errs = append(errs, err)
 			continue
 		}
-		ids, to[id], options[id] = append(ids, id), p, opts
+		ids, to[id], options[id], auths[id], bases[id], keys[id] = append(ids, id), p, opts, auth, base, key
 		if p == "google" {
 			next, err := moveOptions(opts, c.google)
 			if err != nil {
@@ -223,11 +225,78 @@ func (c *converter) accounts() error {
 	_ = rows.Close()
 	const same = `auth, format, note, proxy, base_url, headers, identity, max_concurrency, enabled, disabled_reason, disable_cooling, created_at`
 	for _, id := range ids {
-		if err := c.exec(`INSERT INTO main.accounts (id, platform, options, `+same+`) SELECT id, ?, ?, `+same+` FROM old.accounts WHERE id = ?`, to[id], options[id], id); err != nil {
+		billing, preset := legacyBillingPreset(to[id], auths[id], bases[id], keys[id])
+		if err := c.exec(`INSERT INTO main.accounts (id, platform, preset, billing, options, `+same+`) SELECT id, ?, ?, ?, ?, `+same+` FROM old.accounts WHERE id = ?`, to[id], preset, billing, options[id], id); err != nil {
 			return fmt.Errorf("搬账号 %s：%w", id, err)
 		}
 	}
 	return nil
+}
+
+// legacyBillingPreset 按旧号证据推断计费方式和产品预设；认不出的按量、预设留空，不按平台名猜成订阅。
+// 规则和数据库第 33 版迁移一致：旧默认地址（base_url 空串）在订阅入口的平台按订阅识别，并尽量补上按量预设。
+func legacyBillingPreset(platform, auth, base, key string) (billing, preset string) {
+	if renamed := map[string]string{"bailian": "aliyun", "kimi": "moonshot", "zhipu": "zai"}[platform]; renamed != "" {
+		platform = renamed
+	}
+	if auth == "oauth" {
+		billing = "subscription"
+	}
+	b := strings.ToLower(base)
+	switch platform {
+	case "anthropic":
+		if auth == "oauth" {
+			return "subscription", "claude_sub"
+		}
+		return "metered", "anthropic_api"
+	case "openai":
+		if auth == "oauth" {
+			return "subscription", "chatgpt_codex"
+		}
+	case "google":
+		if auth == "oauth" {
+			return "subscription", "antigravity"
+		}
+	case "deepseek":
+		return "metered", "deepseek_api"
+	case "aliyun":
+		switch {
+		case strings.Contains(b, "token-plan.") && strings.Contains(b, ".maas.aliyuncs.com"):
+			return "subscription", "bailian_token_plan"
+		case strings.Contains(b, "token-plan.maas.qianwenaiapi.com"):
+			return "subscription", "qianwen_token_plan"
+		case strings.Contains(b, "token-plan.maas.qwencloudapi.com"):
+			return "subscription", "qwencloud_token_plan"
+		case strings.Contains(b, "dashscope.aliyuncs.com"):
+			return "metered", "bailian_api"
+		case b == "" && strings.HasPrefix(key, "sk-sp-"):
+			return "subscription", "bailian_token_plan"
+		}
+	case "zai":
+		switch {
+		case strings.Contains(b, "/api/paas/v4"):
+			return "metered", "zai_api"
+		case b == "" || strings.Contains(b, "open.bigmodel.cn/api/coding/") || strings.Contains(b, "open.bigmodel.cn/api/anthropic") ||
+			strings.Contains(b, "open.bigmodel.cn/api/v1") || strings.Contains(b, "api.z.ai/api/coding/") || strings.Contains(b, "api.z.ai/api/anthropic"):
+			return "subscription", "glm_coding_plan"
+		}
+	case "moonshot":
+		if strings.Contains(b, "api.moonshot.cn") || strings.Contains(b, "api.moonshot.ai") {
+			return "metered", "moonshot_api"
+		}
+		if b == "" || strings.Contains(b, "api.kimi.com/coding") || strings.HasPrefix(key, "sk-kimi-") {
+			return "subscription", "kimi_code"
+		}
+	case "minimax":
+		if strings.HasPrefix(key, "sk-cp-") {
+			return "subscription", "minimax_token_plan"
+		}
+		return "metered", "minimax_api"
+	}
+	if billing == "" {
+		billing = "metered"
+	}
+	return billing, ""
 }
 
 // platformOf 是一个旧号的新平台。号的旧平台不是它的插件自己的平台时（例：用 deepseek 插件接的 minimax 号）不猜，要人指定。
@@ -247,8 +316,20 @@ func (c *converter) platformOf(id, plugin, old string) (string, error) {
 	return p, nil
 }
 
+// credentials 搬旧库凭据表；新表多了两个查询凭据列，旧库没有，写空串。
+func (c *converter) credentials() error {
+	const cols = `account, access_token, refresh_token, id_token, account_id, expires_at, state, updated_at, version, project_id, email, device_id, organization_uuid, organization_name, refreshed_at, refresh_error, subscription_until`
+	if err := c.exec(`INSERT INTO main.credentials (` + cols + `) SELECT ` + cols + ` FROM old.credentials`); err != nil {
+		return err
+	}
+	return nil
+}
+
 // rest 搬别的表，最后核对行数。
 func (c *converter) rest() error {
+	if err := c.credentials(); err != nil {
+		return fmt.Errorf("搬凭据：%w", err)
+	}
 	for _, t := range copied {
 		cols, err := c.columns(t)
 		if err != nil {
@@ -265,7 +346,7 @@ func (c *converter) rest() error {
 	if err := c.exec(`UPDATE main.revision SET n = (SELECT n + 1 FROM old.revision WHERE id = 1) WHERE id = 1`); err != nil {
 		return err
 	}
-	for _, t := range append([]string{"accounts", "requests"}, copied...) {
+	for _, t := range append([]string{"accounts", "requests", "credentials"}, copied...) {
 		was, err := c.count(`SELECT COUNT(*) FROM old.` + t)
 		if err != nil {
 			return err

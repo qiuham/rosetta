@@ -12,6 +12,7 @@ import (
 	"rosetta/account"
 	"rosetta/catalog"
 	"rosetta/sdk/cred"
+	"rosetta/sdk/llm"
 	"rosetta/store"
 )
 
@@ -19,7 +20,9 @@ import (
 type accountItem struct {
 	ID       string            `json:"id"`       // 号的名字
 	Platform string            `json:"platform"` // 平台名，例 openai
+	Preset   string            `json:"preset"`   // 产品/接入入口预设（可空）
 	Auth     account.Auth      `json:"auth"`     // 认证方式：oauth、apikey
+	Billing  account.Billing   `json:"billing"`  // 计费方式：subscription、metered
 	Note     string            `json:"note"`     // 备注
 	Proxy    string            `json:"proxy"`    // 代理；空表示不走代理
 	BaseURL  string            `json:"base_url"` // 号自己写的地址；空表示用平台设置的或平台的默认地址
@@ -53,7 +56,13 @@ type accountItem struct {
 	// Plan 是订阅套餐的显示名（平台认出的，例 Max 20x、Pro 5x、Ultra）；没认出过是空串。PlanAt 是哪个时刻看到的。
 	Plan   string  `json:"plan"`
 	PlanAt *string `json:"plan_at"`
-	Models int     `json:"models"` // 模型清单里几个模型；没同步过是 0
+	// UsageCapability 是这个号能查什么：quota、balance、unsupported；UsageHint 是提示（如需要配置阿里云 AK/SK）。
+	UsageCapability string `json:"usage_capability"`
+	UsageHint       string `json:"usage_hint,omitempty"`
+	// QueryAccessKeyID 是额外额度查询凭据的 AccessKey ID（只给人看）；QuerySecretSaved 表示 Secret 已保存。
+	QueryAccessKeyID string `json:"query_access_key_id"`
+	QuerySecretSaved bool   `json:"query_secret_saved"`
+	Models           int    `json:"models"` // 模型清单里几个模型；没同步过是 0
 	// MaxConcurrency 是这个号同时最多几个请求：号自己写了用号的，否则是配置的 limits.max_concurrency；0 表示不限。
 	MaxConcurrency int `json:"max_concurrency"`
 	// DisabledReason 是上游停用这个号的原因（例“disable: TOS_VIOLATION”）；启用着、暂停着时为空。
@@ -77,7 +86,8 @@ type cooldownItem struct {
 
 type usageItem struct {
 	Scope         string  `json:"scope"`          // 管哪些模型：空是整个号；例 Antigravity 的一组模型“Gemini Models”、一个模型名
-	WindowMinutes int     `json:"window_minutes"` // 300 是 5 小时，10080 是一周；0 表示上游没说（例：Antigravity 每个模型的）
+	WindowMinutes int     `json:"window_minutes"` // 300 是 5 小时，10080 是一周，43200 是月度；0 表示上游没说（例：Antigravity 每个模型的）
+	WindowKind    string  `json:"window_kind"`    // 语义窗口：5h、7d、month；别的按分钟数写
 	UsedPercent   float64 `json:"used_percent"`
 	ResetAt       *string `json:"reset_at"`
 	SeenAt        *string `json:"seen_at"` // 从哪个时刻的回复里看到的
@@ -103,17 +113,20 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 	cfg := a.d.Loader.Current()
 	b := accountsBody{Accounts: []accountItem{}}
 	for _, s := range accts {
-		it := accountItem{ID: s.ID, Platform: s.Platform, Auth: s.Auth, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
+		it := accountItem{ID: s.ID, Platform: s.Platform, Preset: s.Preset, Auth: s.Auth, Billing: s.Billing, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
 			Format: s.Format, Options: s.Options, Headers: s.Headers, Enabled: s.Enabled, CreatedAt: stamp(s.CreatedAt),
 			CredentialState: s.CredState, Email: s.Email, KeyHint: s.KeyHint, ExpiresAt: stamp(s.ExpiresAt), Usage: []usageItem{}, Models: models[s.ID].Count,
 			MaxConcurrency: s.MaxConcurrency, Paused: s.Paused(), DisableCooling: s.DisableCooling, DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),
 			ModelsError: models[s.ID].Error, Overrides: overrides(s), Credits: creditsOf(s.Credits, a.d.Now()), SubscriptionUntil: stamp(s.SubscriptionUntil),
-			Plan: s.Plan.Name, PlanAt: stamp(s.Plan.SeenAt)}
+			Plan: s.Plan.Name, PlanAt: stamp(s.Plan.SeenAt), QueryAccessKeyID: s.QueryAccessKeyID, QuerySecretSaved: s.QuerySecretSaved}
+		if a.d.UsageCapability != nil {
+			it.UsageCapability, it.UsageHint = a.d.UsageCapability(s.Business(), s.QueryAccessKeyID != "" && s.QuerySecretSaved)
+		}
 		if it.Paused {
 			it.DisabledReason = ""
 		}
 		it.Settings, _ = parseOptions(s.Options)
-		if a.d.BalanceQuery != nil && s.Auth == account.AuthAPIKey {
+		if a.d.BalanceQuery != nil && s.Auth == account.AuthAPIKey && s.Billing == account.BillingMetered {
 			if q, ok := a.d.BalanceQuery(s.Business()); ok {
 				it.BalanceQuery = &q
 			}
@@ -134,8 +147,8 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 			it.Cooldown = &cooldownItem{Model: c.Model, Until: stamp(c.Until), Reason: c.Reason, Rule: c.Rule}
 		}
 		for _, u := range s.Usage {
-			it.Usage = append(it.Usage, usageItem{Scope: u.Scope, WindowMinutes: u.Minutes, UsedPercent: u.UsedPercent, ResetAt: stamp(u.ResetAt),
-				SeenAt: stamp(u.SeenAt)})
+			it.Usage = append(it.Usage, usageItem{Scope: u.Scope, WindowMinutes: u.Minutes, WindowKind: llm.QuotaWindowKind(u.Minutes),
+				UsedPercent: u.UsedPercent, ResetAt: stamp(u.ResetAt), SeenAt: stamp(u.SeenAt)})
 		}
 		b.Accounts = append(b.Accounts, it)
 	}
@@ -151,8 +164,13 @@ type accountSettingsBody struct {
 	Proxy   *string            `json:"proxy"`
 	BaseURL *string            `json:"base_url"`
 	Format  *string            `json:"format"`
+	Preset  *string            `json:"preset"`
+	Billing *account.Billing   `json:"billing"`
 	Options *string            `json:"options"` // 号的设置（第 3 层），YAML 或 JSON 文本
 	Headers *map[string]string `json:"headers"`
+	// QueryAccessKeyID、QuerySecretAccessKey 是额度的查询凭据（目前是阿里云 AK/SK，和推理 key 分开）。
+	QueryAccessKeyID     *string `json:"query_access_key_id"`
+	QuerySecretAccessKey *string `json:"query_secret_access_key"`
 	// MaxConcurrency 是这个号同时最多几个请求；0 表示用配置的 limits.max_concurrency。不在 store.AccountChange 里（单独一列）。
 	MaxConcurrency *int  `json:"max_concurrency"`
 	DisableCooling *bool `json:"disable_cooling"`
@@ -160,7 +178,8 @@ type accountSettingsBody struct {
 
 // change 是 store.AccountChange 的样子。
 func (b accountSettingsBody) change() store.AccountChange {
-	return store.AccountChange{Note: b.Note, Proxy: b.Proxy, BaseURL: b.BaseURL, Format: b.Format,
+	return store.AccountChange{Note: b.Note, Proxy: b.Proxy, BaseURL: b.BaseURL, Format: b.Format, Preset: b.Preset,
+		Billing: b.Billing, QueryAccessKeyID: b.QueryAccessKeyID, QuerySecretAccessKey: b.QuerySecretAccessKey,
 		Options: b.Options, Headers: b.Headers, DisableCooling: b.DisableCooling}
 }
 
@@ -170,10 +189,13 @@ func (b accountSettingsBody) apply(x *store.Account) {
 		dst *string
 		src *string
 	}{{&x.Note, b.Note}, {&x.Proxy, b.Proxy}, {&x.BaseURL, b.BaseURL}, {&x.Format, b.Format},
-		{&x.Options, b.Options}} {
+		{&x.Preset, b.Preset}, {&x.Options, b.Options}} {
 		if f.src != nil {
 			*f.dst = *f.src
 		}
+	}
+	if b.Billing != nil {
+		x.Billing = *b.Billing
 	}
 	if b.DisableCooling != nil {
 		x.DisableCooling = *b.DisableCooling
@@ -215,7 +237,17 @@ func (a *Admin) addAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	x := store.Account{ID: b.ID, Platform: b.Platform, Auth: auth}
 	b.apply(&x)
-	err = a.d.AddAccount(r.Context(), x, c)
+	if b.QueryAccessKeyID != nil {
+		c.QueryAccessKeyID = *b.QueryAccessKeyID
+	}
+	if b.QuerySecretAccessKey != nil {
+		c.QuerySecretAccessKey = *b.QuerySecretAccessKey
+	}
+	if (c.QueryAccessKeyID == "") != (c.QuerySecretAccessKey == "") {
+		writeError(w, http.StatusBadRequest, "凭证有误：阿里云 AccessKey ID 和 SecretAccessKey 要一起配置或一起清空")
+		return
+	}
+	err = a.d.AddAccount(r.Context(), x, c, b.Preset != nil)
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusCreated, map[string]string{"id": b.ID})
@@ -247,7 +279,7 @@ type updateAccountBody struct {
 // 号的设置先和加号同一套检查（Deps.UpdateAccount），不过就一项都不改。
 func (a *Admin) updateAccount(w http.ResponseWriter, r *http.Request) {
 	var b updateAccountBody
-	if !readBody(w, r, &b, `{"enabled", "max_concurrency", "disable_cooling", "note", "proxy", "base_url", "format", "options", "headers"}`) {
+	if !readBody(w, r, &b, `{"enabled", "max_concurrency", "disable_cooling", "note", "proxy", "base_url", "format", "preset", "billing", "options", "headers", "query_access_key_id", "query_secret_access_key"}`) {
 		return
 	}
 	if b.Platform != nil || b.Auth != nil {

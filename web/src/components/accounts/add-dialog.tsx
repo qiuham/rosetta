@@ -5,7 +5,7 @@ import { toast } from "sonner"
 import { AccountField, AccountForm } from "@/components/accounts/account-form"
 import { ImportStep } from "@/components/accounts/import-step"
 import { draftProblems, emptyDraft, settingsOf, type AccountDraft } from "@/components/accounts/draft"
-import { converterOf, defaultBaseOf, usePlatformDetail } from "@/components/accounts/platform"
+import { converterOf, defaultBaseOf, defaultPresetFor, usePlatformDetail } from "@/components/accounts/platform"
 import { canProbe } from "@/components/accounts/model"
 import { checkModelKey, MapTable } from "@/components/options-form"
 import { AuthTag, PlatformIcon } from "@/components/platform-tag"
@@ -83,13 +83,18 @@ export function AddDialog({ open, onOpenChange, relogin, onChanged, onView }: {
 
   const takeMethod = (t: TypeItem, m: Method) => {
     setMethod(m)
-    setDraft((d) => emptyDraft(t.formats.includes(d.format) ? d.format : t.formats[0] ?? ""))
+    const fmt = t.formats.includes(draft.format) ? draft.format : t.formats[0] ?? ""
+    const pr = defaultPresetFor(t, methods[m].auth, fmt)
+    const billing = pr?.modes.find((x) => x.auth === methods[m].auth)?.billing ?? (methods[m].auth === "oauth" ? "subscription" : "metered")
+    setDraft((d) => emptyDraft(t.formats.includes(d.format) ? d.format : t.formats[0] ?? "", pr?.id ?? "", billing))
     setStep(m === "import" ? "cred" : "basic") // 导入的号用文件里带的设置，不填基本信息
   }
   const choosePlatform = (t: TypeItem) => {
     suggestedSeeded.current = false
     setPlatform(t.name)
-    setDraft((d) => ({ ...emptyDraft(t.formats[0] ?? ""), format: t.formats[0] ?? d.format }))
+    const pr = defaultPresetFor(t, "apikey", t.formats[0] ?? "")
+    const billing = pr?.modes.find((m) => m.auth === "apikey")?.billing ?? "metered"
+    setDraft((d) => ({ ...emptyDraft(t.formats[0] ?? "", pr?.id ?? "", billing), format: t.formats[0] ?? d.format }))
     const m = methodsOf(t)
     if (m.length === 1 && t.formats.length <= 1) takeMethod(t, m[0]) // 只有一种方式、一种格式：不用选
     else setStep("auth")
@@ -214,7 +219,7 @@ function BasicStep({ type, detail, method, converter, draft, setDraft, suggested
   const [checking, setChecking] = React.useState(false)
   const gen = React.useRef(0) // 表单改一次加一；旧的“下一步”检查回来时发现代次变了就丢掉
   React.useEffect(() => () => { gen.current++ }, []) // 离开这一步（点“上一步”、关窗）也不让旧响应再前进
-  const local = draftProblems(draft, type, defaultBaseOf(detail, type, draft.format), !!converter)
+  const local = draftProblems(draft, type, defaultBaseOf(detail, type, draft.format, draft.preset), !!converter)
   const shown: Problem[] = [...local, ...problems.filter((p) => !local.some((x) => x.field === p.field))]
   const onFormDraft = (d: AccountDraft) => {
     gen.current++
@@ -238,7 +243,7 @@ function BasicStep({ type, detail, method, converter, draft, setDraft, suggested
   }, [type.name, detail.settings.value, setDraft, suggestedSeeded])
   const next = async () => {
     if (checking) return
-    const localProblems = draftProblems(draft, type, defaultBaseOf(detail, type, draft.format), !!converter)
+    const localProblems = draftProblems(draft, type, defaultBaseOf(detail, type, draft.format, draft.preset), !!converter)
     if (localProblems.length > 0) {
       setProblems(localProblems)
       return
@@ -417,6 +422,8 @@ function LoginStep({ platform, relogin, draft, onBack, onDone, guard }: {
 /** “凭证”一步的填 API key。 */
 function ApiKeyStep({ platform, draft, onBack, onDone, guard }: { platform: string; draft: AccountDraft; onBack: () => void; onDone: (r: Done) => void; guard: Guard }) {
   const [key, setKey] = React.useState("")
+  const keyPrefix = platformDoc(platform)?.presets?.find((p) => p.id === draft.preset)?.key_prefix ?? ""
+
   const [busy, setBusy] = React.useState(false)
   const [error, setError] = React.useState("")
   const submit = async () => {
@@ -435,7 +442,7 @@ function ApiKeyStep({ platform, draft, onBack, onDone, guard }: { platform: stri
   return (
     <div className="grid gap-4">
       <AccountField label="API key" htmlFor="ak" hint="保存后不再显示">
-        <Input id="ak" type="password" autoComplete="off" spellCheck={false} className="font-mono" placeholder="sk-…" value={key} onChange={(e) => setKey(e.target.value)} />
+        <Input id="ak" type="password" autoComplete="off" spellCheck={false} className="font-mono" placeholder={keyPrefix ? `${keyPrefix}…` : "请输入 API Key"} value={key} onChange={(e) => setKey(e.target.value)} />
       </AccountField>
       {error ? <p className="text-sm break-words text-destructive">{error}</p> : null}
       <DialogFooter>
@@ -486,7 +493,7 @@ function ResultStep({ platform, done, relogin, draftMap, onChanged, onView, onAg
           return
         }
         return api.probeAccount(d.account).then((r) => {
-          const usage = r.usage.map((u) => `${windowName(u.minutes)} 已用 ${Math.round(u.used_percent)}%`).join("，")
+          const usage = r.usage.map((u) => `${windowName(u.minutes, u.window_kind)} 已用 ${Math.round(u.used_percent)}%`).join("，")
           set(d.account, "probe", r.error ? { state: "failed", text: `查询额度失败：${r.error}` } : { state: "ok", text: usage || "暂无额度数据" })
         })
       }).catch((err: unknown) => set(d.account, "probe", { state: "failed", text: `查询额度失败：${errText(err)}` }))

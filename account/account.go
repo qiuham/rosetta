@@ -2,7 +2,10 @@
 // 以前在 core 包里；core 这个名字让给了新核心（设计稿 plan-core-sdk.md 4.3、4.4）。
 package account
 
-import "rosetta/sdk/cred"
+import (
+	"rosetta/sdk/cred"
+	"rosetta/sdk/llm"
+)
 
 // Auth 是号的认证方式（cred.Auth 的别名）。
 type Auth = cred.Auth
@@ -13,13 +16,23 @@ const (
 	AuthAPIKey = cred.AuthAPIKey
 )
 
+// Billing 是账号的计费方式（订阅套餐 / 按量计费）；和 Auth 正交。
+type Billing = llm.Billing
+
+const (
+	BillingSubscription = llm.BillingSubscription
+	BillingMetered      = llm.BillingMetered
+)
+
 // Account 是数据库里的一个号（rosetta account add 或管理网页加的），业务各包用的样子。凭据不在这里：执行器按 ID 去数据库取。
 // 一个号一份完整配置（用户 11-26 定，照 CPA 的认证文件）：平台、认证方式、地址、代理、选项都在号上。
 // 例子：{ID: cx01, Platform: openai, Auth: oauth, BaseURL: "https://chatgpt.com/backend-api/codex"}。
 type Account struct {
-	ID       string // 号的名字，数据库里唯一
-	Platform string // 平台（上游服务商）的名字，例 openai
-	Auth     Auth   // 认证方式
+	ID       string  // 号的名字，数据库里唯一
+	Platform string  // 平台（上游服务商）的名字，例 openai
+	Preset   string  // 产品/接入入口预设（可选），例 bailian_token_plan
+	Auth     Auth    // 认证方式
+	Billing  Billing // 计费方式：subscription / metered
 	// Format 是几种格式的平台（例 deepseek）的号的上游格式（claude、responses 或 chat）；只有一种格式的平台为空。
 	Format string
 	// BaseURL 是生效的地址：号写了用号的，否则平台设置的，否则平台的默认地址（组装根算好，执行器直接用）。

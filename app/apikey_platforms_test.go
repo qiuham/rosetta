@@ -6,10 +6,10 @@ import (
 	"rosetta/account"
 )
 
-// 四个新平台（MiniMax、智谱 GLM、Kimi、阿里云百炼）三种上游格式：都走 Authorization: Bearer，不发 X-Api-Key；
+// 四个新平台（MiniMax、Z.ai、Moonshot、阿里云）三种上游格式：都走 Authorization: Bearer，不发 X-Api-Key；
 // 请求路径是各自格式的默认路径（claude /v1/messages、chat /chat/completions、responses /responses）。
 func TestAPIKeyPlatforms(t *testing.T) {
-	for _, platform := range []string{"minimax", "zhipu", "kimi", "bailian"} {
+	for _, platform := range []string{"minimax", "zai", "moonshot", "aliyun"} {
 		t.Run(platform, func(t *testing.T) {
 			for _, c := range []struct {
 				format, path string

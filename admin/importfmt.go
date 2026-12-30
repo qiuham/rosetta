@@ -389,7 +389,7 @@ func sub2apiProxy(p map[string]any) (string, string) {
 // rosetta 没有对应的平台。
 func parseSub2apiAccount(key string, m map[string]any, proxies map[string]string) importItem {
 	it := importItem{Key: key, Format: formatSub2api, Name: str(m, "name")}
-	platform, typ := str(m, "platform"), str(m, "type")
+	platform, typ := canonicalPlatform(str(m, "platform")), str(m, "type")
 	cred, _ := m["credentials"].(map[string]any)
 	extra, _ := m["extra"].(map[string]any)
 	switch typ {
@@ -414,6 +414,19 @@ func parseSub2apiAccount(key string, m map[string]any, proxies map[string]string
 	}
 	leftovers(&it, "extra.", extra, quietExtra)
 	return it
+}
+
+// canonicalPlatform 把旧平台名/导入里的别名归到当前平台名。
+func canonicalPlatform(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "bailian":
+		return "aliyun"
+	case "kimi":
+		return "moonshot"
+	case "zhipu":
+		return "zai"
+	}
+	return s
 }
 
 // sub2apiOAuth 读登录号：anthropic → anthropic（邮箱、账号编号、组织在 extra 里），openai → openai，antigravity → google。

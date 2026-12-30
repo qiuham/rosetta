@@ -3,18 +3,18 @@ import { ChevronLeftIcon, ChevronRightIcon, SettingsIcon } from "lucide-react"
 
 import { AccountMenu, type CardActions } from "@/components/accounts/account-card"
 import { BalanceCell } from "@/components/accounts/balance"
-import { cardsView, overrideNames, subscriptionText } from "@/components/accounts/model"
+import { cardsView, overrideNames, placeholderWindows, shownUsage, subscriptionText } from "@/components/accounts/model"
 import { PlanTag } from "@/components/accounts/plan"
 import { useToday } from "@/components/accounts/today-tokens"
 import { AccountState } from "@/components/account-state"
 import { DataTable } from "@/components/data-table"
-import { AuthTag, PlatformTag } from "@/components/platform-tag"
+import { AuthTag, BillingTag, PlatformTag, PresetTag } from "@/components/platform-tag"
 import { UsageMini } from "@/components/usage-bar"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
-import { usageOf, type Account } from "@/api/client"
+import type { Account } from "@/api/client"
 import { formatCount, formatLeft, formatRate, formatShort, formatTime } from "@/lib/format"
 import { columnHelper, type Columns } from "@/lib/table"
 import { cn } from "@/lib/utils"
@@ -30,11 +30,14 @@ function usageColumn(muted: (s: React.ReactNode) => React.ReactNode) {
     id: "usage", header: "用量",
     cell: ({ row }) => {
       const a = row.original
-      const five = usageOf(a, 300)
-      const week = usageOf(a, 10080)
-      return a.auth !== "apikey" || five || week
-        ? <div className="flex w-max flex-col gap-0.5"><UsageMini minutes={300} usage={five} /><UsageMini minutes={10080} usage={week} /></div>
-        : muted("—")
+      const ws = shownUsage(a)
+      if (a.usage_capability === "quota" && ws.length) {
+        return <div className="flex w-max flex-col gap-0.5">{ws.map((u) => <UsageMini key={`${u.scope}-${u.window_minutes}`} minutes={u.window_minutes} kind={u.window_kind} usage={u} />)}</div>
+      }
+      if (a.usage_capability === "quota") {
+        return <div className="flex w-max flex-col gap-0.5">{placeholderWindows(a).map((w) => <UsageMini key={w.kind} minutes={w.minutes} kind={w.kind} usage={undefined} />)}</div>
+      }
+      return muted("—")
     },
   })
 }
@@ -69,7 +72,7 @@ function columns(act: CardActions, isSelected: (id: string) => boolean, all: { c
         </div>
       ),
     }),
-    col.display({ id: "platform", header: "平台", cell: ({ row }) => <div className="flex items-center gap-1.5"><PlatformTag platform={row.original.platform} /><AuthTag auth={row.original.auth} /></div> }),
+    col.display({ id: "platform", header: "平台", cell: ({ row }) => <div className="flex flex-wrap items-center gap-1.5"><PlatformTag platform={row.original.platform} /><PresetTag platform={row.original.platform} preset={row.original.preset} /><AuthTag auth={row.original.auth} /><BillingTag billing={row.original.billing} /></div> }),
     col.display({ id: "plan", header: "套餐", cell: ({ row }) => row.original.plan ? <PlanTag account={row.original} /> : muted("—") }),
     col.display({ id: "state", header: "状态", cell: ({ row }) => <AccountState account={row.original} /> }),
     col.display({ id: "enabled", header: "调度", cell: ({ row }) => <Switch checked={row.original.enabled} onCheckedChange={(v) => act.toggle(row.original, v)} aria-label={`调度 ${row.original.id}`} /> }),

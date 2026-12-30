@@ -10,8 +10,8 @@ import (
 )
 
 // RoutingRule 是一条模型路由规则：按客户端请求的模型名匹配，按先后（Position 小的在前）首条匹配的启用规则生效。
-// 例：{Pattern: "deepseek-*", Stages: [{[平台 deepseek 权重 3, 账号 mm01 权重 1]}, {[平台 bailian]}]}：先在 deepseek 和 mm01 里挑，
-// 都用不了再用 bailian。
+// 例：{Pattern: "deepseek-*", Stages: [{[平台 deepseek 权重 3, 账号 mm01 权重 1]}, {[平台 aliyun]}]}：先在 deepseek 和 mm01 里挑，
+// 都用不了再用 aliyun。
 type RoutingRule struct {
 	ID       int64
 	Pattern  string // 模型名，或 path.Match 写法的通配（例 deepseek-*）；全部规则里唯一

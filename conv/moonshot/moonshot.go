@@ -1,31 +1,32 @@
-// Package kimi 是平台 kimi（Kimi）的登记：API key 账号，号上选格式。
+// Package moonshot 是平台 moonshot（Moonshot AI / Kimi）的登记：产品预设是 Kimi Code 等入口，API key 账号，号上选格式。
 // 三种格式都走 Authorization: Bearer，所以 claude 格式用 claude.Bearer。
 //
-//	kimi-chat       chat.Upstream      默认地址 https://api.kimi.com/coding/v1（Kimi Code）
-//	kimi-claude     claude.Bearer      默认地址 https://api.kimi.com/coding（POST /coding/v1/messages）
-//	kimi-responses  responses.Upstream 默认地址 https://api.kimi.com/coding/v1
+//	moonshot-chat       chat.Upstream      默认地址 https://api.kimi.com/coding/v1（Kimi Code）
+//	moonshot-claude     claude.Bearer      默认地址 https://api.kimi.com/coding（POST /coding/v1/messages）
+//	moonshot-responses  responses.Upstream 默认地址 https://api.kimi.com/coding/v1
 //
 // 地址照 Kimi 官方文档（kimi.com/code/docs）：这是 Kimi Code 的入口。Moonshot 开放平台的地址是
 // https://api.moonshot.cn/v1（Anthropic 是 /anthropic），国际站 api.moonshot.ai；两种 key 不通用，在号上或平台设置里改地址。
 // 拉模型清单、凭据由执行器 executor/apikey 管。
-package kimi
+package moonshot
 
 import (
 	"rosetta/sdk/format/chat"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
+	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/reg"
 	"rosetta/sdk/llm/reg/icon"
 )
 
 // PlatformName 是平台名。
-const PlatformName = "kimi"
+const PlatformName = "moonshot"
 
 // 三个转换器的实现名（快照里节点的 Converter）。
 const (
-	NameChat      = "kimi-chat"
-	NameClaude    = "kimi-claude"
-	NameResponses = "kimi-responses"
+	NameChat      = "moonshot-chat"
+	NameClaude    = "moonshot-claude"
+	NameResponses = "moonshot-responses"
 )
 
 // 默认地址（reg.Upstream.BaseURL，按格式）。
@@ -36,15 +37,28 @@ const (
 )
 
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。
-var Platform = reg.Platform{Name: PlatformName, Title: "Kimi", Order: 40, Icon: icon.Kimi, IconDark: icon.KimiDark, Color: "#1783ff"}
+var Platform = reg.Platform{Name: PlatformName, Title: "Moonshot", Order: 40, Icon: icon.Kimi, IconDark: icon.KimiDark, Color: "#1783ff",
+	Presets: []reg.Preset{
+		{ID: "kimi_code", Title: "Kimi Code", Description: "Kimi Code 订阅套餐（api.kimi.com/coding）",
+			Modes:       []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingSubscription}},
+			BaseURLs:    map[string]string{"chat": chatURL, "claude": claudeURL, "responses": responsesURL},
+			KeyPrefix:   "sk-kimi-",
+			UsageDriver: "moonshot_quota"},
+		{ID: "moonshot_api", Title: "Moonshot API", Description: "Moonshot 开放平台按量计费",
+			Modes:    []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingMetered}},
+			BaseURLs: map[string]string{"chat": "https://api.moonshot.cn/v1", "claude": "https://api.moonshot.cn/anthropic", "responses": "https://api.moonshot.cn/v1"},
+		},
+	},
+	Quota: QuotaSource{},
+}
 
-// ChatDefaults 是 kimi-chat 第 1 层默认值。
+// ChatDefaults 是 moonshot-chat 第 1 层默认值。
 func ChatDefaults() chat.Options { return chat.DefaultOptions() }
 
-// ClaudeDefaults 是 kimi-claude 第 1 层默认值。
+// ClaudeDefaults 是 moonshot-claude 第 1 层默认值。
 func ClaudeDefaults() claude.Options { return claude.DefaultOptions() }
 
-// ResponsesDefaults 是 kimi-responses 第 1 层默认值。
+// ResponsesDefaults 是 moonshot-responses 第 1 层默认值。
 func ResponsesDefaults() responses.Options { return responses.DefaultOptions() }
 
 // 三个转换器的登记（约定见 rosetta/sdk/llm/reg）。

@@ -88,7 +88,7 @@ func add(t *testing.T, s store.Store, id, platform string) {
 
 // accountSettings：号的完整配置原样存、原样读；UpdateAccount 只改写了的项，修订号加一；平台和认证方式不在可改的项里。
 func accountSettings(t *testing.T, s store.Store) {
-	want := store.Account{ID: "ds01", Platform: "deepseek", Auth: account.AuthAPIKey, Note: "张三的 key", Proxy: "socks5://127.0.0.1:1080",
+	want := store.Account{ID: "ds01", Platform: "deepseek", Auth: account.AuthAPIKey, Billing: account.BillingMetered, Note: "张三的 key", Proxy: "socks5://127.0.0.1:1080",
 		BaseURL: "https://api.deepseek.com/anthropic", Format: "claude", Options: "models: [\"deepseek-*\"]\n", Enabled: true,
 		CreatedAt: at, MaxConcurrency: 3}
 	must(t, s.AddAccount(ctx, want, cred("1")))

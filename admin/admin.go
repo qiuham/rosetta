@@ -35,7 +35,7 @@ type Deps struct {
 	Store   store.Store
 	Catalog *catalog.Catalog // 模型清单；“立即同步”调它的 Sync
 	// AddAccount 查要加的账号、补齐凭据、写进数据库。组装根给 app.AddAccount（和 rosetta account add 同一个函数）。
-	AddAccount func(ctx context.Context, a store.Account, c store.Credential) error
+	AddAccount func(ctx context.Context, a store.Account, c store.Credential, presetExplicit bool) error
 	// UpdateAccount 先查再改号的设置（平台、认证方式不能改）。组装根给 app.UpdateAccount（和 rosetta account set 同一个函数）。
 	UpdateAccount func(ctx context.Context, id string, ch store.AccountChange) error
 	Files         fs.FS            // 网页文件，根上是 index.html；nil 用嵌进程序的 dist/app
@@ -52,6 +52,9 @@ type Deps struct {
 	Probe func(ctx context.Context, id string) (ProbeResult, error)
 	// BalanceQuery 是号的余额查询（有余额接口的 API key 号，组装根给 app 的 Gateway.BalanceQuery）；没有时 false。nil 时都没有。
 	BalanceQuery func(a account.Account) (BalanceQuery, bool)
+	// UsageCapability 是这个号能查什么：quota、balance 或 unsupported，第二项是缺什么/怎么做的提示；
+	// 第二个参数是这个号有没有配查询凭据（账号状态里读，不用回调去查库）。组装根给 Gateway.UsageCapability。
+	UsageCapability func(a account.Account, queryCred bool) (string, string)
 	// UseCard 在一个号上用一张重置卡（POST /api/accounts/{id}/use-card），只发一次、不重试。组装根给 app 的 Gateway.UseCard；
 	// nil 时这个接口回 404。号没有能用的卡、不能用卡时返回包着 ErrCardUnsupported 的错误。
 	UseCard func(ctx context.Context, id string) (CardResult, error)
@@ -60,7 +63,7 @@ type Deps struct {
 	// 还给一个这次登录自己的客户端（新号还没有节点，不和别的号共用连接；走 proxy 代理，空表示不走）。组装根按执行器给；nil 时 start 回 404。
 	Login func(platform, proxy string) (cred.Login, *http.Client, error)
 	// CheckNew 查要新加的号（不写库），按项报问题（POST /api/accounts/check）。组装根给 app.CheckNew（和加号同一套检查）。
-	CheckNew func(ctx context.Context, a store.Account) ([]Problem, error)
+	CheckNew func(ctx context.Context, a store.Account, c store.Credential, presetExplicit bool) ([]Problem, error)
 	// CheckChange 查对已有的号 id 的改动（不写库）。组装根给 app.CheckChange（和 UpdateAccount 同一套检查）。
 	CheckChange func(ctx context.Context, id string, ch store.AccountChange) ([]Problem, error)
 	// SyncAccount 马上给号 id 拉一次模型清单（POST /api/accounts/{id}/sync）。组装根给：先追上最新的快照（刚加的号
@@ -130,7 +133,8 @@ type BalanceQuery struct {
 // ProbeWindow 是一个用量窗口。
 type ProbeWindow struct {
 	Scope       string  `json:"scope"`        // 管哪些模型（例 Antigravity 的“Gemini Models”）；空是整个号
-	Minutes     int     `json:"minutes"`      // 300 是 5 小时，10080 是 7 天；0 表示上游没说
+	Minutes     int     `json:"minutes"`      // 300 是 5 小时，10080 是 7 天，43200 是月度；0 表示上游没说
+	WindowKind  string  `json:"window_kind"`  // 语义窗口：5h、7d、month；别的按分钟数写
 	UsedPercent float64 `json:"used_percent"` // 已用百分比
 	ResetAt     *string `json:"reset_at"`     // 重置时刻（RFC 3339）；不知道时 null
 }

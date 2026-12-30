@@ -18,6 +18,25 @@ func section(kind string) string {
 	return "platforms"
 }
 
+// settingsKey 是 rosetta.yaml 里这个类型的设置实际写在哪个键下：旧平台名（bailian/kimi/zhipu）还在文件里时沿用旧键，
+// 新键写了（或都没有）用新名，免得网页看不到旧段，保存后又多出一段旧名。
+func settingsKey(text []byte, kind, name string) string {
+	if kind != KindPlatform {
+		return name
+	}
+	old, ok := map[string]string{"aliyun": "bailian", "moonshot": "kimi", "zai": "zhipu"}[name]
+	if !ok {
+		return name
+	}
+	if v, _, err := config.SettingsJSON(text, section(kind), name); err == nil && v != nil {
+		return name
+	}
+	if v, _, err := config.SettingsJSON(text, section(kind), old); err == nil && v != nil {
+		return old
+	}
+	return name
+}
+
 // settingsBody 是 PUT /api/types/{kind}/{name}/settings 的正文。settings 是表单的 JSON 值（null 表示删掉这个类型的设置）。
 // base 是 GET 详情时给的文件 sha256。confirm 为假时只检查、给差异，不写；为真时写。
 type settingsBody struct {
@@ -58,7 +77,8 @@ func (a *Admin) putSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusConflict, config.ErrChanged.Error())
 		return
 	}
-	next, err := config.SetSettings(text, section(d.Kind), d.Name, b.Settings)
+	key := settingsKey(text, d.Kind, d.Name)
+	next, err := config.SetSettings(text, section(d.Kind), key, b.Settings)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -68,8 +88,8 @@ func (a *Admin) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res := settingsResult{Diff: config.TextDiff(string(text), string(next), 3), Base: cur}
-	_, res.Before, _ = config.SettingsJSON(text, section(d.Kind), d.Name)
-	_, res.After, _ = config.SettingsJSON(next, section(d.Kind), d.Name)
+	_, res.Before, _ = config.SettingsJSON(text, section(d.Kind), key)
+	_, res.After, _ = config.SettingsJSON(next, section(d.Kind), key)
 	if b.Confirm && res.Diff != "" {
 		if err := a.d.Loader.Write(next, cur); err != nil {
 			status := http.StatusBadRequest

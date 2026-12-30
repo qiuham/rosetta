@@ -158,19 +158,212 @@ func formatList(fs []llm.Format) string {
 	return strings.Join(ss, " 或 ")
 }
 
+// presetOf 找平台下的产品预设。
+func presetOf(platform, id string) (reg.Preset, bool) {
+	if id == "" {
+		return reg.Preset{}, false
+	}
+	p, ok := platforms[platform]
+	if !ok {
+		return reg.Preset{}, false
+	}
+	for _, pr := range p.Presets {
+		if pr.ID == id {
+			return pr, true
+		}
+	}
+	return reg.Preset{}, false
+}
+
+// presetFormatBase 是预设在格式 f 下的默认地址。
+func presetFormatBase(pr reg.Preset, f string) string {
+	if len(pr.BaseURLs) == 0 {
+		return ""
+	}
+	if f == "" {
+		if len(pr.BaseURLs) == 1 {
+			for _, v := range pr.BaseURLs {
+				return v
+			}
+		}
+		return ""
+	}
+	return pr.BaseURLs[f]
+}
+
+// normalizeAccount 补齐并检查账号的计费方式、认证方式和产品预设。
+// inferPreset 为真且号没写预设时，按认证方式、计费方式和地址匹配平台的默认预设；显式写了空串“不使用预设”时调用方传 false。
+// 返回的问题用管理接口字段名（preset、auth、billing）。
+func normalizeAccount(a *account.Account, inferPreset bool) []admin.Problem {
+	p, ok := platforms[a.Platform]
+	if !ok {
+		return nil
+	}
+	var ps []admin.Problem
+	add := func(field, msg string) { ps = append(ps, admin.Problem{Field: field, Message: msg}) }
+	// 认证方式：沿用旧行为，空串当 oauth；平台只收 apikey 时不能默认 oauth。
+	if a.Auth == "" {
+		if len(p.presetsAuths()) > 0 && !slices.Contains(p.presetsAuths(), account.AuthOAuth) {
+			a.Auth = account.AuthAPIKey
+		} else {
+			a.Auth = account.AuthOAuth
+		}
+	}
+	if a.Preset != "" {
+		pr, ok := presetOf(a.Platform, a.Preset)
+		if !ok {
+			add("preset", fmt.Sprintf("平台 %s 没有产品预设 %q", p.Title, a.Preset))
+			return ps
+		}
+		if a.Billing == "" {
+			if len(pr.Modes) > 0 {
+				for _, m := range pr.Modes {
+					if m.Auth == string(a.Auth) {
+						a.Billing = m.Billing
+						break
+					}
+				}
+				if a.Billing == "" {
+					a.Billing = pr.Modes[0].Billing
+				}
+			}
+		}
+		if len(pr.Modes) > 0 && a.Billing != "" {
+			okMode := false
+			for _, m := range pr.Modes {
+				if m.Auth == string(a.Auth) && m.Billing == a.Billing {
+					okMode = true
+					break
+				}
+			}
+			if !okMode {
+				add("billing", fmt.Sprintf("产品预设 %s 不支持 %s + %s", pr.Title, a.Auth, a.Billing))
+			}
+		}
+	} else if inferPreset {
+		// 没有显式预设时按认证+计费+地址匹配平台预设的第一项；自定义地址认不出时不猜预设。
+		format := a.Format
+		if format == "" && len(p.formats) == 1 {
+			format = string(p.formats[0])
+		}
+		base := strings.TrimRight(a.BaseURL, "/")
+		if base == "" {
+			// 号上没写地址等于用平台这个格式的默认地址；拿它和预设地址比，不能当成“所有预设都匹配”。
+			base = strings.TrimRight(p.baseURL(format), "/")
+		}
+		baseMatches := func(pr reg.Preset) bool {
+			if base == "" {
+				return false
+			}
+			if u := strings.TrimRight(presetFormatBase(pr, format), "/"); u != "" {
+				return u == base
+			}
+			for _, u := range pr.BaseURLs {
+				if strings.TrimRight(u, "/") == base {
+					return true
+				}
+			}
+			return false
+		}
+		var cands []reg.Preset
+		for _, pr := range p.Presets {
+			match := false
+			for _, m := range pr.Modes {
+				if m.Auth == string(a.Auth) && (a.Billing == "" || m.Billing == a.Billing) {
+					match = true
+					break
+				}
+			}
+			if match && baseMatches(pr) {
+				cands = append(cands, pr)
+			}
+		}
+		if len(cands) > 1 && a.Billing == "" {
+			// 同一地址对应多个预设（例 MiniMax Token Plan 和按量 API 默认地址一样）：不按登记顺序猜订阅，保守选按量。
+			if i := slices.IndexFunc(cands, func(pr reg.Preset) bool {
+				for _, m := range pr.Modes {
+					if m.Auth == string(a.Auth) && m.Billing == llm.BillingMetered {
+						return true
+					}
+				}
+				return false
+			}); i >= 0 {
+				cands = []reg.Preset{cands[i]}
+			}
+		}
+		if len(cands) > 0 {
+			pr := cands[0]
+			a.Preset = pr.ID
+			if a.Billing == "" {
+				for _, m := range pr.Modes {
+					if m.Auth == string(a.Auth) {
+						a.Billing = m.Billing
+						break
+					}
+				}
+			}
+		}
+	}
+	if a.Billing == "" {
+		if a.Auth == account.AuthOAuth {
+			a.Billing = account.BillingSubscription
+		} else {
+			a.Billing = account.BillingMetered
+		}
+	}
+	if err := llm.CheckBilling(a.Billing); err != nil {
+		add("billing", err.Error())
+	} else if a.Auth == account.AuthOAuth && a.Billing != account.BillingSubscription {
+		add("billing", "OAuth 账号只能是订阅套餐")
+	} else if a.Auth == account.AuthAPIKey && a.Billing == account.BillingSubscription && a.Preset == "" {
+		add("billing", "没有选择产品预设时 API Key 账号只能按量计费，订阅套餐要选支持订阅的预设")
+	}
+	return ps
+}
+
+// presetsAuths 是平台预设里用到的认证方式（按排布顺序去重）。
+func (p *platformInfo) presetsAuths() []account.Auth {
+	var out []account.Auth
+	for _, pr := range p.Presets {
+		for _, m := range pr.Modes {
+			a := account.Auth(m.Auth)
+			if !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+	return out
+}
+
+// queryCredentialSupported 是号 a（地址已补好）的平台和产品预设是否需要额外配置额度查询凭据：
+// 用空凭据问 QuotaSupport，支持但还没就绪的才需要（目前是阿里云百炼 Token Plan；别家订阅用推理 API Key，不缓存 AK/SK）。
+func queryCredentialSupported(a account.Account) bool {
+	p, ok := platforms[a.Platform]
+	if !ok || p.Quota == nil {
+		return false
+	}
+	sup := p.Quota.QuotaSupport(llm.QuotaTarget{BaseURL: a.BaseURL, Preset: a.Preset})
+	return sup.Supported && !sup.Ready
+}
+
 // resolved 是号 a 补上生效的地址：号写了用号的，否则平台设置的，否则平台这个格式的默认地址（转换器登记的，设计稿第零节的 3 层）。
 // 例：DeepSeek 号、格式 claude、没写地址 → https://api.deepseek.com/anthropic。
 func resolved(cfg *config.Config, a account.Account) account.Account {
 	ps := cfg.Platforms[a.Platform]
+	format := a.Format
+	if p, ok := platforms[a.Platform]; ok && format == "" && len(p.formats) == 1 {
+		format = string(p.formats[0])
+	}
 	if a.BaseURL == "" {
-		format := a.Format
-		if p, ok := platforms[a.Platform]; ok && format == "" && len(p.formats) == 1 {
-			format = string(p.formats[0])
-		}
 		a.BaseURL = cmp.Or(ps.BaseURLFor(format), ps.BaseURL)
 	}
+	if a.BaseURL == "" {
+		if pr, ok := presetOf(a.Platform, a.Preset); ok {
+			a.BaseURL = presetFormatBase(pr, format)
+		}
+	}
 	if p, ok := platforms[a.Platform]; ok && a.BaseURL == "" {
-		a.BaseURL = p.baseURL(a.Format)
+		a.BaseURL = p.baseURL(format)
 	}
 	a.BaseURL = strings.TrimRight(a.BaseURL, "/")
 	return a
@@ -254,7 +447,17 @@ func (g *Gateway) typeDocs() []admin.TypeDoc {
 	out := make([]admin.TypeDoc, 0, len(platforms)+len(clientRegistry))
 	for _, name := range platformNames() {
 		p := platforms[name]
-		d := admin.TypeDoc{Kind: admin.KindPlatform, Name: name, Title: p.Title, Icon: p.Icon, IconDark: p.IconDark, Color: p.Color, Auths: p.auths, BaseURLs: map[string]string{}, Simulates: p.Client}
+		d := admin.TypeDoc{Kind: admin.KindPlatform, Name: name, Title: p.Title, Icon: p.Icon, IconDark: p.IconDark, Color: p.Color, Auths: p.auths, BaseURLs: map[string]string{}, Simulates: p.Client, Presets: []admin.PresetDoc{}}
+		for _, pr := range p.Presets {
+			doc := admin.PresetDoc{ID: pr.ID, Title: pr.Title, Description: pr.Description, BaseURLs: map[string]string{}, KeyPrefix: pr.KeyPrefix, UsageDriver: pr.UsageDriver}
+			for f, u := range pr.BaseURLs {
+				doc.BaseURLs[f] = u
+			}
+			for _, m := range pr.Modes {
+				doc.Modes = append(doc.Modes, admin.PresetModeDoc{Auth: m.Auth, Billing: m.Billing})
+			}
+			d.Presets = append(d.Presets, doc)
+		}
 		for _, f := range p.formats {
 			d.Formats = append(d.Formats, string(f))
 			d.BaseURLs[string(f)] = p.baseURLs[f]

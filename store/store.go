@@ -56,6 +56,7 @@ type Store interface {
 	SaveClientIdentity(ctx context.Context, account string, id ClientIdentity) error
 	// UpdateAccount 改号的设置（ch 里非 nil 的项；平台和认证方式不能改），修订号加一。账号没有时返回 ErrNotFound。
 	// 管理网页的“设置”和 rosetta account set 用它。
+	// 计费方式或产品预设变了时，同一个事务里删掉账号存下的额度快照和套餐名。
 	UpdateAccount(ctx context.Context, id string, ch AccountChange) error
 	// SetAccountIdentity 改账号层的身份覆盖（Account.Identity，整个换；nil 或空表示都用自动的值），修订号加一。
 	// 账号没有时返回 ErrNotFound。管理网页第 3 步的表单用它。
@@ -134,6 +135,10 @@ type Store interface {
 
 	// SaveUsage 记下用量。每个账号每个窗口（Scope、Minutes）只留最新的一行（SeenAt 最晚的）；账号已删或世代不符的行跳过。
 	SaveUsage(ctx context.Context, us []Usage) error
+	// ReplaceQuota 在一个事务里：用 us 原子替换账号 account 的全部额度窗口快照（先删后插）；plan 不为 nil 时同时记下套餐名
+	// （每个账号一行，比已存的旧的不改），plan 为 nil 时同事务删掉旧的套餐名（这次查询没给套餐名）。账号已删或世代对不上时跳过；
+	// us 里的账号必须等于 account 或为空。
+	ReplaceQuota(ctx context.Context, account string, gen uint64, us []Usage, plan *Plan) error
 	// Usage 是全部账号每个窗口的最新用量，按账号编号、Scope、窗口长度排序。
 	Usage(ctx context.Context) ([]Usage, error)
 
@@ -145,6 +150,8 @@ type Store interface {
 
 	// SavePlans 记下几个账号的订阅套餐（业务包从回复里读到的）。每个账号只留一行；比已存的旧的不改；账号已删、Gen 对不上的跳过。
 	SavePlans(ctx context.Context, ps []Plan) error
+	// SaveQueryCredential 写一个账号的额外查询凭据（目前是阿里云 AccessKey ID/SecretAccessKey）；传空串清掉。账号没有时回 ErrNotFound。
+	SaveQueryCredential(ctx context.Context, account, accessKeyID, secretAccessKey string) error
 	// Plans 是全部账号存下的订阅套餐，按账号编号排序。没存过的账号不在里面。
 	Plans(ctx context.Context) ([]Plan, error)
 
@@ -176,7 +183,9 @@ type Account struct {
 	Gen       uint64            // 数据库为新账号分配的世代，重建同名账号不复用。
 	ID        string            // 号的名字，例如 cx01
 	Platform  string            // 平台名，例 openai；必填
+	Preset    string            // 产品/接入入口预设（可选），例 bailian_token_plan
 	Auth      account.Auth      // 认证方式；加号时空串当作 oauth（以前的号都是 oauth）
+	Billing   account.Billing   // 计费方式：subscription / metered
 	Note      string            // 备注，只给人看，例“张三的 Max 号”
 	Proxy     string            // 这个号所有请求走的代理；空表示不走
 	BaseURL   string            // 号自己写的地址；空表示用平台设置的或平台的默认地址
@@ -201,20 +210,24 @@ func (a Account) Paused() bool { return !a.Enabled && a.DisabledReason == Reason
 
 // Business 是业务各包用的样子（account.Account）。地址是号自己写的（空表示用上层的），组装根再补成生效的。
 func (a Account) Business() account.Account {
-	return account.Account{ID: a.ID, Platform: a.Platform, Auth: a.Auth, Format: a.Format, BaseURL: a.BaseURL,
-		Proxy: a.Proxy, Options: a.Options, Headers: a.Headers, Identity: a.Identity, Gen: a.Gen,
-		MaxConcurrency: a.MaxConcurrency, Paused: a.Paused(), DisableCooling: a.DisableCooling}
+	return account.Account{ID: a.ID, Platform: a.Platform, Preset: a.Preset, Auth: a.Auth, Billing: a.Billing,
+		Format: a.Format, BaseURL: a.BaseURL, Proxy: a.Proxy, Options: a.Options, Headers: a.Headers,
+		Identity: a.Identity, Gen: a.Gen, MaxConcurrency: a.MaxConcurrency, Paused: a.Paused(), DisableCooling: a.DisableCooling}
 }
 
 // AccountChange 是 UpdateAccount 要改的项：nil 的不改。平台和认证方式不在这里（建号后不能改）。
 type AccountChange struct {
-	Note           *string
-	Proxy          *string
-	BaseURL        *string
-	Format         *string
-	Options        *string
-	Headers        *map[string]string // 整个换；空映射表示没有
-	DisableCooling *bool
+	Note                 *string
+	Proxy                *string
+	BaseURL              *string
+	Format               *string
+	Preset               *string
+	Billing              *account.Billing
+	QueryAccessKeyID     *string
+	QuerySecretAccessKey *string
+	Options              *string
+	Headers              *map[string]string // 整个换；空映射表示没有
+	DisableCooling       *bool
 }
 
 // ReasonManualDisable 是人工停用（暂停，见 Account.Paused）时写的原因。

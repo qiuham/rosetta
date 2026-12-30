@@ -14,6 +14,7 @@ import (
 	"rosetta/sdk/format/chat"
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
+	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/reg"
 	"rosetta/sdk/llm/reg/icon"
 )
@@ -36,7 +37,18 @@ const (
 )
 
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。
-var Platform = reg.Platform{Name: PlatformName, Title: "MiniMax", Order: 20, Icon: icon.MiniMax, Color: "#e2167e"}
+var Platform = reg.Platform{Name: PlatformName, Title: "MiniMax", Order: 20, Icon: icon.MiniMax, Color: "#e2167e",
+	Presets: []reg.Preset{
+		{ID: "minimax_token_plan", Title: "MiniMax Token Plan", Description: "MiniMax 订阅套餐（Token Plan / Coding Plan），使用套餐 API Key",
+			Modes:       []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingSubscription}},
+			BaseURLs:    map[string]string{"chat": chatURL, "claude": claudeURL, "responses": responsesURL},
+			UsageDriver: "minimax_quota"},
+		{ID: "minimax_api", Title: "MiniMax API", Description: "MiniMax 开放平台按量计费 API Key",
+			Modes:    []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingMetered}},
+			BaseURLs: map[string]string{"chat": chatURL, "claude": claudeURL, "responses": responsesURL}},
+	},
+	Quota: QuotaSource{},
+}
 
 // ChatDefaults 是 minimax-chat 第 1 层默认值。
 func ChatDefaults() chat.Options { return chat.DefaultOptions() }

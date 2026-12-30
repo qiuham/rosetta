@@ -65,7 +65,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	if d.rev, err = db.PrepareContext(ctx, `SELECT n FROM revision WHERE id = 1`); err == nil {
 		d.cred, err = db.PrepareContext(ctx, `SELECT access_token, refresh_token, id_token, account_id, expires_at, state,
 	project_id, email, updated_at, version, device_id, organization_uuid, organization_name, refreshed_at, refresh_error,
-	subscription_until FROM credentials WHERE account = ?`)
+	subscription_until, query_access_key_id, query_secret_access_key FROM credentials WHERE account = ?`)
 	}
 	if err != nil {
 		_ = d.Close()
@@ -198,15 +198,23 @@ func (d *DB) AddAccount(ctx context.Context, a store.Account, c store.Credential
 	if auth == "" {
 		auth = account.AuthOAuth
 	}
+	billing := a.Billing
+	if billing == "" {
+		if auth == account.AuthOAuth {
+			billing = account.BillingSubscription
+		} else {
+			billing = account.BillingMetered
+		}
+	}
 	identity, err := identityJSON(a.Identity)
 	if err != nil {
 		return err
 	}
 	return d.inTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO accounts (id, platform, auth, note, proxy, base_url, format,
+		_, err := tx.ExecContext(ctx, `INSERT INTO accounts (id, platform, preset, auth, billing, note, proxy, base_url, format,
 	options, headers, enabled, created_at, identity, max_concurrency, disabled_reason, disable_cooling)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			a.ID, a.Platform, string(auth), a.Note, a.Proxy, a.BaseURL, a.Format, a.Options, string(headers),
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			a.ID, a.Platform, a.Preset, string(auth), string(billing), a.Note, a.Proxy, a.BaseURL, a.Format, a.Options, string(headers),
 			boolInt(a.Enabled), millis(orNow(a.CreatedAt)), identity, a.MaxConcurrency, a.DisabledReason, boolInt(a.DisableCooling))
 		if isConstraint(err) {
 			return fmt.Errorf("账号 %s：%w", a.ID, store.ErrExists)
@@ -238,10 +246,10 @@ func orNow(t time.Time) time.Time {
 func insertCredential(ctx context.Context, tx *sql.Tx, account string, c store.Credential) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO credentials
 	(account, access_token, refresh_token, id_token, account_id, expires_at, state, project_id, email, updated_at, device_id,
-	organization_uuid, organization_name, subscription_until)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	organization_uuid, organization_name, subscription_until, query_access_key_id, query_secret_access_key)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		account, c.AccessToken, c.RefreshToken, c.IDToken, c.AccountID, millis(c.ExpiresAt), c.State, c.ProjectID, c.Email, nowMillis(), c.DeviceID,
-		c.OrganizationUUID, c.OrganizationName, millis(c.SubscriptionUntil))
+		c.OrganizationUUID, c.OrganizationName, millis(c.SubscriptionUntil), c.QueryAccessKeyID, c.QuerySecretAccessKey)
 	return err
 }
 
@@ -257,7 +265,7 @@ func (d *DB) DeleteAccount(ctx context.Context, id string) error {
 
 // Accounts 见 store.Store。
 func (d *DB) Accounts(ctx context.Context) ([]store.Account, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT generation,id, platform, auth, note, proxy, base_url, format, options,
+	rows, err := d.db.QueryContext(ctx, `SELECT generation,id, platform, preset, auth, billing, note, proxy, base_url, format, options,
 	headers, enabled, created_at, identity, max_concurrency, disabled_reason, disable_cooling
 	FROM accounts ORDER BY created_at, id`)
 	if err != nil {
@@ -270,7 +278,7 @@ func (d *DB) Accounts(ctx context.Context) ([]store.Account, error) {
 		var headers, identity string
 		var enabled, disableCooling int
 		var created int64
-		if err := rows.Scan(&a.Gen, &a.ID, &a.Platform, &a.Auth, &a.Note, &a.Proxy, &a.BaseURL, &a.Format,
+		if err := rows.Scan(&a.Gen, &a.ID, &a.Platform, &a.Preset, &a.Auth, &a.Billing, &a.Note, &a.Proxy, &a.BaseURL, &a.Format,
 			&a.Options, &headers, &enabled, &created, &identity, &a.MaxConcurrency, &a.DisabledReason, &disableCooling); err != nil {
 			return nil, err
 		}
@@ -298,7 +306,8 @@ func (d *DB) Credential(ctx context.Context, account string) (store.Credential, 
 	var c store.Credential
 	var exp, upd, refreshed, sub int64
 	err := d.cred.QueryRowContext(ctx, account).Scan(&c.AccessToken, &c.RefreshToken, &c.IDToken, &c.AccountID, &exp, &c.State,
-		&c.ProjectID, &c.Email, &upd, &c.Version, &c.DeviceID, &c.OrganizationUUID, &c.OrganizationName, &refreshed, &c.Refreshed.Error, &sub)
+		&c.ProjectID, &c.Email, &upd, &c.Version, &c.DeviceID, &c.OrganizationUUID, &c.OrganizationName, &refreshed, &c.Refreshed.Error, &sub,
+		&c.QueryAccessKeyID, &c.QuerySecretAccessKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, fmt.Errorf("账号 %s 的凭据：%w", account, store.ErrNotFound)
 	}
@@ -412,7 +421,19 @@ func (d *DB) UpdateAccount(ctx context.Context, id string, ch store.AccountChang
 }
 
 // updateAccount 在事务里改 ch 里非 nil 的项。一项都没有时只查号在不在。
+// 计费方式或产品预设变了，旧的额度快照和套餐名在同一个事务里删掉。
 func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountChange) error {
+	oldBilling, oldPreset := "", ""
+	snapshots := ch.Billing != nil || ch.Preset != nil
+	if snapshots {
+		err := tx.QueryRowContext(ctx, `SELECT billing, preset FROM accounts WHERE id = ?`, id).Scan(&oldBilling, &oldPreset)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
+		}
+		if err != nil {
+			return err
+		}
+	}
 	sets, args := []string{}, []any{}
 	add := func(col string, v any) {
 		sets = append(sets, col+" = ?")
@@ -421,10 +442,13 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 	for _, c := range []struct {
 		col string
 		v   *string
-	}{{"note", ch.Note}, {"proxy", ch.Proxy}, {"base_url", ch.BaseURL}, {"format", ch.Format}, {"options", ch.Options}} {
+	}{{"note", ch.Note}, {"proxy", ch.Proxy}, {"base_url", ch.BaseURL}, {"format", ch.Format}, {"preset", ch.Preset}, {"options", ch.Options}} {
 		if c.v != nil {
 			add(c.col, *c.v)
 		}
+	}
+	if ch.Billing != nil {
+		add("billing", string(*ch.Billing))
 	}
 	if ch.DisableCooling != nil {
 		add("disable_cooling", boolInt(*ch.DisableCooling))
@@ -447,7 +471,45 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 	if errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if ch.QueryAccessKeyID != nil || ch.QuerySecretAccessKey != nil {
+		_, err = tx.ExecContext(ctx, `UPDATE credentials SET
+			query_access_key_id = CASE WHEN ? THEN ? ELSE query_access_key_id END,
+			query_secret_access_key = CASE WHEN ? THEN ? ELSE query_secret_access_key END,
+			updated_at = ?
+			WHERE account = ?`,
+			ch.QueryAccessKeyID != nil, strOr(ch.QueryAccessKeyID), ch.QuerySecretAccessKey != nil, strOr(ch.QuerySecretAccessKey), nowMillis(), id)
+		if err != nil {
+			return err
+		}
+	}
+	if snapshots {
+		newBilling, newPreset := oldBilling, oldPreset
+		if ch.Billing != nil {
+			newBilling = string(*ch.Billing)
+		}
+		if ch.Preset != nil {
+			newPreset = *ch.Preset
+		}
+		if newBilling != oldBilling || newPreset != oldPreset {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM usage WHERE account = ?`, id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM plans WHERE account = ?`, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func strOr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
 }
 
 // SetAccountMaxConcurrency 见 store.Store。
@@ -512,6 +574,18 @@ func (d *DB) updateCredential(ctx context.Context, account, query string, args .
 			return fmt.Errorf("账号 %s 的凭据：%w", account, store.ErrNotFound)
 		}
 		return err
+	})
+}
+
+// SaveQueryCredential 见 store.Store。
+func (d *DB) SaveQueryCredential(ctx context.Context, account, accessKeyID, secretAccessKey string) error {
+	return d.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE credentials SET query_access_key_id = ?, query_secret_access_key = ?, updated_at = ? WHERE account = ?`,
+			accessKeyID, secretAccessKey, nowMillis(), account)
+		if err = mustAffect(res, err); err != nil {
+			return fmt.Errorf("账号 %s 的凭据：%w", account, err)
+		}
+		return bump(ctx, tx)
 	})
 }
 

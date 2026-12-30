@@ -1,5 +1,5 @@
 /**
- * 模拟数据：一个像真的 rosetta——8 个平台（Anthropic、OpenAI、Google、DeepSeek、MiniMax、智谱 GLM、Kimi、阿里云百炼）、3 个客户端（Claude Code、Codex、
+ * 模拟数据：一个像真的 rosetta——8 个平台（Anthropic、OpenAI、Google、DeepSeek、MiniMax、Z.ai、Moonshot、阿里云）、3 个客户端（Claude Code、Codex、
  * Antigravity CLI）、十几个号、几个用户和十几个 key、近 30 天的请求和 token、用量、冷却、模型清单、配置的加载状态。
  * 只在 npm run dev:mock 时加载，构建产物里没有它。接入类型的设置、路由规则各有自己的逻辑，见 types.ts、routing.ts。
  * 随机数用固定种子，每次打开看到的一样（时刻跟着现在走）。
@@ -75,6 +75,8 @@ export type MockPlatform = {
   auths: C.AuthKind[]
   /** 格式 → 默认地址。 */
   base_urls: Record<string, string>
+  /** 产品/接入入口预设。 */
+  presets: C.PresetDoc[]
   /** 模拟的官方客户端（客户端名）；不模拟时为空。 */
   simulates: string
   /** 模型目录（转换器选项里标了 x-catalog 的映射）：各号清单默认就是它。 */
@@ -87,34 +89,59 @@ export type MockPlatform = {
 export const platformDefs: MockPlatform[] = [
   { name: "anthropic", title: "Anthropic", color: "#f97316", formats: ["claude"], auths: ["oauth", "apikey"],
     base_urls: { claude: "https://api.anthropic.com" }, simulates: "claude_code",
+    presets: [
+      { id: "claude_sub", title: "Claude 订阅", description: "Claude Pro/Max 订阅号（OAuth）", modes: [{ auth: "oauth", billing: "subscription" }], base_urls: { claude: "https://api.anthropic.com" }, key_prefix: "", usage_driver: "oauth_probe" },
+      { id: "anthropic_api", title: "Anthropic API", description: "Anthropic 官方 API Key，按量计费", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { claude: "https://api.anthropic.com" }, key_prefix: "", usage_driver: "" },
+    ],
     models: [m("claude-opus-4-5", 1), m("claude-sonnet-4-5", 2), m("claude-haiku-4-5", 3)],
     startMap: {} },
   { name: "openai", title: "OpenAI", color: "#10b981", formats: ["responses"], auths: ["oauth"],
     base_urls: { responses: "https://chatgpt.com/backend-api/codex" }, simulates: "codex_cli",
+    presets: [{ id: "chatgpt_codex", title: "ChatGPT / Codex", description: "ChatGPT / Codex 订阅号（OAuth）", modes: [{ auth: "oauth", billing: "subscription" }], base_urls: { responses: "https://chatgpt.com/backend-api/codex" }, key_prefix: "", usage_driver: "oauth_probe" }],
     models: [m("gpt-6.1-sol", 1, "0.150.0"), m("gpt-6.1-mini", 2, "0.150.0"), m("gpt-6.1-codex", 3, "0.160.0"), m("gpt-6-sol", 10, "0.120.0", "hide")],
     startMap: {} },
   { name: "google", title: "Google", color: "#a855f7", formats: ["antigravity"], auths: ["oauth"],
     base_urls: { antigravity: "https://daily-cloudcode-pa.googleapis.com" }, simulates: "antigravity_cli",
+    presets: [{ id: "antigravity", title: "Antigravity", description: "Google Antigravity 订阅号（OAuth）", modes: [{ auth: "oauth", billing: "subscription" }], base_urls: { antigravity: "https://daily-cloudcode-pa.googleapis.com" }, key_prefix: "", usage_driver: "oauth_probe" }],
     models: [m("gemini-3-pro", 1), m("gemini-3-flash", 2), m("gemini-4-neon-high", 3), m("claude-sonnet-5-5-high", 4), m("claude-opus-5-5-high", 5)],
     startMap: { "claude-opus-5-5": "claude-opus-5-5-high", "claude-sonnet-5-5": "claude-sonnet-5-5-high" } },
   { name: "deepseek", title: "DeepSeek", color: "#4d6bfe", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://api.deepseek.com", claude: "https://api.deepseek.com/anthropic", responses: "https://api.deepseek.com" }, simulates: "",
+    presets: [{ id: "deepseek_api", title: "DeepSeek API", description: "DeepSeek 官方 API Key，按量计费", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://api.deepseek.com", claude: "https://api.deepseek.com/anthropic", responses: "https://api.deepseek.com" }, key_prefix: "", usage_driver: "balance_api" }],
     models: [m("deepseek-v4", 1), m("deepseek-v4-reasoner", 2)],
     startMap: {} },
   { name: "minimax", title: "MiniMax", color: "#e2167e", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://api.minimax.cn/v1", claude: "https://api.minimax.cn/anthropic", responses: "https://api.minimax.cn/v1" }, simulates: "",
+    presets: [
+      { id: "minimax_token_plan", title: "MiniMax Token Plan", description: "MiniMax 订阅套餐，使用套餐 API Key", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://api.minimax.cn/v1", claude: "https://api.minimax.cn/anthropic", responses: "https://api.minimax.cn/v1" }, key_prefix: "", usage_driver: "minimax_quota" },
+      { id: "minimax_api", title: "MiniMax API", description: "MiniMax 开放平台按量计费 API Key", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://api.minimax.cn/v1", claude: "https://api.minimax.cn/anthropic", responses: "https://api.minimax.cn/v1" }, key_prefix: "", usage_driver: "" },
+    ],
     models: [m("MiniMax-M4", 1), m("MiniMax-M3.1-Flash", 2)],
     startMap: {} },
-  { name: "zhipu", title: "智谱 GLM", color: "#3859ff", formats: ["chat", "claude", "responses"], auths: ["apikey"],
+  { name: "zai", title: "Z.ai", color: "#3859ff", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://open.bigmodel.cn/api/coding/paas/v4", claude: "https://open.bigmodel.cn/api/anthropic", responses: "https://open.bigmodel.cn/api/v1" }, simulates: "",
+    presets: [
+      { id: "glm_coding_plan", title: "GLM Coding Plan", description: "智谱 GLM Coding Plan，使用套餐 API Key", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://open.bigmodel.cn/api/coding/paas/v4", claude: "https://open.bigmodel.cn/api/anthropic", responses: "https://open.bigmodel.cn/api/v1" }, key_prefix: "", usage_driver: "zai_quota" },
+      { id: "zai_api", title: "Z.ai API", description: "Z.ai 开放平台按量计费 API Key", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://open.bigmodel.cn/api/paas/v4", claude: "https://open.bigmodel.cn/api/anthropic", responses: "https://open.bigmodel.cn/api/v1" }, key_prefix: "", usage_driver: "" },
+    ],
     models: [m("glm-5.4", 1), m("glm-5.3", 2), m("glm-5.3-flash", 3)],
     startMap: {} },
-  { name: "kimi", title: "Kimi", color: "#1783ff", formats: ["chat", "claude", "responses"], auths: ["apikey"],
+  { name: "moonshot", title: "Moonshot", color: "#1783ff", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://api.kimi.com/coding/v1", claude: "https://api.kimi.com/coding", responses: "https://api.kimi.com/coding/v1" }, simulates: "",
+    presets: [
+      { id: "kimi_code", title: "Kimi Code", description: "Kimi Code 订阅套餐（api.kimi.com/coding）", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://api.kimi.com/coding/v1", claude: "https://api.kimi.com/coding", responses: "https://api.kimi.com/coding/v1" }, key_prefix: "sk-kimi-", usage_driver: "moonshot_quota" },
+      { id: "moonshot_api", title: "Moonshot API", description: "Moonshot 开放平台按量计费", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://api.moonshot.cn/v1", claude: "https://api.moonshot.cn/anthropic", responses: "https://api.moonshot.cn/v1" }, key_prefix: "", usage_driver: "" },
+    ],
     models: [m("k3.1-pro", 1), m("k3.2-flash", 2), m("k3-256k", 3)],
     startMap: {} },
-  { name: "bailian", title: "阿里云百炼", color: "#1c54e3", formats: ["chat", "claude", "responses"], auths: ["apikey"],
+  { name: "aliyun", title: "阿里云", color: "#1c54e3", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", claude: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic", responses: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" }, simulates: "",
+    presets: [
+      { id: "bailian_token_plan", title: "百炼 Token Plan", description: "阿里云百炼 Token Plan（个人/团队），套餐 API Key；额度查询需另配阿里云 AccessKey", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", claude: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic", responses: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" }, key_prefix: "sk-sp-", usage_driver: "aliyun_aksk_quota" },
+      { id: "bailian_api", title: "百炼 API", description: "阿里云百炼按量计费（DashScope）", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://dashscope.aliyuncs.com/compatible-mode/v1", claude: "https://dashscope.aliyuncs.com/apps/anthropic", responses: "https://dashscope.aliyuncs.com/compatible-mode/v1" }, key_prefix: "", usage_driver: "" },
+      { id: "qianwen_token_plan", title: "千问 Token Plan", description: "千问 AI 平台 Token Plan（qianwenaiapi.com）", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", claude: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic", responses: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1" }, key_prefix: "sk-sp-", usage_driver: "" },
+      { id: "qwencloud_token_plan", title: "Qwen Cloud Token Plan", description: "Qwen Cloud Token Plan（国际站）", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", claude: "https://token-plan.maas.qwencloudapi.com/apps/anthropic", responses: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1" }, key_prefix: "sk-sp-", usage_driver: "" },
+    ],
     models: [m("qwen4-max", 1), m("qwen3.8-flash", 2), m("deepseek-v4", 3), m("glm-5.3", 4), m("kimi-k3", 5)],
     startMap: {} },
 ]
@@ -136,6 +163,12 @@ export const platformOf = (name: string) => platformDefs.find((p) => p.name === 
 export type MockAccount = {
   id: string
   platform: string
+  preset?: string
+  billing?: C.BillingKind
+  usageCapability?: C.UsageCapability
+  usageHint?: string
+  queryAccessKeyId?: string
+  querySecretSaved?: boolean
   auth: C.AuthKind
   /** 几种格式的平台（DeepSeek）的号的上游格式；别的平台为空。 */
   format: string
@@ -191,8 +224,18 @@ function usageFor(platform: string, base: MockAccount["usage"]): MockAccount["us
 function account(id: string, platform: string, auth: C.AuthKind, opts: Partial<MockAccount> = {}): MockAccount {
   const oauth = auth === "oauth"
   const name = id.replace(/\d+$/, "")
+  const p = platformOf(platform)
+  const pr = p?.presets.find((x) => x.modes.some((m) => m.auth === auth))
+  const mode = pr?.modes.find((m) => m.auth === auth)
+  const billing: C.BillingKind = opts.billing ?? mode?.billing ?? (oauth ? "subscription" : "metered")
+  const usageCapability: C.UsageCapability = opts.usageCapability ?? (oauth ? "quota" : platform === "deepseek" ? "balance"
+    : billing === "subscription" && pr?.usage_driver && !pr.usage_driver.includes("aksk") ? "quota"
+      : billing === "subscription" && opts.queryAccessKeyId ? "quota" : "unsupported")
+  const usageHint = opts.usageHint ?? (billing === "subscription" && pr?.usage_driver?.includes("aksk") && !opts.queryAccessKeyId ? "需要配置阿里云 AccessKey ID 和 SecretAccessKey" : "")
   return {
-    id, platform, auth, format: "", enabled: true, paused: false,
+    id, platform, preset: opts.preset ?? pr?.id ?? "", billing, usageCapability, usageHint,
+    queryAccessKeyId: opts.queryAccessKeyId ?? "", querySecretSaved: opts.querySecretSaved ?? false,
+    auth, format: "", enabled: true, paused: false,
     createdAt: now0 - (20 + Math.floor(rand() * 60)) * DAY,
     credentialState: "ok",
     expiresAt: oauth ? now0 + Math.floor((0.5 + rand() * 9) * DAY) : null,

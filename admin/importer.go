@@ -117,7 +117,7 @@ func (a *Admin) importAccounts(w http.ResponseWriter, r *http.Request) {
 		switch row.Action {
 		case actionAdd:
 			it.Acct.ID = row.Account
-			err = a.d.AddAccount(r.Context(), it.Acct, it.Cred)
+			err = a.d.AddAccount(r.Context(), it.Acct, it.Cred, false)
 		case actionUpdate:
 			err = a.d.Relogin(r.Context(), row.Account, it.Cred)
 		default:
@@ -296,7 +296,7 @@ func (a *Admin) checkImport(ctx context.Context, name string, it *importItem) ([
 	for range 4 { // 带过来的设置最多 6 项，每次至少去掉一项；4 次后还有问题就报
 		x := it.Acct
 		x.ID = name
-		ps, err := a.d.CheckNew(ctx, x)
+		ps, err := a.d.CheckNew(ctx, x, it.Cred, false)
 		if err != nil {
 			return nil, err
 		}

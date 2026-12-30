@@ -1,6 +1,6 @@
 import * as React from "react"
 
-import type { TypeItem } from "@/api/client"
+import type { PresetDoc, TypeItem } from "@/api/client"
 
 // 接入目录按种类分开，同名平台和客户端互不覆盖。
 let platforms = new Map<string, TypeItem>()
@@ -58,6 +58,24 @@ export function platformLabel(name: string | undefined) {
 /** 平台目录：全部平台，按登记顺序。 */
 export function allPlatforms(): TypeItem[] {
   return [...platforms.values()]
+}
+
+/** 平台下的产品预设。 */
+export function presetDoc(platform: string | undefined, preset: string | undefined): PresetDoc | undefined {
+  if (!platform || !preset) return undefined
+  return platforms.get(platform)?.presets?.find((p) => p.id === preset)
+}
+
+/** 产品预设的显示名；没有预设时写预设 ID 本身。 */
+export function presetLabel(platform: string | undefined, preset: string | undefined) {
+  if (!preset) return ""
+  return presetDoc(platform, preset)?.title || preset
+}
+
+/** 平台预设里列出的查询驱动：有没有需要额外 AK/SK 的查询。 */
+export function presetNeedsQueryCredential(platform: string, preset: string | undefined) {
+  const d = presetDoc(platform, preset)
+  return !!d && /aksk/i.test(d.usage_driver)
 }
 
 /** 号 id 的平台名；号不在（删了、还没读到）时空串。 */

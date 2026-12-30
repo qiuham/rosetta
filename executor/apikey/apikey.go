@@ -1,5 +1,5 @@
 // Package apikey 是只收 API key、统一用 Authorization: Bearer 的兼容上游执行器：
-// MiniMax、智谱 GLM、Kimi、阿里云百炼。凭据都是固定 key，不刷新；请求头一律 Bearer（claude 格式也一样，
+// MiniMax、智谱 Z.ai、Moonshot（Kimi）、阿里云。凭据都是固定 key，不刷新；请求头一律 Bearer（claude 格式也一样，
 // 所以这些平台的 claude 转换器用 claude.Bearer）。模型清单按平台调各自地址，解析 OpenAI 的 data[].id
 // 和智谱 Responses 的 models[].slug 两种写法。
 package apikey
@@ -18,7 +18,7 @@ import (
 // Options 是执行器的选项。Platform 决定模型清单地址的拼法。
 type Options struct {
 	Creds    cred.Store // 必须给
-	Platform string     // 平台名：minimax、zhipu、kimi、bailian
+	Platform string     // 平台名：minimax、zai、moonshot、aliyun
 }
 
 // Executor 是 API key 执行器。并发安全。
@@ -108,13 +108,13 @@ func modelsURL(platform string, acct cred.Account) string {
 			}
 			return base + "/v1/models"
 		}
-	case "zhipu":
+	case "zai":
 		// 智谱的三个清单入口：/api/anthropic/v1/models（data[].id，claude）、/api/coding/paas/v4/models（data[].id，chat）、
 		// /api/v1/models（models[].slug，responses）；和默认地址一一对应。
 		if isClaude {
 			return base + "/v1/models"
 		}
-	case "kimi":
+	case "moonshot":
 		// Kimi Code 的 claude 基地址是 /coding，清单 /coding/v1/models；Moonshot 开放平台是 /anthropic，清单 /v1/models。
 		if isClaude {
 			if strings.HasSuffix(base, "/anthropic") {
@@ -122,7 +122,7 @@ func modelsURL(platform string, acct cred.Account) string {
 			}
 			return base + "/v1/models"
 		}
-	case "bailian":
+	case "aliyun":
 		// claude 格式的基地址以 /apps/anthropic 结尾；Token Plan / 按量的 OpenAI 兼容地址是 compatible-mode/v1。
 		if isClaude {
 			if strings.HasSuffix(base, "/apps/anthropic") {

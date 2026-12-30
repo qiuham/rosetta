@@ -21,7 +21,7 @@ func newStore(t *testing.T) (store.Store, cred.Account) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	a := store.Account{ID: "k01", Platform: "kimi", Auth: cred.AuthAPIKey, Format: "claude", Enabled: true}
+	a := store.Account{ID: "k01", Platform: "moonshot", Auth: cred.AuthAPIKey, Format: "claude", Enabled: true}
 	if err := st.AddAccount(context.Background(), a, store.Credential{AccessToken: "test-key", State: store.StateOK}); err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func newStore(t *testing.T) (store.Store, cred.Account) {
 // 所有格式都走 Authorization: Bearer；RefreshVersion 回 relogin。
 func TestCredential(t *testing.T) {
 	st, a := newStore(t)
-	ex := apikey.New(apikey.Options{Creds: st, Platform: "kimi"})
+	ex := apikey.New(apikey.Options{Creds: st, Platform: "moonshot"})
 	for _, f := range []llm.Format{llm.FormatClaude, llm.FormatChat, llm.FormatResponses} {
 		a := a
 		a.Format = string(f)
@@ -66,14 +66,14 @@ func TestModelsURLAndShape(t *testing.T) {
 		platform, format, base, path string
 		want                         []string
 	}{
-		{"kimi", "claude", srv.URL + "/coding", "/coding/v1/models", []string{"k3.1-pro"}},
-		{"kimi", "chat", srv.URL + "/coding/v1", "/coding/v1/models", []string{"k3.1-pro"}},
+		{"moonshot", "claude", srv.URL + "/coding", "/coding/v1/models", []string{"k3.1-pro"}},
+		{"moonshot", "chat", srv.URL + "/coding/v1", "/coding/v1/models", []string{"k3.1-pro"}},
 		{"minimax", "claude", srv.URL + "/anthropic", "/v1/models", []string{"k3.1-pro"}},
 		{"minimax", "chat", srv.URL + "/v1", "/v1/models", []string{"k3.1-pro"}},
-		{"zhipu", "claude", srv.URL + "/api/anthropic", "/api/anthropic/v1/models", []string{"k3.1-pro"}},
-		{"zhipu", "responses", srv.URL + "/api/v1", "/api/v1/models", []string{"glm-5.4", "glm-5.3"}},
-		{"bailian", "claude", srv.URL + "/apps/anthropic", "/compatible-mode/v1/models", []string{"k3.1-pro"}},
-		{"bailian", "chat", srv.URL + "/compatible-mode/v1", "/compatible-mode/v1/models", []string{"k3.1-pro"}},
+		{"zai", "claude", srv.URL + "/api/anthropic", "/api/anthropic/v1/models", []string{"k3.1-pro"}},
+		{"zai", "responses", srv.URL + "/api/v1", "/api/v1/models", []string{"glm-5.4", "glm-5.3"}},
+		{"aliyun", "claude", srv.URL + "/apps/anthropic", "/compatible-mode/v1/models", []string{"k3.1-pro"}},
+		{"aliyun", "chat", srv.URL + "/compatible-mode/v1", "/compatible-mode/v1/models", []string{"k3.1-pro"}},
 	} {
 		a := a
 		a.Format, a.BaseURL = c.format, c.base

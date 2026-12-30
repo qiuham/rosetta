@@ -296,7 +296,14 @@ const PlatformName = "openai"
 
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。颜色照 sub2api（frontend/src/components/admin/channel/types.ts 的 emerald）。
 var Platform = reg.Platform{Name: PlatformName, Title: "OpenAI", Client: "codex_cli", Order: -20, Icon: icon.OpenAI, IconDark: icon.OpenAIDark,
-	Color: "#10b981"}
+	Color: "#10b981",
+	Presets: []reg.Preset{
+		{ID: "chatgpt_codex", Title: "ChatGPT / Codex", Description: "ChatGPT / Codex 订阅号（OAuth）",
+			Modes:       []reg.PresetMode{{Auth: reg.OAuth, Billing: llm.BillingSubscription}},
+			BaseURLs:    map[string]string{"responses": "https://chatgpt.com/backend-api/codex"},
+			UsageDriver: "oauth_probe"},
+	},
+}
 
 // Codex 是 codex 转换器的登记（约定见 rosetta/sdk/llm/reg）。连接照官方 Codex 0.180.0 的档案建（conn.go）。
 var Codex = reg.Upstream[Options]{Name: Name, Converter: Converter{}, Defaults: Defaults, Platform: PlatformName, Executor: "openai", Auth: reg.OAuth,

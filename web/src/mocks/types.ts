@@ -298,6 +298,7 @@ export function typeItem(kind: C.TypeKind, name: string): C.TypeItem | null {
     const own = accounts.filter((a) => a.platform === name)
     return {
       kind, name, title: p.title, icon: "", icon_dark: "", color: p.color, formats: [...p.formats], auths: [...p.auths], base_urls: { ...p.base_urls },
+      presets: structuredClone(p.presets ?? []),
       simulates: p.simulates, paths: [], converters: convs.map((c) => c.name), client_version: clientVersion(name), accounts: own.length,
       models: new Set(own.flatMap(modelsOf)).size, new_models: newModels(name),
     }
@@ -305,7 +306,7 @@ export function typeItem(kind: C.TypeKind, name: string): C.TypeItem | null {
   const cl = clientDefs.find((x) => x.name === name)
   if (!cl) return null
   return {
-    kind, name, title: cl.title, icon: "", icon_dark: "", color: cl.color, formats: [cl.format], auths: [], base_urls: {}, simulates: "",
+    kind, name, title: cl.title, icon: "", icon_dark: "", color: cl.color, formats: [cl.format], auths: [], base_urls: {}, presets: [], simulates: "",
     paths: clientPaths(name), converters: convs.map((c) => c.name), client_version: "", accounts: 0, models: 0, new_models: null,
   }
 }

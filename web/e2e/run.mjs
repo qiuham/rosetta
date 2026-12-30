@@ -676,7 +676,7 @@ async function main() {
   await dsCard.waitFor({ timeout: 10000 })
   if (await pAdd.locator('img[data-platform="anthropic"]').count() !== 1) throw new Error("第 1 步 Anthropic 卡片没有平台图标")
   const cardTitles = (await pAdd.getByRole("list", { name: "平台" }).getByRole("listitem").locator(":scope > span.font-medium").allInnerTexts()).map((t) => t.trim())
-  if (cardTitles.join(",") !== "Anthropic,OpenAI,Google,DeepSeek,MiniMax,智谱 GLM,Kimi,阿里云百炼") throw new Error(`第 1 步的卡片：${cardTitles.join(",")}`)
+  if (cardTitles.join(",") !== "Anthropic,OpenAI,Google,DeepSeek,MiniMax,Z.ai,Moonshot,阿里云") throw new Error(`第 1 步的卡片：${cardTitles.join(",")}`)
   if ((await pAdd.innerText()).includes("插件")) throw new Error("添加账号第 1 步出现了插件")
   await shot("v5-add-1-platform-light")
   await page.emulateMedia({ colorScheme: "dark" })

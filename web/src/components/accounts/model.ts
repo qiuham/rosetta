@@ -1,8 +1,9 @@
 /** 账号页的筛选、排序、问题判断。卡片和列表共用。 */
-import { usageOf, type Account, type AuthKind } from "@/api/client"
+import { usageOf, type Account, type AuthKind, type BillingKind, type UsageWindow } from "@/api/client"
 import type { Layout } from "@/components/collection"
 import { balanceLevel, balanceTextClass, formatMoney, subscriptionSoon } from "@/lib/billing"
 import { formatDay, formatLeft, formatShort } from "@/lib/format"
+import { presetDoc } from "@/lib/vendor"
 
 /**
  * 号的状态，照 sub2api 的四种（用户 11-29 定）：
@@ -16,11 +17,33 @@ export function statusOf(a: Account): AccountStatus {
   return a.cooldown && !a.cooldown.model ? "limited" : "active"
 }
 
-/** 能查额度的号：平台 anthropic、openai、google 的 OAuth 号，和有余额接口的 API key 号（v4-billing）。服务端对别的号回 400。 */
-export const canProbe = (a: Account) => a.auth === "oauth" && ["anthropic", "openai", "google"].includes(a.platform) || a.balance_query !== null
+/** 能查额度的号：套餐额度（quota）或有余额查询（balance）；由服务端按平台能力 + 查询凭据算。 */
+export const canProbe = (a: Account) => a.usage_capability === "quota" || a.usage_capability === "balance"
+
+export const billingLabel = (b: BillingKind | string | undefined) => b === "subscription" ? "订阅套餐" : b === "metered" ? "按量计费" : "-"
+
+/** 号要显示的窗口（管整个号的优先；否则 Google 号取 Gemini 那组），按窗口长度排，同一长度只留一个。 */
+export function shownUsage(a: Account): UsageWindow[] {
+  const own = a.usage.filter((u) => !u.scope && u.window_minutes > 0)
+  const grouped = a.usage.filter((u) => u.scope && u.window_minutes > 0)
+  const scope = grouped.find((u) => /gemini/i.test(u.scope ?? ""))?.scope ?? grouped[0]?.scope
+  const src = own.length ? own : scope ? grouped.filter((u) => u.scope === scope) : []
+  const by = new Map<number, UsageWindow>()
+  for (const u of src) if (!by.has(u.window_minutes)) by.set(u.window_minutes, u)
+  return [...by.values()].sort((x, y) => x.window_minutes - y.window_minutes)
+}
+
+/** 号还没查到额度（或查失败）时占位要画的窗口：按预设的查询驱动推断，Kimi Code 有月度窗口，其余是 5 小时 + 每周。 */
+export function placeholderWindows(a: Account): { minutes: number; kind: string }[] {
+  if (presetDoc(a.platform, a.preset)?.usage_driver === "moonshot_quota") {
+    return [{ minutes: 300, kind: "5h" }, { minutes: 43200, kind: "month" }]
+  }
+  return [{ minutes: 300, kind: "5h" }, { minutes: 10080, kind: "7d" }]
+}
 
 export type StatusFilter = "all" | AccountStatus
 export type AuthFilter = "all" | AuthKind
+export type BillingFilter = "all" | BillingKind
 export type SortKey = "id" | "weekly" | "five" | "expires"
 
 export const sortOptions: { value: SortKey; label: string }[] = [
@@ -49,16 +72,16 @@ export function sortAccounts(list: Account[], key: SortKey) {
 export function matches(a: Account, q: string) {
   if (!q) return true
   const s = q.toLowerCase()
-  return [a.id, a.email, a.platform, a.note, a.cooldown?.reason, a.credential_state, a.disabled_reason].some((x) => x?.toLowerCase().includes(s))
+  return [a.id, a.email, a.platform, a.preset, a.billing, a.note, a.cooldown?.reason, a.credential_state, a.disabled_reason].some((x) => x?.toLowerCase().includes(s))
 }
 
 /** 账号页记在浏览器里的选择（plan-web-v2 11.5：键 rosetta.accounts.view）。 */
-export type View = { layout: Layout; tab: string; status: StatusFilter; auth: AuthFilter; sort: SortKey; pageSize: number; hidden: string[] }
+export type View = { layout: Layout; tab: string; status: StatusFilter; auth: AuthFilter; billing: BillingFilter; sort: SortKey; pageSize: number; hidden: string[] }
 
 // 11-27 列表加了卡片上有的每一项（列多，默认藏一半）：换一个键，以前存的“藏哪几列”不再用（新加的列按默认藏）。
 export const viewKey = "rosetta.accounts.view.v2"
 export const viewDefaults: View = {
-  layout: "cards", tab: "all", status: "all", auth: "all", sort: "id", pageSize: 20,
+  layout: "cards", tab: "all", status: "all", auth: "all", billing: "all", sort: "id", pageSize: 20,
   hidden: ["hit", "concurrency", "proxy", "custom", "models", "expires", "last", "created"],
 }
 
@@ -67,6 +90,7 @@ export const fixView = (v: View): View => ({
   ...v,
   sort: sortOptions.some((o) => o.value === v.sort) ? v.sort : viewDefaults.sort,
   status: v.status === "all" || v.status in statusText ? v.status : viewDefaults.status,
+  billing: v.billing === "subscription" || v.billing === "metered" ? v.billing : "all",
 })
 
 /** 套餐筛选的“全部”（v4-plans）。 */

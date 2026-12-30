@@ -2,6 +2,46 @@
 # 理由以“结构：”开头的是真的结构（换了请求就坏、换单位、只在测试里用）；以“值（暂留，未做成选项）：”开头的是还没做成
 # 选项的值（v4-integ 合并 v4-options 后收紧，11-27），以后改成选项就删掉那一行。重新生成时新命中的行写“待定：新命中，改成选项或写明理由”。
 # 重新生成（已有的理由留着）：OPTLINT_UPDATE=1 go test ./devkit -run TestValuesInOptions
+- file: conv/aliyun/aliyun.go
+  kind: url
+  text: https://dashscope.aliyuncs.com/apps/anthropic
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/aliyun/aliyun.go
+  kind: url
+  text: https://dashscope.aliyuncs.com/compatible-mode/v1
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/aliyun/aliyun.go
+  kind: url
+  text: https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/aliyun/aliyun.go
+  kind: url
+  text: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/aliyun/aliyun.go
+  kind: url
+  text: https://token-plan.maas.qianwenaiapi.com/apps/anthropic
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/aliyun/aliyun.go
+  kind: url
+  text: https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/aliyun/aliyun.go
+  kind: url
+  text: https://token-plan.maas.qwencloudapi.com/apps/anthropic
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/aliyun/aliyun.go
+  kind: url
+  text: https://token-plan.maas.qwencloudapi.com/compatible-mode/v1
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/aliyun/quota.go
+  kind: duration
+  text: 20 * time.Minute
+  why: 结构：百炼 console token 缓存时长（和 magpie 一致 20 分钟）
+- file: conv/aliyun/quota.go
+  kind: url
+  text: https://
+  why: 结构：拼控制台 URL 的协议前缀，不是固定上游地址
 - file: conv/anthropic/conv.go
   kind: url
   text: https://api.anthropic.com
@@ -40,12 +80,52 @@
   why: 值（暂留，未做成选项）：codex 的默认地址（reg.Upstream.BaseURL）。平台设置、号的 base_url 能盖，v4-options 清单 B1 定维持现状
 - file: conv/deepseek/deepseek.go
   kind: url
-  text: 'https://api.deepseek.com'
+  text: https://api.deepseek.com
   why: 值（暂留，未做成选项）：deepseek 的 chat、responses 格式的默认地址（reg.Upstream.BaseURL，DeepSeek 官方文档）。平台设置、号的 base_url 能盖，同 codex、antigravity 的默认地址
 - file: conv/deepseek/deepseek.go
   kind: url
-  text: 'https://api.deepseek.com/anthropic'
+  text: https://api.deepseek.com/anthropic
   why: 值（暂留，未做成选项）：deepseek 的 claude 格式的默认地址（reg.Upstream.BaseURL，DeepSeek 官方文档）。平台设置、号的 base_url 能盖，同 codex、antigravity 的默认地址
+- file: conv/minimax/minimax.go
+  kind: url
+  text: https://api.minimax.cn/anthropic
+  why: 值（暂留，未做成选项）：minimax 的 claude 格式默认地址（MiniMax 官方文档）。平台设置、号的 base_url 能盖
+- file: conv/minimax/minimax.go
+  kind: url
+  text: https://api.minimax.cn/v1
+  why: 值（暂留，未做成选项）：minimax 的 chat、responses 格式默认地址（MiniMax 官方文档）。平台设置、号的 base_url 能盖
+- file: conv/moonshot/moonshot.go
+  kind: url
+  text: https://api.kimi.com/coding
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/moonshot/moonshot.go
+  kind: url
+  text: https://api.kimi.com/coding/v1
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/moonshot/moonshot.go
+  kind: url
+  text: https://api.moonshot.cn/anthropic
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/moonshot/moonshot.go
+  kind: url
+  text: https://api.moonshot.cn/v1
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/zai/zai.go
+  kind: url
+  text: https://open.bigmodel.cn/api/anthropic
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/zai/zai.go
+  kind: url
+  text: https://open.bigmodel.cn/api/coding/paas/v4
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/zai/zai.go
+  kind: url
+  text: https://open.bigmodel.cn/api/paas/v4
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
+- file: conv/zai/zai.go
+  kind: url
+  text: https://open.bigmodel.cn/api/v1
+  why: 结构：产品预设的默认入口地址（reg.Platform.Presets）；平台设置和号的 base_url 可以覆盖
 - file: executor/anthropic/anthropic.go
   kind: url
   text: https://api.anthropic.com
@@ -92,11 +172,11 @@
   why: 结构：写给客户端的是 SSE 流，客户端按它切帧
 - file: sdk/format/chat/decode.go
   kind: url
-  text: 'http://'
+  text: http://
   why: 结构：认图片地址的协议前缀（地址原样放进 image_url，不是要连的上游）
 - file: sdk/format/chat/decode.go
   kind: url
-  text: 'https://'
+  text: https://
   why: 结构：认图片地址的协议前缀（地址原样放进 image_url，不是要连的上游）
 - file: sdk/format/chat/upstream.go
   kind: header
@@ -130,39 +210,3 @@
   kind: header
   text: 'Content-Type: application/json'
   why: 结构：请求体是 JSON，换成别的值请求就坏了
-- file: conv/minimax/minimax.go
-  kind: url
-  text: https://api.minimax.cn/v1
-  why: 值（暂留，未做成选项）：minimax 的 chat、responses 格式默认地址（MiniMax 官方文档）。平台设置、号的 base_url 能盖
-- file: conv/minimax/minimax.go
-  kind: url
-  text: https://api.minimax.cn/anthropic
-  why: 值（暂留，未做成选项）：minimax 的 claude 格式默认地址（MiniMax 官方文档）。平台设置、号的 base_url 能盖
-- file: conv/zhipu/zhipu.go
-  kind: url
-  text: https://open.bigmodel.cn/api/coding/paas/v4
-  why: 值（暂留，未做成选项）：zhipu 的 chat 格式默认地址（GLM Coding Plan 官方文档）。平台设置、号的 base_url 能盖
-- file: conv/zhipu/zhipu.go
-  kind: url
-  text: https://open.bigmodel.cn/api/anthropic
-  why: 值（暂留，未做成选项）：zhipu 的 claude 格式默认地址（GLM Coding Plan 官方文档）。平台设置、号的 base_url 能盖
-- file: conv/zhipu/zhipu.go
-  kind: url
-  text: https://open.bigmodel.cn/api/v1
-  why: 值（暂留，未做成选项）：zhipu 的 responses 格式默认地址（GLM Coding Plan 官方文档）。平台设置、号的 base_url 能盖
-- file: conv/kimi/kimi.go
-  kind: url
-  text: https://api.kimi.com/coding/v1
-  why: 值（暂留，未做成选项）：kimi 的 chat、responses 格式默认地址（Kimi Code 官方文档）。平台设置、号的 base_url 能盖
-- file: conv/kimi/kimi.go
-  kind: url
-  text: https://api.kimi.com/coding
-  why: 值（暂留，未做成选项）：kimi 的 claude 格式默认地址（Kimi Code 官方文档）。平台设置、号的 base_url 能盖
-- file: conv/bailian/bailian.go
-  kind: url
-  text: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
-  why: 值（暂留，未做成选项）：bailian 的 chat、responses 格式默认地址（阿里云百炼 Token Plan 文档）。平台设置、号的 base_url 能盖
-- file: conv/bailian/bailian.go
-  kind: url
-  text: https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic
-  why: 值（暂留，未做成选项）：bailian 的 claude 格式默认地址（阿里云百炼 Token Plan 文档）。平台设置、号的 base_url 能盖

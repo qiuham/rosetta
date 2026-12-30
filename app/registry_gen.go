@@ -4,41 +4,41 @@
 package app
 
 import (
+	"rosetta/conv/aliyun"
 	"rosetta/conv/anthropic"
 	"rosetta/conv/antigravity"
 	"rosetta/conv/antigravitycli"
-	"rosetta/conv/bailian"
 	"rosetta/conv/claudecode"
 	"rosetta/conv/codex"
 	"rosetta/conv/codexcli"
 	"rosetta/conv/deepseek"
-	"rosetta/conv/kimi"
 	"rosetta/conv/minimax"
-	"rosetta/conv/zhipu"
+	"rosetta/conv/moonshot"
+	"rosetta/conv/zai"
 	"rosetta/sdk/llm/reg"
 )
 
 // registry 是编进本程序的上游转换器，按名字排序。
 var registry = []reg.UpstreamConv{
+	reg.OfUpstream(aliyun.Chat),             // aliyun-chat
+	reg.OfUpstream(aliyun.Claude),           // aliyun-claude
+	reg.OfUpstream(aliyun.Responses),        // aliyun-responses
 	reg.OfUpstream(anthropic.AnthropicKey),  // anthropic-key
 	reg.OfUpstream(anthropic.AnthropicSub),  // anthropic-sub
 	reg.OfUpstream(antigravity.Antigravity), // antigravity
-	reg.OfUpstream(bailian.Chat),            // bailian-chat
-	reg.OfUpstream(bailian.Claude),          // bailian-claude
-	reg.OfUpstream(bailian.Responses),       // bailian-responses
 	reg.OfUpstream(codex.Codex),             // codex
 	reg.OfUpstream(deepseek.Chat),           // deepseek-chat
 	reg.OfUpstream(deepseek.Claude),         // deepseek-claude
 	reg.OfUpstream(deepseek.Responses),      // deepseek-responses
-	reg.OfUpstream(kimi.Chat),               // kimi-chat
-	reg.OfUpstream(kimi.Claude),             // kimi-claude
-	reg.OfUpstream(kimi.Responses),          // kimi-responses
 	reg.OfUpstream(minimax.Chat),            // minimax-chat
 	reg.OfUpstream(minimax.Claude),          // minimax-claude
 	reg.OfUpstream(minimax.Responses),       // minimax-responses
-	reg.OfUpstream(zhipu.Chat),              // zhipu-chat
-	reg.OfUpstream(zhipu.Claude),            // zhipu-claude
-	reg.OfUpstream(zhipu.Responses),         // zhipu-responses
+	reg.OfUpstream(moonshot.Chat),           // moonshot-chat
+	reg.OfUpstream(moonshot.Claude),         // moonshot-claude
+	reg.OfUpstream(moonshot.Responses),      // moonshot-responses
+	reg.OfUpstream(zai.Chat),                // zai-chat
+	reg.OfUpstream(zai.Claude),              // zai-claude
+	reg.OfUpstream(zai.Responses),           // zai-responses
 }
 
 // clientRegistry 是编进本程序的客户端，按名字排序。
@@ -50,12 +50,12 @@ var clientRegistry = []reg.ClientConv{
 
 // platformRegistry 是编进本程序的平台，按名字排序。
 var platformRegistry = []reg.Platform{
+	aliyun.Platform,      // aliyun
 	anthropic.Platform,   // anthropic
-	bailian.Platform,     // bailian
 	deepseek.Platform,    // deepseek
 	antigravity.Platform, // google
-	kimi.Platform,        // kimi
 	minimax.Platform,     // minimax
+	moonshot.Platform,    // moonshot
 	codex.Platform,       // openai
-	zhipu.Platform,       // zhipu
+	zai.Platform,         // zai
 }

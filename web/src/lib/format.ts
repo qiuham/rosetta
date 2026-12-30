@@ -74,7 +74,11 @@ export function formatLeft(value: string | null | undefined, now = Date.now()) {
  * 额度窗口的名称：按分钟数写短写法，单位同 formatSpan（d、h、m）。例：300 → 5h，10080 → 7d，60 → 1h，1440 → 1d，90 → 1h30m。
  * 照 sub2api 的账号额度条（i18n/locales/zh/admin/accounts.ts 第 361、362 行 window5h “5h”、windowWeekly “7d”）。
  */
-export function windowName(minutes: number) {
+export function windowName(minutes: number, kind?: string) {
+  if (kind === "month" || minutes === 43200) return "月度"
+  if (kind === "5h") return "5h"
+  if (kind === "7d") return "7d"
+  if (kind && /^\d+m$/.test(kind)) return formatSpan(Number(kind.slice(0, -1)) * 60_000)
   return formatSpan(minutes * 60_000)
 }
 

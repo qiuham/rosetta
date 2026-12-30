@@ -3,8 +3,9 @@ import { TicketIcon } from "lucide-react"
 import { BalanceRow } from "@/components/accounts/balance"
 import { cardsView } from "@/components/accounts/model"
 import { UsageBar } from "@/components/usage-bar"
-import { usageOf, type Account, type UsageWindow } from "@/api/client"
+import type { Account, UsageWindow } from "@/api/client"
 import { formatShort } from "@/lib/format"
+import { placeholderWindows, shownUsage } from "@/components/accounts/model"
 
 /** 最晚的看到时刻（卡片上悬停显示“11-26 10:02 更新”）。 */
 function latest(us: UsageWindow[]) {
@@ -35,19 +36,27 @@ export function CardsStat({ account: a }: { account: Account }) {
  */
 export function QuotaBlock({ account: a }: { account: Account }) {
   const seen = latest(a.usage)
-  if (a.auth === "apikey" && !a.usage.length) {
+  const ws = shownUsage(a)
+  if (a.usage_capability === "quota" && ws.length) {
     return (
-      <div className="flex min-h-[3.875rem] flex-col justify-center gap-1.5 rounded-md bg-muted/50 px-3 py-2" data-slot="quota">
-        {a.balance_query ? <BalanceRow account={a} /> : <span className="text-xs text-muted-foreground">按量计费</span>}
+      <div className="flex min-h-[3.875rem] flex-col justify-center gap-1.5 rounded-md bg-muted/50 px-3 py-2" data-slot="quota"
+        title={seen ? `${formatShort(seen)} 更新` : undefined}>
+        {ws.map((u) => <UsageBar key={`${u.scope}-${u.window_minutes}`} minutes={u.window_minutes} kind={u.window_kind} usage={u} fill />)}
       </div>
     )
   }
-  return (
-    <div className="flex min-h-[3.875rem] flex-col justify-center gap-1.5 rounded-md bg-muted/50 px-3 py-2" data-slot="quota"
-      title={seen ? `${formatShort(seen)} 更新` : undefined}>
-      <UsageBar minutes={300} usage={usageOf(a, 300)} fill />
-      <UsageBar minutes={10080} usage={usageOf(a, 10080)} fill />
-    </div>
-  )
+  const box = "flex min-h-[3.875rem] flex-col justify-center gap-1.5 rounded-md bg-muted/50 px-3 py-2"
+  if (a.usage_capability === "quota") {
+    return (
+      <div className={box} data-slot="quota">
+        {placeholderWindows(a).map((w) => <UsageBar key={w.kind} minutes={w.minutes} kind={w.kind} usage={undefined} fill />)}
+      </div>
+    )
+  }
+  if (a.usage_capability === "balance") {
+    return <div className={box} data-slot="quota"><BalanceRow account={a} /></div>
+  }
+  const text = a.billing === "subscription" ? (a.usage_hint || "订阅套餐 · 暂无额度查询") : "按量计费"
+  return <div className={box} data-slot="quota"><span className="text-xs text-muted-foreground">{text}</span></div>
 }
 

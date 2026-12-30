@@ -41,7 +41,25 @@ type TypeDoc struct {
 	Auths     []account.Auth    `json:"auths"`
 	BaseURLs  map[string]string `json:"base_urls"`
 	Simulates string            `json:"simulates"`
-	Paths     []string          `json:"paths"` // 只有客户端有：现在接的地址，例 "POST /v1/responses"
+	Paths     []string          `json:"paths"`   // 只有客户端有：现在接的地址，例 "POST /v1/responses"
+	Presets   []PresetDoc       `json:"presets"` // 平台的产品/接入入口预设
+}
+
+// PresetDoc 是 TypeDoc.Presets 的一项。
+type PresetDoc struct {
+	ID          string            `json:"id"`
+	Title       string            `json:"title"`
+	Description string            `json:"description"`
+	Modes       []PresetModeDoc   `json:"modes"`
+	BaseURLs    map[string]string `json:"base_urls"`
+	KeyPrefix   string            `json:"key_prefix"`
+	UsageDriver string            `json:"usage_driver"`
+}
+
+// PresetModeDoc 是预设允许的一种认证 + 计费组合。
+type PresetModeDoc struct {
+	Auth    string          `json:"auth"`
+	Billing account.Billing `json:"billing"`
 }
 
 // normalize 把没写的列表换成空的（JSON 里写 []、{}，不写 null）。
@@ -49,6 +67,9 @@ func (d TypeDoc) normalize() TypeDoc {
 	d.Formats, d.Auths, d.Paths = append([]string{}, d.Formats...), append([]account.Auth{}, d.Auths...), append([]string{}, d.Paths...)
 	if d.BaseURLs == nil {
 		d.BaseURLs = map[string]string{}
+	}
+	if d.Presets == nil {
+		d.Presets = []PresetDoc{}
 	}
 	return d
 }
@@ -185,7 +206,8 @@ func (a *Admin) typeDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	body.Settings.Base = base
-	if body.Settings.Value, _, err = config.SettingsJSON(text, section(d.Kind), d.Name); err != nil {
+	key := settingsKey(text, d.Kind, d.Name)
+	if body.Settings.Value, _, err = config.SettingsJSON(text, section(d.Kind), key); err != nil {
 		writeError(w, http.StatusConflict, "配置文件有误："+err.Error())
 		return
 	}

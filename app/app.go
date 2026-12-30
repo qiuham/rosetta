@@ -179,6 +179,11 @@ func checkAccount(cfg *config.Config, a account.Account) error {
 // checkFields 同 checkAccount，按项分开报（管理网页的“当场查”按项标红）：项名同 POST /api/accounts 的字段名
 // （platform、base_url、format、proxy、headers、options）。平台、认证方式不对时后面的项不查。
 func checkFields(cfg *config.Config, a account.Account) []admin.Problem {
+	if _, ok := platforms[a.Platform]; ok {
+		if ps := normalizeAccount(&a, false); len(ps) > 0 {
+			return ps
+		}
+	}
 	e, err := converterOf(a)
 	if err != nil {
 		return []admin.Problem{{Field: "platform", Message: err.Error()}}
@@ -215,13 +220,47 @@ func checkFields(cfg *config.Config, a account.Account) []admin.Problem {
 	return ps
 }
 
-// CheckNew 查要新加的号 a（不写库）：名字写法、名字已有，再同 checkFields。a.Auth 空串当作 oauth。
-// 管理网页加号对话框“当场查”用它（POST /api/accounts/check），和 AddAccount 同一套检查。
-func CheckNew(ctx context.Context, st store.Store, cfg *config.Config, a store.Account) ([]admin.Problem, error) {
-	if a.Auth == "" {
-		a.Auth = account.AuthOAuth
+// queryCredentialError 是查询凭据校验不过（说给人听），和读库错误分开。
+type queryCredentialError struct{ msg string }
+
+func (e queryCredentialError) Error() string { return e.msg }
+
+// checkQueryCredentials 检查查询凭据（阿里云 AccessKey ID/SecretAccessKey）：要么都空、要么都有；只能给 API Key 账号配；
+// 里面不能有换行；账号的平台和预设要支持这种查询凭据（目前是阿里云百炼 Token Plan）。a 的地址要先补成生效的。
+func checkQueryCredentials(ak, sk string, a account.Account) error {
+	if ak == "" && sk == "" {
+		return nil
 	}
+	bad := func(msg string) error { return queryCredentialError{msg} }
+	if ak == "" || sk == "" {
+		return bad("阿里云 AccessKey ID 和 SecretAccessKey 要一起配置或一起清空")
+	}
+	if a.Auth != account.AuthAPIKey {
+		return bad("只有 API Key 账号能配置查询凭据")
+	}
+	if strings.ContainsAny(ak, "\r\n") || strings.ContainsAny(sk, "\r\n") {
+		return bad("查询凭据里不能有换行")
+	}
+	if !queryCredentialSupported(a) {
+		return bad("这个平台和产品预设不支持配置查询凭据（只有阿里云百炼 Token Plan 能配）")
+	}
+	return nil
+}
+
+// CheckNew 查要新加的号 a（不写库）：名字写法、名字已有，再同 checkFields。a.Auth 空串当作 oauth。
+// presetExplicit 为真表示调用方写了 preset（包括空串“不使用预设”），不再按地址自动补预设。
+// 管理网页加号对话框“当场查”用它（POST /api/accounts/check），和 AddAccount 同一套检查。
+func CheckNew(ctx context.Context, st store.Store, cfg *config.Config, a store.Account, c store.Credential, presetExplicit bool) ([]admin.Problem, error) {
+	acct := a.Business()
+	if p := normalizeAccount(&acct, !presetExplicit); len(p) > 0 {
+		return p, nil
+	}
+	a.Platform, a.Preset, a.Auth, a.Billing, a.BaseURL, a.Format = acct.Platform, acct.Preset, acct.Auth, acct.Billing, acct.BaseURL, acct.Format
+	ra := resolved(cfg, acct)
 	var ps []admin.Problem
+	if err := checkQueryCredentials(c.QueryAccessKeyID, c.QuerySecretAccessKey, ra); err != nil {
+		ps = append(ps, admin.Problem{Field: "query_secret_access_key", Message: err.Error()})
+	}
 	if err := store.CheckName("名称", a.ID); err != nil {
 		ps = append(ps, admin.Problem{Field: "id", Message: err.Error()})
 	} else {
@@ -233,28 +272,102 @@ func CheckNew(ctx context.Context, st store.Store, cfg *config.Config, a store.A
 			ps = append(ps, admin.Problem{Field: "id", Message: "名称 " + a.ID + " 已存在"})
 		}
 	}
-	return append(ps, checkFields(cfg, resolved(cfg, a.Business()))...), nil
+	return append(ps, checkFields(cfg, ra)...), nil
+}
+
+// prepareChange 把改动叠到号 id 上、推导预设和计费方式，做和写库前一样的检查（弄错的项按字段返回）。
+// 返回写库前的原号和归一化后的新号。
+func prepareChange(ctx context.Context, st store.Store, cfg *config.Config, id string, ch store.AccountChange) (store.Account, account.Account, []admin.Problem, error) {
+	old, s, err := changed(ctx, st, id, ch)
+	if err != nil {
+		return old, account.Account{}, nil, err
+	}
+	a := s.Business()
+	// 只改预设、没写计费方式时，按新预设里匹配当前认证方式的默认计费方式推导，不拿旧 billing 硬套新预设；
+	// 显式清掉预设时按认证方式默认（API Key 按量，OAuth 订阅）。
+	if ch.Preset != nil && ch.Billing == nil {
+		if *ch.Preset == "" {
+			if a.Auth == account.AuthOAuth {
+				a.Billing = account.BillingSubscription
+			} else {
+				a.Billing = account.BillingMetered
+			}
+		} else if pr, ok := presetOf(a.Platform, *ch.Preset); ok {
+			for _, m := range pr.Modes {
+				if m.Auth == string(a.Auth) {
+					a.Billing = m.Billing
+					break
+				}
+			}
+		}
+	}
+	// 显式传了 preset（包括空串“不使用预设”）就不按地址自动补预设；没传时也只有原来预设和计费都空才补。
+	infer := ch.Preset == nil && a.Preset == "" && a.Billing == ""
+	if ps := normalizeAccount(&a, infer); len(ps) > 0 {
+		return old, a, ps, nil
+	}
+	return old, a, checkFields(cfg, resolved(cfg, a)), nil
+}
+
+// validateChangeQueryCredentials 校验改动后的查询凭据：和库里已有的合并后按 checkQueryCredentials 查。
+// 改预设或计费方式时也要查（换到不支持查询凭据的预设时得一起清掉）。
+func validateChangeQueryCredentials(ctx context.Context, st store.Store, cfg *config.Config, id string, ch store.AccountChange, acct account.Account) (store.AccountChange, error) {
+	cur, err := st.Credential(ctx, id)
+	if err != nil {
+		return ch, err
+	}
+	ak, sk := cur.QueryAccessKeyID, cur.QuerySecretAccessKey
+	if ch.QueryAccessKeyID != nil {
+		ak = *ch.QueryAccessKeyID
+	}
+	if ch.QuerySecretAccessKey != nil {
+		sk = *ch.QuerySecretAccessKey
+	}
+	if err := checkQueryCredentials(ak, sk, resolved(cfg, acct)); err != nil {
+		return ch, err
+	}
+	if ch.QueryAccessKeyID != nil || ch.QuerySecretAccessKey != nil {
+		ch.QueryAccessKeyID, ch.QuerySecretAccessKey = &ak, &sk
+	}
+	return ch, nil
 }
 
 // CheckChange 查对号 id 的改动 ch（不写库），同 UpdateAccount 写库前的检查。号没有时返回 store.ErrNotFound。
 func CheckChange(ctx context.Context, st store.Store, cfg *config.Config, id string, ch store.AccountChange) ([]admin.Problem, error) {
-	a, err := changed(ctx, st, id, ch)
+	_, acct, ps, err := prepareChange(ctx, st, cfg, id, ch)
 	if err != nil {
 		return nil, err
 	}
-	return checkFields(cfg, resolved(cfg, a.Business())), nil
+	if len(ps) > 0 {
+		return ps, nil
+	}
+	if _, err := validateChangeQueryCredentials(ctx, st, cfg, id, ch, acct); err != nil {
+		var qe queryCredentialError
+		if errors.As(err, &qe) {
+			return []admin.Problem{{Field: "query_secret_access_key", Message: qe.msg}}, nil
+		}
+		return nil, err
+	}
+	return nil, nil
 }
 
 // AddAccount 查要加的号，补齐凭据，写进数据库（rosetta account add 和管理网页的导入、登录都用它）：
-// 名字的写法见 store.CheckName；平台、认证方式、格式、地址、代理、请求头、号的设置见 checkAccount（a.Auth 空串当作 oauth）；
-func AddAccount(ctx context.Context, st store.Store, cfg *config.Config, a store.Account, c store.Credential) error {
+// 名字的写法见 store.CheckName；平台、认证方式、格式、地址、代理、请求头、号的设置见 checkAccount（a.Auth 空串当作 oauth）。
+// presetExplicit 同 CheckNew。
+func AddAccount(ctx context.Context, st store.Store, cfg *config.Config, a store.Account, c store.Credential, presetExplicit bool) error {
 	if err := store.CheckName("名称", a.ID); err != nil {
 		return err
 	}
-	if a.Auth == "" {
-		a.Auth = account.AuthOAuth
+	acct := a.Business()
+	if ps := normalizeAccount(&acct, !presetExplicit); len(ps) > 0 {
+		return errors.New(ps[0].Message)
 	}
-	if err := checkAccount(cfg, resolved(cfg, a.Business())); err != nil {
+	a.Auth, a.Billing, a.Preset, a.BaseURL = acct.Auth, acct.Billing, acct.Preset, acct.BaseURL
+	ra := resolved(cfg, acct)
+	if err := checkQueryCredentials(c.QueryAccessKeyID, c.QuerySecretAccessKey, ra); err != nil {
+		return err
+	}
+	if err := checkAccount(cfg, ra); err != nil {
 		return err
 	}
 	if p, _ := platforms[a.Platform]; a.Auth == account.AuthOAuth && p.executor == "openai" {
@@ -267,35 +380,55 @@ func AddAccount(ctx context.Context, st store.Store, cfg *config.Config, a store
 // UpdateAccount 改号的设置（rosetta account set 和管理网页的“设置”用它）：先把改动叠到号现在的值上，
 // 和加号同一套检查（checkAccount），过了才写进数据库。号没有时返回 store.ErrNotFound。
 func UpdateAccount(ctx context.Context, st store.Store, cfg *config.Config, id string, ch store.AccountChange) error {
-	a, err := changed(ctx, st, id, ch)
+	_, acct, ps, err := prepareChange(ctx, st, cfg, id, ch)
 	if err != nil {
 		return err
 	}
-	if err := checkAccount(cfg, resolved(cfg, a.Business())); err != nil {
+	if len(ps) > 0 {
+		return errors.New(ps[0].Message)
+	}
+	ch, err = validateChangeQueryCredentials(ctx, st, cfg, id, ch, acct)
+	if err != nil {
 		return err
+	}
+	if ch.Preset != nil {
+		p := acct.Preset
+		ch.Preset = &p
+		if ch.Billing == nil {
+			b := acct.Billing
+			ch.Billing = &b
+		}
+	}
+	if ch.Billing != nil {
+		b := acct.Billing
+		ch.Billing = &b
 	}
 	return st.UpdateAccount(ctx, id, ch)
 }
 
-// changed 是号 id 叠上改动 ch 以后的样子（不写库）。号没有时返回 store.ErrNotFound。
-func changed(ctx context.Context, st store.Store, id string, ch store.AccountChange) (store.Account, error) {
+// changed 是号 id 叠上改动 ch 以后的样子（不写库），同时返回叠改动前的号。号没有时返回 store.ErrNotFound。
+func changed(ctx context.Context, st store.Store, id string, ch store.AccountChange) (store.Account, store.Account, error) {
 	accts, err := st.Accounts(ctx)
 	if err != nil {
-		return store.Account{}, err
+		return store.Account{}, store.Account{}, err
 	}
 	i := slices.IndexFunc(accts, func(a store.Account) bool { return a.ID == id })
 	if i < 0 {
-		return store.Account{}, fmt.Errorf("号 %s：%w", id, store.ErrNotFound)
+		return store.Account{}, store.Account{}, fmt.Errorf("号 %s：%w", id, store.ErrNotFound)
 	}
-	a := accts[i]
+	old := accts[i]
+	a := old
 	for _, f := range []struct {
 		dst *string
 		src *string
 	}{{&a.Note, ch.Note}, {&a.Proxy, ch.Proxy}, {&a.BaseURL, ch.BaseURL}, {&a.Format, ch.Format},
-		{&a.Options, ch.Options}} {
+		{&a.Preset, ch.Preset}, {&a.Options, ch.Options}} {
 		if f.src != nil {
 			*f.dst = *f.src
 		}
+	}
+	if ch.Billing != nil {
+		a.Billing = *ch.Billing
 	}
 	if ch.DisableCooling != nil {
 		a.DisableCooling = *ch.DisableCooling
@@ -303,7 +436,7 @@ func changed(ctx context.Context, st store.Store, id string, ch store.AccountCha
 	if ch.Headers != nil {
 		a.Headers = *ch.Headers
 	}
-	return a, nil
+	return old, a, nil
 }
 
 // LoadConfig 读一次配置目录（命令行用）：rosetta.yaml 能解析，每个平台的平台设置能按平台的转换器加载、校验。

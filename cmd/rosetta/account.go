@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"rosetta/app"
 	"rosetta/config"
 	"rosetta/sdk/cred"
+	"rosetta/sdk/llm"
 	"rosetta/store"
 )
 
@@ -63,7 +65,7 @@ func accountCmd(args []string) error {
 // 号的设置：--note、--proxy、--base-url、--format、--options <文件或 ->（同 account add；平台、认证方式不能改）。
 // 启用时一起撤掉冷却、清掉停用原因（号被上游停用、人工确认没问题以后用）；停用时原因写“人工停用”。
 func accountSet(args []string) error {
-	o, err := parseOpts(args, nil, append([]string{"--enabled", "--max-concurrency"}, settingFlags...))
+	o, err := parseOpts(args, nil, append(append([]string{"--enabled", "--max-concurrency"}, settingFlags...), queryFlags...))
 	if err != nil {
 		return err
 	}
@@ -79,6 +81,9 @@ func accountSet(args []string) error {
 		if n, err = strconv.Atoi(v); err != nil || n < 0 {
 			return fmt.Errorf("--max-concurrency 要写不小于 0 的整数，不能写 %q", v)
 		}
+	}
+	if o.flags["--query-credentials"] == "-" && o.flags["--options"] == "-" {
+		return errors.New("--query-credentials 和 --options 不能都从标准输入读")
 	}
 	ch, err := settingsChange(o.flags, os.Stdin)
 	if err != nil {
@@ -143,7 +148,10 @@ func withStore(dir string, fn func(*config.Config, store.Store) error) error {
 }
 
 // settingFlags 是 account add、account set 都能写的号的设置。
-var settingFlags = []string{"--note", "--proxy", "--base-url", "--format", "--options"}
+var settingFlags = []string{"--note", "--proxy", "--base-url", "--format", "--preset", "--billing", "--options"}
+
+// queryFlags 用凭据文件/stdin 提供额度查询凭据（阿里云 AK/SK），不从命令行参数传密钥。
+var queryFlags = []string{"--query-credentials"}
 
 // settingsChange 把写了的号的设置换成 store.AccountChange。--options 是号的设置（第 3 层）的文件，YAML 或 JSON；- 从标准输入读。
 func settingsChange(flags map[string]string, stdin io.Reader) (store.AccountChange, error) {
@@ -154,7 +162,40 @@ func settingsChange(flags map[string]string, stdin io.Reader) (store.AccountChan
 		}
 		return nil
 	}
-	ch.Note, ch.Proxy, ch.BaseURL, ch.Format = str("--note"), str("--proxy"), str("--base-url"), str("--format")
+	ch.Note, ch.Proxy, ch.BaseURL, ch.Format, ch.Preset = str("--note"), str("--proxy"), str("--base-url"), str("--format"), str("--preset")
+	if path, ok := flags["--query-credentials"]; ok {
+		var b []byte
+		var err error
+		if path == "-" {
+			b, err = io.ReadAll(io.LimitReader(stdin, 1<<20))
+		} else {
+			b, err = os.ReadFile(path)
+		}
+		if err != nil {
+			return ch, fmt.Errorf("读查询凭据：%w", err)
+		}
+		var f struct {
+			AccessKeyID     string `json:"query_access_key_id"`
+			SecretAccessKey string `json:"query_secret_access_key"`
+		}
+		if err := json.Unmarshal(b, &f); err != nil {
+			return ch, errors.New("查询凭据不是合法的 JSON：要写 query_access_key_id 和 query_secret_access_key")
+		}
+		if (f.AccessKeyID == "") != (f.SecretAccessKey == "") {
+			return ch, errors.New("查询 AccessKey ID 和查询密钥要一起写")
+		}
+		if strings.ContainsAny(f.AccessKeyID, "\r\n") || strings.ContainsAny(f.SecretAccessKey, "\r\n") {
+			return ch, errors.New("查询凭据里不能有换行")
+		}
+		ch.QueryAccessKeyID, ch.QuerySecretAccessKey = &f.AccessKeyID, &f.SecretAccessKey
+	}
+	if v, ok := flags["--billing"]; ok {
+		b := account.Billing(v)
+		if err := llm.CheckBilling(b); err != nil {
+			return ch, err
+		}
+		ch.Billing = &b
+	}
 	if path, ok := flags["--options"]; ok {
 		var b []byte
 		var err error
@@ -230,7 +271,7 @@ func (a *addArgs) set(name, val string) error {
 		}
 		a.headers[k] = v
 	default:
-		if !slices.Contains(settingFlags, name) {
+		if !slices.Contains(settingFlags, name) && !slices.Contains(queryFlags, name) {
 			return fmt.Errorf("不认识的选项 %s", name)
 		}
 		if a.settings == nil {
@@ -249,6 +290,9 @@ func accountAdd(args []string) error {
 	if a.settings["--options"] == "-" && a.credentials == "-" {
 		return errors.New("--credentials 和 --options 不能都从标准输入读")
 	}
+	if a.settings["--query-credentials"] == "-" && (a.credentials == "-" || a.settings["--options"] == "-") {
+		return errors.New("--query-credentials 不能和从标准输入读的 --credentials/--options 同时用")
+	}
 	c, auth, err := readCredential(a.credentials, os.Stdin)
 	if err != nil {
 		return err
@@ -262,16 +306,37 @@ func accountAdd(args []string) error {
 		dst *string
 		src *string
 	}{{&acct.Note, ch.Note}, {&acct.Proxy, ch.Proxy}, {&acct.BaseURL, ch.BaseURL}, {&acct.Format, ch.Format},
-		{&acct.Options, ch.Options}} {
+		{&acct.Preset, ch.Preset}, {&acct.Options, ch.Options}} {
 		if f.src != nil {
 			*f.dst = *f.src
 		}
 	}
 	return withStore(a.dir, func(cfg *config.Config, st store.Store) error {
-		if err := app.AddAccount(context.Background(), st, cfg, acct, c); err != nil {
+		if ch.Billing != nil {
+			acct.Billing = *ch.Billing
+		}
+		if ch.QueryAccessKeyID != nil {
+			c.QueryAccessKeyID = *ch.QueryAccessKeyID
+		}
+		if ch.QuerySecretAccessKey != nil {
+			c.QuerySecretAccessKey = *ch.QuerySecretAccessKey
+		}
+		if (c.QueryAccessKeyID == "") != (c.QuerySecretAccessKey == "") {
+			return errors.New("阿里云 AccessKey ID 和 SecretAccessKey 要一起配置或一起清空")
+		}
+		if err := app.AddAccount(context.Background(), st, cfg, acct, c, ch.Preset != nil); err != nil {
 			return fmt.Errorf("加账号 %s：%w", a.id, err)
 		}
-		fmt.Printf("加了账号 %s（平台 %s，认证方式 %s）。rosetta serve 在跑的话，下一个请求就会用它\n", a.id, acct.Platform, auth)
+		billing := acct.Billing
+		if as, err := st.Accounts(context.Background()); err == nil {
+			for _, x := range as {
+				if x.ID == a.id {
+					billing = x.Billing
+					acct.Preset = x.Preset
+				}
+			}
+		}
+		fmt.Printf("加了账号 %s（平台 %s，预设 %s，认证方式 %s，计费方式 %s）。rosetta serve 在跑的话，下一个请求就会用它\n", a.id, acct.Platform, orText(acct.Preset, "-"), auth, billing)
 		return nil
 	})
 }
@@ -323,10 +388,10 @@ func accountList(w io.Writer, dir string) error {
 			return nil
 		}
 		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		_, _ = fmt.Fprintln(tw, "名字\t平台\t类型\t启用\t凭据\t过期\t冷却到\t5 小时用量\t每周用量\t并发上限\t停用原因")
+		_, _ = fmt.Fprintln(tw, "名字\t平台\t预设\t认证\t计费\t启用\t凭据\t过期\t冷却到\t5 小时用量\t每周用量\t月度用量\t并发上限\t停用原因")
 		for _, a := range accts {
-			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.ID, a.Platform, a.Auth, yesNo(a.Enabled), orText(a.CredState, "读不了"),
-				shortTime(a.ExpiresAt), coolText(a.Cooldown), usageText(a, 300), usageText(a, 10080), concurrencyText(a.MaxConcurrency),
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.ID, a.Platform, orText(a.Preset, "-"), a.Auth, a.Billing, yesNo(a.Enabled), orText(a.CredState, "读不了"),
+				shortTime(a.ExpiresAt), coolText(a.Cooldown), usageText(a, 300), usageText(a, 10080), usageText(a, 43200), concurrencyText(a.MaxConcurrency),
 				orText(a.DisabledReason, "-"))
 		}
 		_ = tw.Flush()

@@ -148,7 +148,14 @@ const PlatformName = "google"
 
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。颜色照 sub2api（frontend/src/components/admin/channel/types.ts 的 purple）。
 var Platform = reg.Platform{Name: PlatformName, Title: "Google", Client: "antigravity_cli", StartMap: startMap, Order: -10,
-	Icon: icon.Antigravity, Color: "#a855f7"}
+	Icon: icon.Antigravity, Color: "#a855f7",
+	Presets: []reg.Preset{
+		{ID: "antigravity", Title: "Antigravity", Description: "Google Antigravity 订阅号（OAuth）",
+			Modes:       []reg.PresetMode{{Auth: reg.OAuth, Billing: llm.BillingSubscription}},
+			BaseURLs:    map[string]string{"antigravity": "https://daily-cloudcode-pa.googleapis.com"},
+			UsageDriver: "oauth_probe"},
+	},
+}
 
 // startMap 是号还没拉到模型清单时推荐的映射起点（reg.Platform.StartMap）：照 sub2api 的 DefaultAntigravityModelMapping
 // （backend/internal/domain/constants.go 第 112 到 191 行），只取 Claude、Gemini 两部分里真正换名的条目

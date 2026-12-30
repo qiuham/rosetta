@@ -63,13 +63,13 @@ func TestPlatforms(t *testing.T) {
 		"minimax": {"apikey", []llm.Format{llm.FormatChat, llm.FormatClaude, llm.FormatResponses}, []string{"X-Api-Key", "Authorization", "Content-Type", "Accept"},
 			[]account.Auth{key}, map[llm.Format]string{llm.FormatChat: "https://api.minimax.cn/v1", llm.FormatClaude: "https://api.minimax.cn/anthropic",
 				llm.FormatResponses: "https://api.minimax.cn/v1"}, false},
-		"zhipu": {"apikey", []llm.Format{llm.FormatChat, llm.FormatClaude, llm.FormatResponses}, []string{"X-Api-Key", "Authorization", "Content-Type", "Accept"},
+		"zai": {"apikey", []llm.Format{llm.FormatChat, llm.FormatClaude, llm.FormatResponses}, []string{"X-Api-Key", "Authorization", "Content-Type", "Accept"},
 			[]account.Auth{key}, map[llm.Format]string{llm.FormatChat: "https://open.bigmodel.cn/api/coding/paas/v4", llm.FormatClaude: "https://open.bigmodel.cn/api/anthropic",
 				llm.FormatResponses: "https://open.bigmodel.cn/api/v1"}, false},
-		"kimi": {"apikey", []llm.Format{llm.FormatChat, llm.FormatClaude, llm.FormatResponses}, []string{"X-Api-Key", "Authorization", "Content-Type", "Accept"},
+		"moonshot": {"apikey", []llm.Format{llm.FormatChat, llm.FormatClaude, llm.FormatResponses}, []string{"X-Api-Key", "Authorization", "Content-Type", "Accept"},
 			[]account.Auth{key}, map[llm.Format]string{llm.FormatChat: "https://api.kimi.com/coding/v1", llm.FormatClaude: "https://api.kimi.com/coding",
 				llm.FormatResponses: "https://api.kimi.com/coding/v1"}, false},
-		"bailian": {"apikey", []llm.Format{llm.FormatChat, llm.FormatClaude, llm.FormatResponses}, []string{"X-Api-Key", "Authorization", "Content-Type", "Accept"},
+		"aliyun": {"apikey", []llm.Format{llm.FormatChat, llm.FormatClaude, llm.FormatResponses}, []string{"X-Api-Key", "Authorization", "Content-Type", "Accept"},
 			[]account.Auth{key}, map[llm.Format]string{llm.FormatChat: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", llm.FormatClaude: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
 				llm.FormatResponses: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"}, false},
 	}
@@ -83,7 +83,7 @@ func TestPlatforms(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("按平台汇总：\n%+v\n要\n%+v", got, want)
 	}
-	if got := platformNames(); !slices.Equal(got, []string{"anthropic", "openai", "google", "deepseek", "minimax", "zhipu", "kimi", "bailian"}) {
+	if got := platformNames(); !slices.Equal(got, []string{"anthropic", "openai", "google", "deepseek", "minimax", "zai", "moonshot", "aliyun"}) {
 		t.Fatal(got)
 	}
 }
@@ -139,10 +139,10 @@ func TestConverterOf(t *testing.T) {
 		{"openai", "", account.AuthAPIKey, "平台 OpenAI 不支持 apikey 账号，支持：[oauth]"},
 		{"codex", "", account.AuthOAuth, "平台 codex 不在本程序里"},
 		{"deepseek", "", account.AuthAPIKey, "平台 DeepSeek 的接口格式须为 chat 或 claude 或 responses，不能是 \"\""},
-		{"kimi", llm.FormatClaude, account.AuthAPIKey, "kimi-claude"},
-		{"zhipu", llm.FormatResponses, account.AuthAPIKey, "zhipu-responses"},
+		{"moonshot", llm.FormatClaude, account.AuthAPIKey, "moonshot-claude"},
+		{"zai", llm.FormatResponses, account.AuthAPIKey, "zai-responses"},
 		{"minimax", llm.FormatChat, account.AuthAPIKey, "minimax-chat"},
-		{"bailian", llm.FormatClaude, account.AuthAPIKey, "bailian-claude"},
+		{"aliyun", llm.FormatClaude, account.AuthAPIKey, "aliyun-claude"},
 		{"mystery", "", account.AuthAPIKey, "平台 mystery 不在本程序里"},
 	} {
 		e, err := converterOf(account.Account{Platform: c.platform, Format: string(c.format), Auth: c.auth})

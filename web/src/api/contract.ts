@@ -37,6 +37,12 @@ export type ErrorBody = { error: string }
 /** 号的凭据类型（用户 11-20 定）：oauth 是登录拿到的令牌（订阅号），apikey 是上游发的 key。 */
 export type AuthKind = "oauth" | "apikey"
 
+/** 账号的计费方式：订阅套餐或按量计费。 */
+export type BillingKind = "subscription" | "metered"
+
+/** 额度查询能力：查套餐额度、查余额或查不了。 */
+export type UsageCapability = "quota" | "balance" | "unsupported"
+
 /** 统计的时间范围：今天（北京时间 0 点起）、最近 7 天、最近 30 天。 */
 export type Range = "today" | "7d" | "30d"
 
@@ -269,7 +275,7 @@ export type Availability = {
  * scope 是这个窗口管哪些模型：空是整个号（Claude、Codex）；Google 号是一组模型（例 "Gemini Models"）或一个模型名。
  * window_minutes 为 0 表示上游没说窗口长度（Google 拉清单时顺路读到的每个模型的额度）。seen_at 是从哪个时刻的回复里看到的。
  */
-export type UsageWindow = { scope: string; window_minutes: number; used_percent: number; reset_at: Stamp; seen_at: Stamp }
+export type UsageWindow = { scope: string; window_minutes: number; window_kind?: string; used_percent: number; reset_at: Stamp; seen_at: Stamp }
 
 /** GET /api/accounts 的一项：号的完整配置（号自己写的值）和状态。已实现（11-26 改）。不含令牌。 */
 export type Account = {
@@ -284,6 +290,10 @@ export type Account = {
   format: string
   /** 号的平台（例 deepseek、openai），建号后不能修改。卡片、列表、筛选都按它。 */
   platform: string
+  /** 产品/接入入口预设（可空），例 bailian_token_plan。 */
+  preset: string
+  /** 计费方式：subscription（订阅套餐）、metered（按量计费）。 */
+  billing: BillingKind
   /** 号的设置（第 3 层，YAML 或 JSON 文本）。 */
   options: string
   headers: Record<string, string>
@@ -310,6 +320,12 @@ export type Account = {
   plan: string
   /** 套餐是哪个时刻查到的；没认出过是 null。 */
   plan_at: Stamp
+  /** 这个号能查什么：quota、balance、unsupported；usage_hint 是提示（如需要配置阿里云 AK/SK）。 */
+  usage_capability: UsageCapability
+  usage_hint?: string
+  /** 额外额度查询凭据的 AccessKey ID（只给人看）；query_secret_saved 表示 Secret 已保存。 */
+  query_access_key_id: string
+  query_secret_saved: boolean
   /** 上次刷新令牌的时刻（请求里、后台、手动的都算）；没刷过是 null。11-26 v2-refresh 加。 */
   refreshed_at: Stamp
   /** 上次刷新失败的原因（例“授权已撤销”“连不上刷新地址”）；成功是空串。 */
@@ -394,8 +410,12 @@ export type AccountSettings = {
   proxy?: string
   base_url?: string
   format?: string
+  preset?: string
+  billing?: BillingKind
   options?: string
   headers?: Record<string, string>
+  query_access_key_id?: string
+  query_secret_access_key?: string
   /** 这个号同时最多几个请求；0 用配置的 limits.max_concurrency。 */
   max_concurrency?: number
   /** 这个号失败后不记冷却（账号层开关）。 */
@@ -516,7 +536,7 @@ export type CardUseResult = "reset" | "already_used" | "not_limited" | "cooldown
 export type CardResult = { result: CardUseResult | ""; error?: string; unknown: boolean }
 
 /** 查额度拿到的一个用量窗口。scope 同 UsageWindow。 */
-export type ProbeWindow = { scope: string; minutes: number; used_percent: number; reset_at: Stamp }
+export type ProbeWindow = { scope: string; minutes: number; window_kind?: string; used_percent: number; reset_at: Stamp }
 
 /**
  * POST /api/accounts/{id}/probe —— 管理员。已实现（11-26 v2-quota 扩到三家）。在这个号上发官方客户端自己查额度的请求：
@@ -674,11 +694,22 @@ export type ModelEntry = { slug: string; visibility: string; priority: number; m
 export type PlatformDoc = { name: string; title: string; icon: string; icon_dark: string; color: string }
 
 export type TypeKind = "platform" | "client"
+export type PresetMode = { auth: AuthKind; billing: BillingKind }
+export type PresetDoc = {
+  id: string
+  title: string
+  description: string
+  modes: PresetMode[]
+  base_urls: Record<string, string>
+  key_prefix: string
+  usage_driver: string
+}
 export type TypeItem = PlatformDoc & {
   kind: TypeKind
   formats: string[]
   auths: AuthKind[]
   base_urls: Record<string, string>
+  presets: PresetDoc[]
   simulates: string
   paths: string[]
   converters: string[]

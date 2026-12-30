@@ -203,6 +203,9 @@ type AccountStatus struct {
 	Usage             []Usage   // 每个窗口的最新用量（带看到的时刻），按 Scope、窗口长度排序
 	Credits           Credits   // 重置卡、账户余额；没存过时 CardsAt、BalanceAt 是零值
 	Plan              Plan      // 订阅套餐；没认出过时 Name 为空
+	// QueryAccessKeyID 是额外额度查询凭据的 AccessKey ID（只给人看）；QuerySecretSaved 表示是否保存了 Secret。
+	QueryAccessKeyID string
+	QuerySecretSaved bool
 }
 
 // AccountStatuses 读全部账号的状态，按加入的先后。
@@ -283,6 +286,8 @@ func (s AccountStatus) Window(minutes int) (UsageWindow, bool) {
 // fromCredential 填凭据里给人看的几项（不含令牌）；api key 号另填密钥提示。
 func (s *AccountStatus) fromCredential(c Credential) {
 	s.CredState, s.ExpiresAt, s.Email, s.Refreshed, s.SubscriptionUntil = c.State, c.ExpiresAt, c.Email, c.Refreshed, c.SubscriptionUntil
+	s.QueryAccessKeyID = c.QueryAccessKeyID
+	s.QuerySecretSaved = c.QuerySecretAccessKey != ""
 	if s.CredState == "" {
 		s.CredState = StateOK
 	}

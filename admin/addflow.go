@@ -48,7 +48,14 @@ func (a *Admin) check(w http.ResponseWriter, r *http.Request) {
 	if b.Platform != "" {
 		x := store.Account{ID: b.ID, Platform: b.Platform, Auth: b.Auth}
 		b.apply(&x)
-		ps, err = a.d.CheckNew(r.Context(), x)
+		var c store.Credential
+		if b.QueryAccessKeyID != nil {
+			c.QueryAccessKeyID = *b.QueryAccessKeyID
+		}
+		if b.QuerySecretAccessKey != nil {
+			c.QuerySecretAccessKey = *b.QuerySecretAccessKey
+		}
+		ps, err = a.d.CheckNew(r.Context(), x, c, b.Preset != nil)
 	} else {
 		ps, err = a.d.CheckChange(r.Context(), b.ID, b.change())
 	}
@@ -87,7 +94,7 @@ func (a *Admin) saveCredential(ctx context.Context, platform, id string, auth ac
 	}
 	x := store.Account{ID: id, Platform: platform, Auth: auth}
 	settings.apply(&x)
-	return id, http.StatusCreated, a.d.AddAccount(ctx, x, c)
+	return id, http.StatusCreated, a.d.AddAccount(ctx, x, c, settings.Preset != nil)
 }
 
 // syncAccount 是 POST /api/accounts/{id}/sync：马上给这一个号拉一次模型清单（账号页“重新拉清单”、加号后自动拉），

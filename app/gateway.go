@@ -156,15 +156,15 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 		return err
 	}
 	adm := admin.New(admin.Deps{Converters: docs, Types: g.typeDocs, Loader: l, Store: st, Catalog: cat, Now: o.Now, Log: o.Log,
-		Files: o.AdminFiles, Updater: g.update, Restart: g.Restart, Probe: g.Probe, BalanceQuery: g.BalanceQuery, UseCard: g.UseCard, Login: g.login, Relogin: g.Relogin,
-		AddAccount: func(ctx context.Context, a store.Account, c store.Credential) error {
-			return AddAccount(ctx, st, l.Current(), a, c)
+		Files: o.AdminFiles, Updater: g.update, Restart: g.Restart, Probe: g.Probe, BalanceQuery: g.BalanceQuery, UsageCapability: g.UsageCapability, UseCard: g.UseCard, Login: g.login, Relogin: g.Relogin,
+		AddAccount: func(ctx context.Context, a store.Account, c store.Credential, presetExplicit bool) error {
+			return AddAccount(ctx, st, l.Current(), a, c, presetExplicit)
 		},
 		UpdateAccount: func(ctx context.Context, id string, ch store.AccountChange) error {
 			return UpdateAccount(ctx, st, l.Current(), id, ch)
 		},
-		CheckNew: func(ctx context.Context, a store.Account) ([]admin.Problem, error) {
-			return CheckNew(ctx, st, l.Current(), a)
+		CheckNew: func(ctx context.Context, a store.Account, c store.Credential, presetExplicit bool) ([]admin.Problem, error) {
+			return CheckNew(ctx, st, l.Current(), a, c, presetExplicit)
 		},
 		CheckChange: func(ctx context.Context, id string, ch store.AccountChange) ([]admin.Problem, error) {
 			return CheckChange(ctx, st, l.Current(), id, ch)
@@ -395,6 +395,7 @@ func (g *Gateway) Run(ctx context.Context) {
 	go g.Catalog.Run(ctx)
 	go g.refreshTokens(ctx)
 	go g.checkBalances(ctx)
+	go g.checkQuotas(ctx)
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for {

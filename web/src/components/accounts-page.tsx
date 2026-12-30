@@ -63,7 +63,7 @@ export function AccountsPage() {
   const [applied, setApplied] = React.useState<string | null>(null)
   if (wanted && wanted !== applied) {
     setApplied(wanted)
-    setViewState((v) => ({ ...v, tab: wanted, status: "all", auth: "all" }))
+    setViewState((v) => ({ ...v, tab: wanted, status: "all", auth: "all", billing: "all" }))
   }
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set())
   const [busy, setBusy] = React.useState(false)
@@ -91,6 +91,7 @@ export function AccountsPage() {
     matches(a, q.trim())
     && planMatches(a, planOn)
     && (view.auth === "all" || a.auth === view.auth)
+    && (view.billing === "all" || a.billing === view.billing)
     && (view.status === "all" || statusOf(a) === view.status)), view.sort)
   const counts = { active: 0, limited: 0, error: 0, paused: 0 }
   for (const a of accounts) counts[statusOf(a)]++
@@ -162,7 +163,7 @@ export function AccountsPage() {
       try {
         const r = await guard(() => api.probeAccount(a.id))
         const usage = r.balance !== undefined ? `余额 ${formatMoney(r.balance, r.currency ?? "")}`
-          : r.usage.map((u) => `${u.scope ? `${u.scope} ` : ""}${windowName(u.minutes)} ${Math.round(u.used_percent)}%`).join("，")
+          : r.usage.map((u) => `${u.scope ? `${u.scope} ` : ""}${windowName(u.minutes, u.window_kind)} ${Math.round(u.used_percent)}%`).join("，")
         if (r.error) toast.error(`${a.id} 查询额度失败：${errorBrief(r.error, r.status)}`, { id: t })
         else toast.success(`${a.id}：${usage || "暂无额度数据"}`, { id: t })
         if (!r.error && r.cards_error) toast.warning(`${a.id} 查询重置卡失败：${errorBrief(r.cards_error)}`)
@@ -260,6 +261,8 @@ export function AccountsPage() {
             options={[{ value: "all", label: "全部" }, ...(["active", "limited", "error", "paused"] as const).map((s) => ({ value: s, label: statusText[s], count: counts[s] }))]} />
           <Segmented label="类型" value={view.auth} onChange={(auth) => setView({ auth })}
             options={[{ value: "all", label: "全部" }, { value: "oauth", label: "OAuth" }, { value: "apikey", label: "API Key" }]} />
+          <Segmented label="计费" value={view.billing} onChange={(billing) => setView({ billing })}
+            options={[{ value: "all", label: "全部" }, { value: "subscription", label: "订阅套餐" }, { value: "metered", label: "按量计费" }]} />
           <PlanFilter accounts={inTab} value={planOn} onChange={setPlan} />
           <Select value={view.sort} onValueChange={(v) => setView({ sort: v as View["sort"] })} items={sortOptions}>
             <SelectTrigger className="w-36" aria-label="排序"><SelectValue /></SelectTrigger>
@@ -295,7 +298,7 @@ export function AccountsPage() {
         onOpenChange={(o) => { if (!o) setSettings(null) }} onSaved={reload}
         onRelogin={(a) => { setSettings(null); setRound((n) => n + 1); setAdding({ relogin: { id: a.id, platform: a.platform } }) }} />
       <AddDialog key={`a${round}`} open={adding !== null} onOpenChange={(o) => { if (!o) setAdding(null) }} relogin={adding?.relogin}
-        onChanged={changed} onView={(id) => { setQ(id); setView({ tab: "all", status: "all", auth: "all" }) }} />
+        onChanged={changed} onView={(id) => { setQ(id); setView({ tab: "all", status: "all", auth: "all", billing: "all" }) }} />
       <Dialog open={asking !== null} onOpenChange={(o) => { if (!o) setAsking(null) }}>
         <DialogContent className="sm:max-w-sm">
           <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); void askDone() }}>

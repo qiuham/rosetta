@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"rosetta/account"
 	"rosetta/admin"
 
 	"rosetta/core"
@@ -96,7 +97,10 @@ func (g *Gateway) Probe(ctx context.Context, id string) (admin.ProbeResult, erro
 		classes = e.Probe
 	}
 	if len(classes) == 0 {
-		return g.queryBalance(ctx, info.acct) // API key 号查账户余额（balance.go）；没有余额接口时不支持
+		if info.acct.Billing == account.BillingSubscription && info.acct.Auth == account.AuthAPIKey {
+			return g.probeQuota(ctx, id) // 订阅 API key 号查套餐额度（quota.go）
+		}
+		return g.queryBalance(ctx, info.acct) // 按量 API key 号查账户余额（balance.go）；没有余额接口时不支持
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -214,7 +218,7 @@ func quotaProbe() *ir.Request {
 func probeUsage(ms []core.Meter) []admin.ProbeWindow {
 	var out []admin.ProbeWindow
 	for _, q := range llm.Quotas(ms) {
-		pw := admin.ProbeWindow{Scope: q.Scope, Minutes: q.Minutes, UsedPercent: q.UsedPercent}
+		pw := admin.ProbeWindow{Scope: q.Scope, Minutes: q.Minutes, WindowKind: llm.QuotaWindowKind(q.Minutes), UsedPercent: q.UsedPercent}
 		if q.ResetAt > 0 {
 			t := time.Unix(q.ResetAt, 0).UTC().Format(time.RFC3339)
 			pw.ResetAt = &t

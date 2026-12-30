@@ -7,7 +7,7 @@ import { PlanTag } from "@/components/accounts/plan"
 import { TokenLine } from "@/components/accounts/token-line"
 import { useTodayTokens } from "@/components/accounts/today-tokens"
 import { ErrorLine } from "@/components/error-line"
-import { AuthTag, PlatformTag } from "@/components/platform-tag"
+import { AuthTag, BillingTag, PlatformTag, PresetTag } from "@/components/platform-tag"
 import { CardsStat, QuotaBlock } from "@/components/accounts/quota"
 import { AccountHealth } from "@/components/accounts/health"
 import { Badge } from "@/components/ui/badge"
@@ -52,7 +52,7 @@ export function AccountMenu({ account: a, act }: { account: Account; act: CardAc
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-36">
         <DropdownMenuItem onClick={() => act.test(a)}><PlugZapIcon />测试连接</DropdownMenuItem>
-        {canProbe(a) ? <DropdownMenuItem onClick={() => act.probe(a)}><GaugeIcon />查询额度</DropdownMenuItem> : null}
+        {canProbe(a) ? <DropdownMenuItem onClick={() => act.probe(a)}><GaugeIcon />{a.usage_capability === "balance" ? "查询余额" : "查询额度"}</DropdownMenuItem> : null}
         {a.credits.cards > 0 ? <DropdownMenuItem onClick={() => act.useCard(a)}><RotateCcwIcon />使用重置卡</DropdownMenuItem> : null}
         <DropdownMenuItem onClick={() => act.sync(a)}><RefreshCwIcon />同步模型</DropdownMenuItem>
         {oauth ? <DropdownMenuItem onClick={() => act.refresh(a)}><KeyRoundIcon />刷新令牌</DropdownMenuItem> : null}
@@ -101,12 +101,14 @@ export function AccountCard({ account: a, selected, act }: { account: Account; s
   return (
     <Card className={cn("min-w-0", selected && "ring-2 ring-primary", !a.enabled && "opacity-70")} data-account={a.id}>
       <CardHeader className="gap-1">
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Checkbox checked={selected} onCheckedChange={(v) => act.select(a.id, v === true)} aria-label={`选择 ${a.id}`} />
           <CardTitle className="min-w-0 truncate font-semibold">{a.id}</CardTitle>
           <PlatformTag platform={a.platform} />
+          <PresetTag platform={a.platform} preset={a.preset} />
           <PlanTag account={a} />
           <AuthTag auth={a.auth} />
+          <BillingTag billing={a.billing} />
         </div>
         <CardDescription className="flex min-w-0 items-center gap-2 text-xs">
           <AccountState account={a} />

@@ -18,7 +18,7 @@ func TestProbeEndpoint(t *testing.T) {
 		t.Errorf("nope：%d %s", code, b)
 	}
 	if code, b := e.do(http.MethodPost, "/api/accounts/cx01/probe", e.admin, ""); code != http.StatusOK ||
-		!strings.Contains(b, `{"scope":"","minutes":300,"used_percent":42,`) {
+		!strings.Contains(b, `{"scope":"","minutes":300,"window_kind":"5h","used_percent":42,`) {
 		t.Errorf("cx01：%d %s", code, b)
 	}
 }

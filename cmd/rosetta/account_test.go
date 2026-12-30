@@ -109,7 +109,7 @@ func checkList(t *testing.T, dir string, until time.Time) {
 	t.Helper()
 	out := capture(t, func() error { return accountList(os.Stdout, dir) })
 	bj := until.In(beijing).Format("01-02 15:04")
-	for _, want := range []string{"名字", "平台", "cx01  openai  oauth  是", "12%", "40%（" + bj + " 重置）", bj + "（window_exhausted）", "北京时间"} {
+	for _, want := range []string{"名字", "平台", "cx01  openai  chatgpt_codex  oauth  subscription  是", "12%", "40%（" + bj + " 重置）", bj + "（window_exhausted）", "北京时间"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("缺 %q：\n%s", want, out)
 		}

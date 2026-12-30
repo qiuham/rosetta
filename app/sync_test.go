@@ -202,13 +202,13 @@ func TestAutoFillModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := app.AddAccount(context.Background(), st, e.gw.Loader.Current(), store.Account{ID: "cx02", Platform: "openai"}, fakeCred("cx02")); err != nil {
+	if err := app.AddAccount(context.Background(), st, e.gw.Loader.Current(), store.Account{ID: "cx02", Platform: "openai"}, fakeCred("cx02"), false); err != nil {
 		t.Fatal(err)
 	}
 	_ = st.Close()
 	waitModels("cx02")
 	// 管理网页加号：服务进程自己写数据库
-	if err := app.AddAccount(context.Background(), e.gw.Store, e.gw.Loader.Current(), store.Account{ID: "cx03", Platform: "openai"}, fakeCred("cx03")); err != nil {
+	if err := app.AddAccount(context.Background(), e.gw.Store, e.gw.Loader.Current(), store.Account{ID: "cx03", Platform: "openai"}, fakeCred("cx03"), false); err != nil {
 		t.Fatal(err)
 	}
 	waitModels("cx03")

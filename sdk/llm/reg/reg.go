@@ -125,7 +125,7 @@ func schemaOf[O any](defaults func() O) ([]byte, error) {
 // Platform 是一个平台的登记：网页怎么显示它，和加号时的推荐值。必填 Name、Title。
 type Platform struct {
 	Name  string // 平台名，号、配置段、请求记录记它；全程序不重复。小写字母开头，只用小写字母、数字、下划线
-	Title string // 显示名，例 "DeepSeek"
+	Title string // 显示名，例 "DeepSeek"（一个短品牌名，不写 A / B）
 	Order int    // 网页上的先后：数小的在前，一样的按名字
 	// Icon 是图标，SVG 原文；空时网页显示显示名的第一个字。IconDark 是深色主题用的，空时也用 Icon。
 	Icon     string
@@ -137,6 +137,27 @@ type Platform struct {
 	// StartMap 是推荐模型名映射的起点（可以不写）：加号时还没拉到模型清单，网页先按它预填（客户端发的名字 → 发给上游的名字）。
 	// 拉到清单以后按清单算（catalog.Suggest）。
 	StartMap map[string]string
+	// Presets 是这个平台下的产品/接入入口预设（静态元数据，不是运行时第三个实体）。
+	Presets []Preset
+	// Quota 是订阅 API key 号的额度查询能力（可选；平台适配器实现，业务层调用）。
+	Quota llm.QuotaSource
+}
+
+// Preset 是平台下的一个产品/接入入口：同一平台可能有独立的 Key、域名、账本和额度查询方式。
+type Preset struct {
+	ID          string            // 平台内唯一，例 "bailian_token_plan"
+	Title       string            // 显示名，例 "百炼 Token Plan"
+	Description string            // 一句话说明
+	Modes       []PresetMode      // 允许的 (认证方式, 计费方式) 组合；第一项是默认值
+	BaseURLs    map[string]string // 格式 → 默认地址（建号时写进账号，可覆盖）
+	KeyPrefix   string            // 可选：UI 提示用的 Key 前缀，不做硬拦截
+	UsageDriver string            // 可选：额度/余额查询驱动标识，例 "oauth_probe"、"aliyun_aksk_quota"
+}
+
+// PresetMode 是产品预设允许的一种认证 + 计费组合。
+type PresetMode struct {
+	Auth    string
+	Billing llm.Billing
 }
 
 // Client 是一个客户端的登记。O 是它的选项结构，要嵌 llm.ClientCommon（地址 paths、密钥位置 key_from、模型列表地址 models_paths，

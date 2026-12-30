@@ -79,8 +79,9 @@ export function formatMoney(balance: number, currency: string) {
  * 额度窗口标签的颜色（用户 11-29 定：5h、7d 标签分开颜色）：5 小时天蓝、每周紫；别的窗口灰。不和用量的绿、黄、红撞色。
  * badge 是卡片上带底色的标签，text 是列表里不带底色的小字。
  */
-export function windowTone(minutes: number): { badge: string; text: string } {
-  if (minutes === 300) return { badge: "bg-sky-500/15 text-sky-700 dark:text-sky-300", text: "text-sky-600 dark:text-sky-400" }
-  if (minutes === 10080) return { badge: "bg-violet-500/15 text-violet-700 dark:text-violet-300", text: "text-violet-600 dark:text-violet-400" }
+export function windowTone(minutes: number, kind?: string): { badge: string; text: string } {
+  if (kind === "5h" || (kind === undefined && minutes === 300)) return { badge: "bg-sky-500/15 text-sky-700 dark:text-sky-300", text: "text-sky-600 dark:text-sky-400" }
+  if (kind === "7d" || (kind === undefined && minutes === 10080)) return { badge: "bg-violet-500/15 text-violet-700 dark:text-violet-300", text: "text-violet-600 dark:text-violet-400" }
+  if (kind === "month" || (kind === undefined && minutes === 43200)) return { badge: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300", text: "text-emerald-600 dark:text-emerald-400" }
   return { badge: "text-muted-foreground", text: "text-muted-foreground" }
 }
