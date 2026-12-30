@@ -316,13 +316,37 @@ func (c *converter) platformOf(id, plugin, old string) (string, error) {
 	return p, nil
 }
 
-// credentials 搬旧库凭据表；新表多了查询凭据列，旧库没有，用表默认值。
+// credentials 搬旧库凭据表到主凭据槽位（primary）；旧的订阅到期先记到订阅快照（plans）里，等旧 plans 表搬完再合并。
 func (c *converter) credentials() error {
-	const cols = `account, access_token, refresh_token, id_token, account_id, expires_at, state, updated_at, version, project_id, email, device_id, organization_uuid, organization_name, refreshed_at, refresh_error, subscription_until`
-	if err := c.exec(`INSERT INTO main.credentials (` + cols + `) SELECT ` + cols + ` FROM old.credentials`); err != nil {
+	const cols = `account, access_token, refresh_token, id_token, account_id, expires_at, state, updated_at, version, project_id, email, device_id, organization_uuid, organization_name, refreshed_at, refresh_error`
+	return c.exec(`INSERT INTO main.account_credentials (slot, kind, ` + cols + `)
+		SELECT 'primary', COALESCE((SELECT auth FROM old.accounts a WHERE a.id = c.account), 'oauth'), ` + cols + `
+		FROM old.credentials c`)
+}
+
+// sourceSlotSQL 是按账号平台/预设推来源槽位的表达式（和第 35 版迁移一致）：
+// 百炼额度/套餐归阿里云 OAuth 槽位，MiniMax 套餐归 MiniMax OAuth 槽位，其余归主槽位。
+const sourceSlotSQL = `CASE
+	WHEN a.platform = 'aliyun' AND a.preset = 'bailian_token_plan' THEN 'aliyun_oauth'
+	WHEN a.platform = 'minimax' AND a.preset = 'minimax_token_plan' THEN 'minimax_oauth'
+	ELSE 'primary' END`
+
+// subscriptions 把旧凭据里的订阅到期并入订阅快照（plans），没有套餐行的号也补一行（名字空）；
+// 旧用量/套餐按账号所属入口标来源槽位。
+func (c *converter) subscriptions() error {
+	if err := c.exec(`UPDATE main.usage SET source_slot = 'aliyun_oauth'
+		WHERE account IN (SELECT id FROM main.accounts WHERE platform = 'aliyun' AND preset = 'bailian_token_plan')`); err != nil {
 		return err
 	}
-	return nil
+	if err := c.exec(`UPDATE main.plans SET source_slot = ` + sourceSlotSQL + `,
+		subscription_until = COALESCE((SELECT c.subscription_until FROM old.credentials c WHERE c.account = main.plans.account), 0)
+		FROM main.accounts a WHERE a.id = main.plans.account`); err != nil {
+		return err
+	}
+	return c.exec(`INSERT INTO main.plans (account, source_slot, name, subscription_until, seen_at)
+		SELECT c.account, ` + sourceSlotSQL + `, '', c.subscription_until, c.updated_at
+		FROM old.credentials c JOIN main.accounts a ON a.id = c.account
+		WHERE c.subscription_until <> 0 AND NOT EXISTS (SELECT 1 FROM main.plans p WHERE p.account = c.account)`)
 }
 
 // rest 搬别的表，最后核对行数。
@@ -351,7 +375,11 @@ func (c *converter) rest() error {
 		if err != nil {
 			return err
 		}
-		is, err := c.count(`SELECT COUNT(*) FROM main.` + t)
+		mainTable := t
+		if t == "credentials" {
+			mainTable = "account_credentials"
+		}
+		is, err := c.count(`SELECT COUNT(*) FROM main.` + mainTable)
 		if err != nil {
 			return err
 		}
@@ -360,10 +388,15 @@ func (c *converter) rest() error {
 		}
 		c.report("表 %s：%d 行", t, is)
 	}
+	// 旧凭据里的订阅到期并入订阅快照，可能给没有套餐行的号补一行；放在行数核对之后，不影响旧表行数。
+	if err := c.subscriptions(); err != nil {
+		return fmt.Errorf("搬订阅到期：%w", err)
+	}
 	return nil
 }
 
-// columns 是新库的表 t 的列名；旧库的列名要一样（先后可以不同），不一样时报错。
+// columns 是旧库的表 t 的列名：旧库每一列新库都要有；新库多出来的列只能是这次重构加且有默认值的来源/到期列。
+// 返回旧库列名（新库多出来的列用默认值），INSERT 只写旧库这些列。
 func (c *converter) columns(t string) (string, error) {
 	list := func(schema string) ([]string, error) {
 		rows, err := c.tx.QueryContext(c.ctx, `SELECT name FROM pragma_table_info(?, ?)`, t, schema)
@@ -390,10 +423,26 @@ func (c *converter) columns(t string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(now) == 0 || !slices.Equal(now, old) {
-		return "", fmt.Errorf("表 %s 的列对不上：旧 %v，新 %v", t, old, now)
+	if len(now) == 0 {
+		return "", fmt.Errorf("新库没有表 %s", t)
 	}
-	return strings.Join(now, ", "), nil
+	for _, col := range old {
+		if !slices.Contains(now, col) {
+			return "", fmt.Errorf("表 %s 的列对不上：旧 %v，新 %v", t, old, now)
+		}
+	}
+	for _, col := range now {
+		if slices.Contains(old, col) {
+			continue
+		}
+		switch col {
+		case "source_slot", "subscription_until":
+			// 第 35 版加的列，有默认值；下面 subscriptions() 再回填需要的数据。
+		default:
+			return "", fmt.Errorf("表 %s 的列对不上：旧 %v，新 %v", t, old, now)
+		}
+	}
+	return strings.Join(old, ", "), nil
 }
 
 // requests 搬请求记录，序号（rowid）不变。平台空着的旧行按插件补；认不出插件的留空。

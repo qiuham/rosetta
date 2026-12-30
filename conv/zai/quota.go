@@ -153,7 +153,7 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 	if len(windows) == 0 {
 		return llm.QuotaReading{}, fmt.Errorf("智谱额度回复里没有 5 小时/周窗口")
 	}
-	out := llm.QuotaReading{Plan: zaiPlanName(data.Level)}
+	out := llm.QuotaReading{Plan: zaiPlanName(data.Level), PlanKnown: true}
 	if until, ok := zaiSubscriptionUntil(ctx, client, origin, t.APIKey); ok {
 		out.SubscriptionUntil, out.SubscriptionUntilKnown = until, true
 	}

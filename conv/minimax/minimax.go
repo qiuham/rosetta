@@ -40,12 +40,18 @@ const (
 var Platform = reg.Platform{Name: PlatformName, Title: "MiniMax", Order: 20, Icon: icon.MiniMax, Color: "#e2167e",
 	Presets: []reg.Preset{
 		{ID: "minimax_token_plan", Title: "MiniMax Token Plan", Description: "MiniMax 订阅套餐（Token Plan / Coding Plan），使用套餐 API Key",
-			Modes:       []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingSubscription}},
-			BaseURLs:    map[string]string{"chat": chatURL, "claude": claudeURL, "responses": responsesURL},
-			UsageDriver: "minimax_quota"},
+			Modes:    []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingSubscription}},
+			BaseURLs: map[string]string{"chat": chatURL, "claude": claudeURL, "responses": responsesURL},
+			Slots: []reg.CredentialSlot{
+				reg.PrimarySlotOf(reg.APIKey, []int{llm.MinutesFiveHour, llm.MinutesWeek},
+					reg.CapInference, reg.CapModels, reg.CapQuota),
+				{ID: "minimax_oauth", Title: "MiniMax OAuth", Kind: reg.OAuth, Flow: reg.FlowDevice,
+					Capabilities: []string{reg.CapPlan, reg.CapSubscriptionUntil}, Purpose: "查询 MiniMax Token Plan 套餐等级和到期日"},
+			}},
 		{ID: "minimax_api", Title: "MiniMax API", Description: "MiniMax 开放平台按量计费 API Key",
 			Modes:    []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingMetered}},
-			BaseURLs: map[string]string{"chat": chatURL, "claude": claudeURL, "responses": responsesURL}},
+			BaseURLs: map[string]string{"chat": chatURL, "claude": claudeURL, "responses": responsesURL},
+			Slots:    []reg.CredentialSlot{reg.PrimarySlotOf(reg.APIKey, nil, reg.CapInference, reg.CapModels)}},
 	},
 	Quota: QuotaSource{},
 }

@@ -1,7 +1,7 @@
 import { EllipsisIcon, GaugeIcon, RotateCcwIcon, KeyRoundIcon, LogInIcon, PlugZapIcon, RefreshCwIcon, SettingsIcon, SnowflakeIcon, Trash2Icon } from "lucide-react"
 
 import { AccountState } from "@/components/account-state"
-import { canProbe, modelsLine, overrideNames } from "@/components/accounts/model"
+import { canProbe, modelsLine, overrideNames, primaryIsOAuth } from "@/components/accounts/model"
 import { SubscriptionLine } from "@/components/accounts/subscription"
 import { PlanTag } from "@/components/accounts/plan"
 import { TokenLine } from "@/components/accounts/token-line"
@@ -44,7 +44,7 @@ function Chip({ children, title, tone }: { children: React.ReactNode; title?: st
  * 例：登录的号有“重新授权”“刷新令牌”；在冷却的号有“清除冷却”；有重置卡的号有“使用重置卡”。
  */
 export function AccountMenu({ account: a, act }: { account: Account; act: CardActions }) {
-  const oauth = a.auth !== "apikey"
+  const oauth = primaryIsOAuth(a)
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="outline" size="sm" aria-label={`${a.id} 的更多操作`} />}>
@@ -94,7 +94,7 @@ export type CardActions = {
  * 底部只有“编辑”、“更多”菜单（测试连接、查询额度、同步模型、刷新令牌、重新授权、清除冷却、删除）和调度开关（关掉是暂停）。
  */
 export function AccountCard({ account: a, selected, act }: { account: Account; selected: boolean; act: CardActions }) {
-  const oauth = a.auth !== "apikey"
+  const oauth = primaryIsOAuth(a)
   const today = useTodayTokens(a.id)
   const ml = modelsLine(a)
   const changed = a.overrides.map((o) => overrideNames[o] ?? act.titles[o] ?? o)

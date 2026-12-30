@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"rosetta/store"
@@ -20,12 +21,17 @@ type cardRow struct {
 
 // SaveCredits 见 store.Store。一批在一个事务里写；卡和余额各看各的时刻，旧的不盖新的；账号已删、世代对不上的跳过。
 func (d *DB) SaveCredits(ctx context.Context, cs []store.Credits) error {
+	for _, c := range cs {
+		if orPrimary(c.SourceSlot) != store.PrimarySlot {
+			return fmt.Errorf("credits 只支持主槽位来源，不能写槽位 %q", c.SourceSlot)
+		}
+	}
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		for _, c := range cs {
 			// 有这个号（世代也对）时总影响一行：没有这一行就加，有就原样
-			err := mustAffect(tx.ExecContext(ctx, `INSERT INTO credits (account, cards, cards_at, balance, currency, balance_at)
-	SELECT id, '[]', 0, NULL, '', 0 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)
-	ON CONFLICT (account) DO UPDATE SET account = excluded.account`, c.Account, c.Gen, c.Gen))
+			err := mustAffect(tx.ExecContext(ctx, `INSERT INTO credits (account, source_slot, cards, cards_at, balance, currency, balance_at)
+	SELECT id, ?, '[]', 0, NULL, '', 0 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)
+	ON CONFLICT (account) DO UPDATE SET account = excluded.account`, orPrimary(c.SourceSlot), c.Account, c.Gen, c.Gen))
 			if errors.Is(err, store.ErrNotFound) {
 				continue
 			}
@@ -67,7 +73,7 @@ func (d *DB) SaveCredits(ctx context.Context, cs []store.Credits) error {
 
 // Credits 见 store.Store。
 func (d *DB) Credits(ctx context.Context) ([]store.Credits, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT account, cards, cards_at, balance, currency, balance_at FROM credits ORDER BY account`)
+	rows, err := d.db.QueryContext(ctx, `SELECT account, source_slot, cards, cards_at, balance, currency, balance_at FROM credits ORDER BY account`)
 	if err != nil {
 		return nil, err
 	}
@@ -78,7 +84,7 @@ func (d *DB) Credits(ctx context.Context) ([]store.Credits, error) {
 		var cards string
 		var cardsAt, balanceAt int64
 		var bal sql.NullFloat64
-		if err := rows.Scan(&c.Account, &cards, &cardsAt, &bal, &c.Currency, &balanceAt); err != nil {
+		if err := rows.Scan(&c.Account, &c.SourceSlot, &cards, &cardsAt, &bal, &c.Currency, &balanceAt); err != nil {
 			return nil, err
 		}
 		var rs []cardRow

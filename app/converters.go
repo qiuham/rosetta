@@ -99,8 +99,91 @@ var platforms, registryErr = func() (map[string]*platformInfo, error) {
 			}
 		}
 	}
+	for _, name := range slices.Sorted(maps.Keys(m)) {
+		p := m[name]
+		for _, pr := range p.Presets {
+			if err := validatePresetSlots(pr); err != nil {
+				errs = append(errs, fmt.Errorf("平台 %s 的预设 %s：%w", name, pr.ID, err))
+			}
+		}
+	}
 	return m, errors.Join(errs...)
 }()
+
+// validatePresetSlots 查产品预设的凭据槽位声明：一份主槽位、槽位名不重复、能力名和授权方式合法。
+func validatePresetSlots(pr reg.Preset) error {
+	if len(pr.Slots) == 0 {
+		return errors.New("没有声明凭据槽位")
+	}
+	seen := map[string]bool{}
+	quotaOwners := map[string]string{}
+	primaries, oauthAux := 0, 0
+	validCaps := map[string]bool{reg.CapInference: true, reg.CapModels: true, reg.CapQuota: true, reg.CapBalance: true,
+		reg.CapPlan: true, reg.CapSubscriptionUntil: true}
+	for _, sl := range pr.Slots {
+		if sl.ID == "" {
+			return errors.New("有槽位没有 ID")
+		}
+		if seen[sl.ID] {
+			return fmt.Errorf("槽位 %s 重复", sl.ID)
+		}
+		seen[sl.ID] = true
+		if sl.ID == reg.PrimarySlot {
+			primaries++
+			if !sl.Required || sl.Flow != "" {
+				return errors.New("主槽位必须 required 且不能有 flow")
+			}
+			okMode := false
+			for _, m := range pr.Modes {
+				if m.Auth == sl.Kind {
+					okMode = true
+				}
+			}
+			if len(pr.Modes) > 0 && !okMode {
+				return fmt.Errorf("主槽位 kind %q 和预设允许的认证方式对不上", sl.Kind)
+			}
+		} else if sl.Flow == "" {
+			return fmt.Errorf("附属槽位 %s 要声明授权方式 flow", sl.ID)
+		}
+		if sl.ID != reg.PrimarySlot && sl.Flow != "" {
+			oauthAux++
+		}
+		if sl.Kind != reg.OAuth && sl.Kind != reg.APIKey {
+			return fmt.Errorf("槽位 %s 的 kind %q 不认识", sl.ID, sl.Kind)
+		}
+		if sl.Flow != "" && (sl.Kind != reg.OAuth || (sl.Flow != reg.FlowRedirect && sl.Flow != reg.FlowDevice)) {
+			return fmt.Errorf("槽位 %s 的 flow %q 和 kind %q 不匹配", sl.ID, sl.Flow, sl.Kind)
+		}
+		seenCap := map[string]bool{}
+		for _, c := range sl.Capabilities {
+			if !validCaps[c] {
+				return fmt.Errorf("槽位 %s 的能力 %q 不认识", sl.ID, c)
+			}
+			if seenCap[c] {
+				return fmt.Errorf("槽位 %s 的能力 %s 重复", sl.ID, c)
+			}
+			seenCap[c] = true
+			if c == reg.CapQuota || c == reg.CapPlan || c == reg.CapSubscriptionUntil {
+				if prev, ok := quotaOwners[c]; ok {
+					return fmt.Errorf("能力 %s 同时由槽位 %s 和 %s 声明；一份能力只能归一个槽位", c, prev, sl.ID)
+				}
+				quotaOwners[c] = sl.ID
+			}
+		}
+		for _, w := range sl.DefaultWindows {
+			if w <= 0 {
+				return fmt.Errorf("槽位 %s 的默认窗口 %d 不对", sl.ID, w)
+			}
+		}
+	}
+	if primaries != 1 {
+		return fmt.Errorf("要有 1 个主槽位，实际 %d 个", primaries)
+	}
+	if oauthAux > 1 {
+		return fmt.Errorf("额度适配器一次只接一份附属 OAuth 凭据，预设最多声明 1 个附属 OAuth 槽位，实际 %d 个", oauthAux)
+	}
+	return nil
+}
 
 func platformNames() []string {
 	return slices.SortedFunc(maps.Keys(platforms), func(a, b string) int {
@@ -436,14 +519,18 @@ func (g *Gateway) typeDocs() []admin.TypeDoc {
 	out := make([]admin.TypeDoc, 0, len(platforms)+len(clientRegistry))
 	for _, name := range platformNames() {
 		p := platforms[name]
-		d := admin.TypeDoc{Kind: admin.KindPlatform, Name: name, Title: p.Title, Icon: p.Icon, IconDark: p.IconDark, Color: p.Color, Auths: p.auths, BaseURLs: map[string]string{}, Simulates: p.Client, Presets: []admin.PresetDoc{}}
+		d := admin.TypeDoc{Kind: admin.KindPlatform, Name: name, Title: p.Title, Icon: p.Icon, IconDark: p.IconDark, Color: p.Color, Auths: p.auths, BaseURLs: map[string]string{}, Simulates: p.Client, UsageScope: p.UsageScope, Presets: []admin.PresetDoc{}}
 		for _, pr := range p.Presets {
-			doc := admin.PresetDoc{ID: pr.ID, Title: pr.Title, Description: pr.Description, BaseURLs: map[string]string{}, KeyPrefix: pr.KeyPrefix, UsageDriver: pr.UsageDriver}
+			doc := admin.PresetDoc{ID: pr.ID, Title: pr.Title, Description: pr.Description, BaseURLs: map[string]string{}, KeyPrefix: pr.KeyPrefix}
 			for f, u := range pr.BaseURLs {
 				doc.BaseURLs[f] = u
 			}
 			for _, m := range pr.Modes {
 				doc.Modes = append(doc.Modes, admin.PresetModeDoc{Auth: m.Auth, Billing: m.Billing})
+			}
+			for _, sl := range pr.Slots {
+				doc.Slots = append(doc.Slots, admin.CredentialSlotDoc{ID: sl.ID, Title: sl.Title, Kind: sl.Kind, Flow: sl.Flow,
+					Required: sl.Required, Capabilities: append([]string{}, sl.Capabilities...), DefaultWindows: append([]int{}, sl.DefaultWindows...), Purpose: sl.Purpose})
 			}
 			d.Presets = append(d.Presets, doc)
 		}

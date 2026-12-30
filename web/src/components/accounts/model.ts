@@ -3,7 +3,7 @@ import { usageOf, type Account, type AuthKind, type BillingKind, type UsageWindo
 import type { Layout } from "@/components/collection"
 import { balanceLevel, balanceTextClass, formatMoney, subscriptionSoon } from "@/lib/billing"
 import { formatDay, formatLeft, formatShort } from "@/lib/format"
-import { presetDoc } from "@/lib/vendor"
+import { platformDoc, presetDoc } from "@/lib/vendor"
 
 /**
  * 号的状态，照 sub2api 的四种（用户 11-29 定）：
@@ -17,8 +17,16 @@ export function statusOf(a: Account): AccountStatus {
   return a.cooldown && !a.cooldown.model ? "limited" : "active"
 }
 
-/** 能查额度的号：套餐额度（quota）或有余额查询（balance）；由服务端按平台能力 + 查询凭据算。 */
+/** 能查额度的号：套餐额度（quota）或有余额查询（balance）；由服务端按凭据槽位能力算。 */
 export const canProbe = (a: Account) => a.usage_capability === "quota" || a.usage_capability === "balance"
+
+/** 主凭据槽位（账号登录/导入的那份）；旧数据没有 credentials 时按账号 auth 兜底。 */
+export const primaryCredential = (a: Account) => a.credentials?.find((c) => c.slot === "primary") ?? a.credentials?.find((c) => c.required)
+export const primaryIsOAuth = (a: Account) => {
+  const p = primaryCredential(a)
+  return p ? p.kind === "oauth" : a.auth === "oauth"
+}
+export const primaryKind = (a: Account) => primaryCredential(a)?.kind ?? a.auth
 
 export const billingLabel = (b: BillingKind | string | undefined) => b === "subscription" ? "订阅套餐" : b === "metered" ? "按量计费" : "-"
 
@@ -26,19 +34,24 @@ export const billingLabel = (b: BillingKind | string | undefined) => b === "subs
 export function shownUsage(a: Account): UsageWindow[] {
   const own = a.usage.filter((u) => !u.scope && u.window_minutes > 0)
   const grouped = a.usage.filter((u) => u.scope && u.window_minutes > 0)
-  const scope = grouped.find((u) => /gemini/i.test(u.scope ?? ""))?.scope ?? grouped[0]?.scope
+  const preferred = platformDoc(a.platform)?.usage_scope
+  const scope = (preferred ? grouped.find((u) => u.scope === preferred)?.scope : undefined) ?? grouped[0]?.scope
   const src = own.length ? own : scope ? grouped.filter((u) => u.scope === scope) : []
   const by = new Map<number, UsageWindow>()
   for (const u of src) if (!by.has(u.window_minutes)) by.set(u.window_minutes, u)
   return [...by.values()].sort((x, y) => x.window_minutes - y.window_minutes)
 }
 
-/** 号还没查到额度（或查失败）时占位要画的窗口：按预设的查询驱动推断，Kimi Code 有月度窗口，其余是 5 小时 + 每周。 */
+/** 分钟数对应的窗口语义名（5h、7d、month；别的按分钟数写）。 */
+export function windowKind(minutes: number) {
+  return minutes === 300 ? "5h" : minutes === 10080 ? "7d" : minutes === 43200 ? "month" : `${minutes}m`
+}
+
+/** 号还没查到额度（或查失败）时占位要画的窗口：按预设槽位声明的默认窗口。 */
 export function placeholderWindows(a: Account): { minutes: number; kind: string }[] {
-  if (presetDoc(a.platform, a.preset)?.usage_driver === "moonshot_quota") {
-    return [{ minutes: 300, kind: "5h" }, { minutes: 43200, kind: "month" }]
-  }
-  return [{ minutes: 300, kind: "5h" }, { minutes: 10080, kind: "7d" }]
+  const slots = presetDoc(a.platform, a.preset)?.slots ?? a.credentials ?? []
+  const minutes = slots.find((s) => s.default_windows?.length)?.default_windows ?? [300, 10080]
+  return [...new Set(minutes)].map((m) => ({ minutes: m, kind: windowKind(m) }))
 }
 
 export type StatusFilter = "all" | AccountStatus
@@ -53,7 +66,7 @@ export const sortOptions: { value: SortKey; label: string }[] = [
   { value: "expires", label: "令牌过期" },
 ]
 
-const usage = (a: Account, minutes: number) => usageOf(a, minutes)?.used_percent ?? -1
+const usage = (a: Account, minutes: number) => usageOf(a, minutes, platformDoc(a.platform)?.usage_scope)?.used_percent ?? -1
 const time = (s: string | null | undefined) => (s ? Date.parse(s) : Number.POSITIVE_INFINITY)
 
 /** 排序。用量从大到小；令牌到期从早到晚；编号按字母。 */

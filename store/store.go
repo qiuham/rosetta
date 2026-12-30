@@ -30,21 +30,36 @@ type Store interface {
 	// Accounts 是全部账号，按加入的先后。
 	Accounts(ctx context.Context) ([]Account, error)
 
-	// Credential 取一个账号的凭据。没有时返回 ErrNotFound。
+	// Credential 取一个账号的主凭据（槽位 primary）。没有时返回 ErrNotFound。
 	Credential(ctx context.Context, account string) (Credential, error)
-	// SaveTokens 在一个事务里只改写令牌那几列：AccessToken、RefreshToken、IDToken、AccountID、ExpiresAt、State、SubscriptionUntil，
-	// UpdatedAt 由实现写，Version 加一。不碰 ProjectID、Email：刷新令牌和开通项目可能同时发生，整行覆盖会把对方刚写的盖掉
-	// （plan-antigravity.md 4.5）。
+	// Credentials 取一个账号的全部凭据槽位，按槽位名排序；主凭据总在里面。
+	Credentials(ctx context.Context, account string) ([]CredentialBinding, error)
+	// CredentialSlot 取一个账号指定槽位的凭据；没有时返回 ErrNotFound。
+	CredentialSlot(ctx context.Context, account, slot string) (CredentialBinding, error)
+	// SaveTokens 在一个事务里只改写主凭据的令牌那几列：AccessToken、RefreshToken、IDToken、AccountID、ExpiresAt、State，
+	// 主凭据带了 SubscriptionUntil 时同步写订阅快照；UpdatedAt 由实现写，Version 加一。不碰 ProjectID、Email：刷新令牌和
+	// 开通项目可能同时发生，整行覆盖会把对方刚写的盖掉（plan-antigravity.md 4.5）。
 	// 比较并交换：库里的 Version 等于 c.Version 才写，不等时返回 ErrConflict（别的进程刚改过，调用方重读）。
 	// 例子：交班时旧进程刷新成功写了第 4 版，新进程拿着第 3 版写 relogin，回 ErrConflict，不盖掉新令牌。
 	// 账号没有时返回 ErrNotFound。
 	SaveTokens(ctx context.Context, account string, c Credential) error
+	// SaveSlotCredential 写一个附属凭据槽位（没有就加、有就换令牌），State 写 ok，Version 加一；账号没有时返回 ErrNotFound。
+	SaveSlotCredential(ctx context.Context, account, slot, kind string, c Credential) error
+	// ReplaceSlotCredential 只在库里这个槽位的 refresh token 仍是 fromRefreshToken 时写回刷新后的令牌（避免在途查询复活
+	// 已解除/重新授权的凭据）。返回是否写入；槽位或 token 变了返回 false，不报错。
+	ReplaceSlotCredential(ctx context.Context, account, slot, fromRefreshToken, refreshToken, accessToken string, expiresAt time.Time) (bool, error)
+	// DeleteSlotCredential 删掉一个附属凭据槽位，并在同一事务里清掉来源是这个槽位的用量、套餐和订阅到期；账号没有时返回 ErrNotFound。
+	DeleteSlotCredential(ctx context.Context, account, slot string) error
 	// AcquireRefreshLease 抢一个账号的刷新租约，到 until 为止。没人持有、原持有者的租约已过 now、或持有者就是 holder 时
 	// 抢到（返回 true）。同一个数据库的几个进程（交班时新旧两个）同一时刻只有一个能刷新同一个号。
 	// 例子：新旧进程同时发现 cx01 快过期，一个抢到去刷，另一个等它刷完重读凭据。账号没有时返回 ErrNotFound。
 	AcquireRefreshLease(ctx context.Context, account, holder string, now, until time.Time) (bool, error)
-	// ReleaseRefreshLease 放掉 holder 持有的租约。不是它持有的不动，也不报错。
+	// ReleaseRefreshLease 放掉 holder 持有的租约（主槽位）。不是它持有的不动，也不报错。
 	ReleaseRefreshLease(ctx context.Context, account, holder string) error
+	// AcquireCredentialLease 和 AcquireRefreshLease 一样，但按（账号、凭据槽位）抢租约：附属 OAuth 槽位刷新令牌时和主凭据分开。
+	AcquireCredentialLease(ctx context.Context, account, slot, holder string, now, until time.Time) (bool, error)
+	// ReleaseCredentialLease 放掉指定槽位的租约。不是它持有的不动，也不报错。
+	ReleaseCredentialLease(ctx context.Context, account, slot, holder string) error
 	// SaveRefreshResult 记下一个号这次刷新令牌的结果（只改这两列，不加 Version）。SaveTokens 写 StateOK 时清掉失败原因：
 	// 新令牌到了（刷新成功、重新登录、重新导入），旧的失败不再算数。账号没有时返回 ErrNotFound。
 	SaveRefreshResult(ctx context.Context, account string, r RefreshResult) error
@@ -143,11 +158,11 @@ type Store interface {
 
 	// SaveUsage 记下用量。每个账号每个窗口（Scope、Minutes）只留最新的一行（SeenAt 最晚的）；账号已删或世代不符的行跳过。
 	SaveUsage(ctx context.Context, us []Usage) error
-	// ReplaceQuota 在一个事务里：用 us 原子替换账号 account 的全部额度窗口快照（先删后插）；plan 不为 nil 时同时记下套餐名
-	// （每个账号一行，比已存的旧的不改），plan 为 nil 时同事务删掉旧的套餐名（这次查询没给套餐名）；subscriptionUntil 不为 nil 时
-	// 同事务写账号的订阅到期时刻（零值清掉）。账号已删或世代对不上时跳过；us 里的账号必须等于 account 或为空。
-	ReplaceQuota(ctx context.Context, account string, gen uint64, us []Usage, plan *Plan, subscriptionUntil *time.Time) error
-	// Usage 是全部账号每个窗口的最新用量，按账号编号、Scope、窗口长度排序。
+	// ReplaceQuota 在一个事务里写一次额度查询的结果：用 q.Usage 替换来源槽位 q.SourceSlot 的用量窗口快照；q.PlanKnown 时
+	// 同时写套餐快照（来源 q.PlanSourceSlot，名字空也写，表示上游明确没有套餐名；订阅到期按 q.UntilKnown 三态处理：
+	// 为真写 q.SubscriptionUntil 包括清空，为假保留旧值）。账号已删或世代对不上时跳过；用量里的账号必须等于 account 或为空。
+	ReplaceQuota(ctx context.Context, q QuotaSnapshot) error
+	// Usage 是全部账号每个窗口的最新用量，按账号编号、来源槽位、Scope、窗口长度排序。
 	Usage(ctx context.Context) ([]Usage, error)
 
 	// SaveCredits 记下几个账号的重置卡、账户余额（业务包从回复里读到的、查到的）。CardsAt 为零的不改卡，BalanceAt 为零的不改余额；
@@ -156,15 +171,10 @@ type Store interface {
 	// Credits 是全部账号存下的重置卡、账户余额，按账号编号排序。没存过的账号不在里面。
 	Credits(ctx context.Context) ([]Credits, error)
 
-	// SavePlans 记下几个账号的订阅套餐（业务包从回复里读到的）。每个账号只留一行；比已存的旧的不改；账号已删、Gen 对不上的跳过。
+	// SavePlans 记下几个账号的订阅套餐（业务包从回复里读到的，来源槽位空按 primary）。每个账号只留一行；比已存的旧的不改；
+	// 不清已有的订阅到期；账号已删、Gen 对不上的跳过。
 	SavePlans(ctx context.Context, ps []Plan) error
-	// SaveQueryOAuth 写一个账号的 OAuth 查询凭据（refresh token、access token、过期时刻）；传空串和零值清掉
-	// （清掉时同事务删掉从 OAuth 查到的套餐名和订阅到期时刻）。账号没有时回 ErrNotFound。
-	SaveQueryOAuth(ctx context.Context, account, refreshToken, accessToken string, expiresAt time.Time) error
-	// ReplaceQueryOAuth 只在库里存着的 refresh token 仍是 fromRefreshToken 时写回刷新后的凭据（避免在途查询复活已解除/重新授权的凭据）。
-	// 返回是否写入了；账号没有或 token 已变返回 false，不报错。
-	ReplaceQueryOAuth(ctx context.Context, account, fromRefreshToken, refreshToken, accessToken string, expiresAt time.Time) (bool, error)
-	// Plans 是全部账号存下的订阅套餐，按账号编号排序。没存过的账号不在里面。
+	// Plans 是全部账号存下的订阅套餐（带来源槽位和订阅到期），按账号编号排序。没存过的账号不在里面。
 	Plans(ctx context.Context) ([]Plan, error)
 
 	// AddRequests 加几行请求记录。Seq 由实现写。
@@ -271,6 +281,7 @@ const (
 type OAuthLogin struct {
 	State     string // 32 个随机字节的 base64url；login 请求带过去的 state
 	Platform  string
+	Slot      string // 凭据槽位；主登录是 primary，附属凭据授权是它自己的槽位
 	Account   string
 	Relogin   bool
 	Verifier  string // PKCE 的 verifier
@@ -353,6 +364,7 @@ type Card struct {
 // 例：{Account: "cc01", Cards: [g1], CardsAt: 10:02}；{Account: "ds01", Balance: 23.5, HasBalance: true, Currency: "CNY", BalanceAt: 10:03}。
 type Credits struct {
 	Account    string
+	SourceSlot string // 来源凭据槽位；空按 primary
 	Gen        uint64 // 写入时校验号未被重建；0 表示不指定。读回时不填
 	Cards      []Card
 	CardsAt    time.Time // 卡是哪个时刻的回复里看到的；零值表示不知道（没查过卡）
@@ -362,14 +374,40 @@ type Credits struct {
 	BalanceAt  time.Time // 余额是哪个时刻看到的；零值表示不知道
 }
 
-// Plan 是一个账号的订阅套餐（名字暂定，v4-plans）：执行器认出的显示名。订阅到期时刻在凭据里（Credential.SubscriptionUntil）。
-// 例：{Account: "cc01", Name: "Max 20x", SeenAt: 10:02}。
+// Plan 是一个账号的订阅快照（名字、订阅到期和来源槽位）：执行器或额度查询认出的结果。
+// 例：{Account: "cc01", SourceSlot: "primary", Name: "Max 20x", SubscriptionUntil: 12-15, SeenAt: 10:02}。
 type Plan struct {
-	Account string
-	Gen     uint64    // 写入时校验号未被重建；0 表示不指定。读回时不填
-	Name    string    // 显示名，例 Max 20x、Pro 5x、Ultra
-	SeenAt  time.Time // 哪个时刻的回复里看到的
+	Account           string
+	Gen               uint64    // 写入时校验号未被重建；0 表示不指定。读回时不填
+	SourceSlot        string    // 这个套餐/到期是根据哪份凭据查到的；空按 primary
+	Name              string    // 显示名，例 Max 20x、Pro 5x、Ultra
+	SubscriptionUntil time.Time // 订阅到期时刻；零值表示不知道
+	SeenAt            time.Time // 哪个时刻的回复里看到的
 }
+
+// QuotaSnapshot 是一次额度查询要原子写进库的结果。
+type QuotaSnapshot struct {
+	Account           string
+	Gen               uint64
+	SourceSlot        string // 用量窗口来自哪份凭据；空按 primary
+	Usage             []Usage
+	PlanSourceSlot    string // 套餐/到期来自哪份凭据；空按 SourceSlot
+	PlanKnown         bool   // 这次查询明确拿到套餐信息（即使名字为空）
+	Plan              string
+	UntilKnown        bool // 这次查询明确拿到到期信息（即使零值也要清掉旧值）
+	SubscriptionUntil time.Time
+	SeenAt            time.Time
+}
+
+// CredentialBinding 是账号的一份凭据绑定（一个槽位）。
+type CredentialBinding struct {
+	Slot string
+	Kind string // oauth / apikey
+	Credential
+}
+
+// PrimarySlot 是账号的主推理凭据槽位名。
+const PrimarySlot = "primary"
 
 // RequestRecord 是一个请求的记录。不含请求和回复的内容，不含令牌。
 type RequestRecord struct {

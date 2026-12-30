@@ -52,15 +52,15 @@ type Deps struct {
 	Probe func(ctx context.Context, id string) (ProbeResult, error)
 	// BalanceQuery 是号的余额查询（有余额接口的 API key 号，组装根给 app 的 Gateway.BalanceQuery）；没有时 false。nil 时都没有。
 	BalanceQuery func(a account.Account) (BalanceQuery, bool)
-	// UsageCapability 是这个号能查什么：quota、balance 或 unsupported，第二项是缺什么/怎么做的提示；
-	// 第二个参数是这个号有没有授权查询凭据（账号状态里读，不用回调去查库）。组装根给 Gateway.UsageCapability。
-	UsageCapability func(a account.Account, queryCred bool) (string, string)
-	// QueryOAuthStart / QueryOAuthFinish / QueryOAuthDevicePoll / QueryOAuthClear 是 OAuth 查询凭据的授权流程
-	// （百炼、MiniMax Token Plan 查套餐信息用）：回调方式用 start + finish，设备码方式用 start + 反复 poll。
-	QueryOAuthStart      func(ctx context.Context, id, state, challenge, redirectURI string) (QueryOAuthStartResult, error)
-	QueryOAuthFinish     func(ctx context.Context, id, code, verifier, redirectURI string) error
-	QueryOAuthDevicePoll func(ctx context.Context, id, pending, verifier string) (done bool, err error)
-	QueryOAuthClear      func(ctx context.Context, id string) error
+	// DescribeAccount 按账号的静态预设槽位和数据库里的凭据，算出每份凭据的展示状态和账号能查什么。
+	// 组装根给 Gateway.DescribeAccount；nil 时账号的 credentials 为空（测试用）。
+	DescribeAccount func(a account.Account, bindings []store.CredentialBinding) AccountCredentialView
+	// CredentialAuthorizeStart / CredentialAuthorizeFinish / CredentialAuthorizePoll / CredentialDelete 是附属凭据槽位的
+	// OAuth 授权和解除：回调方式用 start + finish，设备码方式用 start + 反复 poll。
+	CredentialAuthorizeStart  func(ctx context.Context, id, slot, state, challenge, redirectURI string) (CredentialAuthorizeStartResult, error)
+	CredentialAuthorizeFinish func(ctx context.Context, id, slot, code, verifier, redirectURI string) error
+	CredentialAuthorizePoll   func(ctx context.Context, id, slot, pending, verifier string) (done bool, err error)
+	CredentialDelete          func(ctx context.Context, id, slot string) error
 	// UseCard 在一个号上用一张重置卡（POST /api/accounts/{id}/use-card），只发一次、不重试。组装根给 app 的 Gateway.UseCard；
 	// nil 时这个接口回 404。号没有能用的卡、不能用卡时返回包着 ErrCardUnsupported 的错误。
 	UseCard func(ctx context.Context, id string) (CardResult, error)
@@ -208,9 +208,9 @@ func (a *Admin) Handler() http.Handler {
 	api("PUT /api/me/password", a.changeMyPassword)
 	api("POST /api/oauth/start", a.oauthStart)
 	api("POST /api/oauth/finish", a.oauthFinish)
-	api("POST /api/accounts/{id}/query-oauth/start", a.queryOAuthStart)
-	api("POST /api/accounts/{id}/query-oauth/finish", a.queryOAuthFinish)
-	api("DELETE /api/accounts/{id}/query-oauth", a.queryOAuthClear)
+	api("POST /api/accounts/{id}/credentials/{slot}/authorize", a.credentialAuthorize)
+	api("POST /api/accounts/{id}/credentials/{slot}/finish", a.credentialAuthorizeFinish)
+	api("DELETE /api/accounts/{id}/credentials/{slot}", a.credentialDelete)
 	api("GET /api/requests", a.requests)
 	api("GET /api/requests/{seq}", a.request)
 	api("GET /api/dashboard", a.dashboard)

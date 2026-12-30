@@ -107,7 +107,7 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 			have = &accts[i]
 		}
 	}
-	p := &store.OAuthLogin{Platform: b.Platform, Account: b.Account, Relogin: b.Platform == "", User: currentUser(r)}
+	p := &store.OAuthLogin{Platform: b.Platform, Slot: store.PrimarySlot, Account: b.Account, Relogin: b.Platform == "", User: currentUser(r)}
 	if status, msg := checkLogin(p, have); status != 0 {
 		a.oauthFail(w, status, msg)
 		return
@@ -232,6 +232,12 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	case p == nil:
 		a.oauthFail(w, http.StatusGone, "授权已过期或已完成，请重新开始", "code_len", len(code), "state_len", len(state))
+		return
+	case p.Platform == credentialOAuthPlatform || (p.Slot != "" && p.Slot != store.PrimarySlot):
+		if serr := a.d.Store.SaveOAuthLogin(r.Context(), *p, a.d.Now()); serr != nil {
+			a.d.Log.Warn("恢复授权状态失败", "account", p.Account, "err", serr)
+		}
+		a.oauthFail(w, http.StatusBadRequest, "这是凭据槽位授权，请用凭据槽位接口完成", "account", p.Account)
 		return
 	}
 	login, client, err := a.d.Login(p.Platform, p.Proxy)

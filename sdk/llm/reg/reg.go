@@ -63,6 +63,42 @@ type Upstream[O any] struct {
 	ResetCard bool
 }
 
+// 凭据槽位的能力名。槽位声明的是“这个入口下这份凭据能做什么”，实际能力还要看凭据是否就绪。
+const (
+	CapInference         = "inference"          // 调用模型
+	CapModels            = "models"             // 拉模型清单
+	CapQuota             = "quota"              // 查额度窗口
+	CapBalance           = "balance"            // 查账户余额
+	CapPlan              = "plan"               // 查订阅套餐名
+	CapSubscriptionUntil = "subscription_until" // 查订阅到期时刻
+)
+
+// 槽位 ID 和 OAuth 授权方式。
+const (
+	PrimarySlot  = "primary"
+	FlowRedirect = "redirect"
+	FlowDevice   = "device"
+)
+
+// CredentialSlot 是产品预设下的一份凭据槽位。一个账号可以有多份凭据（例百炼：推理 API Key + 查询用阿里云 OAuth；
+// MiniMax：推理 API Key + 查询套餐用 MiniMax OAuth），每份凭据归自己的槽位、有自己的能力边界。
+// 槽位是静态声明（编进程序）；账号有没有授权、令牌是否有效是运行时事实（存在 account_credentials）。
+type CredentialSlot struct {
+	ID             string   // 平台内预设里唯一；主推理槽位固定 PrimarySlot
+	Title          string   // 显示名，例“阿里云 OAuth”
+	Kind           string   // APIKey 或 OAuth
+	Flow           string   // 账号附属 OAuth 槽的授权方式：redirect 或 device；主槽位为空（登录方式由执行器给）
+	Required       bool     // 没有这份凭据账号不能建/不能工作
+	Capabilities   []string // Cap* 能力名
+	DefaultWindows []int    // 查到额度前网页画占位窗口用的分钟数；空表示不画
+	Purpose        string   // 这份凭据干什么用，给人看的一句话
+}
+
+// PrimarySlotOf 是主推理槽位的声明：所有账号都有一份，建号时一起写。
+func PrimarySlotOf(kind string, windows []int, caps ...string) CredentialSlot {
+	return CredentialSlot{ID: PrimarySlot, Title: "主凭据", Kind: kind, Required: true, Capabilities: caps, DefaultWindows: windows}
+}
+
 // UpstreamConv 是登记表里的一项上游转换器：Upstream 去掉选项类型以后的样子，业务包只认它。
 type UpstreamConv struct {
 	Name      string
@@ -134,6 +170,8 @@ type Platform struct {
 	// Client 是平台的转换器模拟的客户端 ID，例 "claude_code"；不模拟的（例 deepseek）不写。
 	// 网页写成对应的显示名加选项 client_version 的值，例 "Claude Code 2.1.358"。
 	Client string
+	// UsageScope 是这个平台有多组额度时网页优先显示的那一组（例 Google 的 "Gemini Models"）；空表示显示整个号的用量。
+	UsageScope string
 	// StartMap 是推荐模型名映射的起点（可以不写）：加号时还没拉到模型清单，网页先按它预填（客户端发的名字 → 发给上游的名字）。
 	// 拉到清单以后按清单算（catalog.Suggest）。
 	StartMap map[string]string
@@ -151,7 +189,7 @@ type Preset struct {
 	Modes       []PresetMode      // 允许的 (认证方式, 计费方式) 组合；第一项是默认值
 	BaseURLs    map[string]string // 格式 → 默认地址（建号时写进账号，可覆盖）
 	KeyPrefix   string            // 可选：UI 提示用的 Key 前缀，不做硬拦截
-	UsageDriver string            // 可选：额度/余额查询驱动标识，例 "oauth_probe"、"aliyun_oauth_quota"
+	Slots       []CredentialSlot  // 凭据槽位：一个主槽位，加可选的附属槽位（例查询用 OAuth）
 }
 
 // PresetMode 是产品预设允许的一种认证 + 计费组合。

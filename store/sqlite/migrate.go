@@ -268,6 +268,113 @@ ALTER TABLE credentials ADD COLUMN query_oauth_refresh_token TEXT NOT NULL DEFAU
 ALTER TABLE credentials ADD COLUMN query_oauth_access_token TEXT NOT NULL DEFAULT '';
 ALTER TABLE credentials ADD COLUMN query_oauth_expires_at BIGINT NOT NULL DEFAULT 0;
 `,
+	// 第 35 版：凭据拆成按槽位的多行表；用量、套餐、订阅到期记来源槽位；刷新租约加槽位；OAuth 登录状态记槽位。
+	// 旧查询 OAuth 凭据按平台搬到附属槽位（百炼 aliyun_oauth、MiniMax minimax_oauth），不自动切换推理入口。
+	`
+CREATE TABLE account_credentials (
+	account           TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+	slot              TEXT NOT NULL,
+	kind              TEXT NOT NULL,
+	access_token      TEXT NOT NULL,
+	refresh_token     TEXT NOT NULL,
+	id_token          TEXT NOT NULL,
+	account_id        TEXT NOT NULL,
+	expires_at        BIGINT NOT NULL,
+	state             TEXT NOT NULL,
+	updated_at        BIGINT NOT NULL,
+	version           BIGINT NOT NULL DEFAULT 0,
+	project_id        TEXT NOT NULL,
+	email             TEXT NOT NULL,
+	device_id         TEXT NOT NULL,
+	organization_uuid TEXT NOT NULL,
+	organization_name TEXT NOT NULL,
+	refreshed_at      BIGINT NOT NULL DEFAULT 0,
+	refresh_error     TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (account, slot)
+);
+
+INSERT INTO account_credentials
+	(account, slot, kind, access_token, refresh_token, id_token, account_id, expires_at, state, updated_at, version,
+	 project_id, email, device_id, organization_uuid, organization_name, refreshed_at, refresh_error)
+SELECT c.account, 'primary', a.auth, c.access_token, c.refresh_token, c.id_token, c.account_id, c.expires_at, c.state,
+	c.updated_at, c.version, c.project_id, c.email, c.device_id, c.organization_uuid, c.organization_name, c.refreshed_at, c.refresh_error
+FROM credentials c JOIN accounts a ON a.id = c.account;
+
+INSERT INTO account_credentials
+	(account, slot, kind, access_token, refresh_token, id_token, account_id, expires_at, state, updated_at, version,
+	 project_id, email, device_id, organization_uuid, organization_name, refreshed_at, refresh_error)
+SELECT c.account,
+	CASE a.platform WHEN 'aliyun' THEN 'aliyun_oauth' WHEN 'minimax' THEN 'minimax_oauth' ELSE 'query_oauth' END,
+	'oauth', c.query_oauth_access_token, c.query_oauth_refresh_token, '', '', c.query_oauth_expires_at, 'ok', c.updated_at, 0,
+	'', '', '', '', '', 0, ''
+FROM credentials c JOIN accounts a ON a.id = c.account
+WHERE (c.query_oauth_refresh_token <> '' OR c.query_oauth_access_token <> '')
+	AND ((a.platform = 'aliyun' AND a.preset = 'bailian_token_plan') OR (a.platform = 'minimax' AND a.preset = 'minimax_token_plan'));
+
+CREATE TABLE refresh_leases_new (
+	account  TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+	slot     TEXT NOT NULL DEFAULT 'primary',
+	holder   TEXT NOT NULL,
+	until_at BIGINT NOT NULL,
+	PRIMARY KEY (account, slot)
+);
+INSERT INTO refresh_leases_new (account, slot, holder, until_at)
+SELECT account, 'primary', holder, until_at FROM refresh_leases;
+DROP TABLE refresh_leases;
+ALTER TABLE refresh_leases_new RENAME TO refresh_leases;
+
+CREATE TABLE usage_new (
+	account        TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
+	source_slot    TEXT NOT NULL DEFAULT 'primary',
+	scope          TEXT NOT NULL,
+	window_minutes INTEGER NOT NULL,
+	used_percent   DOUBLE PRECISION NOT NULL,
+	reset_at       BIGINT NOT NULL,
+	seen_at        BIGINT NOT NULL,
+	PRIMARY KEY (account, source_slot, scope, window_minutes)
+);
+INSERT INTO usage_new (account, source_slot, scope, window_minutes, used_percent, reset_at, seen_at)
+SELECT u.account,
+	CASE WHEN a.platform = 'aliyun' AND a.preset = 'bailian_token_plan' THEN 'aliyun_oauth' ELSE 'primary' END,
+	u.scope, u.window_minutes, u.used_percent, u.reset_at, u.seen_at
+FROM usage u JOIN accounts a ON a.id = u.account;
+DROP TABLE usage;
+ALTER TABLE usage_new RENAME TO usage;
+
+ALTER TABLE credits ADD COLUMN source_slot TEXT NOT NULL DEFAULT 'primary';
+
+CREATE TABLE plans_new (
+	account            TEXT PRIMARY KEY REFERENCES accounts (id) ON DELETE CASCADE,
+	source_slot        TEXT NOT NULL DEFAULT 'primary',
+	name               TEXT NOT NULL,
+	subscription_until BIGINT NOT NULL DEFAULT 0,
+	seen_at            BIGINT NOT NULL
+);
+INSERT OR IGNORE INTO plans_new (account, source_slot, name, subscription_until, seen_at)
+SELECT p.account,
+	CASE
+		WHEN a.platform = 'aliyun' AND a.preset = 'bailian_token_plan' THEN 'aliyun_oauth'
+		WHEN a.platform = 'minimax' AND a.preset = 'minimax_token_plan' THEN 'minimax_oauth'
+		ELSE 'primary'
+	END,
+	p.name, COALESCE(c.subscription_until, 0), p.seen_at
+FROM plans p JOIN accounts a ON a.id = p.account LEFT JOIN credentials c ON c.account = p.account;
+INSERT OR IGNORE INTO plans_new (account, source_slot, name, subscription_until, seen_at)
+SELECT c.account,
+	CASE
+		WHEN a.platform = 'aliyun' AND a.preset = 'bailian_token_plan' THEN 'aliyun_oauth'
+		WHEN a.platform = 'minimax' AND a.preset = 'minimax_token_plan' THEN 'minimax_oauth'
+		ELSE 'primary'
+	END,
+	'', c.subscription_until, c.updated_at
+FROM credentials c JOIN accounts a ON a.id = c.account
+WHERE c.subscription_until <> 0;
+DROP TABLE plans;
+ALTER TABLE plans_new RENAME TO plans;
+DROP TABLE credentials;
+
+ALTER TABLE oauth_logins ADD COLUMN slot TEXT NOT NULL DEFAULT 'primary';
+`,
 }
 
 // migrate 把表结构升到最新。每个版本一个事务；事务一开始就拿写锁（_txlock=immediate），

@@ -80,8 +80,9 @@ func TestExplicitEmptyPresetCheckChange(t *testing.T) {
 		t.Fatalf("改空预设检查：%+v %v", ps, err)
 	}
 	accts, _ := st.Accounts(ctx)
-	if err := st.ReplaceQuota(ctx, "b1", accts[0].Gen, []store.Usage{{Gen: accts[0].Gen, Account: "b1",
-		UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10}, SeenAt: time.Now()}}, nil, nil); err != nil {
+	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "b1", Gen: accts[0].Gen, SourceSlot: "aliyun_oauth",
+		Usage:  []store.Usage{{Gen: accts[0].Gen, Account: "b1", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10}, SeenAt: time.Now()}},
+		SeenAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SavePlans(ctx, []store.Plan{{Account: "b1", Gen: accts[0].Gen, Name: "Token Plan", SeenAt: time.Now()}}); err != nil {

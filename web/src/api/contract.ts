@@ -278,6 +278,34 @@ export type Availability = {
 export type UsageWindow = { scope: string; window_minutes: number; window_kind?: string; used_percent: number; reset_at: Stamp; seen_at: Stamp }
 
 /** GET /api/accounts 的一项：号的完整配置（号自己写的值）和状态。已实现（11-26 改）。不含令牌。 */
+/** 产品预设声明的一份凭据槽位（静态能力边界）。 */
+export type CredentialSlot = {
+  id: string
+  title: string
+  kind: AuthKind
+  /** 附属 OAuth 槽的授权方式；主槽位为空。 */
+  flow?: "redirect" | "device" | ""
+  required: boolean
+  capabilities: string[]
+  /** 查到额度前占位窗口的分钟数。 */
+  default_windows?: number[]
+  purpose?: string
+}
+
+/** 账号的一份凭据槽位的运行时视图（静态声明 + 当前状态，不含令牌）。 */
+export type Credential = Omit<CredentialSlot, "id"> & {
+  slot: string
+  configured: boolean
+  state?: string
+  ready: boolean
+  missing?: string
+  expires_at: Stamp
+  refreshed_at: Stamp
+  refresh_error?: string
+  can_authorize?: boolean
+  can_remove?: boolean
+}
+
 export type Account = {
   /** 号的名字。 */
   id: string
@@ -323,8 +351,8 @@ export type Account = {
   /** 这个号能查什么：quota、balance、unsupported；usage_hint 是提示（如需要授权 OAuth）。 */
   usage_capability: UsageCapability
   usage_hint?: string
-  /** 已经用 OAuth 授权了查询凭据（百炼查额度、MiniMax 查套餐用）。 */
-  query_oauth: boolean
+  /** 这个号按预设槽位声明的全部凭据和运行时状态（不含令牌）。 */
+  credentials: Credential[]
   /** 上次刷新令牌的时刻（请求里、后台、手动的都算）；没刷过是 null。11-26 v2-refresh 加。 */
   refreshed_at: Stamp
   /** 上次刷新失败的原因（例“授权已撤销”“连不上刷新地址”）；成功是空串。 */
@@ -592,19 +620,19 @@ export type OAuthStarted = { url: string; state: string; expires_at: Stamp }
 export type OAuthFinish = { callback: string }
 export type OAuthFinished = { account: string; email: string; plan: string }
 
-// ───────────── 账号的 OAuth 查询凭据 ─────────────
+// ───────────── 账号的附属凭据槽位 ─────────────
 /**
- * POST /api/accounts/{id}/query-oauth/start —— 管理员。开始 OAuth 查询凭据授权（百炼用回调方式，MiniMax 用设备码方式）。
+ * POST /api/accounts/{id}/credentials/{slot}/authorize —— 管理员。开始一份附属凭据的 OAuth 授权（回调或设备码方式）。
  * 回授权地址、state、过期时刻；flow=device 时还回 user_code，finish 要带 state 反复轮询。
  */
-export type QueryOAuthStarted = { url: string; state: string; expires_at: Stamp; flow?: "device"; user_code?: string }
+export type CredentialAuthorizeStarted = { url: string; state: string; expires_at: Stamp; flow?: "redirect" | "device"; user_code?: string }
 /**
- * POST /api/accounts/{id}/query-oauth/finish —— 管理员。
+ * POST /api/accounts/{id}/credentials/{slot}/finish —— 管理员。
  * 回调方式写 callback（授权后浏览器地址栏的完整回调 URL）；设备码方式写 state（start 返回的）。
  */
-export type QueryOAuthFinish = { callback?: string; state?: string }
-/** 设备码还没在授权页确认时 pending 为 true；授权完成并保存查询凭据后没有 pending。 */
-export type QueryOAuthFinished = { account: string; pending?: boolean }
+export type CredentialAuthorizeFinish = { callback?: string; state?: string }
+/** 设备码还没在授权页确认时 pending 为 true；授权完成并保存凭据后没有 pending。 */
+export type CredentialAuthorizeFinished = { account: string; pending?: boolean }
 
 // ───────────────────────────── 请求记录 ─────────────────────────────
 
@@ -715,7 +743,7 @@ export type PresetDoc = {
   modes: PresetMode[]
   base_urls: Record<string, string>
   key_prefix: string
-  usage_driver: string
+  slots: CredentialSlot[]
 }
 export type TypeItem = PlatformDoc & {
   kind: TypeKind
@@ -724,6 +752,7 @@ export type TypeItem = PlatformDoc & {
   base_urls: Record<string, string>
   presets: PresetDoc[]
   simulates: string
+  usage_scope?: string
   paths: string[]
   converters: string[]
   client_version: string
@@ -927,9 +956,9 @@ export const endpoints = [
   { method: "POST", path: "/accounts/{id}/refresh", who: "管理员", status: "已实现", returns: "RefreshResult", batch: "v2-refresh" },
   { method: "POST", path: "/oauth/start", who: "管理员", status: "已实现", body: "OAuthStart", returns: "OAuthStarted", batch: "4-1" },
   { method: "POST", path: "/oauth/finish", who: "管理员", status: "已实现", body: "OAuthFinish", returns: "OAuthFinished", batch: "4-1" },
-  { method: "POST", path: "/accounts/{id}/query-oauth/start", who: "管理员", status: "已实现", returns: "QueryOAuthStarted" },
-  { method: "POST", path: "/accounts/{id}/query-oauth/finish", who: "管理员", status: "已实现", body: "QueryOAuthFinish", returns: "QueryOAuthFinished" },
-  { method: "DELETE", path: "/accounts/{id}/query-oauth", who: "管理员", status: "已实现", returns: "204" },
+  { method: "POST", path: "/accounts/{id}/credentials/{slot}/authorize", who: "管理员", status: "已实现", returns: "CredentialAuthorizeStarted" },
+  { method: "POST", path: "/accounts/{id}/credentials/{slot}/finish", who: "管理员", status: "已实现", body: "CredentialAuthorizeFinish", returns: "CredentialAuthorizeFinished" },
+  { method: "DELETE", path: "/accounts/{id}/credentials/{slot}", who: "管理员", status: "已实现", returns: "204" },
 
   { method: "GET", path: "/routing/rules", who: "管理员", status: "已实现", returns: "RoutingRules" },
   { method: "POST", path: "/routing/rules", who: "管理员", status: "已实现", body: "RoutingRuleInput", returns: "RoutingRules" },

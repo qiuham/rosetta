@@ -3,7 +3,7 @@ import { ChevronLeftIcon, ChevronRightIcon, SettingsIcon } from "lucide-react"
 
 import { AccountMenu, type CardActions } from "@/components/accounts/account-card"
 import { BalanceCell } from "@/components/accounts/balance"
-import { cardsView, overrideNames, placeholderWindows, shownUsage, subscriptionText } from "@/components/accounts/model"
+import { cardsView, overrideNames, placeholderWindows, primaryKind, shownUsage, subscriptionText } from "@/components/accounts/model"
 import { PlanTag } from "@/components/accounts/plan"
 import { useToday } from "@/components/accounts/today-tokens"
 import { AccountState } from "@/components/account-state"
@@ -113,7 +113,7 @@ function columns(act: CardActions, isSelected: (id: string) => boolean, all: { c
       id: "expires", header: "令牌过期", meta: { className: num },
       cell: ({ row }) => {
         const at = row.original.expires_at
-        if (row.original.auth === "apikey" || !at) return muted("—")
+        if (primaryKind(row.original) === "apikey" || !at) return muted("—")
         return <span className="text-xs text-muted-foreground tabular-nums" title={`${formatShort(at)} 过期`}>{formatLeft(at) ?? "已过期"}</span>
       },
     }),

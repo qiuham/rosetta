@@ -46,6 +46,8 @@ type QuotaSupport struct {
 type QuotaReading struct {
 	Windows []QuotaWindow
 	Plan    string
+	// PlanKnown 表示这次查询明确拿到了套餐信息（即使 Plan 为空也要覆盖旧套餐名）；为假时（例查询失败降级）不动库里已有套餐。
+	PlanKnown bool
 	// SubscriptionUntil 是上游给出的订阅到期时刻；零值表示不知道。
 	SubscriptionUntil time.Time
 	// SubscriptionUntilKnown 表示这次查询明确拿到了订阅到期信息（即使 SubscriptionUntil 为零也要清掉旧值）；

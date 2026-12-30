@@ -24,18 +24,14 @@ type Stored struct {
 	// 存下，只给人看）。别的号为空。
 	OrganizationUUID string
 	OrganizationName string
-	// SubscriptionUntil 是订阅到期（续费）时刻，只给人看；零值表示不知道。ChatGPT 号读 id_token 的
+	// SubscriptionUntil 是主凭据令牌里带来的订阅到期时刻，只给人看；零值表示不知道。ChatGPT 号读 id_token 的
 	// chatgpt_subscription_active_until（executor/openai FillCredential），导入 sub2api 账号时读 subscription_expires_at。
-	// 和令牌那几列一起写（SaveTokens）：新的 id_token 带来新的到期时刻。
+	// 它不是凭据字段：存储把主凭据的到期时刻记在订阅快照（plans.source_slot=primary）里，读主凭据时一并带出；
+	// 账号的其他凭据槽位各有自己的来源。
 	SubscriptionUntil time.Time
-	// QueryOAuthRefreshToken、QueryOAuthAccessToken、QueryOAuthExpiresAt 是阿里云 OAuth 授权得到的额度查询凭据
-	//（和推理 api key 分开）。
-	QueryOAuthRefreshToken string
-	QueryOAuthAccessToken  string
-	QueryOAuthExpiresAt    time.Time
-	UpdatedAt              time.Time     // 存储写
-	Version                int64         // 令牌那几列的版本：SaveTokens 每写一次加一，存储写；SaveTokens 拿它比较
-	Refreshed              RefreshResult // 上次刷新令牌的结果；只读，框架写
+	UpdatedAt         time.Time     // 存储写
+	Version           int64         // 令牌那几列的版本：SaveTokens 每写一次加一，存储写；SaveTokens 拿它比较
+	Refreshed         RefreshResult // 上次刷新令牌的结果；只读，框架写
 }
 
 // RefreshResult 是一个号上次刷新令牌的结果。例：{At: 10:02, Error: ""} 是 10:02 刷成功；
@@ -70,8 +66,9 @@ type UsageWindow struct {
 
 // Usage 是一个账号一个窗口的用量。
 type Usage struct {
-	Gen     uint64 // 写回时校验账号世代，0 表示不指定。
-	Account string
+	Gen        uint64 // 写回时校验账号世代，0 表示不指定。
+	Account    string
+	SourceSlot string // 哪个凭据槽位查到的；空表示主凭据
 	UsageWindow
 	SeenAt time.Time // 从哪个时刻的回复里看到的
 }

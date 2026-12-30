@@ -40,6 +40,7 @@ func TestQuotaSupportAndParse(t *testing.T) {
 		t.Fatalf("旧格式：%+v %v", ws, err)
 	}
 	// FetchQuota 走一遍 HTTP（路径是 /coding/v1/usages）。
+	failMe := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer k" {
 			t.Errorf("请求：%s %s", r.URL.Path, r.Header.Get("Authorization"))
@@ -48,6 +49,10 @@ func TestQuotaSupportAndParse(t *testing.T) {
 		case "/coding/v1/usages":
 			_, _ = w.Write([]byte(`{"usages":{"limit_5h":{"used_ratio":0,"reset_time":"2026-12-30T06:07:50Z"}}}`))
 		case "/coding/v1/me":
+			if failMe {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
 			_, _ = w.Write([]byte(`{"nickname":"n","user_level_name":"Allegro"}`))
 		default:
 			t.Errorf("意外路径 %s", r.URL.Path)
@@ -62,7 +67,13 @@ func TestQuotaSupportAndParse(t *testing.T) {
 		return http.DefaultTransport.RoundTrip(cp)
 	})}
 	got, err := src.FetchQuota(context.Background(), client, llm.QuotaTarget{BaseURL: "https://api.kimi.com/coding", Preset: "kimi_code", APIKey: "k"})
-	if err != nil || len(got.Windows) != 1 || got.Windows[0].Minutes != 300 || got.Plan != "Allegro" {
+	if err != nil || len(got.Windows) != 1 || got.Windows[0].Minutes != 300 || got.Plan != "Allegro" || !got.PlanKnown {
 		t.Fatalf("Fetch：%+v %v", got, err)
+	}
+	// /me 临时失败：窗口照常返回，套餐名这次不算已知（保留旧值）。
+	failMe = true
+	got, err = src.FetchQuota(context.Background(), client, llm.QuotaTarget{BaseURL: "https://api.kimi.com/coding", Preset: "kimi_code", APIKey: "k"})
+	if err != nil || len(got.Windows) != 1 || got.PlanKnown || got.Plan != "" {
+		t.Fatalf("套餐接口失败：%+v %v", got, err)
 	}
 }

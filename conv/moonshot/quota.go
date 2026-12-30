@@ -48,10 +48,11 @@ func moonshotMeURL(base string) string {
 }
 
 // moonshotPlan 顺路查 Kimi Code 套餐名（user_level_name，例 Allegro）；查不到不影响额度查询。
-func moonshotPlan(ctx context.Context, client *http.Client, meURL, apiKey string) string {
+// 第二个返回值表示这次是否明确拿到了套餐信息（接口 2xx 且回复解析成功）：false 时调用方保留旧套餐名。
+func moonshotPlan(ctx context.Context, client *http.Client, meURL, apiKey string) (string, bool) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, meURL, nil)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Accept", "application/json")
@@ -60,23 +61,23 @@ func moonshotPlan(ctx context.Context, client *http.Client, meURL, apiKey string
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	defer res.Body.Close()
 	if res.StatusCode >= 300 {
-		return ""
+		return "", false
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return ""
+		return "", false
 	}
 	var body struct {
 		UserLevelName string `json:"user_level_name"`
 	}
 	if json.Unmarshal(raw, &body) != nil {
-		return ""
+		return "", false
 	}
-	return strings.TrimSpace(body.UserLevelName)
+	return strings.TrimSpace(body.UserLevelName), true
 }
 
 // QuotaSupport 见 llm.QuotaSource。
@@ -124,11 +125,11 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 	if err != nil {
 		return llm.QuotaReading{}, err
 	}
-	plan := ""
+	plan, planKnown := "", false
 	if me := moonshotMeURL(t.BaseURL); me != "" {
-		plan = moonshotPlan(ctx, client, me, t.APIKey)
+		plan, planKnown = moonshotPlan(ctx, client, me, t.APIKey)
 	}
-	return llm.QuotaReading{Windows: windows, Plan: plan}, nil
+	return llm.QuotaReading{Windows: windows, Plan: plan, PlanKnown: planKnown}, nil
 }
 
 func parseMoonshotQuota(raw []byte) ([]llm.QuotaWindow, error) {

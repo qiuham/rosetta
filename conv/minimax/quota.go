@@ -140,7 +140,7 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 					// 套餐接口失败不影响 API Key 查到的额度窗口；套餐名置空、到期时刻当未知（保留库里已有的），刷新后的 OAuth 凭据照常写回。
 					return llm.QuotaReading{Windows: ws, Credential: updated}, nil
 				}
-				reading.Plan, reading.SubscriptionUntil, reading.SubscriptionUntilKnown, reading.Credential = plan, until, true, updated
+				reading.Plan, reading.PlanKnown, reading.SubscriptionUntil, reading.SubscriptionUntilKnown, reading.Credential = plan, true, until, true, updated
 			}
 			return reading, nil
 		}

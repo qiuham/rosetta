@@ -67,6 +67,7 @@ func TestOAuthExchangeAndFetch(t *testing.T) {
 	src := QuotaSource{}
 	now := time.Unix(1000, 0)
 	tokenCalls := 0
+	failSub := false
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/token":
@@ -122,6 +123,10 @@ func TestOAuthExchangeAndFetch(t *testing.T) {
 				if !strings.Contains(r.Form.Get("params"), "sfm_tokenplansolo_public_cn") {
 					t.Errorf("订阅查询参数：%s", r.Form.Get("params"))
 				}
+				if failSub {
+					_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"success": false, "errorCode": "TemporaryFailure"}})
+					return
+				}
 				data = map[string]any{"status": "VALID", "specCode": "pro", "endTime": 1800000000000}
 			default:
 				t.Errorf("api：%s", api)
@@ -152,6 +157,13 @@ func TestOAuthExchangeAndFetch(t *testing.T) {
 	}
 	if tokenCalls != 2 {
 		t.Fatalf("token 调用次数：%d", tokenCalls)
+	}
+	// 订阅接口临时失败：仍返回额度窗口，但套餐/到期这次不算已知（不能清掉库里旧值）。
+	failSub = true
+	base.Credential = llm.QuotaCredential{OAuthRefreshToken: "rt2", OAuthAccessToken: "at2", OAuthExpiresAt: time.Unix(4600, 0)}
+	got, err = src.FetchQuota(context.Background(), cl, base)
+	if err != nil || len(got.Windows) != 3 || got.PlanKnown || got.SubscriptionUntilKnown || got.Plan != "" || !got.SubscriptionUntil.IsZero() {
+		t.Fatalf("订阅失败降级：%+v %v", got, err)
 	}
 	// 数值解析兜底
 	if v := aliTime(float64(1)); v != 1 {

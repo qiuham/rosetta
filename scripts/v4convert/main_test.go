@@ -375,7 +375,7 @@ func TestMoveAgyHeaders(t *testing.T) {
 		"新头插在中间":            {in: `{agy: {headers: [{name: Host}, {name: X-A, value: "1"}, ` + ua + `, ` + slots + `, ` + ct + `, ` + ae + `]}}`, err: "先后"},
 		"少了凭据的位置":           {in: `{agy: {headers: [{name: Host}, ` + ua + `, {name: Content-Length}, ` + ct + `, ` + ae + `]}}`, err: "Authorization"},
 		"改了 Content-Type":   {in: `{agy: {headers: [{name: Host}, ` + ua + `, ` + slots + `, {name: Content-Type, value: x}, ` + ae + `]}}`, err: "Content-Type"},
-		"User-Agent 带版本模板": {in: `{agy: {headers: [{name: Host}, {name: User-Agent, value: "x/{version}"}, ` + slots + `, ` + ct + `, ` + ae + `]}}`, want: "{agy: {user_agent: 'x/{version}'}}\n"},
+		"User-Agent 带版本模板":  {in: `{agy: {headers: [{name: Host}, {name: User-Agent, value: "x/{version}"}, ` + slots + `, ` + ct + `, ` + ae + `]}}`, want: "{agy: {user_agent: 'x/{version}'}}\n"},
 		"写了两次":              {in: `{agy: {headers: [{name: Host}, {name: host}]}}`, err: "两次"},
 		"平台也写了":             {in: mine + `}`, platform: headerUse{own: true}, err: "先手动合成一处"},
 		"锚点":                {in: `{x: &h [], agy: {headers: *h}}`, err: "锚点"},
@@ -474,5 +474,29 @@ func TestConvertChecksWithNewProgram(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 旧库有订阅到期但 plans 里没有套餐行（例导入/刷新过 Codex 但没查过套餐名）：转换要给新库补一行订阅快照，行数校验不能因此失败。
+func TestConvertSubscriptionUntilWithoutPlan(t *testing.T) {
+	ctx := context.Background()
+	dir := seed(t, acct("cx01", "openai", "openai", 1),
+		`UPDATE credentials SET subscription_until = 1710000000000 WHERE account = 'cx01'`)
+	if _, err := convert(dir, nil); err != nil {
+		t.Fatalf("转换失败：%v", err)
+	}
+	st, err := sqlite.Open(ctx, filepath.Join(dir, "data", "rosetta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	ps, err := st.Plans(ctx)
+	if err != nil || len(ps) != 1 || ps[0].Account != "cx01" || ps[0].SourceSlot != "primary" || ps[0].Name != "" ||
+		ps[0].SubscriptionUntil.UnixMilli() != 1710000000000 {
+		t.Fatalf("订阅快照：%+v %v", ps, err)
+	}
+	c, err := st.Credential(ctx, "cx01")
+	if err != nil || c.SubscriptionUntil.UnixMilli() != 1710000000000 {
+		t.Fatalf("主凭据到期：%+v %v", c, err)
 	}
 }

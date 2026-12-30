@@ -10,7 +10,7 @@ import { Field as ShadField, FieldDescription, FieldError, FieldLabel } from "@/
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import type { Converter, Problem, TypeDetail, TypeItem } from "@/api/client"
-import { formatLabel, presetNeedsQueryCredential } from "@/lib/vendor"
+import { formatLabel } from "@/lib/vendor"
 import { cn } from "@/lib/utils"
 
 /** 表单里的一项：名字、控件、问题（红字）或一句说明。加号对话框选接口格式也用它。 */
@@ -64,7 +64,7 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
   const billingModes = billingModesOf(type, auth, draft.preset)
   const allowedPresets = (type.presets ?? []).filter((p) => p.modes.some((m) => m.auth === auth))
   const preset = allowedPresets.find((p) => p.id === draft.preset)
-  const needsQueryOAuth = presetNeedsQueryCredential(type.name, draft.preset)
+  const authorizeSlots = (preset?.slots ?? []).filter((s) => s.flow)
   const presetField = allowedPresets.length ? (
     <AccountField label="产品预设" htmlFor="af-preset" problem={problem("preset")} hint={preset?.description}>
       <Select value={draft.preset || "__none__"} onValueChange={(v) => {
@@ -196,7 +196,7 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
               {settings}
             </div>
           ) : settingProblems.length ? <p className="text-xs text-destructive">更多设置有错误</p> : null}
-          {needsQueryOAuth ? <p className="text-xs text-muted-foreground">{type.name === "minimax" ? "保存后在账号设置里授权 MiniMax OAuth，才能显示套餐等级和到期日" : "保存后在账号设置里授权阿里云 OAuth，才能查询订阅额度"}</p> : null}
+          {authorizeSlots.length ? <p className="text-xs text-muted-foreground">保存后可在账号设置里授权 {authorizeSlots.map((s) => s.title).join("、")}{authorizeSlots.some((s) => s.purpose) ? `，${authorizeSlots.map((s) => s.purpose).filter(Boolean).join("；")}` : ""}</p> : null}
         </>
       )}
       {expanded && settingProblems.map((p, i) => <p key={i} className="text-xs break-words text-destructive">{p}</p>)}

@@ -299,7 +299,7 @@ export function typeItem(kind: C.TypeKind, name: string): C.TypeItem | null {
     return {
       kind, name, title: p.title, icon: "", icon_dark: "", color: p.color, formats: [...p.formats], auths: [...p.auths], base_urls: { ...p.base_urls },
       presets: structuredClone(p.presets ?? []),
-      simulates: p.simulates, paths: [], converters: convs.map((c) => c.name), client_version: clientVersion(name), accounts: own.length,
+      simulates: p.simulates, usage_scope: p.usage_scope, paths: [], converters: convs.map((c) => c.name), client_version: clientVersion(name), accounts: own.length,
       models: new Set(own.flatMap(modelsOf)).size, new_models: newModels(name),
     }
   }

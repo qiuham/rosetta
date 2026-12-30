@@ -187,11 +187,30 @@ function toAccount(a: MockAccount, now: number): C.Account {
   const presetId = s.preset ?? a.preset ?? ""
   const preset = p?.presets.find((x) => x.id === presetId)
   const billing = s.billing ?? a.billing ?? (a.auth === "oauth" ? "subscription" : "metered")
-  const qoauth = !!a.queryOAuth
-  const oauthDriver = preset?.usage_driver === "aliyun_oauth_quota"
-  const capability: C.UsageCapability = a.auth === "oauth" ? "quota" : a.platform === "deepseek" ? "balance"
-    : billing === "subscription" && preset?.usage_driver && (!oauthDriver || qoauth) ? "quota" : "unsupported"
-  const hint = billing === "subscription" && oauthDriver && !qoauth ? "需要阿里云 OAuth 授权" : ""
+  const credentials: C.Credential[] = (preset?.slots ?? []).map((sl) => {
+    const isPrimary = sl.id === "primary"
+    const configured = isPrimary || (!!sl.flow && (a.auxSlots ?? []).includes(sl.id))
+    const state = isPrimary ? a.credentialState : "ok"
+    const ready = configured && state === "ok"
+    const missing = !configured && sl.flow ? `需要${sl.title} 授权` : (!ready ? "凭据不可用" : undefined)
+    const { id, ...rest } = sl
+    return {
+      ...rest,
+      slot: id,
+      capabilities: ready ? sl.capabilities : [],
+      configured, ready,
+      ...(configured ? { state } : {}),
+      expires_at: sl.kind === "oauth" && configured ? stamp(a.expiresAt ?? a.createdAt + DAY) : null,
+      refreshed_at: sl.kind === "oauth" && configured ? stamp(a.refreshedAt) : null,
+      ...(configured && a.refreshError ? { refresh_error: a.refreshError } : {}),
+      ...(sl.flow ? { can_authorize: true } : {}),
+      ...(sl.flow && configured ? { can_remove: true } : {}),
+      ...(missing ? { missing } : {}),
+    }
+  })
+  const capability: C.UsageCapability = credentials.some((c) => c.capabilities.includes("quota")) ? "quota"
+    : credentials.some((c) => c.capabilities.includes("balance")) ? "balance" : "unsupported"
+  const hint = capability === "unsupported" && billing === "subscription" ? credentials.find((c) => c.missing)?.missing ?? "" : ""
   return {
     id: a.id, note: s.note ?? "", proxy: s.proxy ?? "", base_url: s.base_url ?? "",
     format: s.format ?? a.format ?? (p?.formats.length === 1 ? p.formats[0] : ""), platform: a.platform, preset: s.preset ?? a.preset ?? "",
@@ -203,8 +222,7 @@ function toAccount(a: MockAccount, now: number): C.Account {
     created_at: stamp(a.createdAt), credential_state: a.credentialState, email: a.email, key_hint: a.keyHint, expires_at: stamp(a.expiresAt),
     subscription_until: stamp(a.subscriptionUntil ?? null),
     plan: a.plan ?? "", plan_at: a.plan ? stamp(a.fetchedAt) : null,
-    usage_capability: capability, usage_hint: hint,
-    query_oauth: qoauth,
+    usage_capability: capability, usage_hint: hint, credentials,
     refreshed_at: stamp(a.refreshedAt), refresh_error: a.refreshError,
     next_refresh_at: a.auth === "oauth" && (a.enabled || a.paused) && a.credentialState === "ok" && a.expiresAt
       ? stamp(a.refreshError ? now + 5 * 60_000 : a.expiresAt - 5 * 60_000) : null,
@@ -518,31 +536,40 @@ const impl: Record<EndpointKey, Impl> = {
     accounts.splice(i, 1)
     return noContent()
   },
-  "POST /accounts/{id}/query-oauth/start": (c) => {
+  "POST /accounts/{id}/credentials/{slot}/authorize": (c) => {
     const a = accounts.find((x) => x.id === param(c, "id"))
     if (!a) return fail(404, "账号不存在")
-    const preset = settings.get(a.id)?.preset ?? a.preset
-    if (a.platform === "minimax" && preset === "minimax_token_plan") {
-      return json<C.QueryOAuthStarted>({ url: "https://account.minimax.cn/oauth2/device/verify?code=MOCK", state: "mock", expires_at: stamp(Date.now() + 10 * MIN), flow: "device", user_code: "MOCK" })
+    const preset = platformOf(a.platform)?.presets.find((x) => x.id === (settings.get(a.id)?.preset ?? a.preset))
+    const slot = preset?.slots.find((x) => x.id === param(c, "slot"))
+    if (!slot?.flow) return fail(400, "这个凭据槽位不支持授权")
+    if (slot.flow === "device") {
+      return json<C.CredentialAuthorizeStarted>({ url: "https://account.minimax.cn/oauth2/device/verify?code=MOCK", state: "mock", expires_at: stamp(Date.now() + 10 * MIN), flow: "device", user_code: "MOCK" })
     }
-    return json<C.QueryOAuthStarted>({ url: "https://signin.aliyun.com/oauth2/v1/auth?state=mock", state: "mock", expires_at: stamp(Date.now() + 10 * MIN) })
+    return json<C.CredentialAuthorizeStarted>({ url: "https://signin.aliyun.com/oauth2/v1/auth?state=mock", state: "mock", expires_at: stamp(Date.now() + 10 * MIN), flow: "redirect" })
   },
-  "POST /accounts/{id}/query-oauth/finish": async (c) => {
+  "POST /accounts/{id}/credentials/{slot}/finish": async (c) => {
     const a = accounts.find((x) => x.id === param(c, "id"))
     if (!a) return fail(404, "账号不存在")
-    const b = await body<C.QueryOAuthFinish>(c)
+    const preset = platformOf(a.platform)?.presets.find((x) => x.id === (settings.get(a.id)?.preset ?? a.preset))
+    const slot = preset?.slots.find((x) => x.id === param(c, "slot"))
+    if (!slot?.flow) return fail(400, "这个凭据槽位不支持授权")
+    const b = await body<C.CredentialAuthorizeFinish>(c)
+    const addSlot = () => { if (!a.auxSlots) a.auxSlots = []; if (!a.auxSlots.includes(slot.id)) a.auxSlots.push(slot.id) }
     if (b?.state) {
-      a.queryOAuth = true
-      return json<C.QueryOAuthFinished>({ account: a.id })
+      addSlot()
+      return json<C.CredentialAuthorizeFinished>({ account: a.id })
     }
     if (!b?.callback?.includes("code=")) return fail(400, "回调 URL 缺少 code 或 state")
-    a.queryOAuth = true
-    return json<C.QueryOAuthFinished>({ account: a.id })
+    addSlot()
+    return json<C.CredentialAuthorizeFinished>({ account: a.id })
   },
-  "DELETE /accounts/{id}/query-oauth": (c) => {
+  "DELETE /accounts/{id}/credentials/{slot}": (c) => {
     const a = accounts.find((x) => x.id === param(c, "id"))
     if (!a) return fail(404, "账号不存在")
-    a.queryOAuth = false
+    const preset = platformOf(a.platform)?.presets.find((x) => x.id === (settings.get(a.id)?.preset ?? a.preset))
+    const slot = preset?.slots.find((x) => x.id === param(c, "slot"))
+    if (!slot?.flow) return fail(400, "这个凭据槽位不能解除授权")
+    a.auxSlots = (a.auxSlots ?? []).filter((x) => x !== slot.id)
     return noContent()
   },
   "POST /accounts/batch": async (c) => {

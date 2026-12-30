@@ -72,12 +72,6 @@ export function presetLabel(platform: string | undefined, preset: string | undef
   return presetDoc(platform, preset)?.title || preset
 }
 
-/** 平台预设的查询驱动：有没有需要额外 OAuth 授权的查询（百炼阿里云 OAuth、MiniMax 套餐 OAuth）。 */
-export function presetNeedsQueryCredential(platform: string, preset: string | undefined) {
-  const d = presetDoc(platform, preset)
-  return !!d && (d.usage_driver === "aliyun_oauth_quota" || d.usage_driver === "minimax_quota")
-}
-
 /** 号 id 的平台名；号不在（删了、还没读到）时空串。 */
 export function accountPlatform(id: string) {
   return accounts.get(id) ?? ""

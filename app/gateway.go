@@ -156,14 +156,22 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 		return err
 	}
 	adm := admin.New(admin.Deps{Converters: docs, Types: g.typeDocs, Loader: l, Store: st, Catalog: cat, Now: o.Now, Log: o.Log,
-		Files: o.AdminFiles, Updater: g.update, Restart: g.Restart, Probe: g.Probe, BalanceQuery: g.BalanceQuery, UsageCapability: g.UsageCapability,
-		QueryOAuthStart: g.QueryOAuthStart, QueryOAuthFinish: g.QueryOAuthFinish, QueryOAuthDevicePoll: g.QueryOAuthDevicePoll,
-		QueryOAuthClear: g.QueryOAuthClear,
-		UseCard:         g.UseCard, Login: g.login, Relogin: g.Relogin,
+		Files: o.AdminFiles, Updater: g.update, Restart: g.Restart, Probe: g.Probe, BalanceQuery: g.BalanceQuery, DescribeAccount: g.DescribeAccount,
+		CredentialAuthorizeStart: g.CredentialAuthorizeStart, CredentialAuthorizeFinish: g.CredentialAuthorizeFinish,
+		CredentialAuthorizePoll: g.CredentialAuthorizePoll, CredentialDelete: g.CredentialDelete,
+		UseCard: g.UseCard, Login: g.login, Relogin: g.Relogin,
 		AddAccount: func(ctx context.Context, a store.Account, c store.Credential, presetExplicit bool) error {
 			return AddAccount(ctx, st, l.Current(), a, c, presetExplicit)
 		},
 		UpdateAccount: func(ctx context.Context, id string, ch store.AccountChange) error {
+			// 改预设/计费/地址/格式会清凭据和额度快照；和这个号在途的额度查询、附属凭据授权串行，免得旧结果写回。
+			if ch.Preset != nil || ch.Billing != nil || ch.BaseURL != nil || ch.Format != nil {
+				unlock, ok := g.probeLock(ctx, id)
+				if !ok {
+					return fmt.Errorf("账号 %s 正在查询额度，等待超时", id)
+				}
+				defer unlock()
+			}
 			if err := UpdateAccount(ctx, st, l.Current(), id, ch); err != nil {
 				return err
 			}

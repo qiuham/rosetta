@@ -105,9 +105,10 @@ export const api = {
   refreshAccount: (id: string) => call<C.RefreshResult>("POST", `/accounts/${seg(id)}/refresh`),
   oauthStart: (b: C.OAuthStart) => call<C.OAuthStarted>("POST", "/oauth/start", b),
   oauthFinish: (b: C.OAuthFinish) => call<C.OAuthFinished>("POST", "/oauth/finish", b),
-  queryOAuthStart: (id: string) => call<C.QueryOAuthStarted>("POST", `/accounts/${seg(id)}/query-oauth/start`),
-  queryOAuthFinish: (id: string, b: C.QueryOAuthFinish) => call<C.QueryOAuthFinished>("POST", `/accounts/${seg(id)}/query-oauth/finish`, b),
-  queryOAuthClear: (id: string) => call<void>("DELETE", `/accounts/${seg(id)}/query-oauth`),
+  credentialAuthorize: (id: string, slot: string) => call<C.CredentialAuthorizeStarted>("POST", `/accounts/${seg(id)}/credentials/${seg(slot)}/authorize`),
+  credentialFinish: (id: string, slot: string, b: C.CredentialAuthorizeFinish) =>
+    call<C.CredentialAuthorizeFinished>("POST", `/accounts/${seg(id)}/credentials/${seg(slot)}/finish`, b),
+  credentialDelete: (id: string, slot: string) => call<void>("DELETE", `/accounts/${seg(id)}/credentials/${seg(slot)}`),
 
   routingRules: () => call<C.RoutingRules>("GET", "/routing/rules"),
   addRoutingRule: (b: C.RoutingRuleInput) => call<C.RoutingRules>("POST", "/routing/rules", b),
@@ -150,14 +151,14 @@ export const api = {
 export const unassignedUser = "unassigned"
 
 /**
- * 一个号某个长度的窗口的用量：管整个号的那个；没有时取 Gemini 那一组的（Google 号按组分：组名带 Gemini 的，没有就第一组）。
+ * 一个号某个长度的窗口的用量：管整个号的那个；没有时取平台声明的优先组（usage_scope，没有就第一组）。
  * 别的组不看（用户 11-29 定：Antigravity 号只显示 Gemini）。没看到过时是 undefined。
  * 例：Google 号 Gemini 组 5 小时 25%、Claude 组 5 小时 60% → 5 小时取 25%。
  */
-export function usageOf(account: C.Account, minutes: number) {
+export function usageOf(account: C.Account, minutes: number, preferredScope = "") {
   const own = account.usage.find((u) => !u.scope && u.window_minutes === minutes)
   if (own) return own
   const grouped = account.usage.filter((u) => u.scope && u.window_minutes > 0)
-  const scope = grouped.find((u) => /gemini/i.test(u.scope))?.scope ?? grouped[0]?.scope
+  const scope = (preferredScope ? grouped.find((u) => u.scope === preferredScope)?.scope : undefined) ?? grouped[0]?.scope
   return grouped.find((u) => u.scope === scope && u.window_minutes === minutes)
 }

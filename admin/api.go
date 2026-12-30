@@ -58,12 +58,12 @@ type accountItem struct {
 	// Plan 是订阅套餐的显示名（平台认出的，例 Max 20x、Pro 5x、Ultra）；没认出过是空串。PlanAt 是哪个时刻看到的。
 	Plan   string  `json:"plan"`
 	PlanAt *string `json:"plan_at"`
+	// Credentials 是这个号按预设槽位声明的全部凭据和运行时状态（不含令牌）。
+	Credentials []CredentialDoc `json:"credentials"`
 	// UsageCapability 是这个号能查什么：quota、balance、unsupported；UsageHint 是提示（如需要授权 OAuth）。
 	UsageCapability string `json:"usage_capability"`
 	UsageHint       string `json:"usage_hint,omitempty"`
-	// QueryOAuth 表示已经用 OAuth 授权了额度查询凭据（百炼查额度、MiniMax 查套餐用）。
-	QueryOAuth bool `json:"query_oauth"`
-	Models     int  `json:"models"` // 模型清单里几个模型；没同步过是 0
+	Models          int    `json:"models"` // 模型清单里几个模型；没同步过是 0
 	// MaxConcurrency 是这个号同时最多几个请求：号自己写了用号的，否则是配置的 limits.max_concurrency；0 表示不限。
 	MaxConcurrency int `json:"max_concurrency"`
 	// DisabledReason 是上游停用这个号的原因（例“disable: TOS_VIOLATION”）；启用着、暂停着时为空。
@@ -118,20 +118,28 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 	}
 	b := accountsBody{Accounts: []accountItem{}}
 	for _, s := range accts {
+		planAt := stamp(s.Plan.SeenAt)
+		if s.Plan.Name == "" {
+			planAt = nil
+		}
 		it := accountItem{ID: s.ID, Platform: s.Platform, Preset: s.Preset, Auth: s.Auth, Billing: s.Billing, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
 			Format: s.Format, Options: s.Options, Headers: s.Headers, Enabled: s.Enabled, CreatedAt: stamp(s.CreatedAt),
 			CredentialState: s.CredState, Email: s.Email, KeyHint: s.KeyHint, ExpiresAt: stamp(s.ExpiresAt), Usage: []usageItem{}, Models: models[s.ID].Count,
 			MaxConcurrency: s.MaxConcurrency, Paused: s.Paused(), DisableCooling: s.DisableCooling, DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),
 			ModelsError: models[s.ID].Error, Overrides: overrides(s, cfg, types), Credits: creditsOf(s.Credits, a.d.Now()), SubscriptionUntil: stamp(s.SubscriptionUntil),
-			Plan: s.Plan.Name, PlanAt: stamp(s.Plan.SeenAt), QueryOAuth: s.QueryOAuth}
-		if a.d.UsageCapability != nil {
-			it.UsageCapability, it.UsageHint = a.d.UsageCapability(s.Business(), s.QueryOAuth)
+			Plan: s.Plan.Name, PlanAt: planAt, Credentials: []CredentialDoc{}}
+		if a.d.DescribeAccount != nil {
+			view := a.d.DescribeAccount(s.Business(), s.Credentials)
+			if view.Credentials != nil {
+				it.Credentials = view.Credentials
+			}
+			it.UsageCapability, it.UsageHint = view.UsageCapability, view.UsageHint
 		}
 		if it.Paused {
 			it.DisabledReason = ""
 		}
 		it.Settings, _ = parseOptions(s.Options)
-		if a.d.BalanceQuery != nil && s.Auth == account.AuthAPIKey && s.Billing == account.BillingMetered {
+		if a.d.BalanceQuery != nil && it.UsageCapability == "balance" {
 			if q, ok := a.d.BalanceQuery(s.Business()); ok {
 				it.BalanceQuery = &q
 			}

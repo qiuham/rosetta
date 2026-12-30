@@ -87,12 +87,19 @@ func (d *DB) AccountModels(ctx context.Context) ([]store.AccountModels, error) {
 	return out, rows.Err()
 }
 
+func orPrimary(slot string) string {
+	if slot == "" {
+		return store.PrimarySlot
+	}
+	return slot
+}
+
 // SaveUsage 见 store.Store。一批在一个事务里写。
 func (d *DB) SaveUsage(ctx context.Context, us []store.Usage) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
-		st, err := tx.PrepareContext(ctx, `INSERT INTO usage (account, scope, window_minutes, used_percent, reset_at, seen_at)
-	SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?))
-	ON CONFLICT (account, scope, window_minutes) DO UPDATE SET used_percent = excluded.used_percent,
+		st, err := tx.PrepareContext(ctx, `INSERT INTO usage (account, source_slot, scope, window_minutes, used_percent, reset_at, seen_at)
+	SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?))
+	ON CONFLICT (account, source_slot, scope, window_minutes) DO UPDATE SET used_percent = excluded.used_percent,
 		reset_at = excluded.reset_at, seen_at = excluded.seen_at
 	WHERE excluded.seen_at >= usage.seen_at`)
 		if err != nil {
@@ -100,7 +107,7 @@ func (d *DB) SaveUsage(ctx context.Context, us []store.Usage) error {
 		}
 		defer func() { _ = st.Close() }()
 		for _, u := range us {
-			if _, err := st.ExecContext(ctx, u.Account, u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt), u.Account, u.Gen, u.Gen); err != nil {
+			if _, err := st.ExecContext(ctx, u.Account, orPrimary(u.SourceSlot), u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt), u.Account, u.Gen, u.Gen); err != nil {
 				return err
 			}
 		}
@@ -108,9 +115,15 @@ func (d *DB) SaveUsage(ctx context.Context, us []store.Usage) error {
 	})
 }
 
-// ReplaceQuota 见 store.Store。先删账号旧窗口，再插入新快照，plan 不为 nil 时同一个事务里写套餐名、nil 时删掉旧套餐名；
-// subscriptionUntil 不为 nil 时同事务写凭据的订阅到期时刻；账号已删或世代不符时跳过。
-func (d *DB) ReplaceQuota(ctx context.Context, account string, gen uint64, us []store.Usage, plan *store.Plan, subscriptionUntil *time.Time) error {
+// ReplaceQuota 见 store.Store：用量按来源槽位原子替换；套餐/到期按来源槽位写订阅快照，三态处理到期时刻。
+func (d *DB) ReplaceQuota(ctx context.Context, q store.QuotaSnapshot) error {
+	account, gen := q.Account, q.Gen
+	usageSlot := orPrimary(q.SourceSlot)
+	planSlot := q.PlanSourceSlot
+	if planSlot == "" {
+		planSlot = q.SourceSlot
+	}
+	planSlot = orPrimary(planSlot)
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)`, account, gen, gen).Scan(&n); err != nil {
@@ -119,50 +132,87 @@ func (d *DB) ReplaceQuota(ctx context.Context, account string, gen uint64, us []
 		if n == 0 {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM usage WHERE account = ?`, account); err != nil {
+		// 非主用量来源必须还有对应槽位凭据；槽位已解除/预设已换时不把旧查询结果写回。
+		if usageSlot != store.PrimarySlot {
+			var has int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = ?`, account, usageSlot).Scan(&has); err != nil {
+				return err
+			}
+			if has == 0 {
+				return nil
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM usage WHERE account = ? AND source_slot = ?`, account, usageSlot); err != nil {
 			return err
 		}
-		st, err := tx.PrepareContext(ctx, `INSERT INTO usage (account, scope, window_minutes, used_percent, reset_at, seen_at) VALUES (?, ?, ?, ?, ?, ?)`)
+		st, err := tx.PrepareContext(ctx, `INSERT INTO usage (account, source_slot, scope, window_minutes, used_percent, reset_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = st.Close() }()
-		for _, u := range us {
+		for _, u := range q.Usage {
 			if u.Account != "" && u.Account != account {
 				return fmt.Errorf("用量快照里的账号 %q 和要替换的账号 %q 不一致", u.Account, account)
 			}
-			if _, err := st.ExecContext(ctx, account, u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt)); err != nil {
+			if _, err := st.ExecContext(ctx, account, usageSlot, u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt)); err != nil {
 				return err
 			}
 		}
-		if plan == nil {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM plans WHERE account = ?`, account); err != nil {
+		if !q.PlanKnown && !q.UntilKnown {
+			return nil
+		}
+		// 套餐来源是附属槽位、但槽位已解除时：用量已经写入，这次套餐结果丢弃（保留库里原样）。
+		if planSlot != store.PrimarySlot {
+			var has int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = ?`, account, planSlot).Scan(&has); err != nil {
 				return err
 			}
+			if has == 0 {
+				return nil
+			}
+		}
+		var exSource, exName string
+		var exUntil, exSeen int64
+		exists := true
+		if err := tx.QueryRowContext(ctx, `SELECT source_slot, name, subscription_until, seen_at FROM plans WHERE account = ?`, account).Scan(&exSource, &exName, &exUntil, &exSeen); errors.Is(err, sql.ErrNoRows) {
+			exists = false
+		} else if err != nil {
+			return err
+		}
+		if exists && exSeen > millis(q.SeenAt) {
+			return nil
+		}
+		name := q.Plan
+		if !q.PlanKnown {
+			if exists && exSource == planSlot {
+				name = exName
+			} else {
+				name = ""
+			}
+		}
+		until := millis(q.SubscriptionUntil)
+		if !q.UntilKnown {
+			if exists && exSource == planSlot {
+				until = exUntil
+			} else {
+				until = 0
+			}
+		}
+		if exists {
+			_, err = tx.ExecContext(ctx, `UPDATE plans SET source_slot = ?, name = ?, subscription_until = ?, seen_at = ? WHERE account = ?`,
+				planSlot, name, until, millis(q.SeenAt), account)
 		} else {
-			if plan.Account != "" && plan.Account != account {
-				return fmt.Errorf("套餐快照里的账号 %q 和要替换的账号 %q 不一致", plan.Account, account)
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO plans (account, name, seen_at) VALUES (?, ?, ?)
-	ON CONFLICT (account) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at WHERE plans.seen_at <= excluded.seen_at`,
-				account, plan.Name, millis(plan.SeenAt)); err != nil {
-				return err
-			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO plans (account, source_slot, name, subscription_until, seen_at) VALUES (?, ?, ?, ?, ?)`,
+				account, planSlot, name, until, millis(q.SeenAt))
 		}
-		if subscriptionUntil != nil {
-			if _, err := tx.ExecContext(ctx, `UPDATE credentials SET subscription_until = ?, updated_at = ? WHERE account = ?`,
-				millis(*subscriptionUntil), nowMillis(), account); err != nil {
-				return err
-			}
-		}
-		return nil
+		return err
 	})
 }
 
 // Usage 见 store.Store。
 func (d *DB) Usage(ctx context.Context) ([]store.Usage, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT account, scope, window_minutes, used_percent, reset_at, seen_at FROM usage
-	ORDER BY account, scope, window_minutes`)
+	rows, err := d.db.QueryContext(ctx, `SELECT account, source_slot, scope, window_minutes, used_percent, reset_at, seen_at FROM usage
+	ORDER BY account, source_slot, scope, window_minutes`)
 	if err != nil {
 		return nil, err
 	}
@@ -171,7 +221,7 @@ func (d *DB) Usage(ctx context.Context) ([]store.Usage, error) {
 	for rows.Next() {
 		var u store.Usage
 		var reset, seen int64
-		if err := rows.Scan(&u.Account, &u.Scope, &u.Minutes, &u.UsedPercent, &reset, &seen); err != nil {
+		if err := rows.Scan(&u.Account, &u.SourceSlot, &u.Scope, &u.Minutes, &u.UsedPercent, &reset, &seen); err != nil {
 			return nil, err
 		}
 		u.ResetAt, u.SeenAt = fromMillis(reset), fromMillis(seen)
