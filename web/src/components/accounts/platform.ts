@@ -29,7 +29,11 @@ export function converterOf(detail: TypeDetail | null | undefined, auth: AuthKin
 }
 
 /** 地址留空时用的：平台设置的，否则平台这个格式的默认地址（只有一种格式、号上没写格式时用那一种；同后端 resolved）。 */
+const baseURLField: Record<string, string> = { claude: "base_url_claude", chat: "base_url_chat", responses: "base_url_responses", antigravity: "base_url_antigravity" }
+
 export function defaultBaseOf(detail: TypeDetail, type: TypeItem = detail.type, format = ""): string {
-  const own = detail.settings.value?.base_url
-  return (typeof own === "string" ? own : "") || type.base_urls[format] || type.base_urls[type.formats[0] ?? ""] || ""
+  const value = detail.settings.value ?? {}
+  const f = format || type.formats[0] || ""
+  const own = value[baseURLField[f]] || value.base_url
+  return (typeof own === "string" ? own : "") || type.base_urls[f] || type.base_urls[type.formats[0] ?? ""] || ""
 }

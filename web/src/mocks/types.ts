@@ -104,9 +104,13 @@ const clientSchema: Schema = {
 
 /** 平台设置里宿主的键（config.HostSettings）：地址、数 token、关闭冷却。客户端没有。 */
 export const hostSchema: Schema = {
-  type: "object", "x-order": ["base_url", "count_tokens", "disable_cooling"], "x-sections": sections,
+  type: "object", "x-order": ["base_url", "base_url_claude", "base_url_chat", "base_url_responses", "base_url_antigravity", "count_tokens", "disable_cooling"], "x-sections": sections,
   properties: {
     base_url: str("地址", { description: "账号未填地址时使用", ...at("connection", 10) }),
+    base_url_claude: str("Messages 地址", { description: "账号未填地址时使用", ...at("connection", 11) }),
+    base_url_chat: str("Chat Completions 地址", { description: "账号未填地址时使用", ...at("connection", 12) }),
+    base_url_responses: str("Responses 地址", { description: "账号未填地址时使用", ...at("connection", 13) }),
+    base_url_antigravity: str("Antigravity 地址", { description: "账号未填地址时使用", ...at("connection", 14) }),
     count_tokens: str("Token 计数方式", { enum: ["local", "upstream"], "x-enum-titles": ["本地估算", "转发"], default: "local", ...at("other", 10) }),
     disable_cooling: { type: "boolean", title: "关闭冷却", description: "失败后照常换号或重试，但不记冷却", default: false, ...at("error", 30) },
   },

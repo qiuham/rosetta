@@ -869,7 +869,7 @@ func RateLimited(retryAfter string) Reply // 429 rate_limit_exceeded，带 Retry
 
 ## 十一、配置格式
 
-平台选项和客户端选项分开写，直接放在各自名称下面。平台的 `base_url`、`disable_cooling`、`count_tokens` 是宿主选项；其余选项由转换器校验。
+平台选项和客户端选项分开写，直接放在各自名称下面。平台的 `base_url_claude`、`base_url_chat`、`base_url_responses`、`base_url_antigravity`（按接口格式的默认地址；旧 `base_url` 仍作回退）、`disable_cooling`、`count_tokens` 是宿主选项；其余选项由转换器校验。
 
 ```yaml
 listen: 127.0.0.1:8080
@@ -2430,7 +2430,7 @@ CPA 的函数签名没变。脚本改了一处：冷缓存那项的包从 `codec
   （各包 `account.go` 的 `AccountAPI`，名字暂定）。执行器每次从“这个号合并后的选项”读（`app/settings.go` 的 `accountSettings`，
   按号缓存，配置或号的设置变了重算），不再在 `app/app.go` 里硬注入；改了不用重启。号的转换器没有这些值（anthropic 的 key 号）、
   或还没有号（网页登录）时，用平台 oauth 号转换器的前两层。读这些值不需要资源文件。
-- **宿主的键**为 `base_url`、`count_tokens`、`disable_cooling`；`token_url` 改成平台的选项，写法不变（`platforms.<平台>.token_url`）。
+- **宿主的键**为 `base_url_claude`、`base_url_chat`、`base_url_responses`、`base_url_antigravity`（按格式）、旧 `base_url`、`count_tokens`、`disable_cooling`；`token_url` 改成平台的选项，写法不变（`platforms.<平台>.token_url`）。
 - **官方原文**（jsonschema 标签 `original`，Schema 写 `x-original`）：agy 的提示词、Claude Code 订阅号补的工具和 userEmail 块。
   字段空着就用资源文件（照旧由 `scripts/agy-prompt.py`、`scripts/cc-subscriber-extras.py` 从私有样本生成；资源名字段照留，缺资源
   加载照旧报错）里的原文；写了就用写的，写法不对（占位、JSON、缺 `{email}`）加载报错。选项结构实现 `opt.Originals` 交出原文，

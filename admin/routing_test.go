@@ -86,21 +86,21 @@ func TestRoutingRuleCheck(t *testing.T) {
 	st := func(target string) string { return `[{"targets":[` + target + `]}]` }
 	const a1 = `{"type":"account","target_id":"a1"}`
 	for name, c := range map[string]struct{ body, want string }{
-		"没有模式":     {ruleJSON(" ", true, st(a1), ""), "模式"},
-		"通配写错":     {ruleJSON("a[", true, st(a1), ""), "a["},
-		"没有阶段":     {ruleJSON("x", true, `[]`, ""), "阶段"},
-		"空阶段":      {ruleJSON("x", true, `[{"targets":[]}]`, ""), "第 1 阶段"},
-		"目标类型":     {ruleJSON("x", true, st(`{"type":"group","target_id":"a1"}`), ""), "group"},
-		"没写目标":     {ruleJSON("x", true, st(`{"type":"account","target_id":""}`), ""), "目标"},
-		"权重溢出":     {ruleJSON("x", true, st(`{"type":"account","target_id":"a1","weight":4294967296}`), ""), "权重"},
-		"权重 0":     {ruleJSON("x", true, st(`{"type":"account","target_id":"a1","weight":0}`), ""), "正整数"},
-		"权重负数":     {ruleJSON("x", true, st(`{"type":"account","target_id":"a1","weight":-1}`), ""), "正整数"},
-		"同一阶段重复":   {ruleJSON("x", true, st(a1+","+a1), ""), "重复"},
-		"账号不存在":    {ruleJSON("x", true, st(`{"type":"account","target_id":"nope"}`), ""), "账号 nope 不存在"},
-		"平台不存在":    {ruleJSON("x", true, st(`{"type":"platform","target_id":"c1"}`), ""), "平台 c1 不存在"},
-		"策略":       {ruleJSON("x", true, st(a1), `,"strategy":"random"`), "random"},
-		"改绑":       {ruleJSON("x", true, st(a1), `,"rebind_on":"x"`), "改绑"},
-		"候选用完后的做法": {ruleJSON("x", true, st(a1), `,"on_exhausted":"x"`), "候选用完"},
+		"没有模式":   {ruleJSON(" ", true, st(a1), ""), "模式"},
+		"通配写错":   {ruleJSON("a[", true, st(a1), ""), "a["},
+		"没有阶段":   {ruleJSON("x", true, `[]`, ""), "阶段"},
+		"空阶段":    {ruleJSON("x", true, `[{"targets":[]}]`, ""), "路由阶段 1"},
+		"目标类型":   {ruleJSON("x", true, st(`{"type":"group","target_id":"a1"}`), ""), "group"},
+		"没写目标":   {ruleJSON("x", true, st(`{"type":"account","target_id":""}`), ""), "目标"},
+		"权重溢出":   {ruleJSON("x", true, st(`{"type":"account","target_id":"a1","weight":4294967296}`), ""), "权重"},
+		"权重 0":   {ruleJSON("x", true, st(`{"type":"account","target_id":"a1","weight":0}`), ""), "正整数"},
+		"权重负数":   {ruleJSON("x", true, st(`{"type":"account","target_id":"a1","weight":-1}`), ""), "正整数"},
+		"同一阶段重复": {ruleJSON("x", true, st(a1+","+a1), ""), "重复"},
+		"账号不存在":  {ruleJSON("x", true, st(`{"type":"account","target_id":"nope"}`), ""), "账号 nope 不存在"},
+		"平台不存在":  {ruleJSON("x", true, st(`{"type":"platform","target_id":"c1"}`), ""), "平台 c1 不存在"},
+		"策略":     {ruleJSON("x", true, st(a1), `,"strategy":"random"`), "random"},
+		"改绑":     {ruleJSON("x", true, st(a1), `,"rebind_on":"x"`), "改绑"},
+		"耗尽处理":   {ruleJSON("x", true, st(a1), `,"on_exhausted":"x"`), "耗尽处理"},
 	} {
 		if b := u.do(http.MethodPost, "/api/routing/rules", c.body, http.StatusBadRequest, nil); !strings.Contains(b, c.want) {
 			t.Errorf("%s：%s，要含 %q", name, b, c.want)

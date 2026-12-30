@@ -77,9 +77,9 @@ function ruleFrom(b: C.RoutingRuleInput): { rule?: Rule; error?: string } {
   if (!glob(pattern)) return { error: `模型匹配模式 "${pattern}" 写错了：syntax error in pattern` }
   const strategy = b.strategy ?? "", rebind = b.rebind_on ?? ""
   const onExhausted = b.on_exhausted || "stop"
-  const check = (strategy ? oneOf("路由策略", strategy, ["fill_first", "round_robin", "weighted_round_robin"]) : "")
-    || (rebind ? oneOf("改绑条件", rebind, ["any", "quota", "never"]) : "")
-    || oneOf("候选用完后的做法", onExhausted, ["stop", "fallback_all"])
+  const check = (strategy ? oneOf("选择策略", strategy, ["fill_first", "round_robin", "weighted_round_robin"]) : "")
+    || (rebind ? oneOf("会话改绑", rebind, ["any", "quota", "never"]) : "")
+    || oneOf("耗尽处理", onExhausted, ["stop", "fallback_all"])
   if (check) return { error: check }
   const stagesIn = b.stages ?? []
   if (!stagesIn.length) return { error: "路由规则至少要有一个阶段" }
@@ -151,7 +151,7 @@ const inSnapshot = (a: MockAccount) => a.enabled || a.paused
 /** 一个候选账号为什么跳过（空是可用），同 core.Node.skip 加冷却：暂停 → 不接这个模型 → 冷却中。 */
 function skipOf(a: MockAccount, model: string, now: number): string {
   if (a.paused) return "账号已暂停"
-  if (!acceptsModel(a, model)) return "不接这个模型"
+  if (!acceptsModel(a, model)) return "不支持该模型"
   if (a.cooldown && a.cooldown.until > now) {
     const d = new Date(a.cooldown.until + 8 * 3600_000)
     const p = (n: number) => String(n).padStart(2, "0")
@@ -209,7 +209,7 @@ export function simulate(b: C.RoutingInput): { status: number; body: C.RoutingSi
   if (rule) {
     rule.stages.forEach((s, i) => s.targets.forEach((x) => {
       const own = nodes.filter((a) => (x.type === "account" ? a.id === x.target_id : a.platform === x.target_id))
-      if (!own.length) warnings.push(`第 ${i + 1} 阶段的 ${x.target_id} 没有可加入的账号`)
+      if (!own.length) warnings.push(`路由阶段 ${i + 1} 的目标 ${x.target_id} 当前没有可用账号`)
       for (const a of own) if (!where.has(a.id)) where.set(a.id, { stage: i, target: x })
     }))
     if (rule.on_exhausted === "fallback_all") for (const a of nodes) if (!where.has(a.id)) where.set(a.id, { stage: rule.stages.length, target: null })
@@ -226,7 +226,7 @@ export function simulate(b: C.RoutingInput): { status: number; body: C.RoutingSi
       c.reason = `并发已满（${a.inUse}/${limit}）`
     }
     const up = upstreamModelOf(a, model)
-    if (up !== model && skip !== "不接这个模型") c.upstream_model = up
+    if (up !== model && skip !== "不支持该模型") c.upstream_model = up
     return c
   }).sort((a, z) => a.stage - z.stage || targetOrder(a) - targetOrder(z) || a.account.localeCompare(z.account))
 
@@ -243,7 +243,7 @@ export function simulate(b: C.RoutingInput): { status: number; body: C.RoutingSi
   }
   if (next) {
     const first = candidates.find((c) => c.account === next && c.reason.startsWith("并发已满"))
-    if (first) warnings.push(`首选账号 ${next} 并发已满，实际请求会等待或换号`)
+    if (first) warnings.push(`首个尝试账号 ${next} 并发已满，实际请求将等待或切换其他账号`)
   }
   return {
     status: 200,

@@ -125,7 +125,13 @@ var _ cred.Fetcher = (*core.Fetcher)(nil)
 func newExecutor(current func() *config.Config, find func(id string) (account.Account, bool), p *platformInfo, id string,
 	ps config.PlatformSettings, st store.Store, o Options,
 	usage func([]store.Usage)) (cred.Executor, error) {
-	base := ps.BaseURL
+	var base string
+	if len(p.formats) == 1 {
+		base = ps.BaseURLFor(string(p.formats[0]))
+	}
+	if base == "" {
+		base = ps.BaseURL
+	}
 	if base == "" {
 		base = p.baseURL("")
 	}

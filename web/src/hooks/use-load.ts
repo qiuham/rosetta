@@ -8,6 +8,8 @@ export type Loaded<T> = {
   error: string
   loading: boolean
   reload: () => void
+  /** 写操作拿到新数据后直接替换，不用再发一次 GET。 */
+  update: (value: T) => void
 }
 
 /**
@@ -39,7 +41,11 @@ export function useLoad<T>(load: () => Promise<T>): Loaded<T> {
     setLoading(true)
     setTick((n) => n + 1)
   }, [])
-  return { data, error, loading, reload }
+  const update = React.useCallback((value: T) => {
+    setData(value)
+    setError("")
+  }, [])
+  return { data, error, loading, reload, update }
 }
 
 /** 把一个会抛 AuthError 的操作包一下：AuthError 回登录页，别的错误照常抛给调用方。 */

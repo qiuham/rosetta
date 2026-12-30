@@ -29,7 +29,7 @@ func (g *Gateway) SimulateRouting(ctx context.Context, input admin.RoutingInput)
 		for i, stage := range r.Stages {
 			for j, target := range stage.Targets {
 				if len(plan.Route.Stages[i].Targets[j].Nodes) == 0 {
-					out.Warnings = append(out.Warnings, fmt.Sprintf("第 %d 阶段的 %s 没有可加入的账号", i+1, target.TargetID))
+					out.Warnings = append(out.Warnings, fmt.Sprintf("路由阶段 %d 的目标 %s 当前没有可用账号", i+1, target.TargetID))
 				}
 			}
 		}
@@ -46,7 +46,7 @@ func (g *Gateway) SimulateRouting(ctx context.Context, input admin.RoutingInput)
 			case core.SkipPaused:
 				item.Reason = "账号已暂停"
 			case core.SkipKey:
-				item.Reason = "不接这个模型"
+				item.Reason = "不支持该模型"
 			case core.SkipNeed:
 				item.Reason = "不支持这个操作"
 			case core.SkipEjected:
@@ -56,7 +56,7 @@ func (g *Gateway) SimulateRouting(ctx context.Context, input admin.RoutingInput)
 				if used := g.slots.inUse(slotKey{c.Node, c.Gen}); limit > 0 && used >= limit {
 					item.Reason = fmt.Sprintf("并发已满（%d/%d）", used, limit)
 					if c.Node == out.Next {
-						out.Warnings = append(out.Warnings, "首选账号 "+c.Node+" 并发已满，实际请求会等待或换号")
+						out.Warnings = append(out.Warnings, "首个尝试账号 "+c.Node+" 并发已满，实际请求将等待或切换其他账号")
 					}
 				} else {
 					item.Available = true

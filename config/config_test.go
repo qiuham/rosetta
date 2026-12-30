@@ -208,6 +208,11 @@ func TestPlatformSettings(t *testing.T) {
 		c.Platforms["openai"].CountTokens != "local" {
 		t.Fatalf("只写宿主的键时没有选项：%v", err)
 	}
+	if c, err = compile(t, "platforms:\n  openai:\n    base_url_claude: https://c.test\n    base_url_chat: https://h.test\n    base_url_responses: https://r.test\n    base_url_antigravity: https://a.test\n"); err != nil ||
+		c.Platforms["openai"].BaseURLFor("claude") != "https://c.test" || c.Platforms["openai"].BaseURLFor("chat") != "https://h.test" ||
+		c.Platforms["openai"].BaseURLFor("responses") != "https://r.test" || c.Platforms["openai"].BaseURLFor("antigravity") != "https://a.test" || c.Platforms["openai"].BaseURLFor("claude") != c.Platforms["openai"].BaseURLClaude {
+		t.Fatalf("按格式地址解析不对：%v %+v", err, c)
+	}
 	if _, err = compile(t, "platforms:\n  openai:\n    base_url: [a]\n"); err == nil || !strings.Contains(err.Error(), "第 3 行：platforms 里的 base_url 要写字符串") {
 		t.Fatalf("宿主的键写错类型：%v", err)
 	}

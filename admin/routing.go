@@ -246,11 +246,11 @@ func (b routingRuleBody) rule() (*store.RoutingRule, error) {
 			x := store.RoutingTarget{Type: t.Type, TargetID: strings.TrimSpace(t.TargetID), Weight: 1}
 			if t.Weight != nil {
 				if x.Weight = *t.Weight; x.Weight <= 0 {
-					return nil, fmt.Errorf("第 %d 阶段：目标 %s 的权重要是正整数，不能是 %d", i+1, x.TargetID, x.Weight)
+					return nil, fmt.Errorf("路由阶段 %d：路由目标 %s 的权重须为正整数，不能是 %d", i+1, x.TargetID, x.Weight)
 				}
 			}
 			if slices.ContainsFunc(st.Targets, func(y store.RoutingTarget) bool { return y.Type == x.Type && y.TargetID == x.TargetID }) {
-				return nil, fmt.Errorf("第 %d 阶段：目标 %s 重复", i+1, x.TargetID)
+				return nil, fmt.Errorf("路由阶段 %d：路由目标 %s 重复", i+1, x.TargetID)
 			}
 			st.Targets = append(st.Targets, x)
 		}

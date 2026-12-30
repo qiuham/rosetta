@@ -161,8 +161,13 @@ func formatList(fs []llm.Format) string {
 // resolved 是号 a 补上生效的地址：号写了用号的，否则平台设置的，否则平台这个格式的默认地址（转换器登记的，设计稿第零节的 3 层）。
 // 例：DeepSeek 号、格式 claude、没写地址 → https://api.deepseek.com/anthropic。
 func resolved(cfg *config.Config, a account.Account) account.Account {
+	ps := cfg.Platforms[a.Platform]
 	if a.BaseURL == "" {
-		a.BaseURL = cfg.Platforms[a.Platform].BaseURL
+		format := a.Format
+		if p, ok := platforms[a.Platform]; ok && format == "" && len(p.formats) == 1 {
+			format = string(p.formats[0])
+		}
+		a.BaseURL = cmp.Or(ps.BaseURLFor(format), ps.BaseURL)
 	}
 	if p, ok := platforms[a.Platform]; ok && a.BaseURL == "" {
 		a.BaseURL = p.baseURL(a.Format)

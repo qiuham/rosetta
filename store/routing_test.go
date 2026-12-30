@@ -11,14 +11,14 @@ func TestRoutingRuleNormalize(t *testing.T) {
 		"":         func(*RoutingRule) {},
 		"要写模型匹配模式": func(r *RoutingRule) { r.Pattern = "  " },
 		"写错了":      func(r *RoutingRule) { r.Pattern = "a[" },
-		"路由策略":     func(r *RoutingRule) { r.Strategy = "random" },
-		"改绑条件":     func(r *RoutingRule) { r.RebindOn = "x" },
-		"候选用完":     func(r *RoutingRule) { r.OnExhausted = "x" },
+		"选择策略":     func(r *RoutingRule) { r.Strategy = "random" },
+		"会话改绑":     func(r *RoutingRule) { r.RebindOn = "x" },
+		"耗尽处理":     func(r *RoutingRule) { r.OnExhausted = "x" },
 		"至少要有一个阶段": func(r *RoutingRule) { r.Stages = nil },
-		"第 2 阶段：至少要有一个目标": func(r *RoutingRule) { r.Stages = append(r.Stages, RoutingStage{}) },
-		"目标类型":  func(r *RoutingRule) { r.Stages[0].Targets[0].Type = "group" },
-		"目标要写":  func(r *RoutingRule) { r.Stages[0].Targets[0].TargetID = "" },
-		"不能是负数": func(r *RoutingRule) { r.Stages[0].Targets[0].Weight = -1 },
+		"路由阶段 2：至少要有一个路由目标": func(r *RoutingRule) { r.Stages = append(r.Stages, RoutingStage{}) },
+		"路由目标类型":            func(r *RoutingRule) { r.Stages[0].Targets[0].Type = "group" },
+		"路由目标要写":            func(r *RoutingRule) { r.Stages[0].Targets[0].TargetID = "" },
+		"不能是负数":             func(r *RoutingRule) { r.Stages[0].Targets[0].Weight = -1 },
 	} {
 		r := RoutingRule{Pattern: "m-*", Stages: []RoutingStage{{Targets: []RoutingTarget{{Type: RoutingPlatform, TargetID: "openai"}}}}}
 		edit(&r)

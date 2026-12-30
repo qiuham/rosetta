@@ -50,11 +50,44 @@ function mergeSchema(a: JSONSchema | undefined, b: JSONSchema | undefined): JSON
   return out
 }
 
-/** 平台设置把宿主的键和几个转换器的选项合成一张表单。 */
+/** 平台的每个接口格式对应一个地址设置的键（config.HostSettings 的 yaml 名）。 */
+const baseURLKey: Record<string, string> = {
+  claude: "base_url_claude",
+  chat: "base_url_chat",
+  responses: "base_url_responses",
+  antigravity: "base_url_antigravity",
+}
+
+function baseURLField(format: string) {
+  return baseURLKey[format] ?? ""
+}
+
+/** 平台设置把宿主的键和几个转换器的选项合成一张表单；地址按接口格式展开成各自的输入框。 */
 function schemaOf(d: TypeDetail): JSONSchema {
   const host = d.host_schema as JSONSchema
-  const properties: Record<string, JSONSchema> = { ...(host.properties ?? {}) }
-  const order = [...(host["x-order"] ?? [])]
+  const hostProps = host.properties ?? {}
+  const formats = d.type.kind === "platform" ? d.type.formats ?? [] : []
+  const properties: Record<string, JSONSchema> = {}
+  const order: string[] = []
+  const saved = (d.settings.value ?? {}) as Layer
+  if (d.type.kind === "platform" && typeof saved.base_url === "string" && saved.base_url !== "" && hostProps.base_url) {
+    properties.base_url = { ...hostProps.base_url, title: "旧版统一地址", description: "回退用；清空后按各格式地址生效", "x-section-order": 9 }
+    order.push("base_url")
+  }
+  for (let i = 0; i < formats.length; i++) {
+    const key = baseURLField(formats[i])
+    if (!key || !hostProps[key]) continue
+    properties[key] = { ...hostProps[key], title: `${formatLabel(formats[i])} 地址`, description: "账号未填地址时使用", "x-section-order": 10 + i }
+    order.push(key)
+  }
+  for (const key of host["x-order"] ?? []) {
+    if (key === "base_url" || key.startsWith("base_url_")) continue
+    if (hostProps[key] && key in properties) continue
+    if (hostProps[key]) {
+      properties[key] = hostProps[key]
+      order.push(key)
+    }
+  }
   let sections = host["x-sections"]
   for (const c of d.converters) {
     const s = c.schema as JSONSchema
@@ -82,15 +115,18 @@ function mergeDefaults(base: Layer, top: Layer): Layer {
   return out
 }
 
-/** 第 1 层默认值：宿主 schema 的默认值 + 各转换器默认值 + 唯一地址时的 base_url + 官方原文。 */
+/** 第 1 层默认值：宿主 schema 的默认值 + 各转换器默认值 + 各格式默认地址 + 官方原文。 */
 function defaultsOf(d: TypeDetail): Layer {
   let out: Layer = {}
   for (const [k, v] of Object.entries((d.host_schema as JSONSchema).properties ?? {})) {
     if (v.default !== undefined && v.default !== "") out[k] = v.default
   }
   for (const c of d.converters) out = mergeDefaults(out, (c.defaults ?? {}) as Layer)
-  const urls = Object.values(d.type.base_urls ?? {})
-  if (urls.length === 1) out.base_url = urls[0]
+  for (const format of d.type.formats ?? []) {
+    const key = baseURLField(format)
+    const url = d.type.base_urls?.[format]
+    if (key && url) out[key] = url
+  }
   let filled = out
   for (const c of d.converters) filled = fillOriginals(filled, c.originals as Layer | undefined)
   return filled
@@ -140,7 +176,9 @@ export function SettingsPage() {
           ))}
         </aside>
         <section className="min-w-0 max-w-4xl">
-          <TypeSettingsPanel key={`${kind}:${selected}`} kind={kind} name={selected} all={all} onSaved={types.reload} />
+          {types.loading && !types.data ? <Skeleton className="h-64 w-full" /> : selected ? (
+            <TypeSettingsPanel key={`${kind}:${selected}`} kind={kind} name={selected} all={all} onSaved={types.reload} />
+          ) : types.error ? null : <p className="py-12 text-center text-sm text-muted-foreground">暂无可配置项</p>}
         </section>
       </div>
     </>
@@ -181,29 +219,6 @@ function SettingsEditor({ kind, d, item, onSaved }: { kind: TypeKind; d: TypeDet
   const [confirm, setConfirm] = React.useState<ChangedItem[] | null>(null)
   const [leave, setLeave] = React.useState<(() => void) | null>(null)
   const [models, setModels] = React.useState(false)
-  const multiFormat = kind === "platform" && item.formats.length > 1
-  const baseUrls = React.useMemo(
-    () => (item.formats ?? []).map((f) => [f, item.base_urls?.[f]] as const).filter((pair): pair is readonly [string, string] => Boolean(pair[1])),
-    [item],
-  )
-  const formSchema = React.useMemo(() => {
-    if (!multiFormat || !schema.properties?.base_url) return schema
-    return {
-      ...schema,
-      properties: {
-        ...schema.properties,
-        base_url: {
-          ...schema.properties.base_url,
-          description: "留空按格式用默认地址；填写则统一覆盖所有格式",
-          placeholder: "留空按格式默认",
-        },
-      },
-    }
-  }, [schema, multiFormat])
-  const formExtra = React.useMemo(
-    () => (multiFormat && baseUrls.length ? { connection: <DefaultAddresses items={baseUrls} /> } : undefined),
-    [multiFormat, baseUrls],
-  )
   const changes = React.useMemo(() => changedItems(schema, defaults, saved, value), [schema, defaults, saved, value])
   const dirty = changes.length
   const settings = () => pruneLayer(schema, value, defaults)
@@ -274,7 +289,7 @@ function SettingsEditor({ kind, d, item, onSaved }: { kind: TypeKind; d: TypeDet
         ) : null}
       </div>
       <p className="mb-4 text-xs text-muted-foreground">{kind === "platform" ? "平台默认值，账号未单独设置时生效" : "保存后对新请求生效"}</p>
-      <OptionsForm key={gen} schema={formSchema} inherited={defaults} value={value} onChange={setValue} disabled={busy} extra={formExtra} />
+      <OptionsForm key={gen} schema={schema} inherited={defaults} value={value} onChange={setValue} disabled={busy} />
       {dirty ? (
         <div className="sticky bottom-4 z-20 mt-4 flex items-center justify-between gap-3 rounded-lg border bg-background/95 px-4 py-2.5 shadow-lg backdrop-blur" data-slot="save-bar">
           <span className="flex items-center gap-2 text-sm"><span className="size-1.5 rounded-full bg-amber-500" aria-hidden /><span className="font-medium tabular-nums">{dirty}</span> 项未保存</span>
@@ -305,23 +320,6 @@ function SettingsEditor({ kind, d, item, onSaved }: { kind: TypeKind; d: TypeDet
         </DialogContent>
       </Dialog>
     </>
-  )
-}
-
-/** 多格式平台的默认地址速查：地址留空时，各接口格式用这些地址。 */
-function DefaultAddresses({ items }: { items: readonly (readonly [string, string])[] }) {
-  return (
-    <div className="rounded-lg border border-dashed bg-muted/30 px-3 py-2.5 text-xs" data-slot="default-addresses">
-      <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">留空时各格式默认地址</p>
-      <div className="grid gap-1.5">
-        {items.map(([format, url]) => (
-          <div key={format} className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3">
-            <span className="w-28 shrink-0 text-muted-foreground">{formatLabel(format)}</span>
-            <code className="break-all font-mono text-[11px] text-foreground/80">{url}</code>
-          </div>
-        ))}
-      </div>
-    </div>
   )
 }
 

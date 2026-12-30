@@ -73,12 +73,33 @@ type PlatformSettings struct {
 // HostSettings 是平台设置里宿主读的键（不是转换器的选项）。jsonschema 标签给网页的设置表单（opt.Schema 生成，和转换器的选项
 // 画在同一张表单里）。
 type HostSettings struct {
-	// BaseURL 是号没写地址时用的地址；不写用平台的默认地址（测试指向假服务）。
+	// BaseURL 是旧的统一地址：多格式平台现在按格式分别写 base_url_<格式>；没写格式地址时仍回退到这里。
 	BaseURL string `yaml:"base_url" jsonschema:"title=地址,description=账号未填地址时使用,section=connection,order=10"`
+	// BaseURLClaude、BaseURLChat、BaseURLResponses、BaseURLAntigravity 是各格式的默认地址（账号没写地址时用；不写用平台的默认地址）。
+	BaseURLClaude      string `yaml:"base_url_claude" jsonschema:"title=Messages 地址,description=账号未填地址时使用,section=connection,order=11"`
+	BaseURLChat        string `yaml:"base_url_chat" jsonschema:"title=Chat Completions 地址,description=账号未填地址时使用,section=connection,order=12"`
+	BaseURLResponses   string `yaml:"base_url_responses" jsonschema:"title=Responses 地址,description=账号未填地址时使用,section=connection,order=13"`
+	BaseURLAntigravity string `yaml:"base_url_antigravity" jsonschema:"title=Antigravity 地址,description=账号未填地址时使用,section=connection,order=14"`
 	// CountTokens 是 POST /v1/messages/count_tokens 怎么答：local（默认，本地估）或 upstream（转给吃 claude 格式的号）。
 	CountTokens string `yaml:"count_tokens" jsonschema:"title=Token 计数方式,enum=local:本地估算,enum=upstream:转发,section=other,order=10"`
 	// DisableCooling 为真时这个平台的号失败照常换号/重试，但不记冷却。
 	DisableCooling bool `yaml:"disable_cooling" jsonschema:"title=关闭冷却,description=失败后照常换号或重试，但不记冷却,section=error,order=30"`
+}
+
+// BaseURLFor 返回格式 format 的平台设置地址；没写是空串。
+func (p PlatformSettings) BaseURLFor(format string) string {
+	switch format {
+	case "claude":
+		return p.BaseURLClaude
+	case "chat":
+		return p.BaseURLChat
+	case "responses":
+		return p.BaseURLResponses
+	case "antigravity":
+		return p.BaseURLAntigravity
+	default:
+		return ""
+	}
 }
 
 // HostKeys 是平台设置里宿主读的键（HostSettings 的 yaml 名）；别的键都是转换器的选项。
@@ -105,6 +126,14 @@ func (p *PlatformSettings) UnmarshalYAML(n *yaml.Node) error {
 		switch k.Value {
 		case "base_url":
 			dst = &p.BaseURL
+		case "base_url_claude":
+			dst = &p.BaseURLClaude
+		case "base_url_chat":
+			dst = &p.BaseURLChat
+		case "base_url_responses":
+			dst = &p.BaseURLResponses
+		case "base_url_antigravity":
+			dst = &p.BaseURLAntigravity
 		case "count_tokens":
 			dst = &p.CountTokens
 		case "disable_cooling":

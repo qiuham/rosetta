@@ -67,12 +67,12 @@ const (
 
 // CheckRoutingStrategy、CheckRoutingRebindOn 查策略、改绑的写法；空串不认（规则里空串表示用全局默认，由调用方先判断）。
 func CheckRoutingStrategy(s string) error {
-	return oneOf("路由策略", s, RoutingFillFirst, RoutingRoundRobin, RoutingWeightedRoundRobin)
+	return oneOf("选择策略", s, RoutingFillFirst, RoutingRoundRobin, RoutingWeightedRoundRobin)
 }
 
 // CheckRoutingRebindOn 见 CheckRoutingStrategy。
 func CheckRoutingRebindOn(s string) error {
-	return oneOf("改绑条件", s, RoutingRebindAny, RoutingRebindQuota, RoutingRebindNever)
+	return oneOf("会话改绑", s, RoutingRebindAny, RoutingRebindQuota, RoutingRebindNever)
 }
 
 func oneOf(what, s string, allowed ...string) error {
@@ -107,7 +107,7 @@ func (r *RoutingRule) Normalize() error {
 	if r.OnExhausted == "" {
 		r.OnExhausted = RoutingStop
 	}
-	if err := oneOf("候选用完后的做法", r.OnExhausted, RoutingStop, RoutingFallbackAll); err != nil {
+	if err := oneOf("耗尽处理", r.OnExhausted, RoutingStop, RoutingFallbackAll); err != nil {
 		return err
 	}
 	if len(r.Stages) == 0 {
@@ -115,7 +115,7 @@ func (r *RoutingRule) Normalize() error {
 	}
 	for i := range r.Stages {
 		if err := r.Stages[i].normalize(); err != nil {
-			return fmt.Errorf("第 %d 阶段：%w", i+1, err)
+			return fmt.Errorf("路由阶段 %d：%w", i+1, err)
 		}
 	}
 	return nil
@@ -123,21 +123,21 @@ func (r *RoutingRule) Normalize() error {
 
 func (s *RoutingStage) normalize() error {
 	if len(s.Targets) == 0 {
-		return errors.New("至少要有一个目标")
+		return errors.New("至少要有一个路由目标")
 	}
 	for i := range s.Targets {
 		t := &s.Targets[i]
-		if err := oneOf("目标类型", t.Type, RoutingPlatform, RoutingAccount); err != nil {
+		if err := oneOf("路由目标类型", t.Type, RoutingPlatform, RoutingAccount); err != nil {
 			return err
 		}
 		if t.TargetID == "" {
-			return errors.New("目标要写平台或账号")
+			return errors.New("路由目标要写平台或账号")
 		}
 		if t.Weight < 0 {
-			return fmt.Errorf("目标 %s 的权重不能是负数：%d", t.TargetID, t.Weight)
+			return fmt.Errorf("路由目标 %s 的权重不能是负数：%d", t.TargetID, t.Weight)
 		}
 		if int64(t.Weight) > math.MaxUint32 {
-			return fmt.Errorf("目标 %s 的权重超过上限 %d", t.TargetID, uint64(math.MaxUint32))
+			return fmt.Errorf("路由目标 %s 的权重超过上限 %d", t.TargetID, uint64(math.MaxUint32))
 		}
 		if t.Weight == 0 {
 			t.Weight = 1
