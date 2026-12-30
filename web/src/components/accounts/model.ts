@@ -105,7 +105,10 @@ export const planMatches = (a: Account, plan: string) => plan === allPlans || a.
  */
 export const listColumns = [
   { id: "platform", label: "平台" },
-  { id: "plan", label: "套餐" },
+  { id: "preset", label: "产品预设" },
+  { id: "auth", label: "认证方式" },
+  { id: "billing", label: "计费方式" },
+  { id: "plan", label: "套餐名" },
   { id: "state", label: "状态" },
   { id: "enabled", label: "调度" },
   { id: "usage", label: "用量" },

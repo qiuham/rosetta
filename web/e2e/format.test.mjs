@@ -50,7 +50,7 @@ test("windowName：额度窗口写短写法（5h、7d），单位同 formatSpan"
   assert.equal(windowName(10080), "7d")
   assert.equal(windowName(60), "1h")
   assert.equal(windowName(1440), "1d")
-  assert.equal(windowName(43200), "月度")
+  assert.equal(windowName(43200), "1m")
   assert.equal(windowName(90), "1h30m")
 })
 

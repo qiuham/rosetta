@@ -73,11 +73,11 @@ export function HarnessTag({ harness, className }: { harness: string | undefined
 /**
  * 认证方式的标签：图标加“OAuth”或“API Key”，样子同平台标签（PlatformTag）；照 sub2api 账号列表的类型标签（图标加文字）。
  */
-export function AuthTag({ auth }: { auth?: AuthKind }) {
+export function AuthTag({ auth, className }: { auth?: AuthKind; className?: string }) {
   if (!auth) return null
   const Icon = auth === "oauth" ? ShieldCheckIcon : KeyRoundIcon
   return (
-    <Badge variant="secondary" className="h-6 gap-1.5 px-2.5 text-foreground/80" data-auth-tag={auth}>
+    <Badge variant="secondary" className={cn("h-6 gap-1.5 px-2.5 text-foreground/80", className)} data-auth-tag={auth}>
       <Icon className="size-3.5" aria-hidden />
       {auth === "oauth" ? "OAuth" : "API Key"}
     </Badge>
@@ -92,10 +92,10 @@ export function VendorDot({ platform }: { platform?: string }) {
 
 
 /** 计费方式的标签：订阅套餐 / 按量计费（和认证方式分开，不能从 auth 推）。 */
-export function BillingTag({ billing }: { billing?: BillingKind }) {
+export function BillingTag({ billing, className }: { billing?: BillingKind; className?: string }) {
   if (!billing) return null
   return (
-    <Badge variant="secondary" className="h-6 px-2.5 text-foreground/80" data-billing-tag={billing}>
+    <Badge variant="secondary" className={cn("h-6 px-2.5 text-foreground/80", className)} data-billing-tag={billing}>
       {billing === "subscription" ? "订阅套餐" : "按量计费"}
     </Badge>
   )

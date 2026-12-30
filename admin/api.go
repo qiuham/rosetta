@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 
 	"rosetta/account"
 	"rosetta/catalog"
+	"rosetta/config"
 	"rosetta/sdk/cred"
 	"rosetta/sdk/llm"
 	"rosetta/store"
@@ -111,13 +113,17 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	cfg := a.d.Loader.Current()
+	var types []TypeDoc
+	if a.d.Types != nil {
+		types = a.d.Types()
+	}
 	b := accountsBody{Accounts: []accountItem{}}
 	for _, s := range accts {
 		it := accountItem{ID: s.ID, Platform: s.Platform, Preset: s.Preset, Auth: s.Auth, Billing: s.Billing, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
 			Format: s.Format, Options: s.Options, Headers: s.Headers, Enabled: s.Enabled, CreatedAt: stamp(s.CreatedAt),
 			CredentialState: s.CredState, Email: s.Email, KeyHint: s.KeyHint, ExpiresAt: stamp(s.ExpiresAt), Usage: []usageItem{}, Models: models[s.ID].Count,
 			MaxConcurrency: s.MaxConcurrency, Paused: s.Paused(), DisableCooling: s.DisableCooling, DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),
-			ModelsError: models[s.ID].Error, Overrides: overrides(s), Credits: creditsOf(s.Credits, a.d.Now()), SubscriptionUntil: stamp(s.SubscriptionUntil),
+			ModelsError: models[s.ID].Error, Overrides: overrides(s, cfg, types), Credits: creditsOf(s.Credits, a.d.Now()), SubscriptionUntil: stamp(s.SubscriptionUntil),
 			Plan: s.Plan.Name, PlanAt: stamp(s.Plan.SeenAt), QueryAccessKeyID: s.QueryAccessKeyID, QuerySecretSaved: s.QuerySecretSaved}
 		if a.d.UsageCapability != nil {
 			it.UsageCapability, it.UsageHint = a.d.UsageCapability(s.Business(), s.QueryAccessKeyID != "" && s.QuerySecretSaved)
@@ -357,14 +363,15 @@ func parseOptions(text string) (any, error) {
 }
 
 // overrides 是号 s 自己写了、盖过上一层的项（见 accountItem.Overrides），按名字排。
-func overrides(s store.AccountStatus) []string {
+// 地址写了但和上一层（平台设置、产品预设、平台默认）一样时不算盖过。
+func overrides(s store.AccountStatus, cfg *config.Config, types []TypeDoc) []string {
 	out := []string{}
 	if m, ok := optionsMap(s.Options); ok {
 		for k := range m {
 			out = append(out, k)
 		}
 	}
-	if s.BaseURL != "" {
+	if s.BaseURL != "" && strings.TrimRight(s.BaseURL, "/") != inheritedBaseURL(s, cfg, types) {
 		out = append(out, "base_url")
 	}
 	if len(s.Headers) > 0 && !slices.Contains(out, "headers") {
@@ -378,6 +385,52 @@ func overrides(s store.AccountStatus) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// inheritedBaseURL 是号 s 不写地址时上一层给的地址（平台设置 → 产品预设这类格式的默认 → 平台默认），同 app.resolved。
+func inheritedBaseURL(s store.AccountStatus, cfg *config.Config, types []TypeDoc) string {
+	ps := cfg.Platforms[s.Platform]
+	format := s.Format
+	var ti *TypeDoc
+	for i := range types {
+		if types[i].Kind == KindPlatform && types[i].Name == s.Platform {
+			ti = &types[i]
+			break
+		}
+	}
+	if ti != nil && format == "" && len(ti.Formats) == 1 {
+		format = ti.Formats[0]
+	}
+	if u := ps.BaseURLFor(format); u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	if u := ps.BaseURL; u != "" {
+		return strings.TrimRight(u, "/")
+	}
+	if ti != nil {
+		for _, pr := range ti.Presets {
+			if pr.ID != s.Preset {
+				continue
+			}
+			if u := pr.BaseURLs[format]; u != "" {
+				return strings.TrimRight(u, "/")
+			}
+			if format == "" && len(pr.BaseURLs) == 1 {
+				for _, v := range pr.BaseURLs {
+					return strings.TrimRight(v, "/")
+				}
+			}
+		}
+		if u := ti.BaseURLs[format]; u != "" {
+			return strings.TrimRight(u, "/")
+		}
+		if format == "" && len(ti.BaseURLs) == 1 {
+			for _, v := range ti.BaseURLs {
+				return strings.TrimRight(v, "/")
+			}
+		}
+	}
+	return ""
 }
 
 // optionsMap 是号的设置解出来的映射；没写、写坏了、不是映射时 ok 为假。

@@ -18,12 +18,10 @@ var (
 	DeepSeek string
 	//go:embed minimax.svg
 	MiniMax string
-	//go:embed zhipu.svg
-	Zhipu string
-	//go:embed kimi.svg
-	Kimi string
-	//go:embed kimi_dark.svg
-	KimiDark string
-	//go:embed bailian.svg
-	Bailian string
+	//go:embed zai.svg
+	Zai string
+	//go:embed moonshot.svg
+	Moonshot string
+	//go:embed alibabacloud.svg
+	AlibabaCloud string
 )

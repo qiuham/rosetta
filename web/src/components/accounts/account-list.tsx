@@ -72,8 +72,11 @@ function columns(act: CardActions, isSelected: (id: string) => boolean, all: { c
         </div>
       ),
     }),
-    col.display({ id: "platform", header: "平台", cell: ({ row }) => <div className="flex flex-wrap items-center gap-1.5"><PlatformTag platform={row.original.platform} /><PresetTag platform={row.original.platform} preset={row.original.preset} /><AuthTag auth={row.original.auth} /><BillingTag billing={row.original.billing} /></div> }),
-    col.display({ id: "plan", header: "套餐", cell: ({ row }) => row.original.plan ? <PlanTag account={row.original} /> : muted("—") }),
+    col.display({ id: "platform", header: "平台", cell: ({ row }) => <PlatformTag platform={row.original.platform} /> }),
+    col.display({ id: "preset", header: "产品预设", cell: ({ row }) => row.original.preset ? <PresetTag platform={row.original.platform} preset={row.original.preset} /> : muted("—") }),
+    col.display({ id: "auth", header: "认证方式", cell: ({ row }) => <AuthTag auth={row.original.auth} /> }),
+    col.display({ id: "billing", header: "计费方式", cell: ({ row }) => <BillingTag billing={row.original.billing} /> }),
+    col.display({ id: "plan", header: "套餐名", cell: ({ row }) => row.original.plan ? <PlanTag account={row.original} /> : muted("—") }),
     col.display({ id: "state", header: "状态", cell: ({ row }) => <AccountState account={row.original} /> }),
     col.display({ id: "enabled", header: "调度", cell: ({ row }) => <Switch checked={row.original.enabled} onCheckedChange={(v) => act.toggle(row.original, v)} aria-label={`调度 ${row.original.id}`} /> }),
     usageColumn(muted),

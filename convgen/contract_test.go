@@ -57,22 +57,19 @@ func TestClientContract(t *testing.T) {
 	}
 }
 
-// 四个 API key 平台都带了官方图标（Kimi 还要深色主题的）。
+// 四个 API key 平台都带了公司/品牌图标（彩色直接可用，不需要单独的深色版本）。
 func TestNewPlatformIcons(t *testing.T) {
 	for _, p := range []struct {
-		name       string
-		icon, dark string
+		name string
+		icon string
 	}{
-		{"minimax", minimax.Platform.Icon, minimax.Platform.IconDark},
-		{"zai", zai.Platform.Icon, zai.Platform.IconDark},
-		{"moonshot", moonshot.Platform.Icon, moonshot.Platform.IconDark},
-		{"aliyun", aliyun.Platform.Icon, aliyun.Platform.IconDark},
+		{"minimax", minimax.Platform.Icon},
+		{"zai", zai.Platform.Icon},
+		{"moonshot", moonshot.Platform.Icon},
+		{"aliyun", aliyun.Platform.Icon},
 	} {
-		if !strings.Contains(p.icon, "<svg") {
+		if !strings.Contains(p.icon, "<svg") || !strings.Contains(p.icon, "<title>") {
 			t.Errorf("%s 缺图标", p.name)
-		}
-		if p.name == "moonshot" && !strings.Contains(p.dark, "<svg") {
-			t.Error("moonshot 缺深色主题图标")
 		}
 	}
 }

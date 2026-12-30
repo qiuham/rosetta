@@ -107,8 +107,6 @@ export function AccountCard({ account: a, selected, act }: { account: Account; s
           <PlatformTag platform={a.platform} />
           <PresetTag platform={a.platform} preset={a.preset} />
           <PlanTag account={a} />
-          <AuthTag auth={a.auth} />
-          <BillingTag billing={a.billing} />
         </div>
         <CardDescription className="flex min-w-0 items-center gap-2 text-xs">
           <AccountState account={a} />
@@ -132,6 +130,8 @@ export function AccountCard({ account: a, selected, act }: { account: Account; s
         <div className="flex flex-wrap gap-1.5" data-slot="props">
           <Chip>并发 {a.max_concurrency || "不限制"}</Chip>
           <Chip>{a.proxy ? "代理" : "无代理"}</Chip>
+          <AuthTag auth={a.auth} className="h-5 px-2" />
+          <BillingTag billing={a.billing} className="h-5 px-2" />
           {changed.length ? <Chip tone="accent" title={changed.join("、")}>自定义 {changed.length} 项</Chip> : null}
         </div>
 

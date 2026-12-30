@@ -911,7 +911,7 @@ async function main() {
   await page.getByRole("button", { name: "列设置" }).click()
   const colItems = page.getByRole("menuitemcheckbox")
   const colNames = (await colItems.allInnerTexts()).map((t) => t.trim())
-  for (const want of ["平台", "套餐", "状态", "用量", "今日 Token", "缓存命中", "重置卡", "余额", "并发数", "代理", "模型数", "订阅到期", "令牌过期", "最近使用"]) {
+  for (const want of ["平台", "产品预设", "认证方式", "计费方式", "套餐名", "状态", "用量", "今日 Token", "缓存命中", "重置卡", "余额", "并发数", "代理", "模型数", "订阅到期", "令牌过期", "最近使用"]) {
     if (!colNames.includes(want)) throw new Error(`列设置里没有“${want}”：${colNames.join("、")}`)
   }
   for (const item of await colItems.all()) {

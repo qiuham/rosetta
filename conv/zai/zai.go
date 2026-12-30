@@ -37,7 +37,7 @@ const (
 )
 
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。
-var Platform = reg.Platform{Name: PlatformName, Title: "Z.ai", Order: 30, Icon: icon.Zhipu, Color: "#3859ff",
+var Platform = reg.Platform{Name: PlatformName, Title: "Z.ai", Order: 30, Icon: icon.Zai, Color: "#3859ff",
 	Presets: []reg.Preset{
 		{ID: "glm_coding_plan", Title: "GLM Coding Plan", Description: "智谱 GLM Coding Plan，使用套餐 API Key",
 			Modes:       []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingSubscription}},

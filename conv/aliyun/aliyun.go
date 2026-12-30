@@ -38,7 +38,7 @@ const (
 )
 
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。
-var Platform = reg.Platform{Name: PlatformName, Title: "阿里云", Order: 50, Icon: icon.Bailian, Color: "#1c54e3",
+var Platform = reg.Platform{Name: PlatformName, Title: "阿里云", Order: 50, Icon: icon.AlibabaCloud, Color: "#ff6a00",
 	Presets: []reg.Preset{
 		{ID: "bailian_token_plan", Title: "百炼 Token Plan", Description: "阿里云百炼 Token Plan（个人/团队），套餐 API Key；额度查询需另配阿里云 AccessKey",
 			Modes:       []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingSubscription}},
