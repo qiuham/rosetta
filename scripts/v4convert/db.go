@@ -316,7 +316,7 @@ func (c *converter) platformOf(id, plugin, old string) (string, error) {
 	return p, nil
 }
 
-// credentials 搬旧库凭据表；新表多了两个查询凭据列，旧库没有，写空串。
+// credentials 搬旧库凭据表；新表多了查询凭据列，旧库没有，用表默认值。
 func (c *converter) credentials() error {
 	const cols = `account, access_token, refresh_token, id_token, account_id, expires_at, state, updated_at, version, project_id, email, device_id, organization_uuid, organization_name, refreshed_at, refresh_error, subscription_until`
 	if err := c.exec(`INSERT INTO main.credentials (` + cols + `) SELECT ` + cols + ` FROM old.credentials`); err != nil {

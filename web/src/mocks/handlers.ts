@@ -187,12 +187,11 @@ function toAccount(a: MockAccount, now: number): C.Account {
   const presetId = s.preset ?? a.preset ?? ""
   const preset = p?.presets.find((x) => x.id === presetId)
   const billing = s.billing ?? a.billing ?? (a.auth === "oauth" ? "subscription" : "metered")
-  const qak = s.query_access_key_id ?? a.queryAccessKeyId ?? ""
-  const qskSaved = qak === "" ? false : s.query_secret_access_key !== undefined ? s.query_secret_access_key !== "" : !!a.querySecretSaved
-  const aksk = !!preset?.usage_driver?.includes("aksk")
+  const qoauth = !!a.queryOAuth
+  const oauthDriver = preset?.usage_driver === "aliyun_oauth_quota"
   const capability: C.UsageCapability = a.auth === "oauth" ? "quota" : a.platform === "deepseek" ? "balance"
-    : billing === "subscription" && preset?.usage_driver && (!aksk || (qak && qskSaved)) ? "quota" : "unsupported"
-  const hint = billing === "subscription" && aksk && !(qak && qskSaved) ? "需要配置阿里云 AccessKey ID 和 SecretAccessKey" : ""
+    : billing === "subscription" && preset?.usage_driver && (!oauthDriver || qoauth) ? "quota" : "unsupported"
+  const hint = billing === "subscription" && oauthDriver && !qoauth ? "需要阿里云 OAuth 授权" : ""
   return {
     id: a.id, note: s.note ?? "", proxy: s.proxy ?? "", base_url: s.base_url ?? "",
     format: s.format ?? a.format ?? (p?.formats.length === 1 ? p.formats[0] : ""), platform: a.platform, preset: s.preset ?? a.preset ?? "",
@@ -205,7 +204,7 @@ function toAccount(a: MockAccount, now: number): C.Account {
     subscription_until: stamp(a.subscriptionUntil ?? null),
     plan: a.plan ?? "", plan_at: a.plan ? stamp(a.fetchedAt) : null,
     usage_capability: capability, usage_hint: hint,
-    query_access_key_id: qak, query_secret_saved: qskSaved,
+    query_oauth: qoauth,
     refreshed_at: stamp(a.refreshedAt), refresh_error: a.refreshError,
     next_refresh_at: a.auth === "oauth" && (a.enabled || a.paused) && a.credentialState === "ok" && a.expiresAt
       ? stamp(a.refreshError ? now + 5 * 60_000 : a.expiresAt - 5 * 60_000) : null,
@@ -505,6 +504,25 @@ const impl: Record<EndpointKey, Impl> = {
     const i = accounts.findIndex((x) => x.id === param(c, "id"))
     if (i < 0) return fail(404, "账号不存在")
     accounts.splice(i, 1)
+    return noContent()
+  },
+  "POST /accounts/{id}/query-oauth/start": (c) => {
+    const a = accounts.find((x) => x.id === param(c, "id"))
+    if (!a) return fail(404, "账号不存在")
+    return json<C.QueryOAuthStarted>({ url: "https://signin.aliyun.com/oauth2/v1/auth?state=mock", state: "mock", expires_at: stamp(Date.now() + 10 * MIN) })
+  },
+  "POST /accounts/{id}/query-oauth/finish": async (c) => {
+    const a = accounts.find((x) => x.id === param(c, "id"))
+    if (!a) return fail(404, "账号不存在")
+    const b = await body<C.QueryOAuthFinish>(c)
+    if (!b?.callback?.includes("code=")) return fail(400, "回调 URL 缺少 code 或 state")
+    a.queryOAuth = true
+    return json<C.QueryOAuthFinished>({ account: a.id })
+  },
+  "DELETE /accounts/{id}/query-oauth": (c) => {
+    const a = accounts.find((x) => x.id === param(c, "id"))
+    if (!a) return fail(404, "账号不存在")
+    a.queryOAuth = false
     return noContent()
   },
   "POST /accounts/batch": async (c) => {

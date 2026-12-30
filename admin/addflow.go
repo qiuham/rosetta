@@ -48,14 +48,7 @@ func (a *Admin) check(w http.ResponseWriter, r *http.Request) {
 	if b.Platform != "" {
 		x := store.Account{ID: b.ID, Platform: b.Platform, Auth: b.Auth}
 		b.apply(&x)
-		var c store.Credential
-		if b.QueryAccessKeyID != nil {
-			c.QueryAccessKeyID = *b.QueryAccessKeyID
-		}
-		if b.QuerySecretAccessKey != nil {
-			c.QuerySecretAccessKey = *b.QuerySecretAccessKey
-		}
-		ps, err = a.d.CheckNew(r.Context(), x, c, b.Preset != nil)
+		ps, err = a.d.CheckNew(r.Context(), x, b.Preset != nil)
 	} else {
 		ps, err = a.d.CheckChange(r.Context(), b.ID, b.change())
 	}

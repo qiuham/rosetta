@@ -210,3 +210,23 @@
   kind: header
   text: 'Content-Type: application/json'
   why: 结构：请求体是 JSON，换成别的值请求就坏了
+- file: conv/aliyun/quota.go
+  kind: url
+  text: https://oauth.aliyun.com
+  why: 结构：百炼官方 CLI 的阿里云 OAuth 国内站 token 端点（固定，不在号设置里）
+- file: conv/aliyun/quota.go
+  kind: url
+  text: https://oauth.alibabacloud.com
+  why: 结构：百炼官方 CLI 的阿里云 OAuth 国际站 token 端点（固定）
+- file: conv/aliyun/quota.go
+  kind: url
+  text: https://signin.aliyun.com/oauth2/v1/auth
+  why: 结构：百炼官方 CLI 的阿里云 OAuth 国内站授权页（固定）
+- file: conv/aliyun/quota.go
+  kind: url
+  text: https://signin.alibabacloud.com/oauth2/v1/auth
+  why: 结构：百炼官方 CLI 的阿里云 OAuth 国际站授权页（固定）
+- file: conv/aliyun/quota.go
+  kind: duration
+  text: time.Minute
+  why: 结构：OAuth access token 提前 1 分钟刷新，避免临界过期

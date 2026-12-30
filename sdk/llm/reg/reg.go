@@ -151,7 +151,7 @@ type Preset struct {
 	Modes       []PresetMode      // 允许的 (认证方式, 计费方式) 组合；第一项是默认值
 	BaseURLs    map[string]string // 格式 → 默认地址（建号时写进账号，可覆盖）
 	KeyPrefix   string            // 可选：UI 提示用的 Key 前缀，不做硬拦截
-	UsageDriver string            // 可选：额度/余额查询驱动标识，例 "oauth_probe"、"aliyun_aksk_quota"
+	UsageDriver string            // 可选：额度/余额查询驱动标识，例 "oauth_probe"、"aliyun_oauth_quota"
 }
 
 // PresetMode 是产品预设允许的一种认证 + 计费组合。

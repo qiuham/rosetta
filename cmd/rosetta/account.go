@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -65,7 +64,7 @@ func accountCmd(args []string) error {
 // 号的设置：--note、--proxy、--base-url、--format、--options <文件或 ->（同 account add；平台、认证方式不能改）。
 // 启用时一起撤掉冷却、清掉停用原因（号被上游停用、人工确认没问题以后用）；停用时原因写“人工停用”。
 func accountSet(args []string) error {
-	o, err := parseOpts(args, nil, append(append([]string{"--enabled", "--max-concurrency"}, settingFlags...), queryFlags...))
+	o, err := parseOpts(args, nil, append([]string{"--enabled", "--max-concurrency"}, settingFlags...))
 	if err != nil {
 		return err
 	}
@@ -81,9 +80,6 @@ func accountSet(args []string) error {
 		if n, err = strconv.Atoi(v); err != nil || n < 0 {
 			return fmt.Errorf("--max-concurrency 要写不小于 0 的整数，不能写 %q", v)
 		}
-	}
-	if o.flags["--query-credentials"] == "-" && o.flags["--options"] == "-" {
-		return errors.New("--query-credentials 和 --options 不能都从标准输入读")
 	}
 	ch, err := settingsChange(o.flags, os.Stdin)
 	if err != nil {
@@ -150,9 +146,6 @@ func withStore(dir string, fn func(*config.Config, store.Store) error) error {
 // settingFlags 是 account add、account set 都能写的号的设置。
 var settingFlags = []string{"--note", "--proxy", "--base-url", "--format", "--preset", "--billing", "--options"}
 
-// queryFlags 用凭据文件/stdin 提供额度查询凭据（阿里云 AK/SK），不从命令行参数传密钥。
-var queryFlags = []string{"--query-credentials"}
-
 // settingsChange 把写了的号的设置换成 store.AccountChange。--options 是号的设置（第 3 层）的文件，YAML 或 JSON；- 从标准输入读。
 func settingsChange(flags map[string]string, stdin io.Reader) (store.AccountChange, error) {
 	var ch store.AccountChange
@@ -163,32 +156,6 @@ func settingsChange(flags map[string]string, stdin io.Reader) (store.AccountChan
 		return nil
 	}
 	ch.Note, ch.Proxy, ch.BaseURL, ch.Format, ch.Preset = str("--note"), str("--proxy"), str("--base-url"), str("--format"), str("--preset")
-	if path, ok := flags["--query-credentials"]; ok {
-		var b []byte
-		var err error
-		if path == "-" {
-			b, err = io.ReadAll(io.LimitReader(stdin, 1<<20))
-		} else {
-			b, err = os.ReadFile(path)
-		}
-		if err != nil {
-			return ch, fmt.Errorf("读查询凭据：%w", err)
-		}
-		var f struct {
-			AccessKeyID     string `json:"query_access_key_id"`
-			SecretAccessKey string `json:"query_secret_access_key"`
-		}
-		if err := json.Unmarshal(b, &f); err != nil {
-			return ch, errors.New("查询凭据不是合法的 JSON：要写 query_access_key_id 和 query_secret_access_key")
-		}
-		if (f.AccessKeyID == "") != (f.SecretAccessKey == "") {
-			return ch, errors.New("查询 AccessKey ID 和查询密钥要一起写")
-		}
-		if strings.ContainsAny(f.AccessKeyID, "\r\n") || strings.ContainsAny(f.SecretAccessKey, "\r\n") {
-			return ch, errors.New("查询凭据里不能有换行")
-		}
-		ch.QueryAccessKeyID, ch.QuerySecretAccessKey = &f.AccessKeyID, &f.SecretAccessKey
-	}
 	if v, ok := flags["--billing"]; ok {
 		b := account.Billing(v)
 		if err := llm.CheckBilling(b); err != nil {
@@ -271,7 +238,7 @@ func (a *addArgs) set(name, val string) error {
 		}
 		a.headers[k] = v
 	default:
-		if !slices.Contains(settingFlags, name) && !slices.Contains(queryFlags, name) {
+		if !slices.Contains(settingFlags, name) {
 			return fmt.Errorf("不认识的选项 %s", name)
 		}
 		if a.settings == nil {
@@ -289,9 +256,6 @@ func accountAdd(args []string) error {
 	}
 	if a.settings["--options"] == "-" && a.credentials == "-" {
 		return errors.New("--credentials 和 --options 不能都从标准输入读")
-	}
-	if a.settings["--query-credentials"] == "-" && (a.credentials == "-" || a.settings["--options"] == "-") {
-		return errors.New("--query-credentials 不能和从标准输入读的 --credentials/--options 同时用")
 	}
 	c, auth, err := readCredential(a.credentials, os.Stdin)
 	if err != nil {
@@ -314,15 +278,6 @@ func accountAdd(args []string) error {
 	return withStore(a.dir, func(cfg *config.Config, st store.Store) error {
 		if ch.Billing != nil {
 			acct.Billing = *ch.Billing
-		}
-		if ch.QueryAccessKeyID != nil {
-			c.QueryAccessKeyID = *ch.QueryAccessKeyID
-		}
-		if ch.QuerySecretAccessKey != nil {
-			c.QuerySecretAccessKey = *ch.QuerySecretAccessKey
-		}
-		if (c.QueryAccessKeyID == "") != (c.QuerySecretAccessKey == "") {
-			return errors.New("阿里云 AccessKey ID 和 SecretAccessKey 要一起配置或一起清空")
 		}
 		if err := app.AddAccount(context.Background(), st, cfg, acct, c, ch.Preset != nil); err != nil {
 			return fmt.Errorf("加账号 %s：%w", a.id, err)

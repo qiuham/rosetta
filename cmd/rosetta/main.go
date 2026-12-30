@@ -86,7 +86,6 @@ func usage() {
                                    （查官方客户端的最新版、本机装的版本，和 rosetta 照的比；不要配置目录）
   rosetta account add <配置目录> <名字> --platform <平台> --credentials <JSON 文件或 -> [--header 名字=值 ...]
                                    [--note 备注] [--proxy 代理] [--base-url 地址] [--preset 产品预设] [--billing subscription|metered]
-                                   [--query-credentials 查询凭据JSON文件或-（阿里云AK/SK，不写进命令行参数）]
                                    [--format claude|responses|chat（平台有几种格式时要写，例 deepseek）] [--options 号的设置文件（YAML 或 JSON）]
   rosetta account list <配置目录>
   rosetta account del <配置目录> <名字>

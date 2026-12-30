@@ -220,37 +220,10 @@ func checkFields(cfg *config.Config, a account.Account) []admin.Problem {
 	return ps
 }
 
-// queryCredentialError 是查询凭据校验不过（说给人听），和读库错误分开。
-type queryCredentialError struct{ msg string }
-
-func (e queryCredentialError) Error() string { return e.msg }
-
-// checkQueryCredentials 检查查询凭据（阿里云 AccessKey ID/SecretAccessKey）：要么都空、要么都有；只能给 API Key 账号配；
-// 里面不能有换行；账号的平台和预设要支持这种查询凭据（目前是阿里云百炼 Token Plan）。a 的地址要先补成生效的。
-func checkQueryCredentials(ak, sk string, a account.Account) error {
-	if ak == "" && sk == "" {
-		return nil
-	}
-	bad := func(msg string) error { return queryCredentialError{msg} }
-	if ak == "" || sk == "" {
-		return bad("阿里云 AccessKey ID 和 SecretAccessKey 要一起配置或一起清空")
-	}
-	if a.Auth != account.AuthAPIKey {
-		return bad("只有 API Key 账号能配置查询凭据")
-	}
-	if strings.ContainsAny(ak, "\r\n") || strings.ContainsAny(sk, "\r\n") {
-		return bad("查询凭据里不能有换行")
-	}
-	if !queryCredentialSupported(a) {
-		return bad("这个平台和产品预设不支持配置查询凭据（只有阿里云百炼 Token Plan 能配）")
-	}
-	return nil
-}
-
 // CheckNew 查要新加的号 a（不写库）：名字写法、名字已有，再同 checkFields。a.Auth 空串当作 oauth。
 // presetExplicit 为真表示调用方写了 preset（包括空串“不使用预设”），不再按地址自动补预设。
 // 管理网页加号对话框“当场查”用它（POST /api/accounts/check），和 AddAccount 同一套检查。
-func CheckNew(ctx context.Context, st store.Store, cfg *config.Config, a store.Account, c store.Credential, presetExplicit bool) ([]admin.Problem, error) {
+func CheckNew(ctx context.Context, st store.Store, cfg *config.Config, a store.Account, presetExplicit bool) ([]admin.Problem, error) {
 	acct := a.Business()
 	if p := normalizeAccount(&acct, !presetExplicit); len(p) > 0 {
 		return p, nil
@@ -258,9 +231,6 @@ func CheckNew(ctx context.Context, st store.Store, cfg *config.Config, a store.A
 	a.Platform, a.Preset, a.Auth, a.Billing, a.BaseURL, a.Format = acct.Platform, acct.Preset, acct.Auth, acct.Billing, acct.BaseURL, acct.Format
 	ra := resolved(cfg, acct)
 	var ps []admin.Problem
-	if err := checkQueryCredentials(c.QueryAccessKeyID, c.QuerySecretAccessKey, ra); err != nil {
-		ps = append(ps, admin.Problem{Field: "query_secret_access_key", Message: err.Error()})
-	}
 	if err := store.CheckName("名称", a.ID); err != nil {
 		ps = append(ps, admin.Problem{Field: "id", Message: err.Error()})
 	} else {
@@ -309,44 +279,14 @@ func prepareChange(ctx context.Context, st store.Store, cfg *config.Config, id s
 	return old, a, checkFields(cfg, resolved(cfg, a)), nil
 }
 
-// validateChangeQueryCredentials 校验改动后的查询凭据：和库里已有的合并后按 checkQueryCredentials 查。
-// 改预设或计费方式时也要查（换到不支持查询凭据的预设时得一起清掉）。
-func validateChangeQueryCredentials(ctx context.Context, st store.Store, cfg *config.Config, id string, ch store.AccountChange, acct account.Account) (store.AccountChange, error) {
-	cur, err := st.Credential(ctx, id)
-	if err != nil {
-		return ch, err
-	}
-	ak, sk := cur.QueryAccessKeyID, cur.QuerySecretAccessKey
-	if ch.QueryAccessKeyID != nil {
-		ak = *ch.QueryAccessKeyID
-	}
-	if ch.QuerySecretAccessKey != nil {
-		sk = *ch.QuerySecretAccessKey
-	}
-	if err := checkQueryCredentials(ak, sk, resolved(cfg, acct)); err != nil {
-		return ch, err
-	}
-	if ch.QueryAccessKeyID != nil || ch.QuerySecretAccessKey != nil {
-		ch.QueryAccessKeyID, ch.QuerySecretAccessKey = &ak, &sk
-	}
-	return ch, nil
-}
-
 // CheckChange 查对号 id 的改动 ch（不写库），同 UpdateAccount 写库前的检查。号没有时返回 store.ErrNotFound。
 func CheckChange(ctx context.Context, st store.Store, cfg *config.Config, id string, ch store.AccountChange) ([]admin.Problem, error) {
-	_, acct, ps, err := prepareChange(ctx, st, cfg, id, ch)
+	_, _, ps, err := prepareChange(ctx, st, cfg, id, ch)
 	if err != nil {
 		return nil, err
 	}
 	if len(ps) > 0 {
 		return ps, nil
-	}
-	if _, err := validateChangeQueryCredentials(ctx, st, cfg, id, ch, acct); err != nil {
-		var qe queryCredentialError
-		if errors.As(err, &qe) {
-			return []admin.Problem{{Field: "query_secret_access_key", Message: qe.msg}}, nil
-		}
-		return nil, err
 	}
 	return nil, nil
 }
@@ -364,9 +304,6 @@ func AddAccount(ctx context.Context, st store.Store, cfg *config.Config, a store
 	}
 	a.Auth, a.Billing, a.Preset, a.BaseURL = acct.Auth, acct.Billing, acct.Preset, acct.BaseURL
 	ra := resolved(cfg, acct)
-	if err := checkQueryCredentials(c.QueryAccessKeyID, c.QuerySecretAccessKey, ra); err != nil {
-		return err
-	}
 	if err := checkAccount(cfg, ra); err != nil {
 		return err
 	}
@@ -386,10 +323,6 @@ func UpdateAccount(ctx context.Context, st store.Store, cfg *config.Config, id s
 	}
 	if len(ps) > 0 {
 		return errors.New(ps[0].Message)
-	}
-	ch, err = validateChangeQueryCredentials(ctx, st, cfg, id, ch, acct)
-	if err != nil {
-		return err
 	}
 	if ch.Preset != nil {
 		p := acct.Preset

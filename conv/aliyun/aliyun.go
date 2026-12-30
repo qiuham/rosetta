@@ -40,11 +40,11 @@ const (
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。
 var Platform = reg.Platform{Name: PlatformName, Title: "阿里云", Order: 50, Icon: icon.AlibabaCloud, Color: "#ff6a00",
 	Presets: []reg.Preset{
-		{ID: "bailian_token_plan", Title: "百炼 Token Plan", Description: "阿里云百炼 Token Plan（个人/团队），套餐 API Key；额度查询需另配阿里云 AccessKey",
+		{ID: "bailian_token_plan", Title: "百炼 Token Plan", Description: "阿里云百炼 Token Plan（个人/团队），套餐 API Key；额度查询需授权阿里云 OAuth",
 			Modes:       []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingSubscription}},
 			BaseURLs:    map[string]string{"chat": chatURL, "claude": claudeURL, "responses": responsesURL},
 			KeyPrefix:   "sk-sp-",
-			UsageDriver: "aliyun_aksk_quota"},
+			UsageDriver: "aliyun_oauth_quota"},
 		{ID: "bailian_api", Title: "百炼 API", Description: "阿里云百炼按量计费（DashScope）",
 			Modes:    []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingMetered}},
 			BaseURLs: map[string]string{"chat": "https://dashscope.aliyuncs.com/compatible-mode/v1", "claude": "https://dashscope.aliyuncs.com/apps/anthropic", "responses": "https://dashscope.aliyuncs.com/compatible-mode/v1"},

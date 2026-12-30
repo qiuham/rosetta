@@ -60,8 +60,8 @@ func TestNormalizeAndResolvePreset(t *testing.T) {
 	}
 }
 
-// 显式“不使用预设”（preset 空串）不能被按地址自动补回；改计费方式时旧的额度快照要作废；查询凭据按改动后的值校验。
-func TestExplicitEmptyPresetCheckChangeAndQueryCreds(t *testing.T) {
+// 显式“不使用预设”（preset 空串）不能被按地址自动补回；改计费方式时旧的额度快照要作废。
+func TestExplicitEmptyPresetCheckChange(t *testing.T) {
 	ctx := context.Background()
 	st, err := sqlite.Open(ctx, filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
@@ -111,55 +111,5 @@ func TestExplicitEmptyPresetCheckChangeAndQueryCreds(t *testing.T) {
 	accts, _ = st.Accounts(ctx)
 	if accts[0].Preset != "bailian_api" || accts[0].Billing != account.BillingMetered {
 		t.Fatalf("换预设：%+v", accts[0])
-	}
-	// 查询凭据：新号只填一半要报出来；改号时和已有值合并后校验。
-	tp := "bailian_token_plan"
-	if err := UpdateAccount(ctx, st, cfg, "b1", store.AccountChange{Preset: &tp}); err != nil {
-		t.Fatal(err)
-	}
-	if ps, err := CheckNew(ctx, st, cfg, store.Account{ID: "b2", Platform: "aliyun", Auth: account.AuthAPIKey, Format: "claude", BaseURL: base},
-		store.Credential{AccessToken: "k2", QueryAccessKeyID: "ak"}, false); err != nil || len(ps) != 1 || ps[0].Field != "query_secret_access_key" {
-		t.Fatalf("新号只填 AK：%+v %v", ps, err)
-	}
-	ak := "ak"
-	sk := "sk"
-	// 不支持查询凭据的平台/预设不能配。
-	if ps, err := CheckNew(ctx, st, cfg, store.Account{ID: "d1", Platform: "deepseek", Auth: account.AuthAPIKey, Format: "claude"},
-		store.Credential{AccessToken: "k3", QueryAccessKeyID: ak, QuerySecretAccessKey: sk}, false); err != nil || len(ps) != 1 || ps[0].Field != "query_secret_access_key" {
-		t.Fatalf("deepseek 配查询凭据应报错：%+v %v", ps, err)
-	}
-	for _, c := range []struct{ platform, preset string }{
-		{"zai", "glm_coding_plan"}, {"moonshot", "kimi_code"}, {"minimax", "minimax_token_plan"},
-	} {
-		if ps, err := CheckNew(ctx, st, cfg, store.Account{ID: "x1", Platform: c.platform, Preset: c.preset, Auth: account.AuthAPIKey, Format: "claude"},
-			store.Credential{AccessToken: "k4", QueryAccessKeyID: ak, QuerySecretAccessKey: sk}, true); err != nil || len(ps) != 1 || ps[0].Field != "query_secret_access_key" {
-			t.Fatalf("%s 配查询凭据应报错：%+v %v", c.platform, ps, err)
-		}
-	}
-	if err := UpdateAccount(ctx, st, cfg, "b1", store.AccountChange{Preset: &api, QueryAccessKeyID: &ak, QuerySecretAccessKey: &sk}); err == nil {
-		t.Fatal("按量预设配查询凭据应报错")
-	}
-	if ps, err := CheckChange(ctx, st, cfg, "b1", store.AccountChange{QueryAccessKeyID: &ak}); err != nil || len(ps) != 1 || ps[0].Field != "query_secret_access_key" {
-		t.Fatalf("改号只填 AK：%+v %v", ps, err)
-	}
-	if err := UpdateAccount(ctx, st, cfg, "b1", store.AccountChange{QueryAccessKeyID: &ak, QuerySecretAccessKey: &sk}); err != nil {
-		t.Fatal(err)
-	}
-	// 已有 SK，只改 AK 合法；只清 AK 不合法；两个都清空后再换按量预设合法。
-	ak2 := "ak2"
-	if ps, err := CheckChange(ctx, st, cfg, "b1", store.AccountChange{QueryAccessKeyID: &ak2}); err != nil || len(ps) != 0 {
-		t.Fatalf("只改 AK 检查：%+v %v", ps, err)
-	}
-	if ps, err := CheckChange(ctx, st, cfg, "b1", store.AccountChange{QueryAccessKeyID: &empty}); err != nil || len(ps) != 1 {
-		t.Fatalf("只清 AK 应报错：%+v %v", ps, err)
-	}
-	if ps, err := CheckChange(ctx, st, cfg, "b1", store.AccountChange{Preset: &api}); err != nil || len(ps) != 1 {
-		t.Fatalf("有查询凭据时换按量预设应报错：%+v %v", ps, err)
-	}
-	if err := UpdateAccount(ctx, st, cfg, "b1", store.AccountChange{QueryAccessKeyID: &empty, QuerySecretAccessKey: &empty}); err != nil {
-		t.Fatal(err)
-	}
-	if err := UpdateAccount(ctx, st, cfg, "b1", store.AccountChange{Preset: &api}); err != nil {
-		t.Fatal(err)
 	}
 }

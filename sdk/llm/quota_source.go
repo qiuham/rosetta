@@ -16,10 +16,11 @@ const (
 	MinutesMonth    = 43200 // 月度窗口的语义占位；实际重置时间以上游 reset_at 为准
 )
 
-// QuotaCredential 是账号额外配置的额度查询凭据（与推理 key 分开；目前只有阿里云的 AccessKey）。
+// QuotaCredential 是账号额外授权的额度查询凭据（与推理 key 分开；目前只有阿里云 OAuth 会话）。
 type QuotaCredential struct {
-	AccessKeyID     string
-	SecretAccessKey string
+	OAuthRefreshToken string
+	OAuthAccessToken  string
+	OAuthExpiresAt    time.Time
 	// Configured 表示调用方只知道“配了查询凭据”但没把值读出来（算页面显示能力时用，QuotaSupport 用它就够，不查库）。
 	Configured bool
 }
@@ -37,19 +38,29 @@ type QuotaTarget struct {
 type QuotaSupport struct {
 	Supported bool   // 平台/入口本身支持查额度
 	Ready     bool   // 需要的查询凭据已配置（或不需要额外凭据）
-	Missing   string // Ready 为假时给人看缺什么，例“阿里云 AccessKey ID 和 SecretAccessKey”
+	Missing   string // Ready 为假时给人看缺什么，例“阿里云 OAuth 授权”
 }
 
 // QuotaReading 是一次成功查询得到的窗口和可选套餐名。
 type QuotaReading struct {
 	Windows []QuotaWindow
 	Plan    string
+	// Credential 是适配器刷新过的查询凭据（例 OAuth access token），调用方要写回存储；nil 表示没变。
+	Credential *QuotaCredential
 }
 
 // QuotaSource 是平台适配器实现的可选能力：查询订阅 API key 号的套餐额度。
 type QuotaSource interface {
 	QuotaSupport(t QuotaTarget) QuotaSupport
 	FetchQuota(ctx context.Context, client *http.Client, t QuotaTarget) (QuotaReading, error)
+}
+
+// QuotaOAuthSource 是支持用浏览器 OAuth 授权查询凭据的额度源（目前是阿里云百炼 Token Plan）。
+type QuotaOAuthSource interface {
+	// OAuthAuthorizeURL 返回这次授权的地址（带上 state、PKCE challenge 和回调地址）；ok 为假表示这个入口不支持。
+	OAuthAuthorizeURL(t QuotaTarget, state, challenge, redirectURI string) (string, bool)
+	// ExchangeOAuthCode 用回调里的 code 换查询凭据（OAuth refresh/access token）。
+	ExchangeOAuthCode(ctx context.Context, client *http.Client, t QuotaTarget, code, verifier, redirectURI string) (QuotaCredential, error)
 }
 
 // QuotaWindowKind 是额度窗口的语义类型，给 API 和网页展示用，不靠 43200 之类的分钟数猜。

@@ -320,12 +320,11 @@ export type Account = {
   plan: string
   /** 套餐是哪个时刻查到的；没认出过是 null。 */
   plan_at: Stamp
-  /** 这个号能查什么：quota、balance、unsupported；usage_hint 是提示（如需要配置阿里云 AK/SK）。 */
+  /** 这个号能查什么：quota、balance、unsupported；usage_hint 是提示（如需要授权阿里云 OAuth）。 */
   usage_capability: UsageCapability
   usage_hint?: string
-  /** 额外额度查询凭据的 AccessKey ID（只给人看）；query_secret_saved 表示 Secret 已保存。 */
-  query_access_key_id: string
-  query_secret_saved: boolean
+  /** 已经用阿里云 OAuth 授权了额度查询凭据（百炼 Token Plan 查额度用）。 */
+  query_oauth: boolean
   /** 上次刷新令牌的时刻（请求里、后台、手动的都算）；没刷过是 null。11-26 v2-refresh 加。 */
   refreshed_at: Stamp
   /** 上次刷新失败的原因（例“授权已撤销”“连不上刷新地址”）；成功是空串。 */
@@ -414,8 +413,6 @@ export type AccountSettings = {
   billing?: BillingKind
   options?: string
   headers?: Record<string, string>
-  query_access_key_id?: string
-  query_secret_access_key?: string
   /** 这个号同时最多几个请求；0 用配置的 limits.max_concurrency。 */
   max_concurrency?: number
   /** 这个号失败后不记冷却（账号层开关）。 */
@@ -592,6 +589,13 @@ export type OAuthStarted = { url: string; state: string; expires_at: Stamp }
  */
 export type OAuthFinish = { callback: string }
 export type OAuthFinished = { account: string; email: string; plan: string }
+
+// ───────────── 账号的阿里云 OAuth 查询凭据 ─────────────
+/** POST /api/accounts/{id}/query-oauth/start —— 管理员。回阿里云授权地址（state、PKCE 由服务端生成）。 */
+export type QueryOAuthStarted = { url: string; state: string; expires_at: Stamp }
+/** POST /api/accounts/{id}/query-oauth/finish —— 管理员。callback 是授权后浏览器地址栏的完整回调 URL。 */
+export type QueryOAuthFinish = { callback: string }
+export type QueryOAuthFinished = { account: string }
 
 // ───────────────────────────── 请求记录 ─────────────────────────────
 
@@ -914,6 +918,9 @@ export const endpoints = [
   { method: "POST", path: "/accounts/{id}/refresh", who: "管理员", status: "已实现", returns: "RefreshResult", batch: "v2-refresh" },
   { method: "POST", path: "/oauth/start", who: "管理员", status: "已实现", body: "OAuthStart", returns: "OAuthStarted", batch: "4-1" },
   { method: "POST", path: "/oauth/finish", who: "管理员", status: "已实现", body: "OAuthFinish", returns: "OAuthFinished", batch: "4-1" },
+  { method: "POST", path: "/accounts/{id}/query-oauth/start", who: "管理员", status: "已实现", returns: "QueryOAuthStarted" },
+  { method: "POST", path: "/accounts/{id}/query-oauth/finish", who: "管理员", status: "已实现", body: "QueryOAuthFinish", returns: "QueryOAuthFinished" },
+  { method: "DELETE", path: "/accounts/{id}/query-oauth", who: "管理员", status: "已实现", returns: "204" },
 
   { method: "GET", path: "/routing/rules", who: "管理员", status: "已实现", returns: "RoutingRules" },
   { method: "POST", path: "/routing/rules", who: "管理员", status: "已实现", body: "RoutingRuleInput", returns: "RoutingRules" },

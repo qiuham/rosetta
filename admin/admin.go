@@ -53,8 +53,12 @@ type Deps struct {
 	// BalanceQuery 是号的余额查询（有余额接口的 API key 号，组装根给 app 的 Gateway.BalanceQuery）；没有时 false。nil 时都没有。
 	BalanceQuery func(a account.Account) (BalanceQuery, bool)
 	// UsageCapability 是这个号能查什么：quota、balance 或 unsupported，第二项是缺什么/怎么做的提示；
-	// 第二个参数是这个号有没有配查询凭据（账号状态里读，不用回调去查库）。组装根给 Gateway.UsageCapability。
+	// 第二个参数是这个号有没有授权查询凭据（账号状态里读，不用回调去查库）。组装根给 Gateway.UsageCapability。
 	UsageCapability func(a account.Account, queryCred bool) (string, string)
+	// QueryOAuthStart / QueryOAuthFinish / QueryOAuthClear 是阿里云 OAuth 查询凭据的授权流程（bailian Token Plan 查额度用）。
+	QueryOAuthStart  func(ctx context.Context, id, state, challenge, redirectURI string) (string, error)
+	QueryOAuthFinish func(ctx context.Context, id, code, verifier, redirectURI string) error
+	QueryOAuthClear  func(ctx context.Context, id string) error
 	// UseCard 在一个号上用一张重置卡（POST /api/accounts/{id}/use-card），只发一次、不重试。组装根给 app 的 Gateway.UseCard；
 	// nil 时这个接口回 404。号没有能用的卡、不能用卡时返回包着 ErrCardUnsupported 的错误。
 	UseCard func(ctx context.Context, id string) (CardResult, error)
@@ -63,7 +67,7 @@ type Deps struct {
 	// 还给一个这次登录自己的客户端（新号还没有节点，不和别的号共用连接；走 proxy 代理，空表示不走）。组装根按执行器给；nil 时 start 回 404。
 	Login func(platform, proxy string) (cred.Login, *http.Client, error)
 	// CheckNew 查要新加的号（不写库），按项报问题（POST /api/accounts/check）。组装根给 app.CheckNew（和加号同一套检查）。
-	CheckNew func(ctx context.Context, a store.Account, c store.Credential, presetExplicit bool) ([]Problem, error)
+	CheckNew func(ctx context.Context, a store.Account, presetExplicit bool) ([]Problem, error)
 	// CheckChange 查对已有的号 id 的改动（不写库）。组装根给 app.CheckChange（和 UpdateAccount 同一套检查）。
 	CheckChange func(ctx context.Context, id string, ch store.AccountChange) ([]Problem, error)
 	// SyncAccount 马上给号 id 拉一次模型清单（POST /api/accounts/{id}/sync）。组装根给：先追上最新的快照（刚加的号
@@ -202,6 +206,9 @@ func (a *Admin) Handler() http.Handler {
 	api("PUT /api/me/password", a.changeMyPassword)
 	api("POST /api/oauth/start", a.oauthStart)
 	api("POST /api/oauth/finish", a.oauthFinish)
+	api("POST /api/accounts/{id}/query-oauth/start", a.queryOAuthStart)
+	api("POST /api/accounts/{id}/query-oauth/finish", a.queryOAuthFinish)
+	api("DELETE /api/accounts/{id}/query-oauth", a.queryOAuthClear)
 	api("GET /api/requests", a.requests)
 	api("GET /api/requests/{seq}", a.request)
 	api("GET /api/dashboard", a.dashboard)

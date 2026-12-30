@@ -296,7 +296,7 @@ func (a *Admin) checkImport(ctx context.Context, name string, it *importItem) ([
 	for range 4 { // 带过来的设置最多 6 项，每次至少去掉一项；4 次后还有问题就报
 		x := it.Acct
 		x.ID = name
-		ps, err := a.d.CheckNew(ctx, x, it.Cred, false)
+		ps, err := a.d.CheckNew(ctx, x, false)
 		if err != nil {
 			return nil, err
 		}

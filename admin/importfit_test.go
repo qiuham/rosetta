@@ -17,7 +17,7 @@ import (
 func TestImportFitsPlatform(t *testing.T) {
 	var added []store.Account
 	u := newUnit(t, unitYAML, func(d *Deps) {
-		d.CheckNew = func(context.Context, store.Account, store.Credential, bool) ([]Problem, error) { return nil, nil }
+		d.CheckNew = func(context.Context, store.Account, bool) ([]Problem, error) { return nil, nil }
 		d.AddAccount = func(_ context.Context, a store.Account, _ store.Credential, _ bool) error {
 			added = append(added, a)
 			return nil
@@ -57,7 +57,7 @@ func TestImportFitsPlatform(t *testing.T) {
 func TestAccountPlatform(t *testing.T) {
 	var checked, added string
 	u := newUnit(t, unitYAML, func(d *Deps) {
-		d.CheckNew = func(_ context.Context, a store.Account, _ store.Credential, _ bool) ([]Problem, error) {
+		d.CheckNew = func(_ context.Context, a store.Account, _ bool) ([]Problem, error) {
 			checked = "new " + a.ID + " " + a.Platform + " " + string(a.Auth)
 			return []Problem{{Field: "platform", Message: "x"}}, nil
 		}

@@ -113,7 +113,7 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 	if b.Platform != "" && a.d.CheckNew != nil { // 新号：设置和加号同一套检查，别等换完令牌才在 AddAccount 报错
 		x := store.Account{ID: b.Account, Platform: b.Platform, Auth: account.AuthOAuth}
 		b.accountSettingsBody.apply(&x)
-		ps, err := a.d.CheckNew(r.Context(), x, store.Credential{}, b.Preset != nil)
+		ps, err := a.d.CheckNew(r.Context(), x, b.Preset != nil)
 		if err != nil {
 			if isStoreError(err) {
 				a.storeError(w, "检查账号 "+b.Account, err)

@@ -163,3 +163,38 @@ func TestMigration33BillingPresetAndRename(t *testing.T) {
 		t.Errorf("登录记录平台：%q %v", oauthPlatform, err)
 	}
 }
+
+// 第 34 版：删掉旧的直接配置列，加阿里云 OAuth 查询凭据三列。
+func TestMigration34QueryOAuthColumns(t *testing.T) {
+	ctx := context.Background()
+	db, err := Open(ctx, filepath.Join(t.TempDir(), "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	rows, err := db.db.QueryContext(ctx, `PRAGMA table_info(credentials)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	cols := map[string]bool{}
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt any
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			t.Fatal(err)
+		}
+		cols[name] = true
+	}
+	for _, gone := range []string{"query_access_key_id", "query_secret_access_key"} {
+		if cols[gone] {
+			t.Errorf("旧列 %s 还在", gone)
+		}
+	}
+	for _, want := range []string{"query_oauth_refresh_token", "query_oauth_access_token", "query_oauth_expires_at"} {
+		if !cols[want] {
+			t.Errorf("缺列 %s", want)
+		}
+	}
+}

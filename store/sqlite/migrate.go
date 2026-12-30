@@ -260,6 +260,14 @@ UPDATE oauth_logins SET platform = CASE platform
 	ELSE platform END;
 
 `,
+	// 第 34 版：额度查询凭据改成阿里云 OAuth 会话（删掉旧的直接配置列）。
+	`
+ALTER TABLE credentials DROP COLUMN query_access_key_id;
+ALTER TABLE credentials DROP COLUMN query_secret_access_key;
+ALTER TABLE credentials ADD COLUMN query_oauth_refresh_token TEXT NOT NULL DEFAULT '';
+ALTER TABLE credentials ADD COLUMN query_oauth_access_token TEXT NOT NULL DEFAULT '';
+ALTER TABLE credentials ADD COLUMN query_oauth_expires_at BIGINT NOT NULL DEFAULT 0;
+`,
 }
 
 // migrate 把表结构升到最新。每个版本一个事务；事务一开始就拿写锁（_txlock=immediate），

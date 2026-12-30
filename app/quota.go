@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 	"time"
 
 	"rosetta/account"
 	"rosetta/admin"
+	"rosetta/core"
 	"rosetta/sdk/llm"
 	"rosetta/store"
 )
@@ -38,7 +41,7 @@ func (g *Gateway) UsageCapability(a account.Account, queryCred bool) (string, st
 			return "unsupported", ""
 		}
 		if !sup.Ready {
-			return "unsupported", "需要配置" + sup.Missing
+			return "unsupported", "需要" + sup.Missing
 		}
 		return "quota", ""
 	case account.BillingMetered:
@@ -61,13 +64,13 @@ func (g *Gateway) quotaSourceOf(ctx context.Context, a account.Account) (llm.Quo
 		return nil, llm.QuotaTarget{}, llm.QuotaSupport{}, fmt.Errorf("%w：账号 %s 读取凭据失败", admin.ErrProbeUnsupported, a.ID)
 	}
 	t := llm.QuotaTarget{BaseURL: a.BaseURL, Preset: a.Preset, APIKey: c.AccessToken,
-		Credential: llm.QuotaCredential{AccessKeyID: c.QueryAccessKeyID, SecretAccessKey: c.QuerySecretAccessKey}, Now: g.now()}
+		Credential: llm.QuotaCredential{OAuthRefreshToken: c.QueryOAuthRefreshToken, OAuthAccessToken: c.QueryOAuthAccessToken, OAuthExpiresAt: c.QueryOAuthExpiresAt}, Now: g.now()}
 	sup := p.Quota.QuotaSupport(t)
 	if !sup.Supported {
 		return nil, t, sup, fmt.Errorf("%w：账号 %s 这个入口不支持查询额度", admin.ErrProbeUnsupported, a.ID)
 	}
 	if !sup.Ready {
-		return nil, t, sup, fmt.Errorf("%w：账号 %s 需要配置%s", admin.ErrProbeUnsupported, a.ID, sup.Missing)
+		return nil, t, sup, fmt.Errorf("%w：账号 %s 需要%s", admin.ErrProbeUnsupported, a.ID, sup.Missing)
 	}
 	return p.Quota, t, sup, nil
 }
@@ -82,6 +85,14 @@ func (g *Gateway) probeQuota(ctx context.Context, id string) (admin.ProbeResult,
 	if !ok {
 		return admin.ProbeResult{}, fmt.Errorf("%w：账号 %s 不可用", admin.ErrProbeUnsupported, id)
 	}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	// 先拿到这个号的查询锁，再读库里的查询凭据：并发探测时后拿到锁的会读到刚写回的新 OAuth token，不重复刷新旧 refresh token。
+	unlock, ok := g.probeLock(ctx, id)
+	if !ok {
+		return admin.ProbeResult{}, fmt.Errorf("账号 %s 正在查询额度，等待超时", id)
+	}
+	defer unlock()
 	src, t, _, err := g.quotaSourceOf(ctx, info.acct)
 	if err != nil {
 		return admin.ProbeResult{}, err
@@ -90,11 +101,25 @@ func (g *Gateway) probeQuota(ctx context.Context, id string) (admin.ProbeResult,
 	if !ok {
 		return admin.ProbeResult{}, fmt.Errorf("%w：账号 %s 的节点客户端不可用", admin.ErrProbeUnsupported, id)
 	}
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
 	sent := g.now()
+	oldRefresh := t.Credential.OAuthRefreshToken
 	reading, err := src.FetchQuota(ctx, cl, t)
 	g.probed(id, sent)
+	if reading.Credential != nil {
+		// 写回刷新后的 OAuth 凭据：不受这次探测超时影响；只在库里的还是旧 refresh token 时写（别复活已解除/重新授权的）。
+		sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		saved, serr := g.Store.ReplaceQueryOAuth(sctx, id, oldRefresh, reading.Credential.OAuthRefreshToken, reading.Credential.OAuthAccessToken, reading.Credential.OAuthExpiresAt)
+		scancel()
+		switch {
+		case serr != nil:
+			g.log.Warn("保存 OAuth 查询凭据失败", "account", id, "err", serr)
+			if err == nil {
+				err = fmt.Errorf("保存 OAuth 查询凭据失败：%w", serr)
+			}
+		case !saved:
+			g.log.Info("OAuth 查询凭据已变化，未写回", "account", id)
+		}
+	}
 	probeAt := func() *string {
 		if at, ok := g.LastProbe(id); ok {
 			s := at.UTC().Format(time.RFC3339)
@@ -144,6 +169,77 @@ func windowsOf(ws []llm.QuotaWindow) []admin.ProbeWindow {
 		out = append(out, pw)
 	}
 	return out
+}
+
+// queryOAuthOf 是账号 id 的 OAuth 查询凭据授权能力（平台额度源要实现 llm.QuotaOAuthSource）。
+// 从数据库读账号（不依赖 1 秒才更新的节点快照），刚加号/刚改预设也能马上授权；不在节点快照里时备用一个网页登录客户端。
+func (g *Gateway) queryOAuthOf(ctx context.Context, id string) (llm.QuotaOAuthSource, llm.QuotaTarget, *http.Client, error) {
+	accts, err := g.Store.Accounts(ctx)
+	if err != nil {
+		return nil, llm.QuotaTarget{}, nil, err
+	}
+	i := slices.IndexFunc(accts, func(a store.Account) bool { return a.ID == id })
+	if i < 0 {
+		return nil, llm.QuotaTarget{}, nil, fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
+	}
+	a := resolved(g.Loader.Current(), accts[i].Business())
+	p, ok := platforms[a.Platform]
+	if !ok || p.Quota == nil {
+		return nil, llm.QuotaTarget{}, nil, fmt.Errorf("账号 %s 的平台不支持额度查询授权", id)
+	}
+	src, ok := p.Quota.(llm.QuotaOAuthSource)
+	if !ok {
+		return nil, llm.QuotaTarget{}, nil, fmt.Errorf("账号 %s 的额度查询不支持 OAuth 授权", id)
+	}
+	t := llm.QuotaTarget{BaseURL: a.BaseURL, Preset: a.Preset, Now: g.now()}
+	if sup := p.Quota.QuotaSupport(t); !sup.Supported {
+		return nil, llm.QuotaTarget{}, nil, fmt.Errorf("账号 %s 这个入口不支持查询额度", id)
+	}
+	if m := g.nodes.Load(); m != nil {
+		if info, ok := (*m)[id]; ok {
+			if cl, ok := g.accountClient(info.acct); ok {
+				return src, t, cl, nil
+			}
+		}
+	}
+	http1 := false
+	if e, err := converterOf(a); err == nil {
+		http1 = e.HTTP1
+	}
+	return src, t, g.loginClient(core.Endpoint{HTTP1Only: http1, Proxy: a.Proxy}), nil
+}
+
+// QueryOAuthStart 为账号 id 生成阿里云 OAuth 授权地址（state、PKCE challenge、redirectURI 由管理接口给）。
+func (g *Gateway) QueryOAuthStart(ctx context.Context, id, state, challenge, redirectURI string) (string, error) {
+	src, t, _, err := g.queryOAuthOf(ctx, id)
+	if err != nil {
+		return "", err
+	}
+	u, ok := src.OAuthAuthorizeURL(t, state, challenge, redirectURI)
+	if !ok {
+		return "", fmt.Errorf("账号 %s 这个入口不支持阿里云 OAuth 授权", id)
+	}
+	return u, nil
+}
+
+// QueryOAuthFinish 用回调 code + PKCE verifier 换阿里云 OAuth 查询凭据并保存。
+func (g *Gateway) QueryOAuthFinish(ctx context.Context, id, code, verifier, redirectURI string) error {
+	src, t, cl, err := g.queryOAuthOf(ctx, id)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	cred, err := src.ExchangeOAuthCode(ctx, cl, t, code, verifier, redirectURI)
+	if err != nil {
+		return err
+	}
+	return g.Store.SaveQueryOAuth(ctx, id, cred.OAuthRefreshToken, cred.OAuthAccessToken, cred.OAuthExpiresAt)
+}
+
+// QueryOAuthClear 清掉账号 id 的阿里云 OAuth 查询凭据。
+func (g *Gateway) QueryOAuthClear(ctx context.Context, id string) error {
+	return g.Store.SaveQueryOAuth(ctx, id, "", "", time.Time{})
 }
 
 // checkQuotas 在后台定时刷新订阅 API key 号的额度（5 分钟一轮；失败有内存里的重试间隔，不覆盖旧值）。

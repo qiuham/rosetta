@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -21,7 +20,7 @@ func TestBillingPresetUsageAndQueryCredential(t *testing.T) {
 	defer func() { _ = st.Close() }()
 	a := store.Account{ID: "gl01", Platform: "aliyun", Preset: "bailian_token_plan", Auth: account.AuthAPIKey,
 		Billing: account.BillingSubscription, Enabled: true}
-	c := store.Credential{AccessToken: "k1", State: store.StateOK, QueryAccessKeyID: "ak1", QuerySecretAccessKey: "sk1"}
+	c := store.Credential{AccessToken: "k1", State: store.StateOK, QueryOAuthRefreshToken: "rt1", QueryOAuthAccessToken: "at1", QueryOAuthExpiresAt: time.Unix(2000000000, 0)}
 	if err := st.AddAccount(ctx, a, c); err != nil {
 		t.Fatal(err)
 	}
@@ -30,14 +29,27 @@ func TestBillingPresetUsageAndQueryCredential(t *testing.T) {
 		t.Fatalf("账号读回：%+v %v", as, err)
 	}
 	got, err := st.Credential(ctx, "gl01")
-	if err != nil || got.QueryAccessKeyID != "ak1" || got.QuerySecretAccessKey != "sk1" {
-		t.Fatalf("查询凭据读回：%+v %v", got, err)
+	if err != nil || got.QueryOAuthRefreshToken != "rt1" || got.QueryOAuthAccessToken != "at1" || got.QueryOAuthExpiresAt.Unix() != 2000000000 {
+		t.Fatalf("OAuth 查询凭据读回：%+v %v", got, err)
 	}
-	if err := st.SaveQueryCredential(ctx, "gl01", "ak2", "sk2"); err != nil {
+	if err := st.SaveQueryOAuth(ctx, "gl01", "rt2", "at2", time.Unix(2000000100, 0)); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := st.Credential(ctx, "gl01"); got.QueryAccessKeyID != "ak2" || got.QuerySecretAccessKey != "sk2" {
-		t.Fatalf("改查询凭据：%+v", got)
+	if got, _ := st.Credential(ctx, "gl01"); got.QueryOAuthRefreshToken != "rt2" || got.QueryOAuthAccessToken != "at2" {
+		t.Fatalf("改 OAuth 查询凭据：%+v", got)
+	}
+	// 刷新写回要带上原 refresh token 比较（别复活已解除/重新授权的）。
+	if ok, err := st.ReplaceQueryOAuth(ctx, "gl01", "old-rt", "rt3", "at3", time.Unix(2000000200, 0)); err != nil || ok {
+		t.Fatalf("旧 refresh token 对不上不该写：%v %v", ok, err)
+	}
+	if got, _ := st.Credential(ctx, "gl01"); got.QueryOAuthRefreshToken != "rt2" {
+		t.Fatalf("不该改：%+v", got)
+	}
+	if ok, err := st.ReplaceQueryOAuth(ctx, "gl01", "rt2", "rt3", "at3", time.Unix(2000000200, 0)); err != nil || !ok {
+		t.Fatalf("对得上要写：%v %v", ok, err)
+	}
+	if got, _ := st.Credential(ctx, "gl01"); got.QueryOAuthRefreshToken != "rt3" || got.QueryOAuthAccessToken != "at3" {
+		t.Fatalf("刷新写回：%+v", got)
 	}
 	now := time.Now().Truncate(time.Millisecond)
 	us := []store.Usage{
@@ -81,8 +93,8 @@ func TestBillingPresetUsageAndQueryCredential(t *testing.T) {
 	if as[0].Preset != "bailian_api" || as[0].Billing != account.BillingMetered {
 		t.Fatalf("改计费/预设：%+v", as[0])
 	}
-	if strings.Contains(got.QuerySecretAccessKey, "sk1") == false {
-		t.Fatal("测试自身检查")
+	if got, _ := st.Credential(ctx, "gl01"); got.QueryOAuthRefreshToken != "" || got.QueryOAuthAccessToken != "" || !got.QueryOAuthExpiresAt.IsZero() {
+		t.Fatalf("换预设/计费要清 OAuth 查询凭据：%+v", got)
 	}
 }
 

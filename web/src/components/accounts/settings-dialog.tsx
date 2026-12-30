@@ -1,5 +1,5 @@
 import * as React from "react"
-import { LogInIcon, RefreshCwIcon } from "lucide-react"
+import { CopyIcon, ExternalLinkIcon, LogInIcon, RefreshCwIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { LoadError } from "@/components/states"
@@ -8,6 +8,7 @@ import { TableFrame } from "@/components/data-table"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -15,9 +16,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AccountForm } from "@/components/accounts/account-form"
 import { ChangeList, changedItems, fillOriginals, inheritedOf, pruneLayer, type JSONSchema, type Layer } from "@/components/options-form"
 import { changesOf, draftOf, type AccountDraft, type Change } from "@/components/accounts/draft"
-import { api, type Account, type AccountSettings, type Problem } from "@/api/client"
+import { api, type Account, type AccountSettings, type OAuthStarted, type Problem } from "@/api/client"
 import { converterOf, usePlatformDetail } from "@/components/accounts/platform"
-import { formatLabel, platformDoc, platformLabel } from "@/lib/vendor"
+import { formatLabel, platformDoc, platformLabel, presetNeedsQueryCredential } from "@/lib/vendor"
 import { href } from "@/lib/router"
 import { useGuard, useLoad } from "@/hooks/use-load"
 import { credentialText, formatShort, formatTime } from "@/lib/format"
@@ -32,6 +33,107 @@ export function PlatformSettingsLink({ platform, className, onLeave }: { platfor
   return (
     <Button variant="link" size="xs" className={className} nativeButton={false} onClick={onLeave}
       render={<a href={href("/settings", { kind: "platform", type: platform })} />}>平台设置</Button>
+  )
+}
+
+/** 百炼 Token Plan 的阿里云 OAuth 查询凭据授权：开始授权 → 浏览器登录 → 粘贴回调 URL → 完成；可解除授权。 */
+function QueryOAuthSection({ account: a, onSaved }: { account: Account; onSaved: () => void }) {
+  const guard = useGuard()
+  const [started, setStarted] = React.useState<OAuthStarted | null>(null)
+  const [callback, setCallback] = React.useState("")
+  const [busy, setBusy] = React.useState(false)
+  const [error, setError] = React.useState("")
+  const start = async () => {
+    setBusy(true)
+    setError("")
+    try {
+      setCallback("")
+      setStarted(await guard(() => api.queryOAuthStart(a.id)))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const finish = async () => {
+    setBusy(true)
+    setError("")
+    try {
+      await guard(() => api.queryOAuthFinish(a.id, { callback: callback.trim() }))
+      toast.success("已授权阿里云")
+      setStarted(null)
+      setCallback("")
+      onSaved()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const clear = async () => {
+    setBusy(true)
+    setError("")
+    try {
+      await guard(() => api.queryOAuthClear(a.id))
+      toast.success("已解除授权")
+      setStarted(null)
+      setCallback("")
+      onSaved()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const copy = async () => {
+    if (!started) return
+    try {
+      await navigator.clipboard.writeText(started.url)
+      toast.success("已复制")
+    } catch {
+      toast.error("复制失败")
+    }
+  }
+  return (
+    <div className="rounded-md border p-3 text-sm" data-slot="query-oauth">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="font-medium">阿里云 OAuth 授权</div>
+          <div className="text-xs text-muted-foreground">{a.query_oauth ? "已授权，可查询百炼 Token Plan 额度和套餐名" : "授权后才能查询百炼 Token Plan 额度和套餐名"}</div>
+        </div>
+        <div className="flex gap-2">
+          <Button size="sm" variant={a.query_oauth ? "outline" : "default"} disabled={busy} onClick={() => void start()}>
+            <LogInIcon data-icon="inline-start" />{a.query_oauth ? "重新授权" : "授权阿里云"}
+          </Button>
+          {a.query_oauth ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void clear()}>解除授权</Button> : null}
+        </div>
+      </div>
+      {started ? (
+        <div className="mt-3 grid gap-3">
+          <ol className="grid gap-2 text-xs">
+            <li className="grid gap-2">
+              <span><b>1.</b> 打开授权页完成阿里云登录（跳到 127.0.0.1:12345/oauth/callback 打不开是正常的）</span>
+              <div className="flex flex-wrap gap-2">
+                <Button size="xs" nativeButton={false} render={<a href={started.url} target="_blank" rel="noreferrer" />}>
+                  <ExternalLinkIcon data-icon="inline-start" />打开链接
+                </Button>
+                <Button size="xs" variant="outline" onClick={() => void copy()}><CopyIcon data-icon="inline-start" />复制链接</Button>
+              </div>
+            </li>
+            <li className="grid gap-2">
+              <span><b>2.</b> 复制浏览器地址栏里的完整回调 URL，粘贴到这里</span>
+              <Textarea className="h-16 font-mono text-xs" placeholder="http://127.0.0.1:12345/oauth/callback?code=…&state=…"
+                value={callback} onChange={(e) => setCallback(e.target.value)} />
+            </li>
+          </ol>
+          <div className="flex gap-2">
+            <Button size="sm" disabled={busy || !callback.trim()} onClick={() => void finish()}>{busy ? <Spinner data-icon="inline-start" /> : null}完成授权</Button>
+            <Button size="sm" variant="ghost" onClick={() => { setStarted(null); setCallback(""); setError("") }}>取消</Button>
+          </div>
+        </div>
+      ) : null}
+      {error ? <p className="mt-2 text-xs break-words text-destructive">{error}</p> : null}
+    </div>
   )
 }
 
@@ -136,6 +238,7 @@ function SettingsTab({ account: a, onSaved, onLeave }: { account: Account; onSav
         <dt className="text-muted-foreground">认证方式</dt><dd><AuthTag auth={a.auth} /></dd>
         <dt className="text-muted-foreground">计费方式</dt><dd><BillingTag billing={a.billing} /></dd>
       </dl>
+      {presetNeedsQueryCredential(a.platform, a.preset) ? <QueryOAuthSection account={a} onSaved={onSaved} /> : null}
       <AccountForm mode="edit" type={type} detail={detail} converter={converter} draft={draft} onDraft={(d) => { setDraft(d); setProblems([]) }}
         problems={problems} />
       {error ? <p className="text-sm break-words text-destructive">{error}</p> : null}
@@ -253,7 +356,7 @@ export function SettingsDialog({ account, tab, onTab, onOpenChange, onSaved, onR
                 <TabsTrigger value="credential">凭证</TabsTrigger>
               </TabsList></div>
               <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                <TabsContent value="basic"><SettingsTab key={`${account.id}-${account.options}-${account.proxy}-${account.disable_cooling}-${account.preset}-${account.billing}-${account.query_access_key_id}-${account.query_secret_saved}`} account={account} onSaved={onSaved} onLeave={() => onOpenChange(false)} /></TabsContent>
+                <TabsContent value="basic"><SettingsTab key={`${account.id}-${account.options}-${account.proxy}-${account.disable_cooling}-${account.preset}-${account.billing}`} account={account} onSaved={onSaved} onLeave={() => onOpenChange(false)} /></TabsContent>
                 <TabsContent value="models"><ModelsTab account={account} /></TabsContent>
                 <TabsContent value="credential"><CredentialTab account={account} onRelogin={() => onRelogin(account)} /></TabsContent>
               </div>

@@ -335,17 +335,6 @@ func (p *platformInfo) presetsAuths() []account.Auth {
 	return out
 }
 
-// queryCredentialSupported 是号 a（地址已补好）的平台和产品预设是否需要额外配置额度查询凭据：
-// 用空凭据问 QuotaSupport，支持但还没就绪的才需要（目前是阿里云百炼 Token Plan；别家订阅用推理 API Key，不缓存 AK/SK）。
-func queryCredentialSupported(a account.Account) bool {
-	p, ok := platforms[a.Platform]
-	if !ok || p.Quota == nil {
-		return false
-	}
-	sup := p.Quota.QuotaSupport(llm.QuotaTarget{BaseURL: a.BaseURL, Preset: a.Preset})
-	return sup.Supported && !sup.Ready
-}
-
 // resolved 是号 a 补上生效的地址：号写了用号的，否则平台设置的，否则平台这个格式的默认地址（转换器登记的，设计稿第零节的 3 层）。
 // 例：DeepSeek 号、格式 claude、没写地址 → https://api.deepseek.com/anthropic。
 func resolved(cfg *config.Config, a account.Account) account.Account {

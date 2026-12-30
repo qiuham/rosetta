@@ -58,13 +58,12 @@ type accountItem struct {
 	// Plan 是订阅套餐的显示名（平台认出的，例 Max 20x、Pro 5x、Ultra）；没认出过是空串。PlanAt 是哪个时刻看到的。
 	Plan   string  `json:"plan"`
 	PlanAt *string `json:"plan_at"`
-	// UsageCapability 是这个号能查什么：quota、balance、unsupported；UsageHint 是提示（如需要配置阿里云 AK/SK）。
+	// UsageCapability 是这个号能查什么：quota、balance、unsupported；UsageHint 是提示（如需要授权阿里云 OAuth）。
 	UsageCapability string `json:"usage_capability"`
 	UsageHint       string `json:"usage_hint,omitempty"`
-	// QueryAccessKeyID 是额外额度查询凭据的 AccessKey ID（只给人看）；QuerySecretSaved 表示 Secret 已保存。
-	QueryAccessKeyID string `json:"query_access_key_id"`
-	QuerySecretSaved bool   `json:"query_secret_saved"`
-	Models           int    `json:"models"` // 模型清单里几个模型；没同步过是 0
+	// QueryOAuth 表示已经用阿里云 OAuth 授权了额度查询凭据（百炼 Token Plan 查额度用）。
+	QueryOAuth bool `json:"query_oauth"`
+	Models     int  `json:"models"` // 模型清单里几个模型；没同步过是 0
 	// MaxConcurrency 是这个号同时最多几个请求：号自己写了用号的，否则是配置的 limits.max_concurrency；0 表示不限。
 	MaxConcurrency int `json:"max_concurrency"`
 	// DisabledReason 是上游停用这个号的原因（例“disable: TOS_VIOLATION”）；启用着、暂停着时为空。
@@ -124,9 +123,9 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 			CredentialState: s.CredState, Email: s.Email, KeyHint: s.KeyHint, ExpiresAt: stamp(s.ExpiresAt), Usage: []usageItem{}, Models: models[s.ID].Count,
 			MaxConcurrency: s.MaxConcurrency, Paused: s.Paused(), DisableCooling: s.DisableCooling, DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),
 			ModelsError: models[s.ID].Error, Overrides: overrides(s, cfg, types), Credits: creditsOf(s.Credits, a.d.Now()), SubscriptionUntil: stamp(s.SubscriptionUntil),
-			Plan: displayPlan(s, types), PlanAt: stamp(s.Plan.SeenAt), QueryAccessKeyID: s.QueryAccessKeyID, QuerySecretSaved: s.QuerySecretSaved}
+			Plan: displayPlan(s, types), PlanAt: stamp(s.Plan.SeenAt), QueryOAuth: s.QueryOAuth}
 		if a.d.UsageCapability != nil {
-			it.UsageCapability, it.UsageHint = a.d.UsageCapability(s.Business(), s.QueryAccessKeyID != "" && s.QuerySecretSaved)
+			it.UsageCapability, it.UsageHint = a.d.UsageCapability(s.Business(), s.QueryOAuth)
 		}
 		if it.Paused {
 			it.DisabledReason = ""
@@ -174,9 +173,6 @@ type accountSettingsBody struct {
 	Billing *account.Billing   `json:"billing"`
 	Options *string            `json:"options"` // 号的设置（第 3 层），YAML 或 JSON 文本
 	Headers *map[string]string `json:"headers"`
-	// QueryAccessKeyID、QuerySecretAccessKey 是额度的查询凭据（目前是阿里云 AK/SK，和推理 key 分开）。
-	QueryAccessKeyID     *string `json:"query_access_key_id"`
-	QuerySecretAccessKey *string `json:"query_secret_access_key"`
 	// MaxConcurrency 是这个号同时最多几个请求；0 表示用配置的 limits.max_concurrency。不在 store.AccountChange 里（单独一列）。
 	MaxConcurrency *int  `json:"max_concurrency"`
 	DisableCooling *bool `json:"disable_cooling"`
@@ -185,8 +181,7 @@ type accountSettingsBody struct {
 // change 是 store.AccountChange 的样子。
 func (b accountSettingsBody) change() store.AccountChange {
 	return store.AccountChange{Note: b.Note, Proxy: b.Proxy, BaseURL: b.BaseURL, Format: b.Format, Preset: b.Preset,
-		Billing: b.Billing, QueryAccessKeyID: b.QueryAccessKeyID, QuerySecretAccessKey: b.QuerySecretAccessKey,
-		Options: b.Options, Headers: b.Headers, DisableCooling: b.DisableCooling}
+		Billing: b.Billing, Options: b.Options, Headers: b.Headers, DisableCooling: b.DisableCooling}
 }
 
 // apply 把写了的设置写进要新加的号 x。
@@ -243,16 +238,6 @@ func (a *Admin) addAccount(w http.ResponseWriter, r *http.Request) {
 	}
 	x := store.Account{ID: b.ID, Platform: b.Platform, Auth: auth}
 	b.apply(&x)
-	if b.QueryAccessKeyID != nil {
-		c.QueryAccessKeyID = *b.QueryAccessKeyID
-	}
-	if b.QuerySecretAccessKey != nil {
-		c.QuerySecretAccessKey = *b.QuerySecretAccessKey
-	}
-	if (c.QueryAccessKeyID == "") != (c.QuerySecretAccessKey == "") {
-		writeError(w, http.StatusBadRequest, "凭证有误：阿里云 AccessKey ID 和 SecretAccessKey 要一起配置或一起清空")
-		return
-	}
 	err = a.d.AddAccount(r.Context(), x, c, b.Preset != nil)
 	switch {
 	case err == nil:
@@ -285,7 +270,7 @@ type updateAccountBody struct {
 // 号的设置先和加号同一套检查（Deps.UpdateAccount），不过就一项都不改。
 func (a *Admin) updateAccount(w http.ResponseWriter, r *http.Request) {
 	var b updateAccountBody
-	if !readBody(w, r, &b, `{"enabled", "max_concurrency", "disable_cooling", "note", "proxy", "base_url", "format", "preset", "billing", "options", "headers", "query_access_key_id", "query_secret_access_key"}`) {
+	if !readBody(w, r, &b, `{"enabled", "max_concurrency", "disable_cooling", "note", "proxy", "base_url", "format", "preset", "billing", "options", "headers"}`) {
 		return
 	}
 	if b.Platform != nil || b.Auth != nil {

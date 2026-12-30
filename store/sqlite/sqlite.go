@@ -65,7 +65,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	if d.rev, err = db.PrepareContext(ctx, `SELECT n FROM revision WHERE id = 1`); err == nil {
 		d.cred, err = db.PrepareContext(ctx, `SELECT access_token, refresh_token, id_token, account_id, expires_at, state,
 	project_id, email, updated_at, version, device_id, organization_uuid, organization_name, refreshed_at, refresh_error,
-	subscription_until, query_access_key_id, query_secret_access_key FROM credentials WHERE account = ?`)
+	subscription_until, query_oauth_refresh_token, query_oauth_access_token, query_oauth_expires_at FROM credentials WHERE account = ?`)
 	}
 	if err != nil {
 		_ = d.Close()
@@ -246,10 +246,10 @@ func orNow(t time.Time) time.Time {
 func insertCredential(ctx context.Context, tx *sql.Tx, account string, c store.Credential) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO credentials
 	(account, access_token, refresh_token, id_token, account_id, expires_at, state, project_id, email, updated_at, device_id,
-	organization_uuid, organization_name, subscription_until, query_access_key_id, query_secret_access_key)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	organization_uuid, organization_name, subscription_until, query_oauth_refresh_token, query_oauth_access_token, query_oauth_expires_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		account, c.AccessToken, c.RefreshToken, c.IDToken, c.AccountID, millis(c.ExpiresAt), c.State, c.ProjectID, c.Email, nowMillis(), c.DeviceID,
-		c.OrganizationUUID, c.OrganizationName, millis(c.SubscriptionUntil), c.QueryAccessKeyID, c.QuerySecretAccessKey)
+		c.OrganizationUUID, c.OrganizationName, millis(c.SubscriptionUntil), c.QueryOAuthRefreshToken, c.QueryOAuthAccessToken, millis(c.QueryOAuthExpiresAt))
 	return err
 }
 
@@ -304,14 +304,14 @@ func (d *DB) Accounts(ctx context.Context) ([]store.Account, error) {
 // Credential 见 store.Store。
 func (d *DB) Credential(ctx context.Context, account string) (store.Credential, error) {
 	var c store.Credential
-	var exp, upd, refreshed, sub int64
+	var exp, upd, refreshed, sub, qexp int64
 	err := d.cred.QueryRowContext(ctx, account).Scan(&c.AccessToken, &c.RefreshToken, &c.IDToken, &c.AccountID, &exp, &c.State,
 		&c.ProjectID, &c.Email, &upd, &c.Version, &c.DeviceID, &c.OrganizationUUID, &c.OrganizationName, &refreshed, &c.Refreshed.Error, &sub,
-		&c.QueryAccessKeyID, &c.QuerySecretAccessKey)
+		&c.QueryOAuthRefreshToken, &c.QueryOAuthAccessToken, &qexp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, fmt.Errorf("账号 %s 的凭据：%w", account, store.ErrNotFound)
 	}
-	c.ExpiresAt, c.UpdatedAt, c.Refreshed.At, c.SubscriptionUntil = fromMillis(exp), fromMillis(upd), fromMillis(refreshed), fromMillis(sub)
+	c.ExpiresAt, c.UpdatedAt, c.Refreshed.At, c.SubscriptionUntil, c.QueryOAuthExpiresAt = fromMillis(exp), fromMillis(upd), fromMillis(refreshed), fromMillis(sub), fromMillis(qexp)
 	return c, err
 }
 
@@ -474,17 +474,6 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 	if err != nil {
 		return err
 	}
-	if ch.QueryAccessKeyID != nil || ch.QuerySecretAccessKey != nil {
-		_, err = tx.ExecContext(ctx, `UPDATE credentials SET
-			query_access_key_id = CASE WHEN ? THEN ? ELSE query_access_key_id END,
-			query_secret_access_key = CASE WHEN ? THEN ? ELSE query_secret_access_key END,
-			updated_at = ?
-			WHERE account = ?`,
-			ch.QueryAccessKeyID != nil, strOr(ch.QueryAccessKeyID), ch.QuerySecretAccessKey != nil, strOr(ch.QuerySecretAccessKey), nowMillis(), id)
-		if err != nil {
-			return err
-		}
-	}
 	if snapshots {
 		newBilling, newPreset := oldBilling, oldPreset
 		if ch.Billing != nil {
@@ -500,16 +489,12 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 			if _, err := tx.ExecContext(ctx, `DELETE FROM plans WHERE account = ?`, id); err != nil {
 				return err
 			}
+			if _, err := tx.ExecContext(ctx, `UPDATE credentials SET query_oauth_refresh_token = '', query_oauth_access_token = '', query_oauth_expires_at = 0, updated_at = ? WHERE account = ?`, nowMillis(), id); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
-}
-
-func strOr(p *string) string {
-	if p == nil {
-		return ""
-	}
-	return *p
 }
 
 // SetAccountMaxConcurrency 见 store.Store。
@@ -577,16 +562,27 @@ func (d *DB) updateCredential(ctx context.Context, account, query string, args .
 	})
 }
 
-// SaveQueryCredential 见 store.Store。
-func (d *DB) SaveQueryCredential(ctx context.Context, account, accessKeyID, secretAccessKey string) error {
-	return d.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE credentials SET query_access_key_id = ?, query_secret_access_key = ?, updated_at = ? WHERE account = ?`,
-			accessKeyID, secretAccessKey, nowMillis(), account)
-		if err = mustAffect(res, err); err != nil {
-			return fmt.Errorf("账号 %s 的凭据：%w", account, err)
-		}
-		return bump(ctx, tx)
-	})
+// SaveQueryOAuth 见 store.Store。
+func (d *DB) SaveQueryOAuth(ctx context.Context, account, refreshToken, accessToken string, expiresAt time.Time) error {
+	res, err := d.db.ExecContext(ctx, `UPDATE credentials SET query_oauth_refresh_token = ?, query_oauth_access_token = ?,
+	query_oauth_expires_at = ?, updated_at = ? WHERE account = ?`,
+		refreshToken, accessToken, millis(expiresAt), nowMillis(), account)
+	if err = mustAffect(res, err); err != nil {
+		return fmt.Errorf("账号 %s 的凭据：%w", account, err)
+	}
+	return nil
+}
+
+// ReplaceQueryOAuth 见 store.Store。
+func (d *DB) ReplaceQueryOAuth(ctx context.Context, account, fromRefreshToken, refreshToken, accessToken string, expiresAt time.Time) (bool, error) {
+	res, err := d.db.ExecContext(ctx, `UPDATE credentials SET query_oauth_refresh_token = ?, query_oauth_access_token = ?,
+	query_oauth_expires_at = ?, updated_at = ? WHERE account = ? AND query_oauth_refresh_token = ?`,
+		refreshToken, accessToken, millis(expiresAt), nowMillis(), account, fromRefreshToken)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // AddKey 见 store.Store。

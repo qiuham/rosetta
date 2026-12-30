@@ -105,6 +105,9 @@ export const api = {
   refreshAccount: (id: string) => call<C.RefreshResult>("POST", `/accounts/${seg(id)}/refresh`),
   oauthStart: (b: C.OAuthStart) => call<C.OAuthStarted>("POST", "/oauth/start", b),
   oauthFinish: (b: C.OAuthFinish) => call<C.OAuthFinished>("POST", "/oauth/finish", b),
+  queryOAuthStart: (id: string) => call<C.QueryOAuthStarted>("POST", `/accounts/${seg(id)}/query-oauth/start`),
+  queryOAuthFinish: (id: string, b: C.QueryOAuthFinish) => call<C.QueryOAuthFinished>("POST", `/accounts/${seg(id)}/query-oauth/finish`, b),
+  queryOAuthClear: (id: string) => call<void>("DELETE", `/accounts/${seg(id)}/query-oauth`),
 
   routingRules: () => call<C.RoutingRules>("GET", "/routing/rules"),
   addRoutingRule: (b: C.RoutingRuleInput) => call<C.RoutingRules>("POST", "/routing/rules", b),

@@ -137,7 +137,7 @@ export const platformDefs: MockPlatform[] = [
   { name: "aliyun", title: "阿里云", color: "#1c54e3", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", claude: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic", responses: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" }, simulates: "",
     presets: [
-      { id: "bailian_token_plan", title: "百炼 Token Plan", description: "阿里云百炼 Token Plan（个人/团队），套餐 API Key；额度查询需另配阿里云 AccessKey", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", claude: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic", responses: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" }, key_prefix: "sk-sp-", usage_driver: "aliyun_aksk_quota" },
+      { id: "bailian_token_plan", title: "百炼 Token Plan", description: "阿里云百炼 Token Plan（个人/团队），套餐 API Key；额度查询需授权阿里云 OAuth", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", claude: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic", responses: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" }, key_prefix: "sk-sp-", usage_driver: "aliyun_oauth_quota" },
       { id: "bailian_api", title: "百炼 API", description: "阿里云百炼按量计费（DashScope）", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://dashscope.aliyuncs.com/compatible-mode/v1", claude: "https://dashscope.aliyuncs.com/apps/anthropic", responses: "https://dashscope.aliyuncs.com/compatible-mode/v1" }, key_prefix: "", usage_driver: "" },
       { id: "qianwen_token_plan", title: "千问 Token Plan", description: "千问 AI 平台 Token Plan（qianwenaiapi.com）", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", claude: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic", responses: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1" }, key_prefix: "sk-sp-", usage_driver: "" },
       { id: "qwencloud_token_plan", title: "Qwen Cloud Token Plan", description: "Qwen Cloud Token Plan（国际站）", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", claude: "https://token-plan.maas.qwencloudapi.com/apps/anthropic", responses: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1" }, key_prefix: "sk-sp-", usage_driver: "" },
@@ -167,8 +167,7 @@ export type MockAccount = {
   billing?: C.BillingKind
   usageCapability?: C.UsageCapability
   usageHint?: string
-  queryAccessKeyId?: string
-  querySecretSaved?: boolean
+  queryOAuth?: boolean
   auth: C.AuthKind
   /** 几种格式的平台（DeepSeek）的号的上游格式；别的平台为空。 */
   format: string
@@ -228,13 +227,13 @@ function account(id: string, platform: string, auth: C.AuthKind, opts: Partial<M
   const pr = p?.presets.find((x) => x.modes.some((m) => m.auth === auth))
   const mode = pr?.modes.find((m) => m.auth === auth)
   const billing: C.BillingKind = opts.billing ?? mode?.billing ?? (oauth ? "subscription" : "metered")
+  const oauthDriver = pr?.usage_driver === "aliyun_oauth_quota"
   const usageCapability: C.UsageCapability = opts.usageCapability ?? (oauth ? "quota" : platform === "deepseek" ? "balance"
-    : billing === "subscription" && pr?.usage_driver && !pr.usage_driver.includes("aksk") ? "quota"
-      : billing === "subscription" && opts.queryAccessKeyId ? "quota" : "unsupported")
-  const usageHint = opts.usageHint ?? (billing === "subscription" && pr?.usage_driver?.includes("aksk") && !opts.queryAccessKeyId ? "需要配置阿里云 AccessKey ID 和 SecretAccessKey" : "")
+    : billing === "subscription" && pr?.usage_driver && (!oauthDriver || opts.queryOAuth) ? "quota" : "unsupported")
+  const usageHint = opts.usageHint ?? (billing === "subscription" && oauthDriver && !opts.queryOAuth ? "需要阿里云 OAuth 授权" : "")
   return {
     id, platform, preset: opts.preset ?? pr?.id ?? "", billing, usageCapability, usageHint,
-    queryAccessKeyId: opts.queryAccessKeyId ?? "", querySecretSaved: opts.querySecretSaved ?? false,
+    queryOAuth: opts.queryOAuth ?? false,
     auth, format: "", enabled: true, paused: false,
     createdAt: now0 - (20 + Math.floor(rand() * 60)) * DAY,
     credentialState: "ok",

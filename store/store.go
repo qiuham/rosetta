@@ -150,8 +150,11 @@ type Store interface {
 
 	// SavePlans 记下几个账号的订阅套餐（业务包从回复里读到的）。每个账号只留一行；比已存的旧的不改；账号已删、Gen 对不上的跳过。
 	SavePlans(ctx context.Context, ps []Plan) error
-	// SaveQueryCredential 写一个账号的额外查询凭据（目前是阿里云 AccessKey ID/SecretAccessKey）；传空串清掉。账号没有时回 ErrNotFound。
-	SaveQueryCredential(ctx context.Context, account, accessKeyID, secretAccessKey string) error
+	// SaveQueryOAuth 写一个账号的阿里云 OAuth 查询凭据（refresh token、access token、过期时刻）；传空串和零值清掉。账号没有时回 ErrNotFound。
+	SaveQueryOAuth(ctx context.Context, account, refreshToken, accessToken string, expiresAt time.Time) error
+	// ReplaceQueryOAuth 只在库里存着的 refresh token 仍是 fromRefreshToken 时写回刷新后的凭据（避免在途查询复活已解除/重新授权的凭据）。
+	// 返回是否写入了；账号没有或 token 已变返回 false，不报错。
+	ReplaceQueryOAuth(ctx context.Context, account, fromRefreshToken, refreshToken, accessToken string, expiresAt time.Time) (bool, error)
 	// Plans 是全部账号存下的订阅套餐，按账号编号排序。没存过的账号不在里面。
 	Plans(ctx context.Context) ([]Plan, error)
 
@@ -217,17 +220,15 @@ func (a Account) Business() account.Account {
 
 // AccountChange 是 UpdateAccount 要改的项：nil 的不改。平台和认证方式不在这里（建号后不能改）。
 type AccountChange struct {
-	Note                 *string
-	Proxy                *string
-	BaseURL              *string
-	Format               *string
-	Preset               *string
-	Billing              *account.Billing
-	QueryAccessKeyID     *string
-	QuerySecretAccessKey *string
-	Options              *string
-	Headers              *map[string]string // 整个换；空映射表示没有
-	DisableCooling       *bool
+	Note           *string
+	Proxy          *string
+	BaseURL        *string
+	Format         *string
+	Preset         *string
+	Billing        *account.Billing
+	Options        *string
+	Headers        *map[string]string // 整个换；空映射表示没有
+	DisableCooling *bool
 }
 
 // ReasonManualDisable 是人工停用（暂停，见 Account.Paused）时写的原因。

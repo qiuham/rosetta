@@ -64,7 +64,7 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
   const billingModes = billingModesOf(type, auth, draft.preset)
   const allowedPresets = (type.presets ?? []).filter((p) => p.modes.some((m) => m.auth === auth))
   const preset = allowedPresets.find((p) => p.id === draft.preset)
-  const queryCred = presetNeedsQueryCredential(type.name, draft.preset)
+  const needsQueryOAuth = presetNeedsQueryCredential(type.name, draft.preset)
   const presetField = allowedPresets.length ? (
     <AccountField label="产品预设" htmlFor="af-preset" problem={problem("preset")} hint={preset?.description}>
       <Select value={draft.preset || "__none__"} onValueChange={(v) => {
@@ -72,11 +72,7 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
         const id = raw === "__none__" ? "" : raw
         const pr = allowedPresets.find((p) => p.id === id)
         const mode = pr?.modes.find((m) => m.auth === auth) ?? pr?.modes[0]
-        const keepQuery = presetNeedsQueryCredential(type.name, id)
-        onDraft({
-          ...draft, preset: id, billing: mode?.billing ?? (auth === "oauth" ? "subscription" : "metered"),
-          ...(keepQuery ? {} : { query_access_key_id: "", query_secret_access_key: "", query_secret_saved: false }),
-        })
+        onDraft({ ...draft, preset: id, billing: mode?.billing ?? (auth === "oauth" ? "subscription" : "metered") })
       }} items={[{ value: "__none__", label: "不使用预设" }, ...allowedPresets.map((p) => ({ value: p.id, label: p.title }))]}>
         <SelectTrigger id="af-preset" className="w-full" aria-label="产品预设"><SelectValue placeholder="请选择产品预设" /></SelectTrigger>
         <SelectContent><SelectItem value="__none__">不使用预设</SelectItem>{allowedPresets.map((p) => <SelectItem key={p.id} value={p.id}>{p.title}</SelectItem>)}</SelectContent>
@@ -92,23 +88,10 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
       </Select>
     </AccountField>
   )
-  const queryCredFields = queryCred ? (
-    <>
-      <AccountField label="阿里云 AccessKey ID" htmlFor="af-qak" problem={problem("query_access_key_id")} hint="仅用于查询百炼 Token Plan 额度，和推理 Key 分开保存">
-        <Input id="af-qak" autoComplete="off" spellCheck={false} placeholder="LTAI…" value={draft.query_access_key_id}
-          onChange={(e) => set("query_access_key_id", e.target.value)} />
-      </AccountField>
-      <AccountField label="阿里云 SecretAccessKey" htmlFor="af-qsk" problem={problem("query_secret_access_key")}
-        hint={draft.query_secret_saved ? "已保存，留空不改；填写则替换" : "仅用于查询额度"}>
-        <Input id="af-qsk" type="password" autoComplete="off" spellCheck={false} placeholder={draft.query_secret_saved ? "已保存" : "…"} value={draft.query_secret_access_key}
-          onChange={(e) => set("query_secret_access_key", e.target.value)} />
-      </AccountField>
-    </>
-  ) : null
-  const otherProblems = problems.filter((p) => !["id", "note", "proxy", "base_url", "format", "preset", "billing", "query_access_key_id", "query_secret_access_key", "max_concurrency", "headers", "options"].includes(p.field))
+  const otherProblems = problems.filter((p) => !["id", "note", "proxy", "base_url", "format", "preset", "billing", "max_concurrency", "headers", "options"].includes(p.field))
   const headersSchema = schema?.properties?.headers
   const settingProblems = ["options", "headers", "max_concurrency"].map(problem).filter(Boolean)
-  const connectionProblems = ["proxy", "base_url", "query_access_key_id", "query_secret_access_key"].map(problem).filter(Boolean)
+  const connectionProblems = ["proxy", "base_url"].map(problem).filter(Boolean)
   const expanded = edit || open || connectionProblems.length > 0
   const proxyField = (
     <AccountField label="代理" htmlFor="af-proxy" problem={problem("proxy")} hint="留空不使用代理">
@@ -196,7 +179,6 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
           {proxyField}
           {formatField}
           {baseField}
-          {queryCredFields}
           {noCoolingField}
           {settings}
         </>
@@ -210,11 +192,11 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
             <div className="grid gap-4 border-l-2 pl-4">
               {proxyField}
               {baseField}
-              {queryCredFields}
               {noCoolingField}
               {settings}
             </div>
           ) : settingProblems.length ? <p className="text-xs text-destructive">更多设置有错误</p> : null}
+          {needsQueryOAuth ? <p className="text-xs text-muted-foreground">保存后在账号设置里授权阿里云 OAuth，才能查询订阅额度</p> : null}
         </>
       )}
       {expanded && settingProblems.map((p, i) => <p key={i} className="text-xs break-words text-destructive">{p}</p>)}
