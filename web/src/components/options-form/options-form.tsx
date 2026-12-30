@@ -26,7 +26,7 @@ export type OptionsFormProps = {
   slots?: Record<string, React.ReactNode | { control: React.ReactNode; own?: unknown; reset?: () => void }>
   /** 放在某一组最前面的东西（键是组，例：号的并发数放在“连接”）。 */
   extra?: Record<string, React.ReactNode>
-  /** page：左边目录、右边设置（接入设置页）；dialog：顶上一排分组按钮（账号设置对话框）。 */
+  /** page：顶上一排吸顶目录、下面设置（接入设置页）；dialog：顶上一排分组按钮（账号设置对话框）。 */
   layout?: "page" | "dialog"
   disabled?: boolean
 }
@@ -64,7 +64,7 @@ export function OptionsForm({ schema, inherited, value, onChange, slots = {}, ex
       for (const e of es) seen.set((e.target as HTMLElement).dataset.section!, e.isIntersecting)
       const first = els.find((el) => seen.get(el.dataset.section!))
       if (first) setActive(first.dataset.section!)
-    }, { rootMargin: "-64px 0px -55% 0px" })
+    }, { rootMargin: "-104px 0px -55% 0px" })
     els.forEach((el) => obs.observe(el))
     return () => obs.disconnect()
   }, [layout, keys])
@@ -100,8 +100,8 @@ export function OptionsForm({ schema, inherited, value, onChange, slots = {}, ex
     <div className="flex min-w-0 flex-col gap-4">
       {groups.length === 0 ? <p className="py-8 text-center text-sm text-muted-foreground">{q ? "没有匹配的设置" : "暂无配置项"}</p> : null}
       {groups.map((g) => (
-        <Card key={g.key} size="sm" data-section={g.key} className="scroll-mt-16">
-          <CardHeader className="border-b"><CardTitle>{g.title}</CardTitle></CardHeader>
+        <Card key={g.key} size="sm" data-section={g.key} className="scroll-mt-32 pt-0">
+          <CardHeader className="border-b bg-muted/20 py-3"><CardTitle>{g.title}</CardTitle></CardHeader>
           <CardContent className="grid gap-5">
             {q ? null : extra[g.key]}
             {g.items.map(row)}
@@ -126,16 +126,16 @@ export function OptionsForm({ schema, inherited, value, onChange, slots = {}, ex
     )
   }
   return (
-    <div ref={box} className="grid gap-6 md:grid-cols-[12rem_minmax(0,1fr)]">
-      <aside className="flex flex-col gap-2 md:sticky md:top-16 md:self-start">
-        {search}
-        <nav aria-label="目录" className="flex flex-wrap gap-1 md:flex-col md:gap-0.5">
+    <div ref={box} className="flex min-w-0 flex-col gap-4">
+      <div className="sticky top-12 z-10 -mx-1 flex flex-wrap items-center gap-2 bg-background/90 px-1 py-2 backdrop-blur">
+        <div className="w-full sm:w-52">{search}</div>
+        <nav aria-label="目录" className="flex flex-wrap gap-1">
           {groups.map((g) => (
-            <Button key={g.key} type="button" variant={active === g.key ? "secondary" : "ghost"} size="sm" className="justify-start"
+            <Button key={g.key} type="button" variant={active === g.key ? "secondary" : "ghost"} size="xs"
               aria-current={active === g.key ? "true" : undefined} onClick={() => jump(g.key)}>{g.title}</Button>
           ))}
         </nav>
-      </aside>
+      </div>
       {body}
     </div>
   )
@@ -167,11 +167,11 @@ export function Field({ name, schema, children, htmlFor, action, onReset }: { na
   }
   return (
     <ShadField className="gap-1.5" data-option={name}>
-      <div className="flex flex-wrap items-center gap-x-2">
+      <div className="flex items-center gap-2">
         <FieldLabel htmlFor={htmlFor ?? `opt-${name}`}>{schema.title ?? name}</FieldLabel>
-        {schema.description ? <FieldDescription className="text-xs">{schema.description}</FieldDescription> : null}
         {action ? <span className="ml-auto">{action}</span> : null}
       </div>
+      {schema.description ? <FieldDescription className="text-xs">{schema.description}</FieldDescription> : null}
       {children}
     </ShadField>
   )

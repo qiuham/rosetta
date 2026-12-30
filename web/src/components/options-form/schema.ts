@@ -14,6 +14,7 @@ export type JSONSchema = {
   /** 中文名：网页上显示它，不显示英文键名。 */
   title?: string
   description?: string
+  placeholder?: string
   minimum?: number
   maximum?: number
   /** 放在哪一组（opt.Sections 的键）。结构写了就整个放进去；没写时它的字段各自按自己的组。 */

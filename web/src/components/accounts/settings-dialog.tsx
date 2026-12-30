@@ -17,7 +17,7 @@ import { ChangeList, changedItems, fillOriginals, inheritedOf, pruneLayer, type 
 import { changesOf, draftOf, type AccountDraft, type Change } from "@/components/accounts/draft"
 import { api, type Account, type AccountSettings, type Problem } from "@/api/client"
 import { converterOf, usePlatformDetail } from "@/components/accounts/platform"
-import { platformDoc, platformLabel } from "@/lib/vendor"
+import { formatLabel, platformDoc, platformLabel } from "@/lib/vendor"
 import { href } from "@/lib/router"
 import { useGuard, useLoad } from "@/hooks/use-load"
 import { credentialText, formatShort, formatTime } from "@/lib/format"
@@ -132,7 +132,7 @@ function SettingsTab({ account: a, onSaved, onLeave }: { account: Account; onSav
       <dl className="grid grid-cols-[6rem_1fr] items-center gap-x-3 gap-y-2 text-sm">
         <dt className="text-muted-foreground">平台</dt>
         <dd className="flex flex-wrap items-center gap-2"><PlatformTag platform={a.platform} /><PlatformSettingsLink platform={a.platform} onLeave={onLeave} /></dd>
-        <dt className="text-muted-foreground">认证方式</dt><dd className="flex items-center gap-2"><AuthTag auth={a.auth} />{a.format ? <span className="text-xs text-muted-foreground">{a.format}</span> : null}</dd>
+        <dt className="text-muted-foreground">认证方式</dt><dd className="flex items-center gap-2"><AuthTag auth={a.auth} />{a.format ? <span className="text-xs text-muted-foreground">{formatLabel(a.format)}</span> : null}</dd>
       </dl>
       <AccountForm mode="edit" type={type} detail={detail} converter={converter} draft={draft} onDraft={(d) => { setDraft(d); setProblems([]) }}
         problems={problems} />

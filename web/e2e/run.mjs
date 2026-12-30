@@ -685,7 +685,7 @@ async function main() {
   await page.emulateMedia({ colorScheme: "light" })
   await dsCard.click()
   await pAdd.getByRole("combobox", { name: "接口格式" }).click()
-  await page.getByRole("option", { name: "claude", exact: true }).click()
+  await page.getByRole("option", { name: "Messages", exact: true }).click()
   await pAdd.getByRole("button", { name: /^API Key/ }).click()
   await pAdd.getByRole("button", { name: /更多设置/ }).click()
   const baseBox = pAdd.getByLabel("地址")

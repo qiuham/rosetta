@@ -22,7 +22,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { api, type AuthKind, type OAuthStarted, type Problem, type TypeDetail, type TypeItem } from "@/api/client"
 import { useGuard } from "@/hooks/use-load"
 import { windowName } from "@/lib/format"
-import { allPlatforms, platformDoc } from "@/lib/vendor"
+import { allPlatforms, formatLabel, platformDoc } from "@/lib/vendor"
 import { cn } from "@/lib/utils"
 
 /** 加号的方式：网页登录、导入凭据 JSON、填 API key。 */
@@ -151,9 +151,9 @@ export function AddDialog({ open, onOpenChange, relogin, onChanged, onView }: {
               <p className="text-sm text-muted-foreground">平台：{type.title}</p>
               {type.formats.length > 1 ? (
                 <AccountField label="接口格式" required htmlFor="af-pick-format">
-                  <Select value={draft.format} onValueChange={(v) => chooseFormat(String(v ?? ""))} items={type.formats.map((f) => ({ value: f, label: f }))}>
+                  <Select value={draft.format} onValueChange={(v) => chooseFormat(String(v ?? ""))} items={type.formats.map((f) => ({ value: f, label: formatLabel(f) }))}>
                     <SelectTrigger className="w-56" aria-label="接口格式"><SelectValue placeholder="请选择" /></SelectTrigger>
-                    <SelectContent>{type.formats.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
+                    <SelectContent>{type.formats.map((f) => <SelectItem key={f} value={f}>{formatLabel(f)}</SelectItem>)}</SelectContent>
                   </Select>
                 </AccountField>
               ) : null}

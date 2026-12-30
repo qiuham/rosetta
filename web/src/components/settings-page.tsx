@@ -1,12 +1,13 @@
 import * as React from "react"
+import { RefreshCwIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { ChangeList, changedItems, fillOriginals, OptionsForm, ordered, pruneLayer, type ChangedItem, type JSONSchema, type Layer } from "@/components/options-form"
 import { PlatformIcon } from "@/components/platform-tag"
 import { LoadError } from "@/components/states"
 import { PageHeader } from "@/components/page-header"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -15,7 +16,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { api, type Converter, type TypeDetail, type TypeItem, type TypeKind } from "@/api/client"
 import { useGuard, useLoad } from "@/hooks/use-load"
 import { href, navigate, setLeaveGuard, useLocation } from "@/lib/router"
-import { setTypes, useClients } from "@/lib/vendor"
+import { formatLabel, setTypes, useClients } from "@/lib/vendor"
 import { cn } from "@/lib/utils"
 
 /** 合并两个选项 Schema：同名结构递归合，枚举/预设/顺序取并集。 */
@@ -115,26 +116,30 @@ export function SettingsPage() {
     <>
       <PageHeader title="接入设置" description="平台和客户端设置" />
       <Tabs value={kind} onValueChange={(v) => pick(v as TypeKind)}>
-        <TabsList variant="line" className="h-auto! justify-start">
-          <TabsTrigger value="platform" className="h-8 flex-none px-3">平台设置</TabsTrigger>
-          <TabsTrigger value="client" className="h-8 flex-none px-3">客户端设置</TabsTrigger>
+        <TabsList variant="line" className="h-auto! w-full justify-start rounded-none border-b bg-transparent p-0">
+          <TabsTrigger value="platform" className="h-9 flex-none px-3 group-data-horizontal/tabs:after:bottom-[-1px]">平台设置</TabsTrigger>
+          <TabsTrigger value="client" className="h-9 flex-none px-3 group-data-horizontal/tabs:after:bottom-[-1px]">客户端设置</TabsTrigger>
         </TabsList>
       </Tabs>
       {types.error ? <LoadError message={types.error} onRetry={types.reload} /> : null}
-      <div className="grid gap-6 md:grid-cols-[13rem_minmax(0,1fr)]">
-        <aside className="flex flex-col gap-1 md:sticky md:top-16 md:self-start" aria-label="类型">
+      <div className="grid gap-6 md:grid-cols-[12rem_minmax(0,1fr)] md:gap-8">
+        <aside className="flex flex-col gap-0.5 md:sticky md:top-16 md:self-start md:border-r md:border-border/60 md:pr-4" aria-label="类型">
           {types.loading && !types.data ? <Skeleton className="h-32 w-full" /> : null}
           {list.map((t) => (
             <button key={t.name} type="button" onClick={() => pick(kind, t.name)}
-              className={cn("flex items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm hover:bg-accent", t.name === selected && "bg-accent font-medium")}
+              className={cn("flex h-9 items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors",
+                t.name === selected ? "bg-accent font-medium text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground")}
               data-type-item={t.name}>
               <PlatformIcon platform={t} className="size-4" />
               <span className="min-w-0 truncate">{t.title}</span>
-              {t.kind === "platform" && t.accounts ? <span className="ml-auto text-xs text-muted-foreground tabular-nums">{t.accounts}</span> : null}
+              {t.kind === "platform" && t.accounts ? (
+                <span className={cn("ml-auto rounded-full px-1.5 py-0.5 text-[11px] leading-none tabular-nums",
+                  t.name === selected ? "bg-background/80 text-foreground" : "text-muted-foreground")}>{t.accounts}</span>
+              ) : null}
             </button>
           ))}
         </aside>
-        <section className="min-w-0">
+        <section className="min-w-0 max-w-4xl">
           <TypeSettingsPanel key={`${kind}:${selected}`} kind={kind} name={selected} all={all} onSaved={types.reload} />
         </section>
       </div>
@@ -176,6 +181,29 @@ function SettingsEditor({ kind, d, item, onSaved }: { kind: TypeKind; d: TypeDet
   const [confirm, setConfirm] = React.useState<ChangedItem[] | null>(null)
   const [leave, setLeave] = React.useState<(() => void) | null>(null)
   const [models, setModels] = React.useState(false)
+  const multiFormat = kind === "platform" && item.formats.length > 1
+  const baseUrls = React.useMemo(
+    () => (item.formats ?? []).map((f) => [f, item.base_urls?.[f]] as const).filter((pair): pair is readonly [string, string] => Boolean(pair[1])),
+    [item],
+  )
+  const formSchema = React.useMemo(() => {
+    if (!multiFormat || !schema.properties?.base_url) return schema
+    return {
+      ...schema,
+      properties: {
+        ...schema.properties,
+        base_url: {
+          ...schema.properties.base_url,
+          description: "留空按格式用默认地址；填写则统一覆盖所有格式",
+          placeholder: "留空按格式默认",
+        },
+      },
+    }
+  }, [schema, multiFormat])
+  const formExtra = React.useMemo(
+    () => (multiFormat && baseUrls.length ? { connection: <DefaultAddresses items={baseUrls} /> } : undefined),
+    [multiFormat, baseUrls],
+  )
   const changes = React.useMemo(() => changedItems(schema, defaults, saved, value), [schema, defaults, saved, value])
   const dirty = changes.length
   const settings = () => pruneLayer(schema, value, defaults)
@@ -212,35 +240,44 @@ function SettingsEditor({ kind, d, item, onSaved }: { kind: TypeKind; d: TypeDet
   const cancel = () => { setValue(saved); setGen((g) => g + 1) }
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h2 className="flex items-center gap-2 text-xl font-semibold"><PlatformIcon platform={item} className="size-5" />{item.title}</h2>
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-            {item.formats.map((f) => <span key={f} className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">{f}</span>)}
-            {kind === "platform" && item.simulates ? <span>模拟 {simTitle}{item.client_version ? ` ${item.client_version}` : ""}</span> : null}
-            {kind === "platform" ? <a className="hover:underline" href={href("/accounts", { platform: item.name })}>{item.accounts} 个账号</a> : null}
-            {item.new_models?.length ? <button type="button" className="text-amber-600 hover:underline dark:text-amber-400" onClick={() => setModels(true)}>{item.new_models.length} 个新模型</button> : null}
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-4 border-b pb-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border bg-card">
+            <PlatformIcon platform={item} className="size-6" />
+          </span>
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <h2 className="text-xl font-semibold tracking-tight">{item.title}</h2>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              {item.formats.map((f) => <Badge key={f} variant="outline" className="h-5 rounded-md px-1.5 text-[11px] font-normal">{formatLabel(f)}</Badge>)}
+              {[
+                kind === "platform" ? (
+                  <a key="accounts" className="hover:text-foreground hover:underline underline-offset-4" href={href("/accounts", { platform: item.name })}>
+                    {item.accounts > 0 ? `${item.accounts} 个账号` : "添加账号"}
+                  </a>
+                ) : null,
+                kind === "platform" && item.simulates ? <span key="sim">模拟 {simTitle}{item.client_version ? ` ${item.client_version}` : ""}</span> : null,
+                item.new_models?.length ? <button key="models" type="button" className="text-amber-600 hover:underline dark:text-amber-400" onClick={() => setModels(true)}>{item.new_models.length} 个新模型</button> : null,
+              ].filter(Boolean).map((node, i) => (
+                <React.Fragment key={i}>
+                  {item.formats.length || i > 0 ? <span aria-hidden className="text-border">·</span> : null}
+                  {node}
+                </React.Fragment>
+              ))}
+            </div>
+            {kind === "client" ? <ClientPaths item={item} /> : null}
           </div>
-          {kind === "client" ? <ClientPaths item={item} /> : null}
         </div>
-        {kind === "platform" && item.accounts > 0 ? <Button size="sm" variant="outline" onClick={async () => { try { await guard(() => api.sync(item.name)); toast.success("已触发同步"); onSaved() } catch (err) { toast.error(err instanceof Error ? err.message : String(err)) } }}>同步模型</Button> : null}
+        {kind === "platform" && item.accounts > 0 ? (
+          <Button size="sm" variant="outline" onClick={async () => { try { await guard(() => api.sync(item.name)); toast.success("已触发同步"); onSaved() } catch (err) { toast.error(err instanceof Error ? err.message : String(err)) } }}>
+            <RefreshCwIcon data-icon="inline-start" />同步模型
+          </Button>
+        ) : null}
       </div>
-      {kind === "platform" ? (
-        <Card className="mb-4">
-          <CardHeader><CardTitle className="text-sm">默认设置</CardTitle><CardDescription>账号未单独覆盖时生效</CardDescription></CardHeader>
-          <CardContent>
-            <OptionsForm key={gen} schema={schema} inherited={defaults} value={value} onChange={setValue} disabled={busy} />
-          </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardHeader><CardTitle className="text-sm">客户端设置</CardTitle><CardDescription>保存后对新请求生效</CardDescription></CardHeader>
-          <CardContent><OptionsForm key={gen} schema={schema} inherited={defaults} value={value} onChange={setValue} disabled={busy} /></CardContent>
-        </Card>
-      )}
+      <p className="mb-4 text-xs text-muted-foreground">{kind === "platform" ? "平台默认值，账号未单独设置时生效" : "保存后对新请求生效"}</p>
+      <OptionsForm key={gen} schema={formSchema} inherited={defaults} value={value} onChange={setValue} disabled={busy} extra={formExtra} />
       {dirty ? (
         <div className="sticky bottom-4 z-20 mt-4 flex items-center justify-between gap-3 rounded-lg border bg-background/95 px-4 py-2.5 shadow-lg backdrop-blur" data-slot="save-bar">
-          <span className="text-sm"><span className="font-medium tabular-nums">{dirty}</span> 项未保存</span>
+          <span className="flex items-center gap-2 text-sm"><span className="size-1.5 rounded-full bg-amber-500" aria-hidden /><span className="font-medium tabular-nums">{dirty}</span> 项未保存</span>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" disabled={busy} onClick={cancel}>取消</Button>
             <Button size="sm" disabled={busy} onClick={() => void review()}>{busy ? <Spinner data-icon="inline-start" /> : null}保存</Button>
@@ -268,6 +305,23 @@ function SettingsEditor({ kind, d, item, onSaved }: { kind: TypeKind; d: TypeDet
         </DialogContent>
       </Dialog>
     </>
+  )
+}
+
+/** 多格式平台的默认地址速查：地址留空时，各接口格式用这些地址。 */
+function DefaultAddresses({ items }: { items: readonly (readonly [string, string])[] }) {
+  return (
+    <div className="rounded-lg border border-dashed bg-muted/30 px-3 py-2.5 text-xs" data-slot="default-addresses">
+      <p className="mb-1.5 text-[11px] font-medium text-muted-foreground">留空时各格式默认地址</p>
+      <div className="grid gap-1.5">
+        {items.map(([format, url]) => (
+          <div key={format} className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-3">
+            <span className="w-28 shrink-0 text-muted-foreground">{formatLabel(format)}</span>
+            <code className="break-all font-mono text-[11px] text-foreground/80">{url}</code>
+          </div>
+        ))}
+      </div>
+    </div>
   )
 }
 

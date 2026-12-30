@@ -10,6 +10,7 @@ import { Field as ShadField, FieldDescription, FieldError, FieldLabel } from "@/
 import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import type { Converter, Problem, TypeDetail, TypeItem } from "@/api/client"
+import { formatLabel } from "@/lib/vendor"
 import { cn } from "@/lib/utils"
 
 /** 表单里的一项：名字、控件、问题（红字）或一句说明。加号对话框选接口格式也用它。 */
@@ -84,9 +85,9 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
         const saved = { ...(draft.optionsByFormat ?? {}), [current]: draft.options }
         const nextOpts = saved[next] ?? Object.fromEntries(Object.entries(draft.options).filter(([k]) => k in props))
         onDraft({ ...draft, format: next, options: nextOpts, optionsByFormat: saved })
-      }} items={type.formats.map((f) => ({ value: f, label: f }))}>
+      }} items={type.formats.map((f) => ({ value: f, label: formatLabel(f) }))}>
         <SelectTrigger className="w-56" aria-label="接口格式"><SelectValue placeholder="请选择" /></SelectTrigger>
-        <SelectContent>{type.formats.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
+        <SelectContent>{type.formats.map((f) => <SelectItem key={f} value={f}>{formatLabel(f)}</SelectItem>)}</SelectContent>
       </Select>
     </AccountField>
   ) : null

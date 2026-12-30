@@ -68,6 +68,18 @@ export function accountPlatform(id: string) {
 /** 中性色：没读到的平台。 */
 export const neutral = "var(--muted-foreground)"
 
+const formatNames: Record<string, string> = {
+  chat: "Chat Completions",
+  claude: "Messages",
+  responses: "Responses",
+  antigravity: "Antigravity",
+}
+
+/** 接口格式的显示名：用官方接口名，不露内部键（chat、claude、responses）。 */
+export function formatLabel(format: string) {
+  return formatNames[format] ?? format
+}
+
 /** 平台的颜色（CSS 值）：图表填色、标签栏的圆点用它；没读到时中性色。 */
 export function platformColor(name: string | undefined) {
   return platformDoc(name)?.color ?? neutral

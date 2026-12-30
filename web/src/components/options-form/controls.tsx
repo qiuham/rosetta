@@ -51,10 +51,10 @@ function useTyping(shown: string) {
 const str = (v: unknown) => (v === undefined || v === null ? "" : String(v))
 
 /** 一行字：框里是生效的值；清空回到默认。 */
-export function TextInput({ own, parent, onChange, label, disabled, id, className }: ControlProps & { className?: string }) {
+export function TextInput({ schema, own, parent, onChange, label, disabled, id, className }: ControlProps & { className?: string }) {
   const t = useTyping(str(own ?? parent))
   return (
-    <Input id={id} aria-label={label} className={cn("h-8 font-mono text-xs", own === undefined && mutedCls, className)} disabled={disabled} spellCheck={false}
+    <Input id={id} aria-label={label} placeholder={schema.placeholder} className={cn("h-8 font-mono text-xs", own === undefined && mutedCls, className)} disabled={disabled} spellCheck={false}
       value={t.text} onFocus={t.onFocus} onBlur={t.onBlur} data-default={own === undefined || undefined}
       onChange={(e) => {
         t.set(e.target.value)
