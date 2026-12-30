@@ -206,7 +206,7 @@ func TestMigration35CredentialSlots(t *testing.T) {
 			t.Errorf("account_credentials 不该再有列 %s", gone)
 		}
 	}
-	for table, cols := range map[string][]string{"usage": {"source_slot"}, "plans": {"source_slot", "subscription_until"},
+	for table, cols := range map[string][]string{"accounts": {"inference_slot"}, "usage": {"source_slot"}, "plans": {"source_slot", "subscription_until"},
 		"credits": {"source_slot"}, "refresh_leases": {"slot"}, "oauth_logins": {"slot"}} {
 		got := colsOf(table)
 		for _, c := range cols {
@@ -221,8 +221,8 @@ func TestMigration35CredentialSlots(t *testing.T) {
 	}
 }
 
-// 从第 34 版升级：主凭据留在 primary，旧查询 OAuth 凭据搬到附属槽位，用量/套餐/到期按平台归到来源槽位。
-func TestMigration34To35Data(t *testing.T) {
+// 从第 34 版升级到最新：旧查询 OAuth 凭据搬到非推理槽位，primary 按 kind 改成 api_key / oauth，来源槽位跟着迁移。
+func TestMigration34To36Data(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "old.db")
 	raw, err := sql.Open("sqlite", path)
@@ -267,11 +267,11 @@ func TestMigration34To35Data(t *testing.T) {
 	if err != nil || b.Kind != "oauth" || b.RefreshToken != "rt-ali" || b.AccessToken != "at-ali" || b.ExpiresAt.UnixMilli() != 1800000000000 {
 		t.Fatalf("百炼附属槽位：%+v %v", b, err)
 	}
-	primary, err := db.Credential(ctx, "b1")
+	primary, err := db.Credential(ctx, "b1", "api_key")
 	if err != nil || primary.AccessToken != "sk-sp-key" || !primary.SubscriptionUntil.IsZero() {
 		t.Fatalf("百炼主凭据（订阅到期属于附属槽位，不该从主凭据读）：%+v %v", primary, err)
 	}
-	cx, err := db.Credential(ctx, "cx1")
+	cx, err := db.Credential(ctx, "cx1", "oauth")
 	if err != nil || cx.AccessToken != "at-codex" || cx.SubscriptionUntil.UnixMilli() != 1710000000000 {
 		t.Fatalf("OpenAI 主凭据和到期：%+v %v", cx, err)
 	}
@@ -284,7 +284,7 @@ func TestMigration34To35Data(t *testing.T) {
 	if _, err := db.CredentialSlot(ctx, "b2", "aliyun_oauth"); !errorsIs(err) {
 		t.Fatalf("非 Token Plan 账号不该迁出孤儿 OAuth 槽位：%v", err)
 	}
-	if b, err := db.Credential(ctx, "b2"); err != nil || b.AccessToken != "sk-api" {
+	if b, err := db.Credential(ctx, "b2", "api_key"); err != nil || b.AccessToken != "sk-api" {
 		t.Fatalf("b2 主凭据：%+v %v", b, err)
 	}
 	us, err := db.Usage(ctx)
@@ -294,7 +294,7 @@ func TestMigration34To35Data(t *testing.T) {
 	for _, u := range us {
 		want := "aliyun_oauth"
 		if u.Account == "mm1" {
-			want = "primary"
+			want = "api_key"
 		}
 		if u.SourceSlot != want {
 			t.Fatalf("用量来源 %s：%+v", u.Account, u)
@@ -311,7 +311,7 @@ func TestMigration34To35Data(t *testing.T) {
 				t.Fatalf("百炼套餐来源：%+v", p)
 			}
 		case "cx1":
-			if p.SourceSlot != "primary" || p.Name != "Plus" || p.SubscriptionUntil.UnixMilli() != 1710000000000 {
+			if p.SourceSlot != "oauth" || p.Name != "Plus" || p.SubscriptionUntil.UnixMilli() != 1710000000000 {
 				t.Fatalf("OpenAI 套餐来源：%+v", p)
 			}
 		case "mm1":
@@ -321,11 +321,21 @@ func TestMigration34To35Data(t *testing.T) {
 		}
 	}
 	var slot string
-	if err := db.db.QueryRowContext(ctx, `SELECT slot FROM oauth_logins WHERE state='s'`).Scan(&slot); err != nil || slot != "primary" {
+	if err := db.db.QueryRowContext(ctx, `SELECT slot FROM oauth_logins WHERE state='s'`).Scan(&slot); err != nil || slot != "oauth" {
 		t.Fatalf("旧 oauth_login 槽位：%q %v", slot, err)
 	}
 	cs, err := db.Credits(ctx)
-	if err != nil || len(cs) != 1 || cs[0].SourceSlot != "primary" {
+	if err != nil || len(cs) != 1 || cs[0].SourceSlot != "oauth" {
 		t.Fatalf("点数来源：%+v %v", cs, err)
+	}
+	for id, want := range map[string]string{"b1": "api_key", "cx1": "oauth", "mm1": "api_key", "b2": "api_key"} {
+		var got string
+		if err := db.db.QueryRowContext(ctx, `SELECT inference_slot FROM accounts WHERE id = ?`, id).Scan(&got); err != nil || got != want {
+			t.Fatalf("账号 %s 的 inference_slot=%q，要 %q：%v", id, got, want, err)
+		}
+	}
+	var leaseSlot string
+	if err := db.db.QueryRowContext(ctx, `SELECT slot FROM refresh_leases WHERE account='cx1'`).Scan(&leaseSlot); err != nil || leaseSlot != "oauth" {
+		t.Fatalf("刷新租约槽位：%q %v", leaseSlot, err)
 	}
 }

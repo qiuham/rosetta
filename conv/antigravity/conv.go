@@ -153,7 +153,7 @@ var Platform = reg.Platform{Name: PlatformName, Title: "Google", Client: "antigr
 		{ID: "antigravity", Title: "Antigravity", Description: "Google Antigravity 订阅号（OAuth）",
 			Modes:    []reg.PresetMode{{Auth: reg.OAuth, Billing: llm.BillingSubscription}},
 			BaseURLs: map[string]string{"antigravity": "https://daily-cloudcode-pa.googleapis.com"},
-			Slots: []reg.CredentialSlot{reg.PrimarySlotOf(reg.OAuth, []int{llm.MinutesFiveHour, llm.MinutesWeek},
+			Slots: []reg.CredentialSlot{reg.OAuthSlot([]int{llm.MinutesFiveHour, llm.MinutesWeek},
 				reg.CapInference, reg.CapModels, reg.CapQuota, reg.CapPlan)}},
 	},
 }

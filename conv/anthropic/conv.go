@@ -211,12 +211,12 @@ var Platform = reg.Platform{Name: PlatformName, Title: "Anthropic", Client: "cla
 		{ID: "claude_sub", Title: "Claude 订阅", Description: "Claude Pro/Max 订阅号（OAuth）",
 			Modes:    []reg.PresetMode{{Auth: reg.OAuth, Billing: llm.BillingSubscription}},
 			BaseURLs: map[string]string{"claude": baseURL},
-			Slots: []reg.CredentialSlot{reg.PrimarySlotOf(reg.OAuth, []int{llm.MinutesFiveHour, llm.MinutesWeek},
+			Slots: []reg.CredentialSlot{reg.OAuthSlot([]int{llm.MinutesFiveHour, llm.MinutesWeek},
 				reg.CapInference, reg.CapModels, reg.CapQuota, reg.CapPlan)}},
 		{ID: "anthropic_api", Title: "Anthropic API", Description: "Anthropic 官方 API Key，按量计费",
 			Modes:    []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingMetered}},
 			BaseURLs: map[string]string{"claude": baseURL},
-			Slots:    []reg.CredentialSlot{reg.PrimarySlotOf(reg.APIKey, nil, reg.CapInference, reg.CapModels)}},
+			Slots:    []reg.CredentialSlot{reg.APIKeySlot(nil, reg.CapInference, reg.CapModels)}},
 	},
 }
 

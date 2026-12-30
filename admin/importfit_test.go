@@ -88,7 +88,7 @@ func TestAccountPlatform(t *testing.T) {
 		t.Errorf("查改号：%q", checked)
 	}
 	raw := u.do(http.MethodGet, "/api/accounts", "", http.StatusOK, nil)
-	if !strings.Contains(raw, `"id":"a1","platform":"p1","preset":"","auth":"apikey","billing":"metered"`) || strings.Contains(raw, `"legacy"`) || strings.Contains(raw, `"plugin"`) {
+	if !strings.Contains(raw, `"id":"a1","platform":"p1","preset":"","inference_slot":"api_key","auth":"apikey","billing":"metered"`) || strings.Contains(raw, `"legacy"`) || strings.Contains(raw, `"plugin"`) {
 		t.Errorf("账号列表：%s", raw)
 	}
 }

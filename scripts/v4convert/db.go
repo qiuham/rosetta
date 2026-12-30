@@ -224,9 +224,10 @@ func (c *converter) accounts() error {
 	}
 	_ = rows.Close()
 	const same = `auth, format, note, proxy, base_url, headers, identity, max_concurrency, enabled, disabled_reason, disable_cooling, created_at`
+	inferenceSlotSQL := `CASE auth WHEN 'apikey' THEN 'api_key' ELSE 'oauth' END`
 	for _, id := range ids {
 		billing, preset := legacyBillingPreset(to[id], auths[id], bases[id], keys[id])
-		if err := c.exec(`INSERT INTO main.accounts (id, platform, preset, billing, options, `+same+`) SELECT id, ?, ?, ?, ?, `+same+` FROM old.accounts WHERE id = ?`, to[id], preset, billing, options[id], id); err != nil {
+		if err := c.exec(`INSERT INTO main.accounts (id, platform, preset, billing, options, inference_slot, `+same+`) SELECT id, ?, ?, ?, ?, `+inferenceSlotSQL+`, `+same+` FROM old.accounts WHERE id = ?`, to[id], preset, billing, options[id], id); err != nil {
 			return fmt.Errorf("搬账号 %s：%w", id, err)
 		}
 	}
@@ -316,26 +317,32 @@ func (c *converter) platformOf(id, plugin, old string) (string, error) {
 	return p, nil
 }
 
-// credentials 搬旧库凭据表到主凭据槽位（primary）；旧的订阅到期先记到订阅快照（plans）里，等旧 plans 表搬完再合并。
+// credentials 搬旧库凭据表到推理槽位（按认证方式取 api_key / oauth）；旧的订阅到期先记到订阅快照（plans），等旧 plans 表搬完再合并。
 func (c *converter) credentials() error {
 	const cols = `account, access_token, refresh_token, id_token, account_id, expires_at, state, updated_at, version, project_id, email, device_id, organization_uuid, organization_name, refreshed_at, refresh_error`
 	return c.exec(`INSERT INTO main.account_credentials (slot, kind, ` + cols + `)
-		SELECT 'primary', COALESCE((SELECT auth FROM old.accounts a WHERE a.id = c.account), 'oauth'), ` + cols + `
-		FROM old.credentials c`)
+		SELECT CASE a.auth WHEN 'apikey' THEN 'api_key' ELSE 'oauth' END, COALESCE(a.auth, 'oauth'), ` + cols + `
+		FROM old.credentials c LEFT JOIN old.accounts a ON a.id = c.account`)
 }
 
-// sourceSlotSQL 是按账号平台/预设推来源槽位的表达式（和第 35 版迁移一致）：
-// 百炼额度/套餐归阿里云 OAuth 槽位，MiniMax 套餐归 MiniMax OAuth 槽位，其余归主槽位。
+// sourceSlotSQL 是按账号平台/预设推来源槽位的表达式：
+// 百炼额度/套餐归阿里云 OAuth 槽位，MiniMax 套餐归 MiniMax OAuth 槽位，其余归账号的推理槽位。
 const sourceSlotSQL = `CASE
 	WHEN a.platform = 'aliyun' AND a.preset = 'bailian_token_plan' THEN 'aliyun_oauth'
 	WHEN a.platform = 'minimax' AND a.preset = 'minimax_token_plan' THEN 'minimax_oauth'
-	ELSE 'primary' END`
+	ELSE a.inference_slot END`
 
 // subscriptions 把旧凭据里的订阅到期并入订阅快照（plans），没有套餐行的号也补一行（名字空）；
-// 旧用量/套餐按账号所属入口标来源槽位。
+// 旧用量/套餐/点数按账号所属入口标来源槽位。
 func (c *converter) subscriptions() error {
-	if err := c.exec(`UPDATE main.usage SET source_slot = 'aliyun_oauth'
-		WHERE account IN (SELECT id FROM main.accounts WHERE platform = 'aliyun' AND preset = 'bailian_token_plan')`); err != nil {
+	if err := c.exec(`UPDATE main.usage SET source_slot = CASE
+		WHEN a.platform = 'aliyun' AND a.preset = 'bailian_token_plan' THEN 'aliyun_oauth'
+		ELSE a.inference_slot END
+		FROM main.accounts a WHERE a.id = main.usage.account`); err != nil {
+		return err
+	}
+	if err := c.exec(`UPDATE main.credits SET source_slot = a.inference_slot
+		FROM main.accounts a WHERE a.id = main.credits.account`); err != nil {
 		return err
 	}
 	if err := c.exec(`UPDATE main.plans SET source_slot = ` + sourceSlotSQL + `,

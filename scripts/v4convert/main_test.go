@@ -194,6 +194,7 @@ func TestConvert(t *testing.T) {
 		`INSERT INTO users VALUES ('bob', 0, 1, '', '', 0, 0, 0, 1)`, `INSERT INTO keys VALUES ('laptop', '`+strings.Repeat("ab", 32)+`', 'bob', 1)`,
 		`INSERT INTO cooldowns VALUES ('ag01', 'm1', 99, 'capacity', 'r', 2)`,
 		`INSERT INTO credits (account, cards, cards_at, balance, balance_at, currency) VALUES ('ds01', '[]', 0, 23.5, 7, 'CNY')`,
+		`INSERT INTO "usage" VALUES ('ag01', '', 300, 10, 0, 1), ('ds01', '', 300, 20, 0, 2)`,
 		`INSERT INTO refresh_leases VALUES ('ag01', 'dead', 99)`,
 		req(3, "p_ed7a66", "antigravity", "agy"), req(5, "openai", "", "codex"), req(9, "p_dd0001", "kimi", "claude_code"),
 		req(11, "p_gone", "", "pi"), req(12, "", "", ""))
@@ -248,7 +249,7 @@ func checkStore(ctx context.Context, t *testing.T, path string) {
 	}
 	for _, a := range as {
 		got = append(got, a.ID+"="+a.Platform)
-		if c, err := st.Credential(ctx, a.ID); err != nil || c.AccessToken != "test-access-"+a.ID || c.Version != 5 {
+		if c, err := st.Credential(ctx, a.ID, a.InferenceSlot); err != nil || c.AccessToken != "test-access-"+a.ID || c.Version != 5 {
 			t.Errorf("账号 %s 的凭据：%v", a.ID, err)
 		}
 		if a.Options != "models: [m1]" || a.MaxConcurrency != 3 || a.Headers["X-A"] != "1" || !a.Enabled {
@@ -275,13 +276,24 @@ func checkStore(ctx context.Context, t *testing.T, path string) {
 	if cs, err := st.Cooldowns(ctx, time.UnixMilli(1)); err != nil || len(cs) != 1 || cs[0].Level != 2 {
 		t.Errorf("冷却：%+v %v", cs, err)
 	}
-	if cs, err := st.Credits(ctx); err != nil || len(cs) != 1 || cs[0].Balance != 23.5 || cs[0].Currency != "CNY" {
+	if cs, err := st.Credits(ctx); err != nil || len(cs) != 1 || cs[0].Balance != 23.5 || cs[0].Currency != "CNY" || cs[0].SourceSlot != "api_key" {
 		t.Errorf("余额：%+v %v", cs, err)
+	}
+	us, err := st.Usage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources := map[string]string{}
+	for _, u := range us {
+		sources[u.Account] = u.SourceSlot
+	}
+	if len(us) != 2 || sources["ag01"] != "oauth" || sources["ds01"] != "api_key" {
+		t.Errorf("用量来源槽位：%+v %v", us, err)
 	}
 	if n, err := st.Revision(ctx); err != nil || n != 42 {
 		t.Errorf("修订号：%d %v", n, err)
 	}
-	if ok, err := st.AcquireRefreshLease(ctx, "ag01", "new", time.UnixMilli(1), time.UnixMilli(2)); err != nil || !ok {
+	if ok, err := st.AcquireRefreshLease(ctx, "ag01", "oauth", "new", time.UnixMilli(1), time.UnixMilli(2)); err != nil || !ok {
 		t.Errorf("旧租约不能留下：%v %v", ok, err)
 	}
 }
@@ -491,11 +503,11 @@ func TestConvertSubscriptionUntilWithoutPlan(t *testing.T) {
 	}
 	defer func() { _ = st.Close() }()
 	ps, err := st.Plans(ctx)
-	if err != nil || len(ps) != 1 || ps[0].Account != "cx01" || ps[0].SourceSlot != "primary" || ps[0].Name != "" ||
+	if err != nil || len(ps) != 1 || ps[0].Account != "cx01" || ps[0].SourceSlot != "oauth" || ps[0].Name != "" ||
 		ps[0].SubscriptionUntil.UnixMilli() != 1710000000000 {
 		t.Fatalf("订阅快照：%+v %v", ps, err)
 	}
-	c, err := st.Credential(ctx, "cx01")
+	c, err := st.Credential(ctx, "cx01", "oauth")
 	if err != nil || c.SubscriptionUntil.UnixMilli() != 1710000000000 {
 		t.Fatalf("主凭据到期：%+v %v", c, err)
 	}

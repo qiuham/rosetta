@@ -45,7 +45,7 @@ var Platform = reg.Platform{Name: PlatformName, Title: "DeepSeek", Order: 10, Ic
 		{ID: "deepseek_api", Title: "DeepSeek API", Description: "DeepSeek 官方 API Key，按量计费",
 			Modes:    []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingMetered}},
 			BaseURLs: map[string]string{"claude": anthropicURL, "chat": openaiURL, "responses": openaiURL},
-			Slots: []reg.CredentialSlot{reg.PrimarySlotOf(reg.APIKey, nil,
+			Slots: []reg.CredentialSlot{reg.APIKeySlot(nil,
 				reg.CapInference, reg.CapModels, reg.CapBalance)}},
 	},
 }

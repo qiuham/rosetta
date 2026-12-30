@@ -73,9 +73,13 @@ const (
 	CapSubscriptionUntil = "subscription_until" // 查订阅到期时刻
 )
 
-// 槽位 ID 和 OAuth 授权方式。
+// 槽位 ID、授权方式和能力。
 const (
-	PrimarySlot  = "primary"
+	SlotAPIKey = "api_key" // 单 API Key 推理槽位的约定 ID
+	SlotOAuth  = "oauth"   // 单 OAuth 推理槽位的约定 ID
+	// Flow 是槽位凭据的取得方式：用户填 key、平台网页登录、额度源回调 OAuth、额度源设备码 OAuth。
+	FlowAPIKey   = "apikey"
+	FlowLogin    = "login"
 	FlowRedirect = "redirect"
 	FlowDevice   = "device"
 )
@@ -84,19 +88,26 @@ const (
 // MiniMax：推理 API Key + 查询套餐用 MiniMax OAuth），每份凭据归自己的槽位、有自己的能力边界。
 // 槽位是静态声明（编进程序）；账号有没有授权、令牌是否有效是运行时事实（存在 account_credentials）。
 type CredentialSlot struct {
-	ID             string   // 平台内预设里唯一；主推理槽位固定 PrimarySlot
-	Title          string   // 显示名，例“阿里云 OAuth”
+	ID             string   // 平台内预设里唯一，用语义名（例 api_key、oauth、aliyun_oauth）
+	Title          string   // 显示名，例“API Key”“阿里云 OAuth”
 	Kind           string   // APIKey 或 OAuth
-	Flow           string   // 账号附属 OAuth 槽的授权方式：redirect 或 device；主槽位为空（登录方式由执行器给）
-	Required       bool     // 没有这份凭据账号不能建/不能工作
+	Flow           string   // 凭据的取得方式：FlowAPIKey、FlowLogin、FlowRedirect、FlowDevice
+	Required       bool     // 建号时必须提供（目前只有带 CapInference 的唯一推理槽位）
 	Capabilities   []string // Cap* 能力名
 	DefaultWindows []int    // 查到额度前网页画占位窗口用的分钟数；空表示不画
 	Purpose        string   // 这份凭据干什么用，给人看的一句话
 }
 
-// PrimarySlotOf 是主推理槽位的声明：所有账号都有一份，建号时一起写。
-func PrimarySlotOf(kind string, windows []int, caps ...string) CredentialSlot {
-	return CredentialSlot{ID: PrimarySlot, Title: "主凭据", Kind: kind, Required: true, Capabilities: caps, DefaultWindows: windows}
+// APIKeySlot 是 API Key 推理槽位（slot ID api_key）。
+func APIKeySlot(windows []int, caps ...string) CredentialSlot {
+	return CredentialSlot{ID: SlotAPIKey, Title: "API Key", Kind: APIKey, Flow: FlowAPIKey, Required: true,
+		Capabilities: caps, DefaultWindows: windows, Purpose: "模型调用和模型清单"}
+}
+
+// OAuthSlot 是平台网页登录的 OAuth 推理槽位（slot ID oauth）。
+func OAuthSlot(windows []int, caps ...string) CredentialSlot {
+	return CredentialSlot{ID: SlotOAuth, Title: "OAuth", Kind: OAuth, Flow: FlowLogin, Required: true,
+		Capabilities: caps, DefaultWindows: windows, Purpose: "账号登录、模型调用和模型清单"}
 }
 
 // UpstreamConv 是登记表里的一项上游转换器：Upstream 去掉选项类型以后的样子，业务包只认它。
@@ -189,7 +200,7 @@ type Preset struct {
 	Modes       []PresetMode      // 允许的 (认证方式, 计费方式) 组合；第一项是默认值
 	BaseURLs    map[string]string // 格式 → 默认地址（建号时写进账号，可覆盖）
 	KeyPrefix   string            // 可选：UI 提示用的 Key 前缀，不做硬拦截
-	Slots       []CredentialSlot  // 凭据槽位：一个主槽位，加可选的附属槽位（例查询用 OAuth）
+	Slots       []CredentialSlot  // 凭据槽位：所有槽位同构；恰好一个带 inference 能力的必需槽位
 }
 
 // PresetMode 是产品预设允许的一种认证 + 计费组合。

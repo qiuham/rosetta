@@ -12,6 +12,7 @@ import (
 	"rosetta/account"
 	"rosetta/admin"
 	"rosetta/core"
+	"rosetta/sdk/cred"
 	"rosetta/sdk/llm"
 	"rosetta/sdk/llm/reg"
 	"rosetta/store"
@@ -20,18 +21,24 @@ import (
 // quotaInterval 是后台自动刷新订阅套餐额度的间隔。
 const quotaInterval = 5 * time.Minute
 
-// slotsOf 是账号所属预设声明的凭据槽位。账号没选预设、或预设没登记时，按账号的认证/计费给一个保守的主槽位。
+// slotsOf 是账号所属预设声明的凭据槽位。账号没选预设、或预设没登记时，按账号的认证/计费给一个默认推理槽位。
 func slotsOf(a account.Account) []reg.CredentialSlot {
 	if pr, ok := presetOf(a.Platform, a.Preset); ok && len(pr.Slots) > 0 {
 		return pr.Slots
 	}
-	caps := []string{reg.CapInference, reg.CapModels}
 	if a.Auth == account.AuthOAuth {
-		caps = append(caps, reg.CapQuota, reg.CapPlan)
-	} else if a.Billing == account.BillingMetered {
+		return []reg.CredentialSlot{reg.OAuthSlot(nil, reg.CapInference, reg.CapModels, reg.CapQuota, reg.CapPlan)}
+	}
+	caps := []string{reg.CapInference, reg.CapModels}
+	if a.Billing == account.BillingMetered {
 		caps = append(caps, reg.CapBalance)
 	}
-	return []reg.CredentialSlot{reg.PrimarySlotOf(string(a.Auth), nil, caps...)}
+	return []reg.CredentialSlot{reg.APIKeySlot(nil, caps...)}
+}
+
+// inferenceSlotFor 是预设里唯一带 inference 能力的槽位。
+func inferenceSlotFor(slots []reg.CredentialSlot) (reg.CredentialSlot, bool) {
+	return slotWithCap(slots, reg.CapInference)
 }
 
 func slotByID(slots []reg.CredentialSlot, id string) (reg.CredentialSlot, bool) {
@@ -79,12 +86,12 @@ func quotaOAuthFlowSupported(p *platformInfo, flow string) bool {
 	return false
 }
 
-// quotaOAuthSlotFor 是额度查询会用到的附属 OAuth 槽位（声明了额度/套餐/到期能力的那一个）。
-// 例 MiniMax：额度窗口用主槽 API Key，套餐/到期用这个附属 OAuth 凭据，所以查询输入里两者一起给适配器。
-// 没声明这些能力的附属槽位不取，免得无关槽位被拿去刷令牌或占租约。
+// quotaOAuthSlotFor 是额度查询会用到的查询 OAuth 槽位（带额度/套餐/到期能力的非推理 OAuth 槽位）。
+// 例 MiniMax：额度窗口用推理槽位 API Key，套餐/到期用这个查询 OAuth 凭据，所以查询输入里两者一起给适配器。
+// 没声明这些能力的槽位不取，免得无关槽位被拿去刷令牌或占租约。
 func quotaOAuthSlotFor(slots []reg.CredentialSlot) (reg.CredentialSlot, bool) {
 	for _, sl := range slots {
-		if sl.Kind != reg.OAuth || sl.Flow == "" {
+		if sl.Kind != reg.OAuth || (sl.Flow != reg.FlowRedirect && sl.Flow != reg.FlowDevice) {
 			continue
 		}
 		if slices.ContainsFunc(sl.Capabilities, func(c string) bool {
@@ -96,11 +103,17 @@ func quotaOAuthSlotFor(slots []reg.CredentialSlot) (reg.CredentialSlot, bool) {
 	return reg.CredentialSlot{}, false
 }
 
-// quotaTargetOf 用账号的凭据绑定组装额度查询输入：主槽位的 API key + 指定（空则按能力挑一个）附属 OAuth 槽位的凭据。
+// quotaTargetOf 用账号的凭据绑定组装额度查询输入：推理槽位的凭据 + 指定（空则按能力挑一个）查询 OAuth 槽位的凭据。
 func quotaTargetOf(a account.Account, slots []reg.CredentialSlot, bindings []store.CredentialBinding, now time.Time, oauthSlotID string) llm.QuotaTarget {
 	t := llm.QuotaTarget{BaseURL: a.BaseURL, Preset: a.Preset, Now: now}
 	by := bindingMap(bindings)
-	if b, ok := by[reg.PrimarySlot]; ok && bindingReady(b) {
+	inf := a.InferenceSlot
+	if inf == "" {
+		if sl, ok := inferenceSlotFor(slots); ok {
+			inf = sl.ID
+		}
+	}
+	if b, ok := by[inf]; ok && b.Kind == reg.APIKey && bindingReady(b) {
 		t.APIKey = b.AccessToken
 	}
 	if oauthSlotID == "" {
@@ -145,9 +158,9 @@ func (g *Gateway) DescribeAccount(a account.Account, bindings []store.Credential
 	}
 	_, hasBalance := balanceOf(cfg, a)
 
-	// supportForSlot 按槽位自己的凭据算入口是否支持额度类能力；多个附属 OAuth 槽位时不会互相串。
+	// supportForSlot 按槽位自己的凭据算额度入口是否支持；不同 OAuth 槽位互不串。
 	supportForSlot := func(sl reg.CredentialSlot) llm.QuotaSupport {
-		if sl.Kind == reg.OAuth && sl.Flow != "" {
+		if sl.Kind == reg.OAuth && (sl.Flow == reg.FlowRedirect || sl.Flow == reg.FlowDevice) {
 			ts := target
 			ts.Credential = llm.QuotaCredential{}
 			if b, ok := by[sl.ID]; ok && bindingReady(b) {
@@ -166,10 +179,14 @@ func (g *Gateway) DescribeAccount(a account.Account, bindings []store.Credential
 		}) {
 			return true
 		}
-		if sl.Kind == reg.OAuth && sl.ID == reg.PrimarySlot {
+		switch sl.Flow {
+		case reg.FlowLogin:
 			return converterQuota
+		case reg.FlowRedirect, reg.FlowDevice:
+			return p != nil && p.Quota != nil && supportForSlot(sl).Supported
+		default:
+			return p != nil && p.Quota != nil && quotaSup.Supported
 		}
-		return p != nil && p.Quota != nil && supportForSlot(sl).Supported
 	}
 
 	view := admin.AccountCredentialView{Credentials: []admin.CredentialDoc{}, UsageCapability: "unsupported"}
@@ -197,18 +214,20 @@ func (g *Gateway) DescribeAccount(a account.Account, bindings []store.Credential
 				doc.Capabilities = append(doc.Capabilities, c)
 			}
 		}
-		if sl.Flow != "" {
+		switch sl.Flow {
+		case reg.FlowLogin:
+			_, ok := g.executors[a.Platform].(cred.Login)
+			doc.CanAuthorize = ok
+		case reg.FlowRedirect, reg.FlowDevice:
 			doc.CanAuthorize = supportForSlot(sl).Supported && quotaOAuthFlowSupported(p, sl.Flow)
-			doc.CanRemove = doc.Configured && !sl.Required
 		}
+		doc.CanRemove = doc.Configured && !sl.Required
 		switch {
 		case !doc.Configured:
-			if sl.Flow != "" {
-				if doc.CanAuthorize {
-					doc.Missing = "需要" + sl.Title + " 授权"
-				}
-			} else if sl.Required {
-				doc.Missing = "缺少主凭据"
+			if sl.Required {
+				doc.Missing = "缺少推理凭据"
+			} else if doc.CanAuthorize {
+				doc.Missing = "需要" + sl.Title + " 授权"
 			}
 		case !doc.Ready:
 			doc.Missing = "凭据不可用"
@@ -230,8 +249,8 @@ func (g *Gateway) DescribeAccount(a account.Account, bindings []store.Credential
 				switch {
 				case !quotaSup.Ready && quotaSup.Missing != "":
 					view.UsageHint = "需要" + quotaSup.Missing
-				case sl.ID == reg.PrimarySlot:
-					view.UsageHint = "主凭据不可用"
+				case sl.Required:
+					view.UsageHint = "推理凭据不可用"
 				default:
 					view.UsageHint = "需要" + sl.Title + " 授权"
 				}
@@ -282,7 +301,7 @@ func (g *Gateway) probeQuota(ctx context.Context, id string) (admin.ProbeResult,
 		return admin.ProbeResult{}, fmt.Errorf("账号 %s 正在查询额度，等待超时", id)
 	}
 	defer unlock()
-	// 附属 OAuth 槽位刷新令牌走数据库租约（按账号、槽位），新旧进程交班时也不会同时拿旧 refresh token 去刷。
+	// 查询 OAuth 槽位刷新令牌走数据库租约（按账号、槽位），新旧进程交班时也不会同时拿旧 refresh token 去刷。
 	if sl, ok := quotaOAuthSlotFor(slotsOf(info.acct)); ok {
 		if b, err := g.Store.CredentialSlot(ctx, id, sl.ID); err == nil && b.RefreshToken != "" {
 			holder := fmt.Sprintf("probe-%d-%d", os.Getpid(), time.Now().UnixNano())
@@ -292,7 +311,7 @@ func (g *Gateway) probeQuota(ctx context.Context, id string) (admin.ProbeResult,
 			defer func() {
 				rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 				defer cancel()
-				_ = g.Store.ReleaseCredentialLease(rctx, id, sl.ID, holder)
+				_ = g.Store.ReleaseRefreshLease(rctx, id, sl.ID, holder)
 			}()
 		}
 	}
@@ -344,7 +363,8 @@ func (g *Gateway) probeQuota(ctx context.Context, id string) (admin.ProbeResult,
 	now := g.now()
 	usageSlot, ok := slotWithCap(slots, reg.CapQuota)
 	if !ok {
-		usageSlot = reg.CredentialSlot{ID: reg.PrimarySlot}
+		inf, _ := inferenceSlotFor(slots)
+		usageSlot = inf
 	}
 	planSlot, ok := slotWithCap(slots, reg.CapPlan)
 	if !ok {
@@ -388,15 +408,15 @@ func (g *Gateway) accountSettingsCurrent(ctx context.Context, id string, want ac
 		return false
 	}
 	cur := resolved(g.Loader.Current(), accts[i].Business())
-	return cur.Gen == want.Gen && cur.Preset == want.Preset && cur.Billing == want.Billing && cur.Auth == want.Auth &&
-		cur.BaseURL == want.BaseURL && cur.Format == want.Format
+	return cur.Gen == want.Gen && cur.Preset == want.Preset && cur.InferenceSlot == want.InferenceSlot &&
+		cur.Billing == want.Billing && cur.Auth == want.Auth && cur.BaseURL == want.BaseURL && cur.Format == want.Format
 }
 
 // acquireCredentialLease 等一个账号的凭据槽位租约（最多到 ctx 结束）。
 func (g *Gateway) acquireCredentialLease(ctx context.Context, account, slot, holder string) error {
 	for {
 		now := g.now()
-		ok, err := g.Store.AcquireCredentialLease(ctx, account, slot, holder, now, now.Add(2*probeTimeout))
+		ok, err := g.Store.AcquireRefreshLease(ctx, account, slot, holder, now, now.Add(2*probeTimeout))
 		if err != nil {
 			return err
 		}
@@ -424,7 +444,7 @@ func windowsOf(ws []llm.QuotaWindow) []admin.ProbeWindow {
 	return out
 }
 
-// credentialAuthTarget 是账号 id 的一个附属 OAuth 凭据槽位的授权目标和客户端。
+// credentialAuthTarget 是账号 id 的一个 OAuth 凭据槽位的授权目标和客户端。
 // 从数据库读账号（不依赖 1 秒才更新的节点快照），刚加号/刚改预设也能马上授权；不在节点快照里时备用一个网页登录客户端。
 func (g *Gateway) credentialAuthTarget(ctx context.Context, id, slot string) (account.Account, *platformInfo, llm.QuotaSource, llm.QuotaTarget, *http.Client, error) {
 	accts, err := g.Store.Accounts(ctx)
@@ -444,8 +464,8 @@ func (g *Gateway) credentialAuthTarget(ctx context.Context, id, slot string) (ac
 	if !ok {
 		return a, nil, nil, llm.QuotaTarget{}, nil, fmt.Errorf("账号 %s 没有凭据槽位 %s", id, slot)
 	}
-	if sl.Kind != reg.OAuth || sl.Flow == "" {
-		return a, nil, nil, llm.QuotaTarget{}, nil, fmt.Errorf("凭据槽位 %s 不是可单独授权的 OAuth 槽位", slot)
+	if sl.Kind != reg.OAuth || (sl.Flow != reg.FlowRedirect && sl.Flow != reg.FlowDevice) {
+		return a, nil, nil, llm.QuotaTarget{}, nil, fmt.Errorf("凭据槽位 %s 不是可查询授权的 OAuth 槽位", slot)
 	}
 	if !quotaOAuthFlowSupported(p, sl.Flow) {
 		return a, nil, nil, llm.QuotaTarget{}, nil, fmt.Errorf("账号 %s 的凭据槽位 %s 不支持这种授权方式", id, slot)
@@ -472,56 +492,132 @@ func (g *Gateway) credentialAuthTarget(ctx context.Context, id, slot string) (ac
 	return a, p, p.Quota, t, g.loginClient(core.Endpoint{HTTP1Only: http1, Proxy: a.Proxy}), nil
 }
 
-// CredentialAuthorizeStart 开始账号 id 的一个附属 OAuth 槽位授权：回调方式返回授权地址；设备码方式向 OAuth 服务申请设备码。
+// credentialAccountSlot 从数据库读账号并校验槽位存在（不依赖 1 秒才更新的节点快照）。
+func (g *Gateway) credentialAccountSlot(ctx context.Context, id, slot string) (account.Account, *platformInfo, reg.CredentialSlot, error) {
+	accts, err := g.Store.Accounts(ctx)
+	if err != nil {
+		return account.Account{}, nil, reg.CredentialSlot{}, err
+	}
+	i := slices.IndexFunc(accts, func(a store.Account) bool { return a.ID == id })
+	if i < 0 {
+		return account.Account{}, nil, reg.CredentialSlot{}, fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
+	}
+	a := resolved(g.Loader.Current(), accts[i].Business())
+	p, ok := platforms[a.Platform]
+	if !ok {
+		return a, nil, reg.CredentialSlot{}, fmt.Errorf("账号 %s 的平台 %s 不存在", id, a.Platform)
+	}
+	sl, ok := slotByID(slotsOf(a), slot)
+	if !ok {
+		return a, p, reg.CredentialSlot{}, fmt.Errorf("账号 %s 没有凭据槽位 %s", id, slot)
+	}
+	return a, p, sl, nil
+}
+
+// CredentialAuthorizeStart 开始账号 id 的一个 OAuth 槽位授权：
+// 平台网页登录槽位返回执行器的授权地址；查询 OAuth 槽位返回回调授权地址或设备码。
 func (g *Gateway) CredentialAuthorizeStart(ctx context.Context, id, slot, state, challenge, redirectURI string) (admin.CredentialAuthorizeStartResult, error) {
-	a, _, src, t, cl, err := g.credentialAuthTarget(ctx, id, slot)
+	a, _, sl, err := g.credentialAccountSlot(ctx, id, slot)
 	if err != nil {
 		return admin.CredentialAuthorizeStartResult{}, err
 	}
-	sl, _ := slotByID(slotsOf(a), slot)
-	if ds, ok := src.(llm.QuotaDeviceOAuthSource); ok && sl.Flow == reg.FlowDevice {
-		ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-		defer cancel()
-		auth, err := ds.DeviceOAuthStart(ctx, cl, t, challenge)
+	if sl.Kind != reg.OAuth {
+		return admin.CredentialAuthorizeStartResult{}, fmt.Errorf("凭据槽位 %s 不是 OAuth 槽位", slot)
+	}
+	switch sl.Flow {
+	case reg.FlowLogin:
+		login, _, err := g.login(a.Platform, a.Proxy)
 		if err != nil {
 			return admin.CredentialAuthorizeStartResult{}, err
 		}
-		return admin.CredentialAuthorizeStartResult{URL: auth.URL, Flow: "device", UserCode: auth.UserCode, Pending: auth.Pending, ExpiresAt: auth.ExpiresAt}, nil
+		return admin.CredentialAuthorizeStartResult{URL: login.AuthURL(state, challenge), Flow: reg.FlowLogin}, nil
+	case reg.FlowRedirect, reg.FlowDevice:
+		_, _, src, t, cl, err := g.credentialAuthTarget(ctx, id, slot)
+		if err != nil {
+			return admin.CredentialAuthorizeStartResult{}, err
+		}
+		if ds, ok := src.(llm.QuotaDeviceOAuthSource); ok && sl.Flow == reg.FlowDevice {
+			ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+			defer cancel()
+			auth, err := ds.DeviceOAuthStart(ctx, cl, t, challenge)
+			if err != nil {
+				return admin.CredentialAuthorizeStartResult{}, err
+			}
+			return admin.CredentialAuthorizeStartResult{URL: auth.URL, Flow: reg.FlowDevice, UserCode: auth.UserCode, Pending: auth.Pending, ExpiresAt: auth.ExpiresAt}, nil
+		}
+		rs, ok := src.(llm.QuotaOAuthSource)
+		if !ok {
+			return admin.CredentialAuthorizeStartResult{}, fmt.Errorf("账号 %s 的凭据槽位 %s 不支持这种授权", id, slot)
+		}
+		u, ok := rs.OAuthAuthorizeURL(t, state, challenge, redirectURI)
+		if !ok {
+			return admin.CredentialAuthorizeStartResult{}, fmt.Errorf("账号 %s 这个入口不支持 OAuth 授权", id)
+		}
+		return admin.CredentialAuthorizeStartResult{URL: u, Flow: reg.FlowRedirect}, nil
+	default:
+		return admin.CredentialAuthorizeStartResult{}, fmt.Errorf("凭据槽位 %s 的授权方式 %q 不支持", slot, sl.Flow)
 	}
-	rs, ok := src.(llm.QuotaOAuthSource)
-	if !ok {
-		return admin.CredentialAuthorizeStartResult{}, fmt.Errorf("账号 %s 的凭据槽位 %s 不支持这种授权", id, slot)
-	}
-	u, ok := rs.OAuthAuthorizeURL(t, state, challenge, redirectURI)
-	if !ok {
-		return admin.CredentialAuthorizeStartResult{}, fmt.Errorf("账号 %s 这个入口不支持 OAuth 授权", id)
-	}
-	return admin.CredentialAuthorizeStartResult{URL: u, Flow: "redirect"}, nil
 }
 
 // CredentialAuthorizeFinish 用回调 code + PKCE verifier 换 OAuth 凭据并保存进这个槽位。
+// 平台登录槽位走执行器登录（校验还是同一个号后写回推理槽位）；查询槽位走额度源的 OAuth 交换。
 // 和额度查询/解除授权共用按号锁：锁里重新读账号，换完就保存，不会和“解除授权”交错把凭据又写回去。
-func (g *Gateway) CredentialAuthorizeFinish(ctx context.Context, id, slot, code, verifier, redirectURI string) error {
+func (g *Gateway) CredentialAuthorizeFinish(ctx context.Context, id, slot, code, verifier, state, redirectURI string) (admin.CredentialAuthorizeFinishResult, error) {
 	unlock, ok := g.probeLock(ctx, id)
 	if !ok {
-		return fmt.Errorf("账号 %s 正在查询额度，等待超时", id)
+		return admin.CredentialAuthorizeFinishResult{}, fmt.Errorf("账号 %s 正在查询额度，等待超时", id)
 	}
 	defer unlock()
+	a, _, sl, err := g.credentialAccountSlot(ctx, id, slot)
+	if err != nil {
+		return admin.CredentialAuthorizeFinishResult{}, err
+	}
+	if sl.Flow == reg.FlowLogin {
+		login, client, err := g.login(a.Platform, a.Proxy)
+		if err != nil {
+			return admin.CredentialAuthorizeFinishResult{}, err
+		}
+		ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+		defer cancel()
+		got, err := login.Redeem(ctx, client, code, verifier, state)
+		if err != nil {
+			return admin.CredentialAuthorizeFinishResult{}, err
+		}
+		cur, err := g.Store.Credential(ctx, id, slot)
+		if err != nil {
+			return admin.CredentialAuthorizeFinishResult{}, err
+		}
+		if cred.Conflict(cur, got.Credential) {
+			return admin.CredentialAuthorizeFinishResult{}, cred.ErrOtherAccount
+		}
+		if err := g.Relogin(ctx, id, slot, got.Credential); err != nil {
+			return admin.CredentialAuthorizeFinishResult{}, err
+		}
+		if got.Plan != "" {
+			if err := g.Store.SavePlans(ctx, []store.Plan{{Account: id, Gen: a.Gen, SourceSlot: slot, Name: got.Plan, SeenAt: g.now()}}); err != nil {
+				g.log.Warn("记登录时认出的套餐", "account", id, "slot", slot, "err", err)
+			}
+		}
+		return admin.CredentialAuthorizeFinishResult{Email: got.Credential.Email, Plan: got.Plan}, nil
+	}
 	_, _, src, t, cl, err := g.credentialAuthTarget(ctx, id, slot)
 	if err != nil {
-		return err
+		return admin.CredentialAuthorizeFinishResult{}, err
 	}
 	rs, ok := src.(llm.QuotaOAuthSource)
 	if !ok {
-		return fmt.Errorf("账号 %s 的凭据槽位 %s 不支持回调方式 OAuth 授权", id, slot)
+		return admin.CredentialAuthorizeFinishResult{}, fmt.Errorf("账号 %s 的凭据槽位 %s 不支持回调方式 OAuth 授权", id, slot)
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 	cred, err := rs.ExchangeOAuthCode(ctx, cl, t, code, verifier, redirectURI)
 	if err != nil {
-		return err
+		return admin.CredentialAuthorizeFinishResult{}, err
 	}
-	return g.Store.SaveSlotCredential(ctx, id, slot, string(account.AuthOAuth), store.Credential{AccessToken: cred.OAuthAccessToken, RefreshToken: cred.OAuthRefreshToken, ExpiresAt: cred.OAuthExpiresAt, State: store.StateOK})
+	if err := g.Store.SaveSlotCredential(ctx, id, slot, string(account.AuthOAuth), store.Credential{AccessToken: cred.OAuthAccessToken, RefreshToken: cred.OAuthRefreshToken, ExpiresAt: cred.OAuthExpiresAt, State: store.StateOK}); err != nil {
+		return admin.CredentialAuthorizeFinishResult{}, err
+	}
+	return admin.CredentialAuthorizeFinishResult{}, nil
 }
 
 // CredentialAuthorizePoll 轮询一次设备码 OAuth 授权；授权完成时保存凭据。
@@ -533,6 +629,13 @@ func (g *Gateway) CredentialAuthorizePoll(ctx context.Context, id, slot, pending
 	}
 	done, err := func() (bool, error) {
 		defer unlock()
+		_, _, sl, err := g.credentialAccountSlot(ctx, id, slot)
+		if err != nil {
+			return false, err
+		}
+		if sl.Flow != reg.FlowDevice {
+			return false, fmt.Errorf("账号 %s 的凭据槽位 %s 不支持设备码 OAuth 授权", id, slot)
+		}
 		_, _, src, t, cl, err := g.credentialAuthTarget(ctx, id, slot)
 		if err != nil {
 			return false, err
@@ -562,24 +665,15 @@ func (g *Gateway) CredentialAuthorizePoll(ctx context.Context, id, slot, pending
 	return true, nil
 }
 
-// CredentialDelete 解除账号 id 的一个附属凭据槽位（删掉这个槽位的 token 和它来源的套餐/用量/点数）；
+// CredentialDelete 解除账号 id 的一个非必需凭据槽位（删掉这个槽位的 token 和它来源的套餐/用量/点数）；
 // 和额度查询共用按号锁，免得在途查询把刚清掉的数据写回来。
 func (g *Gateway) CredentialDelete(ctx context.Context, id, slot string) error {
-	accts, err := g.Store.Accounts(ctx)
+	_, _, sl, err := g.credentialAccountSlot(ctx, id, slot)
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(accts, func(a store.Account) bool { return a.ID == id })
-	if i < 0 {
-		return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
-	}
-	a := resolved(g.Loader.Current(), accts[i].Business())
-	sl, ok := slotByID(slotsOf(a), slot)
-	if !ok {
-		return fmt.Errorf("账号 %s 没有凭据槽位 %s", id, slot)
-	}
-	if sl.Required || sl.ID == reg.PrimarySlot || sl.Flow == "" {
-		return fmt.Errorf("凭据槽位 %s 不能单独解除授权", slot)
+	if sl.Required {
+		return fmt.Errorf("推理凭据槽位 %s 不能单独解除，删号请删除账号", slot)
 	}
 	unlock, ok := g.probeLock(ctx, id)
 	if !ok {
@@ -593,7 +687,7 @@ func (g *Gateway) CredentialDelete(ctx context.Context, id, slot string) error {
 	defer func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_ = g.Store.ReleaseCredentialLease(rctx, id, slot, holder)
+		_ = g.Store.ReleaseRefreshLease(rctx, id, slot, holder)
 	}()
 	return g.Store.DeleteSlotCredential(ctx, id, slot)
 }

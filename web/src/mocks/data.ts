@@ -64,10 +64,13 @@ const now0 = Date.now()
 
 const m = (slug: string, priority: number, min_version = "", visibility = "list"): C.ModelEntry => ({ slug, visibility, priority, min_version })
 
-const primarySlot = (kind: C.AuthKind, capabilities: string[], default_windows?: number[]): C.CredentialSlot =>
-  ({ id: "primary", title: "主凭据", kind, required: true, capabilities, ...(default_windows ? { default_windows } : {}) })
-const auxSlot = (id: string, title: string, kind: C.AuthKind, flow: "redirect" | "device", capabilities: string[], purpose: string, default_windows?: number[]): C.CredentialSlot =>
-  ({ id, title, kind, flow, required: false, capabilities, purpose, ...(default_windows ? { default_windows } : {}) })
+const inferenceSlot = (kind: C.AuthKind, capabilities: string[], default_windows?: number[]): C.CredentialSlot => {
+  const oauth = kind === "oauth"
+  return { id: oauth ? "oauth" : "api_key", title: oauth ? "OAuth" : "API Key", kind, flow: oauth ? "login" : "apikey",
+    required: true, capabilities, purpose: oauth ? "账号登录、模型调用和模型清单" : "模型调用和模型清单", ...(default_windows ? { default_windows } : {}) }
+}
+const oauthSlot = (id: string, title: string, flow: C.OAuthFlow, capabilities: string[], purpose: string, default_windows?: number[]): C.CredentialSlot =>
+  ({ id, title, kind: "oauth", flow, required: false, capabilities, purpose, ...(default_windows ? { default_windows } : {}) })
 
 
 /** 一个平台（同后端的 admin.TypeDoc 加上模拟用的模型目录）。图标留空：网页画显示名的第一个字。 */
@@ -96,57 +99,57 @@ export const platformDefs: MockPlatform[] = [
   { name: "anthropic", title: "Anthropic", color: "#f97316", formats: ["claude"], auths: ["oauth", "apikey"],
     base_urls: { claude: "https://api.anthropic.com" }, simulates: "claude_code",
     presets: [
-      { id: "claude_sub", title: "Claude 订阅", description: "Claude Pro/Max 订阅号（OAuth）", modes: [{ auth: "oauth", billing: "subscription" }], base_urls: { claude: "https://api.anthropic.com" }, key_prefix: "", slots: [primarySlot("oauth", ["inference", "models", "quota", "plan"], [300, 10080])] },
-      { id: "anthropic_api", title: "Anthropic API", description: "Anthropic 官方 API Key，按量计费", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { claude: "https://api.anthropic.com" }, key_prefix: "", slots: [primarySlot("apikey", ["inference", "models"])] },
+      { id: "claude_sub", title: "Claude 订阅", description: "Claude Pro/Max 订阅号（OAuth）", modes: [{ auth: "oauth", billing: "subscription" }], base_urls: { claude: "https://api.anthropic.com" }, key_prefix: "", slots: [inferenceSlot("oauth", ["inference", "models", "quota", "plan"], [300, 10080])] },
+      { id: "anthropic_api", title: "Anthropic API", description: "Anthropic 官方 API Key，按量计费", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { claude: "https://api.anthropic.com" }, key_prefix: "", slots: [inferenceSlot("apikey", ["inference", "models"])] },
     ],
     models: [m("claude-opus-4-5", 1), m("claude-sonnet-4-5", 2), m("claude-haiku-4-5", 3)],
     startMap: {} },
   { name: "openai", title: "OpenAI", color: "#10b981", formats: ["responses"], auths: ["oauth"],
     base_urls: { responses: "https://chatgpt.com/backend-api/codex" }, simulates: "codex_cli",
-    presets: [{ id: "chatgpt_codex", title: "ChatGPT / Codex", description: "ChatGPT / Codex 订阅号（OAuth）", modes: [{ auth: "oauth", billing: "subscription" }], base_urls: { responses: "https://chatgpt.com/backend-api/codex" }, key_prefix: "", slots: [primarySlot("oauth", ["inference", "models", "quota", "plan", "subscription_until"], [300, 10080])] }],
+    presets: [{ id: "chatgpt_codex", title: "ChatGPT / Codex", description: "ChatGPT / Codex 订阅号（OAuth）", modes: [{ auth: "oauth", billing: "subscription" }], base_urls: { responses: "https://chatgpt.com/backend-api/codex" }, key_prefix: "", slots: [inferenceSlot("oauth", ["inference", "models", "quota", "plan", "subscription_until"], [300, 10080])] }],
     models: [m("gpt-6.1-sol", 1, "0.150.0"), m("gpt-6.1-mini", 2, "0.150.0"), m("gpt-6.1-codex", 3, "0.160.0"), m("gpt-6-sol", 10, "0.120.0", "hide")],
     startMap: {} },
   { name: "google", title: "Google", usage_scope: "Gemini Models", color: "#a855f7", formats: ["antigravity"], auths: ["oauth"],
     base_urls: { antigravity: "https://daily-cloudcode-pa.googleapis.com" }, simulates: "antigravity_cli",
-    presets: [{ id: "antigravity", title: "Antigravity", description: "Google Antigravity 订阅号（OAuth）", modes: [{ auth: "oauth", billing: "subscription" }], base_urls: { antigravity: "https://daily-cloudcode-pa.googleapis.com" }, key_prefix: "", slots: [primarySlot("oauth", ["inference", "models", "quota", "plan"], [300, 10080])] }],
+    presets: [{ id: "antigravity", title: "Antigravity", description: "Google Antigravity 订阅号（OAuth）", modes: [{ auth: "oauth", billing: "subscription" }], base_urls: { antigravity: "https://daily-cloudcode-pa.googleapis.com" }, key_prefix: "", slots: [inferenceSlot("oauth", ["inference", "models", "quota", "plan"], [300, 10080])] }],
     models: [m("gemini-3-pro", 1), m("gemini-3-flash", 2), m("gemini-4-neon-high", 3), m("claude-sonnet-5-5-high", 4), m("claude-opus-5-5-high", 5)],
     startMap: { "claude-opus-5-5": "claude-opus-5-5-high", "claude-sonnet-5-5": "claude-sonnet-5-5-high" } },
   { name: "deepseek", title: "DeepSeek", color: "#4d6bfe", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://api.deepseek.com", claude: "https://api.deepseek.com/anthropic", responses: "https://api.deepseek.com" }, simulates: "",
-    presets: [{ id: "deepseek_api", title: "DeepSeek API", description: "DeepSeek 官方 API Key，按量计费", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://api.deepseek.com", claude: "https://api.deepseek.com/anthropic", responses: "https://api.deepseek.com" }, key_prefix: "", slots: [primarySlot("apikey", ["inference", "models", "balance"])] }],
+    presets: [{ id: "deepseek_api", title: "DeepSeek API", description: "DeepSeek 官方 API Key，按量计费", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://api.deepseek.com", claude: "https://api.deepseek.com/anthropic", responses: "https://api.deepseek.com" }, key_prefix: "", slots: [inferenceSlot("apikey", ["inference", "models", "balance"])] }],
     models: [m("deepseek-v4", 1), m("deepseek-v4-reasoner", 2)],
     startMap: {} },
   { name: "minimax", title: "MiniMax", color: "#e2167e", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://api.minimax.cn/v1", claude: "https://api.minimax.cn/anthropic", responses: "https://api.minimax.cn/v1" }, simulates: "",
     presets: [
-      { id: "minimax_token_plan", title: "MiniMax Token Plan", description: "MiniMax 订阅套餐，使用套餐 API Key", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://api.minimax.cn/v1", claude: "https://api.minimax.cn/anthropic", responses: "https://api.minimax.cn/v1" }, key_prefix: "", slots: [primarySlot("apikey", ["inference", "models", "quota"], [300, 10080]), auxSlot("minimax_oauth", "MiniMax OAuth", "oauth", "device", ["plan", "subscription_until"], "查询 MiniMax Token Plan 套餐等级和到期日")] },
-      { id: "minimax_api", title: "MiniMax API", description: "MiniMax 开放平台按量计费 API Key", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://api.minimax.cn/v1", claude: "https://api.minimax.cn/anthropic", responses: "https://api.minimax.cn/v1" }, key_prefix: "", slots: [primarySlot("apikey", ["inference", "models"])] },
+      { id: "minimax_token_plan", title: "MiniMax Token Plan", description: "MiniMax 订阅套餐，使用套餐 API Key", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://api.minimax.cn/v1", claude: "https://api.minimax.cn/anthropic", responses: "https://api.minimax.cn/v1" }, key_prefix: "", slots: [inferenceSlot("apikey", ["inference", "models", "quota"], [300, 10080]), oauthSlot("minimax_oauth", "MiniMax OAuth", "device", ["plan", "subscription_until"], "查询 MiniMax Token Plan 套餐等级和到期日")] },
+      { id: "minimax_api", title: "MiniMax API", description: "MiniMax 开放平台按量计费 API Key", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://api.minimax.cn/v1", claude: "https://api.minimax.cn/anthropic", responses: "https://api.minimax.cn/v1" }, key_prefix: "", slots: [inferenceSlot("apikey", ["inference", "models"])] },
     ],
     models: [m("MiniMax-M4", 1), m("MiniMax-M3.1-Flash", 2)],
     startMap: {} },
   { name: "zai", title: "Z.ai", color: "#3859ff", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://open.bigmodel.cn/api/coding/paas/v4", claude: "https://open.bigmodel.cn/api/anthropic", responses: "https://open.bigmodel.cn/api/v1" }, simulates: "",
     presets: [
-      { id: "glm_coding_plan", title: "GLM Coding Plan", description: "智谱 GLM Coding Plan，使用套餐 API Key", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://open.bigmodel.cn/api/coding/paas/v4", claude: "https://open.bigmodel.cn/api/anthropic", responses: "https://open.bigmodel.cn/api/v1" }, key_prefix: "", slots: [primarySlot("apikey", ["inference", "models", "quota", "plan", "subscription_until"], [300, 10080])] },
-      { id: "zai_api", title: "Z.ai API", description: "Z.ai 开放平台按量计费 API Key", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://open.bigmodel.cn/api/paas/v4", claude: "https://open.bigmodel.cn/api/anthropic", responses: "https://open.bigmodel.cn/api/v1" }, key_prefix: "", slots: [primarySlot("apikey", ["inference", "models"])] },
+      { id: "glm_coding_plan", title: "GLM Coding Plan", description: "智谱 GLM Coding Plan，使用套餐 API Key", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://open.bigmodel.cn/api/coding/paas/v4", claude: "https://open.bigmodel.cn/api/anthropic", responses: "https://open.bigmodel.cn/api/v1" }, key_prefix: "", slots: [inferenceSlot("apikey", ["inference", "models", "quota", "plan", "subscription_until"], [300, 10080])] },
+      { id: "zai_api", title: "Z.ai API", description: "Z.ai 开放平台按量计费 API Key", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://open.bigmodel.cn/api/paas/v4", claude: "https://open.bigmodel.cn/api/anthropic", responses: "https://open.bigmodel.cn/api/v1" }, key_prefix: "", slots: [inferenceSlot("apikey", ["inference", "models"])] },
     ],
     models: [m("glm-5.4", 1), m("glm-5.3", 2), m("glm-5.3-flash", 3)],
     startMap: {} },
   { name: "moonshot", title: "Moonshot", color: "#1783ff", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://api.kimi.com/coding/v1", claude: "https://api.kimi.com/coding", responses: "https://api.kimi.com/coding/v1" }, simulates: "",
     presets: [
-      { id: "kimi_code", title: "Kimi Code", description: "Kimi Code 订阅套餐（api.kimi.com/coding）", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://api.kimi.com/coding/v1", claude: "https://api.kimi.com/coding", responses: "https://api.kimi.com/coding/v1" }, key_prefix: "sk-kimi-", slots: [primarySlot("apikey", ["inference", "models", "quota", "plan"], [300, 43200])] },
-      { id: "moonshot_api", title: "Moonshot API", description: "Moonshot 开放平台按量计费", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://api.moonshot.cn/v1", claude: "https://api.moonshot.cn/anthropic", responses: "https://api.moonshot.cn/v1" }, key_prefix: "", slots: [primarySlot("apikey", ["inference", "models"])] },
+      { id: "kimi_code", title: "Kimi Code", description: "Kimi Code 订阅套餐（api.kimi.com/coding）", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://api.kimi.com/coding/v1", claude: "https://api.kimi.com/coding", responses: "https://api.kimi.com/coding/v1" }, key_prefix: "sk-kimi-", slots: [inferenceSlot("apikey", ["inference", "models", "quota", "plan"], [300, 43200])] },
+      { id: "moonshot_api", title: "Moonshot API", description: "Moonshot 开放平台按量计费", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://api.moonshot.cn/v1", claude: "https://api.moonshot.cn/anthropic", responses: "https://api.moonshot.cn/v1" }, key_prefix: "", slots: [inferenceSlot("apikey", ["inference", "models"])] },
     ],
     models: [m("k3.1-pro", 1), m("k3.2-flash", 2), m("k3-256k", 3)],
     startMap: {} },
   { name: "aliyun", title: "阿里云", color: "#1c54e3", formats: ["chat", "claude", "responses"], auths: ["apikey"],
     base_urls: { chat: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", claude: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic", responses: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" }, simulates: "",
     presets: [
-      { id: "bailian_token_plan", title: "百炼 Token Plan", description: "阿里云百炼 Token Plan（个人/团队），套餐 API Key；额度查询需授权阿里云 OAuth", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", claude: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic", responses: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" }, key_prefix: "sk-sp-", slots: [primarySlot("apikey", ["inference", "models"]), auxSlot("aliyun_oauth", "阿里云 OAuth", "oauth", "redirect", ["quota", "plan", "subscription_until"], "查询百炼 Token Plan 额度和套餐", [300, 10080])] },
-      { id: "bailian_api", title: "百炼 API", description: "阿里云百炼按量计费（DashScope）", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://dashscope.aliyuncs.com/compatible-mode/v1", claude: "https://dashscope.aliyuncs.com/apps/anthropic", responses: "https://dashscope.aliyuncs.com/compatible-mode/v1" }, key_prefix: "", slots: [primarySlot("apikey", ["inference", "models"])] },
-      { id: "qianwen_token_plan", title: "千问 Token Plan", description: "千问 AI 平台 Token Plan（qianwenaiapi.com）", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", claude: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic", responses: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1" }, key_prefix: "sk-sp-", slots: [primarySlot("apikey", ["inference", "models"])] },
-      { id: "qwencloud_token_plan", title: "Qwen Cloud Token Plan", description: "Qwen Cloud Token Plan（国际站）", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", claude: "https://token-plan.maas.qwencloudapi.com/apps/anthropic", responses: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1" }, key_prefix: "sk-sp-", slots: [primarySlot("apikey", ["inference", "models"])] },
+      { id: "bailian_token_plan", title: "百炼 Token Plan", description: "阿里云百炼 Token Plan（个人/团队），套餐 API Key；额度查询需授权阿里云 OAuth", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", claude: "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic", responses: "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1" }, key_prefix: "sk-sp-", slots: [inferenceSlot("apikey", ["inference", "models"]), oauthSlot("aliyun_oauth", "阿里云 OAuth", "redirect", ["quota", "plan", "subscription_until"], "查询百炼 Token Plan 额度和套餐", [300, 10080])] },
+      { id: "bailian_api", title: "百炼 API", description: "阿里云百炼按量计费（DashScope）", modes: [{ auth: "apikey", billing: "metered" }], base_urls: { chat: "https://dashscope.aliyuncs.com/compatible-mode/v1", claude: "https://dashscope.aliyuncs.com/apps/anthropic", responses: "https://dashscope.aliyuncs.com/compatible-mode/v1" }, key_prefix: "", slots: [inferenceSlot("apikey", ["inference", "models"])] },
+      { id: "qianwen_token_plan", title: "千问 Token Plan", description: "千问 AI 平台 Token Plan（qianwenaiapi.com）", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1", claude: "https://token-plan.maas.qianwenaiapi.com/apps/anthropic", responses: "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1" }, key_prefix: "sk-sp-", slots: [inferenceSlot("apikey", ["inference", "models"])] },
+      { id: "qwencloud_token_plan", title: "Qwen Cloud Token Plan", description: "Qwen Cloud Token Plan（国际站）", modes: [{ auth: "apikey", billing: "subscription" }], base_urls: { chat: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1", claude: "https://token-plan.maas.qwencloudapi.com/apps/anthropic", responses: "https://token-plan.maas.qwencloudapi.com/compatible-mode/v1" }, key_prefix: "sk-sp-", slots: [inferenceSlot("apikey", ["inference", "models"])] },
     ],
     models: [m("qwen4-max", 1), m("qwen3.8-flash", 2), m("deepseek-v4", 3), m("glm-5.3", 4), m("kimi-k3", 5)],
     startMap: {} },
@@ -171,8 +174,8 @@ export type MockAccount = {
   platform: string
   preset?: string
   billing?: C.BillingKind
-  /** 模拟的已授权附属 OAuth 槽位。 */
-  auxSlots?: string[]
+  /** 模拟的已授权非推理 OAuth 槽位。 */
+  extraSlots?: string[]
   auth: C.AuthKind
   /** 几种格式的平台（DeepSeek）的号的上游格式；别的平台为空。 */
   format: string
@@ -234,7 +237,7 @@ function account(id: string, platform: string, auth: C.AuthKind, opts: Partial<M
   const billing: C.BillingKind = opts.billing ?? mode?.billing ?? (oauth ? "subscription" : "metered")
   return {
     id, platform, preset: opts.preset ?? pr?.id ?? "", billing,
-    auxSlots: opts.auxSlots ?? [],
+    extraSlots: opts.extraSlots ?? [],
     auth, format: "", enabled: true, paused: false,
     createdAt: now0 - (20 + Math.floor(rand() * 60)) * DAY,
     credentialState: "ok",

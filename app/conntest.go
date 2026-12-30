@@ -143,13 +143,15 @@ func testAction(sig core.Signal, apikey bool, now time.Time) string {
 
 // scrub 把错误文字里这个号的令牌、key 换成 ***（上游的错误一般不带令牌；万一带了也不回给网页）。
 func (g *Gateway) scrub(ctx context.Context, id, msg string) string {
-	c, err := g.Store.Credential(ctx, id)
+	cs, err := g.Store.Credentials(ctx, id)
 	if err != nil {
 		return msg
 	}
-	for _, s := range []string{c.AccessToken, c.RefreshToken} {
-		if len(s) >= 8 {
-			msg = strings.ReplaceAll(msg, s, "***")
+	for _, c := range cs {
+		for _, s := range []string{c.AccessToken, c.RefreshToken} {
+			if len(s) >= 8 {
+				msg = strings.ReplaceAll(msg, s, "***")
+			}
 		}
 	}
 	return msg

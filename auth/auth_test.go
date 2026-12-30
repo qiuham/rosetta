@@ -70,7 +70,7 @@ func (p tokens) RefreshVersion(ctx context.Context, a cred.Account, v uint64, cl
 	return p.t.RefreshVersion(ctx, a, v, client)
 }
 
-var cx01 = account.Account{ID: "cx01", Platform: "openai", Auth: account.AuthOAuth, Gen: 7}
+var cx01 = account.Account{ID: "cx01", Platform: "openai", InferenceSlot: "oauth", Auth: account.AuthOAuth, Gen: 7}
 
 // cl01 是 cx01 所在节点自己的客户端（网关里是 core.Server.NodeClient 给的）。
 var cl01 = &http.Client{}
@@ -199,7 +199,7 @@ func TestFourKinds(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	key := account.Account{ID: "an01", Platform: "anthropic", Auth: account.AuthAPIKey, Gen: 1}
+	key := account.Account{ID: "an01", Platform: "anthropic", InferenceSlot: "api_key", Auth: account.AuthAPIKey, Gen: 1}
 	if err := db.AddAccount(ctx, store.Account{ID: key.ID, Platform: key.Platform, Auth: key.Auth, Enabled: true},
 		store.Credential{AccessToken: "sk-test", State: store.StateOK}); err != nil {
 		t.Fatal(err)
@@ -289,7 +289,7 @@ func (p *bgProv) Refresh(ctx context.Context, _ cred.Account, _ *http.Client, _ 
 // 后台刷新开始以后，调用方的 ctx 取消（进程退出、交班）不能把刷新一起取消：刷新要自己做完。
 func TestRefreshDueDetachedContext(t *testing.T) {
 	p := &bgProv{started: make(chan struct{}), release: make(chan struct{}), done: make(chan struct{})}
-	a := account.Account{ID: "bg01", Platform: "p", Auth: account.AuthOAuth, Gen: 1}
+	a := account.Account{ID: "bg01", Platform: "p", InferenceSlot: "oauth", Auth: account.AuthOAuth, Gen: 1}
 	c := auth.New(func(string) (account.Account, auth.Provider, *http.Client, bool) { return a, p, cl01, true }, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	c.RefreshDue(ctx, []string{"bg01"})

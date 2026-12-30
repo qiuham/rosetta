@@ -2,7 +2,7 @@ import * as React from "react"
 
 import { ErrorLine } from "@/components/error-line"
 import type { Account } from "@/api/client"
-import { primaryKind } from "@/components/accounts/model"
+import { inferenceKind } from "@/components/accounts/model"
 import { formatHour, formatLeft, formatShort } from "@/lib/format"
 
 /** 时刻：今天的写 10:02，别的天写 11-25 10:02（北京时间）。 */
@@ -21,7 +21,7 @@ export function TokenLine({ account: a }: { account: Account }) {
     const t = setInterval(() => setNow(Date.now()), 60_000)
     return () => clearInterval(t)
   }, [])
-  if (primaryKind(a) === "apikey") return null
+  if (inferenceKind(a) === "apikey") return null
   if (a.credential_state !== "ok") {
     const raw = a.refresh_error || (a.credential_state === "relogin" ? "授权已撤销" : "原因未知")
     return (

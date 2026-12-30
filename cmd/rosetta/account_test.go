@@ -81,7 +81,7 @@ func TestAccountCommands(t *testing.T) {
 	if err != nil || len(as) != 2 || as[0].Headers["X-Who"] != "cx01" || as[0].Headers["Version"] != "" || len(as[0].Headers) != 2 || !as[0].Enabled || as[0].Platform != "openai" {
 		t.Fatalf("数据库里的号：%+v %v", as, err)
 	}
-	if c, _ := st.Credential(ctx, "cx01"); c.RefreshToken != "test-refresh-cx01" || c.State != store.StateOK {
+	if c, _ := st.Credential(ctx, "cx01", "oauth"); c.RefreshToken != "test-refresh-cx01" || c.State != store.StateOK {
 		t.Fatal("凭据没进数据库（令牌不打印）")
 	}
 	until := time.Now().Add(3 * time.Hour)
@@ -298,7 +298,7 @@ func TestAccountRename(t *testing.T) {
 	if as, _ := st.Accounts(ctx); len(as) != 2 || as[0].ID != "cx01-new" {
 		t.Fatalf("改名后：%+v", as)
 	}
-	if c, err := st.Credential(ctx, "cx01-new"); err != nil || c.RefreshToken != "test-refresh-cx01" {
+	if c, err := st.Credential(ctx, "cx01-new", "oauth"); err != nil || c.RefreshToken != "test-refresh-cx01" {
 		t.Fatalf("凭据：%+v %v", c, err)
 	}
 	if err := accountCmd([]string{"rename", dir, "cx01-new", "cx02"}); err == nil || !strings.Contains(err.Error(), "已存在") {

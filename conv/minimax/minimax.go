@@ -43,7 +43,7 @@ var Platform = reg.Platform{Name: PlatformName, Title: "MiniMax", Order: 20, Ico
 			Modes:    []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingSubscription}},
 			BaseURLs: map[string]string{"chat": chatURL, "claude": claudeURL, "responses": responsesURL},
 			Slots: []reg.CredentialSlot{
-				reg.PrimarySlotOf(reg.APIKey, []int{llm.MinutesFiveHour, llm.MinutesWeek},
+				reg.APIKeySlot([]int{llm.MinutesFiveHour, llm.MinutesWeek},
 					reg.CapInference, reg.CapModels, reg.CapQuota),
 				{ID: "minimax_oauth", Title: "MiniMax OAuth", Kind: reg.OAuth, Flow: reg.FlowDevice,
 					Capabilities: []string{reg.CapPlan, reg.CapSubscriptionUntil}, Purpose: "查询 MiniMax Token Plan 套餐等级和到期日"},
@@ -51,7 +51,7 @@ var Platform = reg.Platform{Name: PlatformName, Title: "MiniMax", Order: 20, Ico
 		{ID: "minimax_api", Title: "MiniMax API", Description: "MiniMax 开放平台按量计费 API Key",
 			Modes:    []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingMetered}},
 			BaseURLs: map[string]string{"chat": chatURL, "claude": claudeURL, "responses": responsesURL},
-			Slots:    []reg.CredentialSlot{reg.PrimarySlotOf(reg.APIKey, nil, reg.CapInference, reg.CapModels)}},
+			Slots:    []reg.CredentialSlot{reg.APIKeySlot(nil, reg.CapInference, reg.CapModels)}},
 	},
 	Quota: QuotaSource{},
 }

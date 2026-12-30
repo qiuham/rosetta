@@ -29,6 +29,8 @@ func Run(t *testing.T, open Open) {
 		{"账号和凭据", accounts},
 		{"号的设置", accountSettings},
 		{"账号改名", accountRename},
+		{"推理槽位迁移", inferenceSlotUpdate},
+		{"用量和套餐来源槽位必须存在", sourceSlotCredential},
 		{"删号连带删", deleteCascades},
 		{"凭据改写", credentials},
 		{"项目编号和令牌分开写", projectAndTokens},
@@ -89,7 +91,7 @@ func add(t *testing.T, s store.Store, id, platform string) {
 
 // accountSettings：号的完整配置原样存、原样读；UpdateAccount 只改写了的项，修订号加一；平台和认证方式不在可改的项里。
 func accountSettings(t *testing.T, s store.Store) {
-	want := store.Account{ID: "ds01", Platform: "deepseek", Auth: account.AuthAPIKey, Billing: account.BillingMetered, Note: "张三的 key", Proxy: "socks5://127.0.0.1:1080",
+	want := store.Account{ID: "ds01", Platform: "deepseek", InferenceSlot: "api_key", Auth: account.AuthAPIKey, Billing: account.BillingMetered, Note: "张三的 key", Proxy: "socks5://127.0.0.1:1080",
 		BaseURL: "https://api.deepseek.com/anthropic", Format: "claude", Options: "models: [\"deepseek-*\"]\n", Enabled: true,
 		CreatedAt: at, MaxConcurrency: 3}
 	must(t, s.AddAccount(ctx, want, cred("1")))
@@ -174,10 +176,10 @@ func accountRename(t *testing.T, s store.Store) {
 	if len(as) != 2 || as[0].ID != "renamed" || as[0].Gen != genOld {
 		t.Fatalf("改名后的账号：%+v", as)
 	}
-	if _, err := s.Credential(ctx, "old"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.Credential(ctx, "old", "oauth"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("旧名字的凭据应没有：%v", err)
 	}
-	if c, err := s.Credential(ctx, "renamed"); err != nil || c.AccessToken != "test-access-old" {
+	if c, err := s.Credential(ctx, "renamed", "oauth"); err != nil || c.AccessToken != "test-access-old" {
 		t.Fatalf("新名字的凭据：%+v %v", c, err)
 	}
 	if cs, _ := s.Cooldowns(ctx, at); len(cs) != 1 || cs[0].Account != "renamed" {
@@ -253,22 +255,23 @@ func accounts(t *testing.T, s store.Store) {
 	}
 	sameAuth(t, as)
 	sameCred(t, s, "cx02", cred("2"))
-	if _, err := s.Credential(ctx, "cx09"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.Credential(ctx, "cx09", "oauth"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("没有的账号应返回 ErrNotFound：%v", err)
 	}
 }
 
 // sameAuth 查凭据类型：cx01 写了 apikey，cx02 没写，是 oauth。
 func sameAuth(t *testing.T, as []store.Account) {
-	if as[1].Auth != account.AuthAPIKey || as[0].Auth != account.AuthOAuth {
-		t.Fatalf("凭据类型照写的，没写的是 oauth：%+v", as)
+	if as[1].Auth != account.AuthAPIKey || as[0].Auth != account.AuthOAuth ||
+		as[1].InferenceSlot != "api_key" || as[0].InferenceSlot != "oauth" {
+		t.Fatalf("凭据类型和推理槽位：%+v", as)
 	}
 }
 
 // sameCred 查数据库里的凭据和 want 一样。失败信息不打印令牌。
 func sameCred(t *testing.T, s store.Store, id string, want store.Credential) {
 	t.Helper()
-	c, err := s.Credential(ctx, id)
+	c, err := s.Credential(ctx, id, "oauth")
 	must(t, err)
 	if c.AccessToken != want.AccessToken || c.RefreshToken != want.RefreshToken || c.IDToken != want.IDToken ||
 		c.AccountID != want.AccountID || !c.ExpiresAt.Equal(want.ExpiresAt) || c.State != want.State || c.UpdatedAt.IsZero() {
@@ -286,7 +289,7 @@ func deleteCascades(t *testing.T, s store.Store) {
 	if err := s.DeleteAccount(ctx, "cx01"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("再删一次应返回 ErrNotFound：%v", err)
 	}
-	if _, err := s.Credential(ctx, "cx01"); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.Credential(ctx, "cx01", "oauth"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("凭据应一起删掉：%v", err)
 	}
 	cs, err := s.Cooldowns(ctx, at)
@@ -307,9 +310,111 @@ func deleteCascades(t *testing.T, s store.Store) {
 	add(t, s, "cx01", "up-a")
 }
 
+func inferenceSlotUpdate(t *testing.T, s store.Store) {
+	c := cred("1")
+	c.SubscriptionUntil = at.Add(48 * time.Hour)
+	must(t, s.AddAccount(ctx, store.Account{ID: "cx01", Platform: "up-a", Auth: account.AuthOAuth,
+		Billing: account.BillingSubscription, Enabled: true}, c))
+	as, err := s.Accounts(ctx)
+	must(t, err)
+	gen := as[0].Gen
+	ok, err := s.AcquireRefreshLease(ctx, "cx01", "oauth", "holder", at, at.Add(time.Hour))
+	must(t, err)
+	if !ok {
+		t.Fatal("没抢到旧槽位租约")
+	}
+	must(t, s.SaveUsage(ctx, []store.Usage{{Account: "cx01", Gen: gen, SourceSlot: "oauth",
+		UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10}, SeenAt: at}}))
+	must(t, s.SavePlans(ctx, []store.Plan{{Account: "cx01", Gen: gen, SourceSlot: "oauth", Name: "Max", SeenAt: at}}))
+	must(t, s.SaveCredits(ctx, []store.Credits{{Account: "cx01", Gen: gen, SourceSlot: "oauth",
+		Balance: 12, HasBalance: true, Currency: "USD", BalanceAt: at}}))
+	next := "oauth_v2"
+	must(t, s.UpdateAccount(ctx, "cx01", store.AccountChange{InferenceSlot: &next}))
+	as, err = s.Accounts(ctx)
+	must(t, err)
+	if as[0].InferenceSlot != next {
+		t.Fatalf("推理槽位没改：%+v", as[0])
+	}
+	if _, err := s.Credential(ctx, "cx01", "oauth"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("旧槽位凭据还在：%v", err)
+	}
+	if got, err := s.Credential(ctx, "cx01", next); err != nil || got.AccessToken != c.AccessToken || got.SubscriptionUntil.IsZero() {
+		t.Fatalf("新槽位凭据/到期：%+v %v", got, err)
+	}
+	if ok, err := s.AcquireRefreshLease(ctx, "cx01", next, "other", at, at.Add(time.Hour)); err != nil || ok {
+		t.Fatalf("租约没搬到新槽位：%v %v", ok, err)
+	}
+	if us, err := s.Usage(ctx); err != nil || len(us) != 1 || us[0].SourceSlot != next {
+		t.Fatalf("用量来源槽位：%+v %v", us, err)
+	}
+	if ps, err := s.Plans(ctx); err != nil || len(ps) != 1 || ps[0].SourceSlot != next || ps[0].Name != "Max" {
+		t.Fatalf("套餐来源槽位：%+v %v", ps, err)
+	}
+	if cs, err := s.Credits(ctx); err != nil || len(cs) != 1 || cs[0].SourceSlot != next {
+		t.Fatalf("点数来源槽位：%+v %v", cs, err)
+	}
+	// 换预设同时换推理槽位：非推理槽位清掉，推理凭据和点数搬到新槽位。
+	must(t, s.SaveSlotCredential(ctx, "cx01", "extra", "oauth", cred("x")))
+	preset, next3 := "p2", "oauth_v3"
+	must(t, s.UpdateAccount(ctx, "cx01", store.AccountChange{Preset: &preset, InferenceSlot: &next3}))
+	if _, err := s.CredentialSlot(ctx, "cx01", "extra"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("换预设要清非推理槽位：%v", err)
+	}
+	if _, err := s.Credential(ctx, "cx01", next); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("旧推理槽位凭据还在：%v", err)
+	}
+	if got, err := s.Credential(ctx, "cx01", next3); err != nil || got.AccessToken != c.AccessToken {
+		t.Fatalf("新推理槽位凭据：%+v %v", got, err)
+	}
+	if cs, err := s.Credits(ctx); err != nil || len(cs) != 1 || cs[0].SourceSlot != next3 {
+		t.Fatalf("点数来源槽位没跟着推理槽位：%+v %v", cs, err)
+	}
+	if us, _ := s.Usage(ctx); len(us) != 0 {
+		t.Fatalf("换预设要清用量：%+v", us)
+	}
+	if ps, _ := s.Plans(ctx); len(ps) != 0 {
+		t.Fatalf("换预设要清套餐：%+v", ps)
+	}
+}
+
+func sourceSlotCredential(t *testing.T, s store.Store) {
+	add(t, s, "cx01", "up-a")
+	as, err := s.Accounts(ctx)
+	must(t, err)
+	gen := as[0].Gen
+	must(t, s.SaveSlotCredential(ctx, "cx01", "extra", "oauth", cred("x")))
+	must(t, s.SaveUsage(ctx, []store.Usage{{Account: "cx01", Gen: gen, SourceSlot: "extra",
+		UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10}, SeenAt: at}}))
+	must(t, s.SavePlans(ctx, []store.Plan{{Account: "cx01", Gen: gen, SourceSlot: "extra", Name: "Extra", SeenAt: at}}))
+	if us, _ := s.Usage(ctx); len(us) != 1 || us[0].SourceSlot != "extra" {
+		t.Fatalf("存在的槽位来源应能写用量：%+v", us)
+	}
+	// 没有的槽位不能写用量/套餐（迟到结果不能重建孤儿来源）。
+	must(t, s.SaveUsage(ctx, []store.Usage{{Account: "cx01", Gen: gen, SourceSlot: "ghost",
+		UsageWindow: store.UsageWindow{Minutes: 10080, UsedPercent: 90}, SeenAt: at.Add(time.Minute)}}))
+	must(t, s.SavePlans(ctx, []store.Plan{{Account: "cx01", Gen: gen, SourceSlot: "ghost", Name: "Ghost", SeenAt: at.Add(time.Minute)}}))
+	if us, _ := s.Usage(ctx); len(us) != 1 || us[0].SourceSlot != "extra" {
+		t.Fatalf("没有的槽位不该写用量：%+v", us)
+	}
+	if ps, _ := s.Plans(ctx); len(ps) != 1 || ps[0].Name != "Extra" {
+		t.Fatalf("没有的槽位不该写套餐：%+v", ps)
+	}
+	// 解除槽位后迟到的用量/套餐写回跳过。
+	must(t, s.DeleteSlotCredential(ctx, "cx01", "extra"))
+	must(t, s.SaveUsage(ctx, []store.Usage{{Account: "cx01", Gen: gen, SourceSlot: "extra",
+		UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 20}, SeenAt: at.Add(2 * time.Minute)}}))
+	must(t, s.SavePlans(ctx, []store.Plan{{Account: "cx01", Gen: gen, SourceSlot: "extra", Name: "Late", SeenAt: at.Add(2 * time.Minute)}}))
+	if us, _ := s.Usage(ctx); len(us) != 0 {
+		t.Fatalf("解除槽位后不该写回用量：%+v", us)
+	}
+	if ps, _ := s.Plans(ctx); len(ps) != 0 {
+		t.Fatalf("解除槽位后不该写回套餐：%+v", ps)
+	}
+}
+
 func credentials(t *testing.T, s store.Store) {
 	add(t, s, "cx01", "up-a")
-	before, err := s.Credential(ctx, "cx01")
+	before, err := s.Credential(ctx, "cx01", "oauth")
 	must(t, err)
 	if !before.SubscriptionUntil.IsZero() {
 		t.Fatalf("没写订阅到期时应是零值：%v", before.SubscriptionUntil)
@@ -319,8 +424,8 @@ func credentials(t *testing.T, s store.Store) {
 	next.State = store.StateRelogin
 	next.Version = before.Version
 	next.SubscriptionUntil = time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC) // 新的 id_token 带来的订阅到期
-	must(t, s.SaveTokens(ctx, "cx01", next))
-	got, err := s.Credential(ctx, "cx01")
+	must(t, s.SaveTokens(ctx, "cx01", "oauth", next))
+	got, err := s.Credential(ctx, "cx01", "oauth")
 	must(t, err)
 	if got.RefreshToken != next.RefreshToken || got.State != store.StateRelogin || !got.ExpiresAt.IsZero() ||
 		got.UpdatedAt.Before(before.UpdatedAt) || !got.SubscriptionUntil.Equal(next.SubscriptionUntil) {
@@ -330,13 +435,13 @@ func credentials(t *testing.T, s store.Store) {
 	c := cred("sub")
 	c.SubscriptionUntil = time.Date(2027, 1, 2, 3, 4, 5, 0, time.UTC)
 	must(t, s.AddAccount(ctx, store.Account{ID: "cx03", Platform: "up-a", Enabled: true}, c))
-	if got, err := s.Credential(ctx, "cx03"); err != nil || !got.SubscriptionUntil.Equal(c.SubscriptionUntil) {
+	if got, err := s.Credential(ctx, "cx03", "oauth"); err != nil || !got.SubscriptionUntil.Equal(c.SubscriptionUntil) {
 		t.Fatalf("加号时的订阅到期没存下：%v %v", got.SubscriptionUntil, err)
 	}
-	if err := s.SaveTokens(ctx, "cx09", next); !errors.Is(err, store.ErrNotFound) {
+	if err := s.SaveTokens(ctx, "cx09", "oauth", next); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("没有的账号应返回 ErrNotFound：%v", err)
 	}
-	if err := s.SaveProjectID(ctx, "cx09", "p"); !errors.Is(err, store.ErrNotFound) {
+	if err := s.SaveProjectID(ctx, "cx09", "oauth", "p"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("没有的账号应返回 ErrNotFound：%v", err)
 	}
 }
@@ -347,20 +452,20 @@ func projectAndTokens(t *testing.T, s store.Store) {
 	c := cred("1")
 	c.Email = "a@example.com"
 	must(t, s.AddAccount(ctx, store.Account{ID: "ag01", Platform: "up-a", Auth: account.AuthOAuth, Enabled: true}, c))
-	stale, err := s.Credential(ctx, "ag01")
+	stale, err := s.Credential(ctx, "ag01", "oauth")
 	must(t, err)
-	must(t, s.SaveProjectID(ctx, "ag01", "proj-abc123"))
+	must(t, s.SaveProjectID(ctx, "ag01", "oauth", "proj-abc123"))
 	stale.AccessToken, stale.RefreshToken = "test-access-2", "test-refresh-2"
-	must(t, s.SaveTokens(ctx, "ag01", stale))
-	got, err := s.Credential(ctx, "ag01")
+	must(t, s.SaveTokens(ctx, "ag01", "oauth", stale))
+	got, err := s.Credential(ctx, "ag01", "oauth")
 	must(t, err)
 	if got.ProjectID != "proj-abc123" || got.Email != "a@example.com" || got.RefreshToken != "test-refresh-2" {
 		t.Fatalf("读回：project=%q email=%q 令牌换没换：%v", got.ProjectID, got.Email, got.RefreshToken == "test-refresh-2")
 	}
 	stale.Email, stale.ProjectID = "b@example.com", ""
 	stale.Version++
-	must(t, s.SaveTokens(ctx, "ag01", stale))
-	if got, _ := s.Credential(ctx, "ag01"); got.ProjectID != "proj-abc123" || got.Email != "a@example.com" {
+	must(t, s.SaveTokens(ctx, "ag01", "oauth", stale))
+	if got, _ := s.Credential(ctx, "ag01", "oauth"); got.ProjectID != "proj-abc123" || got.Email != "a@example.com" {
 		t.Fatalf("SaveTokens 改了别的列：project=%q email=%q", got.ProjectID, got.Email)
 	}
 }
@@ -372,25 +477,25 @@ func clientIdentity(t *testing.T, s store.Store) {
 	c.DeviceID = strings.Repeat("a1", 32)
 	c.OrganizationUUID, c.OrganizationName = "o0", "org0" // 网页登录加号时随凭据一起存
 	must(t, s.AddAccount(ctx, store.Account{ID: "cc01", Platform: "up-a", Auth: account.AuthOAuth, Enabled: true}, c))
-	before, err := s.Credential(ctx, "cc01")
+	before, err := s.Credential(ctx, "cc01", "oauth")
 	must(t, err)
 	if before.DeviceID != c.DeviceID || before.OrganizationUUID != "o0" || before.OrganizationName != "org0" {
 		t.Fatal("设备编号、组织读回不对")
 	}
-	must(t, s.SaveClientIdentity(ctx, "cc01", store.ClientIdentity{AccountID: "00000000-0000-4000-8000-000000000001",
+	must(t, s.SaveClientIdentity(ctx, "cc01", "oauth", store.ClientIdentity{AccountID: "00000000-0000-4000-8000-000000000001",
 		Email: "a@example.com", OrganizationUUID: "o1", OrganizationName: "org"}))
-	got, err := s.Credential(ctx, "cc01")
+	got, err := s.Credential(ctx, "cc01", "oauth")
 	must(t, err)
 	if got.DeviceID != c.DeviceID || got.AccountID != "00000000-0000-4000-8000-000000000001" || got.Version != before.Version ||
 		got.AccessToken != before.AccessToken || got.Email != "a@example.com" || got.OrganizationUUID != "o1" || got.OrganizationName != "org" {
 		t.Fatal("SaveClientIdentity 只写非空的那项，不改令牌和版本")
 	}
-	must(t, s.SaveClientIdentity(ctx, "cc01", store.ClientIdentity{DeviceID: strings.Repeat("b2", 32)}))
-	if got, _ := s.Credential(ctx, "cc01"); got.DeviceID != strings.Repeat("b2", 32) || got.AccountID == "" {
+	must(t, s.SaveClientIdentity(ctx, "cc01", "oauth", store.ClientIdentity{DeviceID: strings.Repeat("b2", 32)}))
+	if got, _ := s.Credential(ctx, "cc01", "oauth"); got.DeviceID != strings.Repeat("b2", 32) || got.AccountID == "" {
 		t.Fatal("换设备编号不该清掉账号编号")
 	}
 	accountIdentity(t, s)
-	if err := s.SaveClientIdentity(ctx, "cc09", store.ClientIdentity{DeviceID: "x"}); !errors.Is(err, store.ErrNotFound) {
+	if err := s.SaveClientIdentity(ctx, "cc09", "oauth", store.ClientIdentity{DeviceID: "x"}); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("没有的号：%v", err)
 	}
 	if err := s.SetAccountIdentity(ctx, "cc09", nil); !errors.Is(err, store.ErrNotFound) {
@@ -466,21 +571,21 @@ func accountIdentity(t *testing.T, s store.Store) {
 // 例子：交班时旧进程刷新成功写了新令牌，新进程拿着刷新前读到的那份写 relogin，不能盖掉新令牌。
 func tokensConflict(t *testing.T, s store.Store) {
 	add(t, s, "cx01", "up-a")
-	old, err := s.Credential(ctx, "cx01")
+	old, err := s.Credential(ctx, "cx01", "oauth")
 	must(t, err)
 	fresh := cred("2")
 	fresh.Version = old.Version
-	must(t, s.SaveTokens(ctx, "cx01", fresh))
-	got, err := s.Credential(ctx, "cx01")
+	must(t, s.SaveTokens(ctx, "cx01", "oauth", fresh))
+	got, err := s.Credential(ctx, "cx01", "oauth")
 	must(t, err)
 	if got.Version == old.Version {
 		t.Fatalf("写了以后 Version 应变：%d", got.Version)
 	}
 	old.State = store.StateRelogin
-	if err := s.SaveTokens(ctx, "cx01", old); !errors.Is(err, store.ErrConflict) {
+	if err := s.SaveTokens(ctx, "cx01", "oauth", old); !errors.Is(err, store.ErrConflict) {
 		t.Fatalf("拿旧版本写应返回 ErrConflict：%v", err)
 	}
-	if got, _ := s.Credential(ctx, "cx01"); got.RefreshToken != fresh.RefreshToken || got.State != store.StateOK {
+	if got, _ := s.Credential(ctx, "cx01", "oauth"); got.RefreshToken != fresh.RefreshToken || got.State != store.StateOK {
 		t.Fatalf("旧版本盖掉了新令牌：state=%q", got.State)
 	}
 }
@@ -490,7 +595,7 @@ func refreshLease(t *testing.T, s store.Store) {
 	add(t, s, "cx01", "up-a")
 	lease := func(holder string, now time.Time) bool {
 		t.Helper()
-		ok, err := s.AcquireRefreshLease(ctx, "cx01", holder, now, now.Add(time.Minute))
+		ok, err := s.AcquireRefreshLease(ctx, "cx01", "oauth", holder, now, now.Add(time.Minute))
 		must(t, err)
 		return ok
 	}
@@ -503,18 +608,18 @@ func refreshLease(t *testing.T, s store.Store) {
 	if !lease("a", at.Add(time.Second)) {
 		t.Fatal("持有者自己再抢应成功（续上）")
 	}
-	must(t, s.ReleaseRefreshLease(ctx, "cx01", "b")) // 不是 b 的，不动
+	must(t, s.ReleaseRefreshLease(ctx, "cx01", "oauth", "b")) // 不是 b 的，不动
 	if lease("b", at.Add(2*time.Second)) {
 		t.Fatal("b 放不掉 a 的租约")
 	}
-	must(t, s.ReleaseRefreshLease(ctx, "cx01", "a"))
+	must(t, s.ReleaseRefreshLease(ctx, "cx01", "oauth", "a"))
 	if !lease("b", at.Add(2*time.Second)) {
 		t.Fatal("a 放掉以后 b 应抢到")
 	}
 	if !lease("a", at.Add(2*time.Minute)) {
 		t.Fatal("b 的租约过期以后 a 应抢到")
 	}
-	if _, err := s.AcquireRefreshLease(ctx, "cx09", "a", at, at.Add(time.Minute)); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.AcquireRefreshLease(ctx, "cx09", "oauth", "a", at, at.Add(time.Minute)); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("没有的账号应返回 ErrNotFound：%v", err)
 	}
 }
@@ -522,34 +627,34 @@ func refreshLease(t *testing.T, s store.Store) {
 // refreshResult：记下上次刷新的结果，不加 Version；写失败的 state 不清原因，写回 ok（新令牌到了）清掉原因、留着时刻。
 func refreshResult(t *testing.T, s store.Store) {
 	add(t, s, "cx01", "up-a")
-	c, err := s.Credential(ctx, "cx01")
+	c, err := s.Credential(ctx, "cx01", "oauth")
 	must(t, err)
 	if !c.Refreshed.At.IsZero() || c.Refreshed.Error != "" {
 		t.Fatalf("新号应没刷过：%+v", c.Refreshed)
 	}
 	fail := store.RefreshResult{At: at, Error: "授权已撤销"}
-	must(t, s.SaveRefreshResult(ctx, "cx01", fail))
-	got, err := s.Credential(ctx, "cx01")
+	must(t, s.SaveRefreshResult(ctx, "cx01", "oauth", fail))
+	got, err := s.Credential(ctx, "cx01", "oauth")
 	must(t, err)
 	if !got.Refreshed.At.Equal(at) || got.Refreshed.Error != fail.Error || got.Version != c.Version {
 		t.Fatalf("刷新结果：%+v，Version %d → %d（不该变）", got.Refreshed, c.Version, got.Version)
 	}
 	got.State = store.StateRelogin
-	must(t, s.SaveTokens(ctx, "cx01", got))
-	got, err = s.Credential(ctx, "cx01")
+	must(t, s.SaveTokens(ctx, "cx01", "oauth", got))
+	got, err = s.Credential(ctx, "cx01", "oauth")
 	must(t, err)
 	if got.Refreshed.Error != fail.Error {
 		t.Fatalf("写 relogin 不该清掉原因：%+v", got.Refreshed)
 	}
 	next := cred("2")
 	next.Version = got.Version
-	must(t, s.SaveTokens(ctx, "cx01", next))
-	got, err = s.Credential(ctx, "cx01")
+	must(t, s.SaveTokens(ctx, "cx01", "oauth", next))
+	got, err = s.Credential(ctx, "cx01", "oauth")
 	must(t, err)
 	if got.Refreshed.Error != "" || !got.Refreshed.At.Equal(at) {
 		t.Fatalf("新令牌到了应清掉原因、留着时刻：%+v", got.Refreshed)
 	}
-	if err := s.SaveRefreshResult(ctx, "cx09", fail); !errors.Is(err, store.ErrNotFound) {
+	if err := s.SaveRefreshResult(ctx, "cx09", "oauth", fail); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("没有的账号应返回 ErrNotFound：%v", err)
 	}
 }
@@ -612,7 +717,7 @@ func revision(t *testing.T, s store.Store) {
 		return s.AddAccount(ctx, store.Account{ID: "cx01", Platform: "up-a", Enabled: true}, cred("1"))
 	}, 1)
 	step("加 key", func() error { return s.AddKey(ctx, store.Key{Name: "k", SHA256: sum, User: "bob"}) }, 1)
-	step("改凭据", func() error { return s.SaveTokens(ctx, "cx01", cred("2")) }, 0) // 新加的号 Version 是 0
+	step("改凭据", func() error { return s.SaveTokens(ctx, "cx01", "oauth", cred("2")) }, 0) // 新加的号 Version 是 0
 	step("冷却", func() error { return s.SaveCooldown(ctx, store.Cooldown{Account: "cx01", Until: at, Reason: "manual"}) }, 0)
 	step("删 key", func() error { return s.DeleteKey(ctx, "k") }, 1)
 	step("删号", func() error { return s.DeleteAccount(ctx, "cx01") }, 1)

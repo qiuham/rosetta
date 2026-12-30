@@ -22,10 +22,10 @@ func newRefreshEnv(t *testing.T) *apiEnv {
 	ctx := context.Background()
 	st := e.gw.Store
 	for id, exp := range map[string]time.Duration{"cc01": time.Minute, "cc02": time.Minute, "cc03": time.Hour, "cc04": time.Hour} {
-		c, err := st.Credential(ctx, id)
+		c, err := st.Credential(ctx, id, "oauth")
 		must(t, err)
 		c.AccessToken, c.RefreshToken, c.ExpiresAt = "test-oauth-access-"+id, "test-oauth-refresh-"+id, time.Now().Add(exp)
-		must(t, st.SaveTokens(ctx, id, c))
+		must(t, st.SaveTokens(ctx, id, "oauth", c))
 		if id != "cc04" {
 			e.fa.AddOAuth(c.AccessToken, c.RefreshToken)
 		}
@@ -38,7 +38,7 @@ func newRefreshEnv(t *testing.T) *apiEnv {
 // refreshed 是号 id 上次刷新令牌的结果。
 func (e *apiEnv) refreshed(id string) store.RefreshResult {
 	e.t.Helper()
-	c, err := e.gw.Store.Credential(context.Background(), id)
+	c, err := e.gw.Store.Credential(context.Background(), id, "oauth")
 	must(e.t, err)
 	return c.Refreshed
 }
@@ -59,7 +59,7 @@ func TestRefreshTokensBackground(t *testing.T) {
 			t.Errorf("%s 不该在后台刷：%+v", id, r)
 		}
 	}
-	if c, _ := e.gw.Store.Credential(context.Background(), "cc02"); c.AccessToken != "test-oauth-access-cc02" {
+	if c, _ := e.gw.Store.Credential(context.Background(), "cc02", "oauth"); c.AccessToken != "test-oauth-access-cc02" {
 		t.Error("停用的 cc02 的令牌被换了")
 	}
 }
@@ -100,7 +100,7 @@ func TestRefreshTokensManual(t *testing.T) {
 	if err := e.gw.RefreshToken(ctx, "cc04"); err == nil || err.Error() != "授权已撤销" {
 		t.Fatalf("cc04 要失败、原因“授权已撤销”：%v", err)
 	}
-	if c, _ := e.gw.Store.Credential(ctx, "cc04"); c.State != store.StateRelogin || c.Refreshed.Error != "授权已撤销" {
+	if c, _ := e.gw.Store.Credential(ctx, "cc04", "oauth"); c.State != store.StateRelogin || c.Refreshed.Error != "授权已撤销" {
 		t.Fatalf("cc04 数据库里：state %q，结果 %+v", c.State, c.Refreshed)
 	}
 }

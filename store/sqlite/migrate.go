@@ -269,7 +269,7 @@ ALTER TABLE credentials ADD COLUMN query_oauth_access_token TEXT NOT NULL DEFAUL
 ALTER TABLE credentials ADD COLUMN query_oauth_expires_at BIGINT NOT NULL DEFAULT 0;
 `,
 	// 第 35 版：凭据拆成按槽位的多行表；用量、套餐、订阅到期记来源槽位；刷新租约加槽位；OAuth 登录状态记槽位。
-	// 旧查询 OAuth 凭据按平台搬到附属槽位（百炼 aliyun_oauth、MiniMax minimax_oauth），不自动切换推理入口。
+	// 旧查询 OAuth 凭据按平台搬到查询 OAuth 槽位（百炼 aliyun_oauth、MiniMax minimax_oauth），不自动切换推理入口。
 	`
 CREATE TABLE account_credentials (
 	account           TEXT NOT NULL REFERENCES accounts (id) ON DELETE CASCADE,
@@ -374,6 +374,18 @@ ALTER TABLE plans_new RENAME TO plans;
 DROP TABLE credentials;
 
 ALTER TABLE oauth_logins ADD COLUMN slot TEXT NOT NULL DEFAULT 'primary';
+`,
+	// 第 36 版：凭据槽位改成对称的语义名。账号记 inference_slot（预设里带 inference 能力的槽位）；
+	// 旧 primary 槽位按 kind 迁成 api_key / oauth，来源表里的 primary 跟着换成该账号的 inference_slot。
+	`
+ALTER TABLE accounts ADD COLUMN inference_slot TEXT NOT NULL DEFAULT '';
+UPDATE accounts SET inference_slot = CASE auth WHEN 'apikey' THEN 'api_key' ELSE 'oauth' END WHERE inference_slot = '';
+UPDATE account_credentials SET slot = (SELECT a.inference_slot FROM accounts a WHERE a.id = account_credentials.account) WHERE slot = 'primary';
+UPDATE refresh_leases SET slot = (SELECT a.inference_slot FROM accounts a WHERE a.id = refresh_leases.account) WHERE slot = 'primary';
+UPDATE usage SET source_slot = (SELECT a.inference_slot FROM accounts a WHERE a.id = usage.account) WHERE source_slot = 'primary';
+UPDATE plans SET source_slot = (SELECT a.inference_slot FROM accounts a WHERE a.id = plans.account) WHERE source_slot = 'primary';
+UPDATE credits SET source_slot = (SELECT a.inference_slot FROM accounts a WHERE a.id = credits.account) WHERE source_slot = 'primary';
+UPDATE oauth_logins SET slot = COALESCE((SELECT a.inference_slot FROM accounts a WHERE a.id = oauth_logins.account), '') WHERE slot IN ('', 'primary');
 `,
 }
 

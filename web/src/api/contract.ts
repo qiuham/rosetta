@@ -278,13 +278,16 @@ export type Availability = {
 export type UsageWindow = { scope: string; window_minutes: number; window_kind?: string; used_percent: number; reset_at: Stamp; seen_at: Stamp }
 
 /** GET /api/accounts 的一项：号的完整配置（号自己写的值）和状态。已实现（11-26 改）。不含令牌。 */
+/** 凭据槽位的取得方式：API Key、平台网页登录、查询回调 OAuth、设备码 OAuth。 */
+export type CredentialFlow = "apikey" | "login" | "redirect" | "device"
+export type OAuthFlow = Exclude<CredentialFlow, "apikey">
+
 /** 产品预设声明的一份凭据槽位（静态能力边界）。 */
 export type CredentialSlot = {
   id: string
   title: string
   kind: AuthKind
-  /** 附属 OAuth 槽的授权方式；主槽位为空。 */
-  flow?: "redirect" | "device" | ""
+  flow: CredentialFlow
   required: boolean
   capabilities: string[]
   /** 查到额度前占位窗口的分钟数。 */
@@ -327,6 +330,8 @@ export type Account = {
   headers: Record<string, string>
   /** 凭据类型。卡片上的小标签写“OAuth”或“API key”，筛选能按它筛。 */
   auth: AuthKind
+  /** 推理凭据槽位（模型调用、模型清单、执行器读令牌都用这个槽位）。 */
+  inference_slot: string
   /** 为假时不挑这个号。 */
   enabled: boolean
   /** 人工暂停的号（enabled 为假）：不接请求，令牌刷新、查额度、同步模型照做。 */
@@ -620,19 +625,19 @@ export type OAuthStarted = { url: string; state: string; expires_at: Stamp }
 export type OAuthFinish = { callback: string }
 export type OAuthFinished = { account: string; email: string; plan: string }
 
-// ───────────── 账号的附属凭据槽位 ─────────────
+// ───────────── 账号的凭据槽位授权 ─────────────
 /**
- * POST /api/accounts/{id}/credentials/{slot}/authorize —— 管理员。开始一份附属凭据的 OAuth 授权（回调或设备码方式）。
+ * POST /api/accounts/{id}/credentials/{slot}/authorize —— 管理员。开始一份 OAuth 凭据槽位的授权（平台登录、回调或设备码方式）。
  * 回授权地址、state、过期时刻；flow=device 时还回 user_code，finish 要带 state 反复轮询。
  */
-export type CredentialAuthorizeStarted = { url: string; state: string; expires_at: Stamp; flow?: "redirect" | "device"; user_code?: string }
+export type CredentialAuthorizeStarted = { url: string; state: string; expires_at: Stamp; flow?: OAuthFlow; user_code?: string }
 /**
  * POST /api/accounts/{id}/credentials/{slot}/finish —— 管理员。
  * 回调方式写 callback（授权后浏览器地址栏的完整回调 URL）；设备码方式写 state（start 返回的）。
  */
 export type CredentialAuthorizeFinish = { callback?: string; state?: string }
-/** 设备码还没在授权页确认时 pending 为 true；授权完成并保存凭据后没有 pending。 */
-export type CredentialAuthorizeFinished = { account: string; pending?: boolean }
+/** 设备码还没在授权页确认时 pending 为 true；授权完成并保存凭据后没有 pending，平台登录槽位还回邮箱和套餐名。 */
+export type CredentialAuthorizeFinished = { account: string; email?: string; plan?: string; pending?: boolean }
 
 // ───────────────────────────── 请求记录 ─────────────────────────────
 

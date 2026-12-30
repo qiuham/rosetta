@@ -28,11 +28,13 @@ const (
 // 一个号一份完整配置（用户 11-26 定，照 CPA 的认证文件）：平台、认证方式、地址、代理、选项都在号上。
 // 例子：{ID: cx01, Platform: openai, Auth: oauth, BaseURL: "https://chatgpt.com/backend-api/codex"}。
 type Account struct {
-	ID       string  // 号的名字，数据库里唯一
-	Platform string  // 平台（上游服务商）的名字，例 openai
-	Preset   string  // 产品/接入入口预设（可选），例 bailian_token_plan
-	Auth     Auth    // 认证方式
-	Billing  Billing // 计费方式：subscription / metered
+	ID       string // 号的名字，数据库里唯一
+	Platform string // 平台（上游服务商）的名字，例 openai
+	Preset   string // 产品/接入入口预设（可选），例 bailian_token_plan
+	// InferenceSlot 是这个号用于推理的凭据槽位（预设里唯一带 inference 能力的槽位）。
+	InferenceSlot string
+	Auth          Auth    // 认证方式（由 inference 槽位的 kind 决定）
+	Billing       Billing // 计费方式：subscription / metered
 	// Format 是几种格式的平台（例 deepseek）的号的上游格式（claude、responses 或 chat）；只有一种格式的平台为空。
 	Format string
 	// BaseURL 是生效的地址：号写了用号的，否则平台设置的，否则平台的默认地址（组装根算好，执行器直接用）。
@@ -57,5 +59,5 @@ type Account struct {
 
 // View 是交给执行器的号（cred.Account）：执行器要的几项，按值抄。
 func (a Account) View() cred.Account {
-	return cred.Account{ID: a.ID, Gen: a.Gen, Auth: a.Auth, Format: a.Format, BaseURL: a.BaseURL, Headers: a.Headers, Identity: a.Identity}
+	return cred.Account{ID: a.ID, Gen: a.Gen, Slot: a.InferenceSlot, Auth: a.Auth, Format: a.Format, BaseURL: a.BaseURL, Headers: a.Headers, Identity: a.Identity}
 }

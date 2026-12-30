@@ -87,18 +87,13 @@ func (d *DB) AccountModels(ctx context.Context) ([]store.AccountModels, error) {
 	return out, rows.Err()
 }
 
-func orPrimary(slot string) string {
-	if slot == "" {
-		return store.PrimarySlot
-	}
-	return slot
-}
-
-// SaveUsage 见 store.Store。一批在一个事务里写。
+// SaveUsage 见 store.Store。一批在一个事务里写；来源槽位空按账号 inference 槽位。
 func (d *DB) SaveUsage(ctx context.Context, us []store.Usage) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		st, err := tx.PrepareContext(ctx, `INSERT INTO usage (account, source_slot, scope, window_minutes, used_percent, reset_at, seen_at)
-	SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?))
+	SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
+		SELECT 1 FROM accounts a JOIN account_credentials c ON c.account = a.id AND c.slot = ?
+		WHERE a.id = ? AND (? = 0 OR a.generation = ?))
 	ON CONFLICT (account, source_slot, scope, window_minutes) DO UPDATE SET used_percent = excluded.used_percent,
 		reset_at = excluded.reset_at, seen_at = excluded.seen_at
 	WHERE excluded.seen_at >= usage.seen_at`)
@@ -106,8 +101,24 @@ func (d *DB) SaveUsage(ctx context.Context, us []store.Usage) error {
 			return err
 		}
 		defer func() { _ = st.Close() }()
+		inference := map[string]string{}
 		for _, u := range us {
-			if _, err := st.ExecContext(ctx, u.Account, orPrimary(u.SourceSlot), u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt), u.Account, u.Gen, u.Gen); err != nil {
+			src := u.SourceSlot
+			if src == "" {
+				var ok bool
+				if src, ok = inference[u.Account]; !ok {
+					var s string
+					err := tx.QueryRowContext(ctx, `SELECT inference_slot FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)`, u.Account, u.Gen, u.Gen).Scan(&s)
+					if errors.Is(err, sql.ErrNoRows) {
+						continue
+					}
+					if err != nil {
+						return err
+					}
+					inference[u.Account], src = s, s
+				}
+			}
+			if _, err := st.ExecContext(ctx, u.Account, src, u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt), src, u.Account, u.Gen, u.Gen); err != nil {
 				return err
 			}
 		}
@@ -118,29 +129,29 @@ func (d *DB) SaveUsage(ctx context.Context, us []store.Usage) error {
 // ReplaceQuota 见 store.Store：用量按来源槽位原子替换；套餐/到期按来源槽位写订阅快照，三态处理到期时刻。
 func (d *DB) ReplaceQuota(ctx context.Context, q store.QuotaSnapshot) error {
 	account, gen := q.Account, q.Gen
-	usageSlot := orPrimary(q.SourceSlot)
-	planSlot := q.PlanSourceSlot
-	if planSlot == "" {
-		planSlot = q.SourceSlot
-	}
-	planSlot = orPrimary(planSlot)
+	usageSlot, planSlot := q.SourceSlot, q.PlanSourceSlot
 	return d.inTx(ctx, func(tx *sql.Tx) error {
-		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)`, account, gen, gen).Scan(&n); err != nil {
-			return err
-		}
-		if n == 0 {
+		var inference string
+		err := tx.QueryRowContext(ctx, `SELECT inference_slot FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)`, account, gen, gen).Scan(&inference)
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
-		// 非主用量来源必须还有对应槽位凭据；槽位已解除/预设已换时不把旧查询结果写回。
-		if usageSlot != store.PrimarySlot {
-			var has int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = ?`, account, usageSlot).Scan(&has); err != nil {
-				return err
-			}
-			if has == 0 {
-				return nil
-			}
+		if err != nil {
+			return err
+		}
+		if usageSlot == "" {
+			usageSlot = inference
+		}
+		if planSlot == "" {
+			planSlot = usageSlot
+		}
+		// 用量来源必须还有对应槽位凭据；槽位已解除/预设已换时不把旧查询结果写回。
+		var has int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = ?`, account, usageSlot).Scan(&has); err != nil {
+			return err
+		}
+		if has == 0 {
+			return nil
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM usage WHERE account = ? AND source_slot = ?`, account, usageSlot); err != nil {
 			return err
@@ -161,15 +172,12 @@ func (d *DB) ReplaceQuota(ctx context.Context, q store.QuotaSnapshot) error {
 		if !q.PlanKnown && !q.UntilKnown {
 			return nil
 		}
-		// 套餐来源是附属槽位、但槽位已解除时：用量已经写入，这次套餐结果丢弃（保留库里原样）。
-		if planSlot != store.PrimarySlot {
-			var has int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = ?`, account, planSlot).Scan(&has); err != nil {
-				return err
-			}
-			if has == 0 {
-				return nil
-			}
+		// 套餐来源槽位已解除时：用量已经写入，这次套餐结果丢弃（保留库里原样）。
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = ?`, account, planSlot).Scan(&has); err != nil {
+			return err
+		}
+		if has == 0 {
+			return nil
 		}
 		var exSource, exName string
 		var exUntil, exSeen int64

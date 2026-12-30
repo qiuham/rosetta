@@ -164,8 +164,8 @@ func (g *Gateway) assemble(l *config.Loader, st store.Store, cfg *config.Config,
 			return AddAccount(ctx, st, l.Current(), a, c, presetExplicit)
 		},
 		UpdateAccount: func(ctx context.Context, id string, ch store.AccountChange) error {
-			// 改预设/计费/地址/格式会清凭据和额度快照；和这个号在途的额度查询、附属凭据授权串行，免得旧结果写回。
-			if ch.Preset != nil || ch.Billing != nil || ch.BaseURL != nil || ch.Format != nil {
+			// 改预设/计费/地址/格式会清凭据和额度快照；和这个号在途的额度查询、槽位授权串行，免得旧结果写回。
+			if ch.Preset != nil || ch.InferenceSlot != nil || ch.Billing != nil || ch.BaseURL != nil || ch.Format != nil {
 				unlock, ok := g.probeLock(ctx, id)
 				if !ok {
 					return fmt.Errorf("账号 %s 正在查询额度，等待超时", id)

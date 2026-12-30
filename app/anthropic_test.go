@@ -345,7 +345,7 @@ func TestAnthropicOAuthDirect(t *testing.T) {
 	if last := reqs[len(reqs)-1]; last.Header.Get("Authorization") != "Bearer test-oauth-access-1" {
 		t.Error("重发没用新令牌")
 	}
-	c, err := e.gw.Store.Credential(context.Background(), "cc01")
+	c, err := e.gw.Store.Credential(context.Background(), "cc01", "oauth")
 	if err != nil || c.AccessToken != "test-oauth-access-1" || c.RefreshToken != "test-oauth-refresh-1" {
 		t.Errorf("新令牌没写进数据库：%v", err)
 	}

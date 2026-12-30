@@ -301,7 +301,7 @@ var Platform = reg.Platform{Name: PlatformName, Title: "OpenAI", Client: "codex_
 		{ID: "chatgpt_codex", Title: "ChatGPT / Codex", Description: "ChatGPT / Codex 订阅号（OAuth）",
 			Modes:    []reg.PresetMode{{Auth: reg.OAuth, Billing: llm.BillingSubscription}},
 			BaseURLs: map[string]string{"responses": "https://chatgpt.com/backend-api/codex"},
-			Slots: []reg.CredentialSlot{reg.PrimarySlotOf(reg.OAuth, []int{llm.MinutesFiveHour, llm.MinutesWeek},
+			Slots: []reg.CredentialSlot{reg.OAuthSlot([]int{llm.MinutesFiveHour, llm.MinutesWeek},
 				reg.CapInference, reg.CapModels, reg.CapQuota, reg.CapPlan, reg.CapSubscriptionUntil)}},
 	},
 }

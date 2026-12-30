@@ -232,7 +232,7 @@ func TestWS426SessionTTLRefreshE2E(t *testing.T) {
 	// 把令牌过期时间放远，测试时钟推进超过 1 小时不会触发刷新令牌。
 	cred := e.cred("cx01")
 	cred.ExpiresAt = clk.Now().Add(4 * time.Hour)
-	if err := e.gw.Store.SaveTokens(context.Background(), "cx01", cred); err != nil {
+	if err := e.gw.Store.SaveTokens(context.Background(), "cx01", "oauth", cred); err != nil {
 		t.Fatal(err)
 	}
 	e.fc.Push(fakecodex.Reply{Status: http.StatusUpgradeRequired, Body: `{"error":{"message":"upgrade required"}}`},

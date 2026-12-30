@@ -20,13 +20,14 @@ export function statusOf(a: Account): AccountStatus {
 /** 能查额度的号：套餐额度（quota）或有余额查询（balance）；由服务端按凭据槽位能力算。 */
 export const canProbe = (a: Account) => a.usage_capability === "quota" || a.usage_capability === "balance"
 
-/** 主凭据槽位（账号登录/导入的那份）；旧数据没有 credentials 时按账号 auth 兜底。 */
-export const primaryCredential = (a: Account) => a.credentials?.find((c) => c.slot === "primary") ?? a.credentials?.find((c) => c.required)
-export const primaryIsOAuth = (a: Account) => {
-  const p = primaryCredential(a)
+/** 推理凭据槽位（账号的 inference_slot；旧数据没有 credentials 时按账号 auth 兜底）。 */
+export const inferenceCredential = (a: Account) => a.credentials?.find((c) => c.slot === a.inference_slot)
+  ?? a.credentials?.find((c) => c.required) ?? a.credentials?.find((c) => c.capabilities.includes("inference"))
+export const inferenceIsOAuth = (a: Account) => {
+  const p = inferenceCredential(a)
   return p ? p.kind === "oauth" : a.auth === "oauth"
 }
-export const primaryKind = (a: Account) => primaryCredential(a)?.kind ?? a.auth
+export const inferenceKind = (a: Account) => inferenceCredential(a)?.kind ?? a.auth
 
 export const billingLabel = (b: BillingKind | string | undefined) => b === "subscription" ? "订阅套餐" : b === "metered" ? "按量计费" : "-"
 
@@ -47,10 +48,13 @@ export function windowKind(minutes: number) {
   return minutes === 300 ? "5h" : minutes === 10080 ? "7d" : minutes === 43200 ? "month" : `${minutes}m`
 }
 
-/** 号还没查到额度（或查失败）时占位要画的窗口：按预设槽位声明的默认窗口。 */
+/** 号还没查到额度（或查失败）时占位要画的窗口：按带额度能力的槽位声明的默认窗口。 */
 export function placeholderWindows(a: Account): { minutes: number; kind: string }[] {
-  const slots = presetDoc(a.platform, a.preset)?.slots ?? a.credentials ?? []
-  const minutes = slots.find((s) => s.default_windows?.length)?.default_windows ?? [300, 10080]
+  const slots = presetDoc(a.platform, a.preset)?.slots
+  const windows = slots
+    ? (slots.find((s) => s.capabilities.includes("quota") && s.default_windows?.length) ?? slots.find((s) => s.default_windows?.length))?.default_windows
+    : (a.credentials?.find((c) => c.capabilities.includes("quota") && c.default_windows?.length) ?? a.credentials?.find((c) => c.default_windows?.length))?.default_windows
+  const minutes = windows ?? [300, 10080]
   return [...new Set(minutes)].map((m) => ({ minutes: m, kind: windowKind(m) }))
 }
 

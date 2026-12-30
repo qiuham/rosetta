@@ -110,14 +110,15 @@ var platforms, registryErr = func() (map[string]*platformInfo, error) {
 	return m, errors.Join(errs...)
 }()
 
-// validatePresetSlots 查产品预设的凭据槽位声明：一份主槽位、槽位名不重复、能力名和授权方式合法。
+// validatePresetSlots 查产品预设的凭据槽位声明：槽位同构，恰好一个带 inference 能力的必需槽位；
+// 槽位 ID 不重复，能力名、授权方式和 kind 匹配。
 func validatePresetSlots(pr reg.Preset) error {
 	if len(pr.Slots) == 0 {
 		return errors.New("没有声明凭据槽位")
 	}
 	seen := map[string]bool{}
 	quotaOwners := map[string]string{}
-	primaries, oauthAux := 0, 0
+	inference, oauthAux := 0, 0
 	validCaps := map[string]bool{reg.CapInference: true, reg.CapModels: true, reg.CapQuota: true, reg.CapBalance: true,
 		reg.CapPlan: true, reg.CapSubscriptionUntil: true}
 	for _, sl := range pr.Slots {
@@ -128,31 +129,42 @@ func validatePresetSlots(pr reg.Preset) error {
 			return fmt.Errorf("槽位 %s 重复", sl.ID)
 		}
 		seen[sl.ID] = true
-		if sl.ID == reg.PrimarySlot {
-			primaries++
-			if !sl.Required || sl.Flow != "" {
-				return errors.New("主槽位必须 required 且不能有 flow")
+		isInference := slices.Contains(sl.Capabilities, reg.CapInference)
+		if isInference {
+			inference++
+			if !sl.Required {
+				return fmt.Errorf("推理槽位 %s 必须 required", sl.ID)
 			}
-			okMode := false
 			for _, m := range pr.Modes {
-				if m.Auth == sl.Kind {
-					okMode = true
+				if m.Auth != sl.Kind {
+					return fmt.Errorf("推理槽位 %s 的 kind %q 和预设认证方式 %q 对不上", sl.ID, sl.Kind, m.Auth)
 				}
 			}
-			if len(pr.Modes) > 0 && !okMode {
-				return fmt.Errorf("主槽位 kind %q 和预设允许的认证方式对不上", sl.Kind)
+			if (sl.Kind == reg.OAuth && sl.Flow != reg.FlowLogin) || (sl.Kind == reg.APIKey && sl.Flow != reg.FlowAPIKey) {
+				return fmt.Errorf("推理槽位 %s 的 flow %q 不对", sl.ID, sl.Flow)
 			}
-		} else if sl.Flow == "" {
-			return fmt.Errorf("附属槽位 %s 要声明授权方式 flow", sl.ID)
-		}
-		if sl.ID != reg.PrimarySlot && sl.Flow != "" {
-			oauthAux++
+		} else if sl.Required {
+			return fmt.Errorf("非推理槽位 %s 不能 required（建号时只写推理槽位凭据）", sl.ID)
 		}
 		if sl.Kind != reg.OAuth && sl.Kind != reg.APIKey {
 			return fmt.Errorf("槽位 %s 的 kind %q 不认识", sl.ID, sl.Kind)
 		}
-		if sl.Flow != "" && (sl.Kind != reg.OAuth || (sl.Flow != reg.FlowRedirect && sl.Flow != reg.FlowDevice)) {
-			return fmt.Errorf("槽位 %s 的 flow %q 和 kind %q 不匹配", sl.ID, sl.Flow, sl.Kind)
+		switch sl.Flow {
+		case reg.FlowAPIKey:
+			if sl.Kind != reg.APIKey || !isInference {
+				return fmt.Errorf("槽位 %s 的 flow %q 只能用于 API Key 推理槽位", sl.ID, sl.Flow)
+			}
+		case reg.FlowLogin:
+			if sl.Kind != reg.OAuth || !isInference {
+				return fmt.Errorf("槽位 %s 的 flow %q 只能用于 OAuth 推理槽位", sl.ID, sl.Flow)
+			}
+		case reg.FlowRedirect, reg.FlowDevice:
+			if sl.Kind != reg.OAuth {
+				return fmt.Errorf("槽位 %s 的 flow %q 和 kind %q 不匹配", sl.ID, sl.Flow, sl.Kind)
+			}
+			oauthAux++
+		default:
+			return fmt.Errorf("槽位 %s 的 flow %q 不认识", sl.ID, sl.Flow)
 		}
 		seenCap := map[string]bool{}
 		for _, c := range sl.Capabilities {
@@ -176,11 +188,11 @@ func validatePresetSlots(pr reg.Preset) error {
 			}
 		}
 	}
-	if primaries != 1 {
-		return fmt.Errorf("要有 1 个主槽位，实际 %d 个", primaries)
+	if inference != 1 {
+		return fmt.Errorf("要有 1 个带 inference 能力的推理槽位，实际 %d 个", inference)
 	}
 	if oauthAux > 1 {
-		return fmt.Errorf("额度适配器一次只接一份附属 OAuth 凭据，预设最多声明 1 个附属 OAuth 槽位，实际 %d 个", oauthAux)
+		return fmt.Errorf("额度适配器一次只接一份非推理 OAuth 凭据，预设最多声明 1 个 redirect/device 槽位，实际 %d 个", oauthAux)
 	}
 	return nil
 }
@@ -400,6 +412,14 @@ func normalizeAccount(a *account.Account, inferPreset bool) []admin.Problem {
 		add("billing", "OAuth 账号只能是订阅套餐")
 	} else if a.Auth == account.AuthAPIKey && a.Billing == account.BillingSubscription && a.Preset == "" {
 		add("billing", "没有选择产品预设时 API Key 账号只能按量计费，订阅套餐要选支持订阅的预设")
+	}
+	if inf, ok := inferenceSlotFor(slotsOf(*a)); !ok {
+		add("preset", "这个入口没有声明推理槽位")
+	} else {
+		a.InferenceSlot = inf.ID
+		if string(a.Auth) != inf.Kind {
+			add("preset", fmt.Sprintf("推理槽位 %s 的凭据类型是 %s，和认证方式 %s 对不上", inf.ID, inf.Kind, a.Auth))
+		}
 	}
 	return ps
 }

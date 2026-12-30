@@ -55,10 +55,10 @@ type Deps struct {
 	// DescribeAccount 按账号的静态预设槽位和数据库里的凭据，算出每份凭据的展示状态和账号能查什么。
 	// 组装根给 Gateway.DescribeAccount；nil 时账号的 credentials 为空（测试用）。
 	DescribeAccount func(a account.Account, bindings []store.CredentialBinding) AccountCredentialView
-	// CredentialAuthorizeStart / CredentialAuthorizeFinish / CredentialAuthorizePoll / CredentialDelete 是附属凭据槽位的
-	// OAuth 授权和解除：回调方式用 start + finish，设备码方式用 start + 反复 poll。
+	// CredentialAuthorizeStart / CredentialAuthorizeFinish / CredentialAuthorizePoll / CredentialDelete 是 OAuth 凭据槽位的
+	// 授权和解除：平台登录/回调方式用 start + finish，设备码方式用 start + 反复 poll。
 	CredentialAuthorizeStart  func(ctx context.Context, id, slot, state, challenge, redirectURI string) (CredentialAuthorizeStartResult, error)
-	CredentialAuthorizeFinish func(ctx context.Context, id, slot, code, verifier, redirectURI string) error
+	CredentialAuthorizeFinish func(ctx context.Context, id, slot, code, verifier, state, redirectURI string) (CredentialAuthorizeFinishResult, error)
 	CredentialAuthorizePoll   func(ctx context.Context, id, slot, pending, verifier string) (done bool, err error)
 	CredentialDelete          func(ctx context.Context, id, slot string) error
 	// UseCard 在一个号上用一张重置卡（POST /api/accounts/{id}/use-card），只发一次、不重试。组装根给 app 的 Gateway.UseCard；
@@ -80,7 +80,7 @@ type Deps struct {
 	SuggestMap func(ctx context.Context, platform, account string) (MapSuggestion, error)
 	// Relogin 把网页登录换到的凭据写进已有的号（只换令牌和身份几列，别的不动），并撤掉“令牌不可用”的冷却。
 	// 组装根给 app 的 Gateway.Relogin。
-	Relogin func(ctx context.Context, id string, c store.Credential) error
+	Relogin func(ctx context.Context, id, slot string, c store.Credential) error
 	// Refresh 马上刷新号 id 的令牌（POST /api/accounts/{id}/refresh、批量 refresh）。刷新失败返回给人看的原因
 	// （例“授权已撤销”）；不能刷新时返回包着 ErrCannotRefresh 的错误。组装根给 app 的 Gateway.RefreshToken；nil 时接口回 404。
 	Refresh func(ctx context.Context, id string) error

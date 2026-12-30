@@ -119,7 +119,7 @@ func newRig(t *testing.T, f family, tokenURL string, tr *http.Transport, exp tim
 	}
 	t.Cleanup(func() { _ = st.Close() })
 	r := &rig{t: t, st: st, cnt: &counter{rt: tr}, now: c0,
-		acct: account.Account{ID: "acct01", Platform: f.name, Auth: cred.AuthOAuth, Gen: 1}}
+		acct: account.Account{ID: "acct01", Platform: f.name, InferenceSlot: "oauth", Auth: cred.AuthOAuth, Gen: 1}}
 	// 账号编号、设备编号、项目编号都先写好：取凭据时只发刷新请求，不去取身份、不开通。
 	c := store.Credential{AccessToken: "test-access-0", RefreshToken: "test-refresh-0", ExpiresAt: exp, State: store.StateOK,
 		AccountID: "test-account-uuid", DeviceID: strings.Repeat("ab", 32), ProjectID: "test-project"}
@@ -134,7 +134,7 @@ func newRig(t *testing.T, f family, tokenURL string, tr *http.Transport, exp tim
 
 func (r *rig) state() string {
 	r.t.Helper()
-	c, err := r.st.Credential(context.Background(), r.acct.ID)
+	c, err := r.st.Credential(context.Background(), r.acct.ID, r.acct.InferenceSlot)
 	if err != nil {
 		r.t.Fatal(err)
 	}

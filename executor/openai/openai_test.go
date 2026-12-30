@@ -87,7 +87,7 @@ type memCreds struct {
 
 func newCreds() *memCreds { return &memCreds{m: map[string]store.Credential{}} }
 
-func (m *memCreds) Credential(_ context.Context, id string) (store.Credential, error) {
+func (m *memCreds) Credential(_ context.Context, id, slot string) (store.Credential, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c, ok := m.m[id]
@@ -97,7 +97,7 @@ func (m *memCreds) Credential(_ context.Context, id string) (store.Credential, e
 	return c, nil
 }
 
-func (m *memCreds) SaveTokens(_ context.Context, id string, c store.Credential) error {
+func (m *memCreds) SaveTokens(_ context.Context, id, slot string, c store.Credential) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.saveErr != nil {
@@ -116,12 +116,14 @@ func (m *memCreds) SaveTokens(_ context.Context, id string, c store.Credential) 
 }
 
 // 只有一个进程：租约总能抢到。
-func (m *memCreds) AcquireRefreshLease(context.Context, string, string, time.Time, time.Time) (bool, error) {
+func (m *memCreds) AcquireRefreshLease(context.Context, string, string, string, time.Time, time.Time) (bool, error) {
 	return true, nil
 }
-func (m *memCreds) ReleaseRefreshLease(context.Context, string, string) error { return nil }
+func (m *memCreds) ReleaseRefreshLease(context.Context, string, string, string) error { return nil }
 
-func (m *memCreds) SaveRefreshResult(context.Context, string, store.RefreshResult) error { return nil }
+func (m *memCreds) SaveRefreshResult(context.Context, string, string, store.RefreshResult) error {
+	return nil
+}
 
 func (m *memCreds) SavePlans(_ context.Context, ps []store.Plan) error {
 	m.mu.Lock()
@@ -139,12 +141,12 @@ func (m *memCreds) put(id string, c store.Credential) {
 // writeCred 把凭据写给 cx01，返回账号。
 func (f *fake) writeCred(c store.Credential) cred.Account {
 	f.creds.put("cx01", c)
-	return cred.Account{ID: "cx01"}
+	return cred.Account{ID: "cx01", Slot: "oauth"}
 }
 
 func (f *fake) readCred(t *testing.T, a cred.Account) store.Credential {
 	t.Helper()
-	c, err := f.creds.Credential(context.Background(), a.ID)
+	c, err := f.creds.Credential(context.Background(), a.ID, a.Slot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,7 +513,7 @@ func TestSaveFailureBlocksInMemory(t *testing.T) {
 func TestCredentialProblems(t *testing.T) {
 	f := newFake(t)
 	e := f.exec(fixedNow)
-	_, err := e.Credential(context.Background(), cred.Account{ID: "cx09"}, f.srv.Client())
+	_, err := e.Credential(context.Background(), cred.Account{ID: "cx09", Slot: "oauth"}, f.srv.Client())
 	if ae, ok := cred.IsAuth(err); !ok || ae.Reason != cred.AuthMissing {
 		t.Fatalf("数据库里没有凭据应是 missing：%v", err)
 	}

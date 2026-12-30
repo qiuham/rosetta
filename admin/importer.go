@@ -119,7 +119,7 @@ func (a *Admin) importAccounts(w http.ResponseWriter, r *http.Request) {
 			it.Acct.ID = row.Account
 			err = a.d.AddAccount(r.Context(), it.Acct, it.Cred, false)
 		case actionUpdate:
-			err = a.d.Relogin(r.Context(), row.Account, it.Cred)
+			err = a.d.Relogin(r.Context(), row.Account, it.Acct.InferenceSlot, it.Cred)
 		default:
 			continue
 		}
@@ -156,7 +156,7 @@ func (a *Admin) plan(ctx context.Context, b importBody) ([]importItem, []importR
 	}
 	for _, x := range p.accts {
 		p.taken[x.ID] = true
-		if c, err := a.d.Store.Credential(ctx, x.ID); err == nil {
+		if c, err := a.d.Store.Credential(ctx, x.ID, x.InferenceSlot); err == nil {
 			p.creds[x.ID] = c
 		}
 	}
@@ -200,6 +200,12 @@ func (p *planner) decide(ctx context.Context, items []importItem, rows []importR
 	if who, why := existing(it, p.accts, p.creds); who != "" {
 		row.Name, row.Account = who, who
 		if why == actionUpdate {
+			for _, x := range p.accts {
+				if x.ID == who {
+					it.Acct.InferenceSlot = x.InferenceSlot
+					break
+				}
+			}
 			row.Action = actionUpdate
 			row.Dropped = append(row.Dropped, settingsOf(it, "已有账号只更新凭证")...)
 		} else {

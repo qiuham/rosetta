@@ -183,7 +183,7 @@ func TestDescribeAccountCredentialSlots(t *testing.T) {
 	if v.UsageCapability != "unsupported" || !strings.Contains(v.UsageHint, "阿里云 OAuth") {
 		t.Fatalf("百炼未授权：%+v", v)
 	}
-	if c := cred(v, "primary"); !c.Ready || !slices.Contains(c.Capabilities, "inference") || slices.Contains(c.Capabilities, "quota") || c.CanAuthorize {
+	if c := cred(v, "api_key"); !c.Ready || !slices.Contains(c.Capabilities, "inference") || slices.Contains(c.Capabilities, "quota") || c.CanAuthorize {
 		t.Fatalf("百炼主槽位：%+v", c)
 	}
 	if c := cred(v, "aliyun_oauth"); c.Configured || c.Ready || !c.CanAuthorize || c.Flow != "redirect" || !strings.Contains(c.Missing, "阿里云 OAuth") {
@@ -208,7 +208,7 @@ func TestDescribeAccountCredentialSlots(t *testing.T) {
 	if v.UsageCapability != "quota" || v.UsageHint != "" {
 		t.Fatalf("MiniMax：%+v", v)
 	}
-	if c := cred(v, "primary"); !c.Ready || !slices.Contains(c.Capabilities, "quota") {
+	if c := cred(v, "api_key"); !c.Ready || !slices.Contains(c.Capabilities, "quota") {
 		t.Fatalf("MiniMax 主槽位：%+v", c)
 	}
 	if c := cred(v, "minimax_oauth"); c.Configured || !c.CanAuthorize || c.Flow != "device" || c.Missing == "" {
@@ -216,24 +216,24 @@ func TestDescribeAccountCredentialSlots(t *testing.T) {
 	}
 	// GLM/Kimi 单 Key 全覆盖；默认窗口由槽位声明。
 	v = view("gl")
-	if v.UsageCapability != "quota" || len(v.Credentials) != 1 || !slices.Contains(cred(v, "primary").Capabilities, "subscription_until") {
+	if v.UsageCapability != "quota" || len(v.Credentials) != 1 || !slices.Contains(cred(v, "api_key").Capabilities, "subscription_until") {
 		t.Fatalf("GLM：%+v", v)
 	}
 	v = view("km")
-	if v.UsageCapability != "quota" || !slices.Equal(cred(v, "primary").DefaultWindows, []int{300, 43200}) {
+	if v.UsageCapability != "quota" || !slices.Equal(cred(v, "api_key").DefaultWindows, []int{300, 43200}) {
 		t.Fatalf("Kimi：%+v", v)
 	}
 	// 按量 API Key 的余额能力也来自槽位声明 + 入口支持。
 	v = view("ds")
-	if v.UsageCapability != "balance" || !slices.Contains(cred(v, "primary").Capabilities, "balance") {
+	if v.UsageCapability != "balance" || !slices.Contains(cred(v, "api_key").Capabilities, "balance") {
 		t.Fatalf("DeepSeek 余额：%+v", v)
 	}
 	// 主凭据要重新登录：没有可用能力，提示主凭据不可用。
 	v = view("cxr")
-	if v.UsageCapability != "unsupported" || v.UsageHint != "主凭据不可用" {
+	if v.UsageCapability != "unsupported" || v.UsageHint != "推理凭据不可用" {
 		t.Fatalf("OpenAI 需要重新登录：%+v", v)
 	}
-	if c := cred(v, "primary"); !c.Configured || c.Ready || c.Missing != "凭据不可用" || len(c.Capabilities) != 0 {
+	if c := cred(v, "oauth"); !c.Configured || c.Ready || c.Missing != "凭据不可用" || len(c.Capabilities) != 0 {
 		t.Fatalf("主凭据不可用：%+v", c)
 	}
 	// 同一个号配了不支持额度的自定义地址：主槽位仍保留 inference/models，只是额度能力没了；
@@ -242,14 +242,14 @@ func TestDescribeAccountCredentialSlots(t *testing.T) {
 	if v.UsageCapability != "unsupported" || v.UsageHint != "" {
 		t.Fatalf("百炼自定义地址：%+v", v)
 	}
-	if c := cred(v, "primary"); !slices.Equal(c.Capabilities, []string{"inference", "models"}) {
+	if c := cred(v, "api_key"); !slices.Equal(c.Capabilities, []string{"inference", "models"}) {
 		t.Fatalf("百炼自定义地址主槽位：%+v", c)
 	}
 	if c := cred(v, "aliyun_oauth"); c.CanAuthorize || c.CanRemove || c.Missing != "" {
 		t.Fatalf("百炼自定义地址附属槽位：%+v", c)
 	}
 	v = view("glproxy")
-	if v.UsageCapability != "unsupported" || v.UsageHint != "" || !slices.Equal(cred(v, "primary").Capabilities, []string{"inference", "models"}) {
+	if v.UsageCapability != "unsupported" || v.UsageHint != "" || !slices.Equal(cred(v, "api_key").Capabilities, []string{"inference", "models"}) {
 		t.Fatalf("GLM 自定义地址：%+v", v)
 	}
 }

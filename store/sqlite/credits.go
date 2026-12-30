@@ -21,17 +21,23 @@ type cardRow struct {
 
 // SaveCredits 见 store.Store。一批在一个事务里写；卡和余额各看各的时刻，旧的不盖新的；账号已删、世代对不上的跳过。
 func (d *DB) SaveCredits(ctx context.Context, cs []store.Credits) error {
-	for _, c := range cs {
-		if orPrimary(c.SourceSlot) != store.PrimarySlot {
-			return fmt.Errorf("credits 只支持主槽位来源，不能写槽位 %q", c.SourceSlot)
-		}
-	}
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		for _, c := range cs {
+			var inference string
+			err := tx.QueryRowContext(ctx, `SELECT inference_slot FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)`, c.Account, c.Gen, c.Gen).Scan(&inference)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if c.SourceSlot != "" && c.SourceSlot != inference {
+				return fmt.Errorf("credits 来源槽位 %q 和账号 %s 的推理槽位 %q 不一致", c.SourceSlot, c.Account, inference)
+			}
 			// 有这个号（世代也对）时总影响一行：没有这一行就加，有就原样
-			err := mustAffect(tx.ExecContext(ctx, `INSERT INTO credits (account, source_slot, cards, cards_at, balance, currency, balance_at)
+			err = mustAffect(tx.ExecContext(ctx, `INSERT INTO credits (account, source_slot, cards, cards_at, balance, currency, balance_at)
 	SELECT id, ?, '[]', 0, NULL, '', 0 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)
-	ON CONFLICT (account) DO UPDATE SET account = excluded.account`, orPrimary(c.SourceSlot), c.Account, c.Gen, c.Gen))
+	ON CONFLICT (account) DO UPDATE SET account = excluded.account`, inference, c.Account, c.Gen, c.Gen))
 			if errors.Is(err, store.ErrNotFound) {
 				continue
 			}

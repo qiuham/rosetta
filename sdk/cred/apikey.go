@@ -13,7 +13,7 @@ func APIKey(ctx context.Context, creds Store, acct Account) (string, error) {
 	if acct.Auth != AuthAPIKey {
 		return "", fmt.Errorf("账号 %s 的凭据类型是 %s，不是 apikey", acct.ID, acct.Auth)
 	}
-	c, err := creds.Credential(ctx, acct.ID)
+	c, err := creds.Credential(ctx, acct.ID, acct.Slot)
 	if err != nil {
 		return "", &AuthError{Account: acct.ID, Reason: AuthMissing, Err: err}
 	}

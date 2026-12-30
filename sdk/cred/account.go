@@ -21,7 +21,8 @@ const (
 type Account struct {
 	Gen  uint64 // 账号世代，异步用量写回时核对。
 	ID   string // 号的名字，例 cx01
-	Auth Auth   // 认证方式
+	Slot string // 用哪个凭据槽位（账号的 inference 槽位）
+	Auth Auth   // 认证方式（和 Slot 的 kind 一致）
 	// Format 是几种格式的平台（例 deepseek）的号的上游格式（claude、responses 或 chat）；只有一种格式的平台为空。
 	Format string
 	// BaseURL 是生效的地址：号写了用号的，否则平台设置的，否则平台的默认地址（框架算好，执行器直接用，见 Base）。

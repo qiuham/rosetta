@@ -20,18 +20,19 @@ import (
 
 // accountItem 是 GET /api/accounts 的一项：号的完整配置（号自己写的值）和状态。不含令牌。
 type accountItem struct {
-	ID       string            `json:"id"`       // 号的名字
-	Platform string            `json:"platform"` // 平台名，例 openai
-	Preset   string            `json:"preset"`   // 产品/接入入口预设（可空）
-	Auth     account.Auth      `json:"auth"`     // 认证方式：oauth、apikey
-	Billing  account.Billing   `json:"billing"`  // 计费方式：subscription、metered
-	Note     string            `json:"note"`     // 备注
-	Proxy    string            `json:"proxy"`    // 代理；空表示不走代理
-	BaseURL  string            `json:"base_url"` // 号自己写的地址；空表示用平台设置的或平台的默认地址
-	Format   string            `json:"format"`   // 几种格式的平台（例 deepseek）的号的格式；别的平台为空
-	Options  string            `json:"options"`  // 号的设置（第 3 层，YAML 或 JSON 文本）
-	Headers  map[string]string `json:"headers"`  // 号的请求头；值为空串表示不发
-	Enabled  bool              `json:"enabled"`
+	ID            string            `json:"id"`             // 号的名字
+	Platform      string            `json:"platform"`       // 平台名，例 openai
+	Preset        string            `json:"preset"`         // 产品/接入入口预设（可空）
+	InferenceSlot string            `json:"inference_slot"` // 推理凭据槽位
+	Auth          account.Auth      `json:"auth"`           // 认证方式：oauth、apikey
+	Billing       account.Billing   `json:"billing"`        // 计费方式：subscription、metered
+	Note          string            `json:"note"`           // 备注
+	Proxy         string            `json:"proxy"`          // 代理；空表示不走代理
+	BaseURL       string            `json:"base_url"`       // 号自己写的地址；空表示用平台设置的或平台的默认地址
+	Format        string            `json:"format"`         // 几种格式的平台（例 deepseek）的号的格式；别的平台为空
+	Options       string            `json:"options"`        // 号的设置（第 3 层，YAML 或 JSON 文本）
+	Headers       map[string]string `json:"headers"`        // 号的请求头；值为空串表示不发
+	Enabled       bool              `json:"enabled"`
 	// Paused 是人工暂停的号（store.Account.Paused）：enabled 为假，不接请求，令牌刷新、查额度、拉清单照做。
 	Paused         bool `json:"paused"`
 	DisableCooling bool `json:"disable_cooling"`
@@ -122,7 +123,7 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 		if s.Plan.Name == "" {
 			planAt = nil
 		}
-		it := accountItem{ID: s.ID, Platform: s.Platform, Preset: s.Preset, Auth: s.Auth, Billing: s.Billing, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
+		it := accountItem{ID: s.ID, Platform: s.Platform, Preset: s.Preset, InferenceSlot: s.InferenceSlot, Auth: s.Auth, Billing: s.Billing, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
 			Format: s.Format, Options: s.Options, Headers: s.Headers, Enabled: s.Enabled, CreatedAt: stamp(s.CreatedAt),
 			CredentialState: s.CredState, Email: s.Email, KeyHint: s.KeyHint, ExpiresAt: stamp(s.ExpiresAt), Usage: []usageItem{}, Models: models[s.ID].Count,
 			MaxConcurrency: s.MaxConcurrency, Paused: s.Paused(), DisableCooling: s.DisableCooling, DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),

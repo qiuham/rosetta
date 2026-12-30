@@ -33,7 +33,7 @@ var skew = map[string]time.Duration{"google": time.Duration(antigravity.Defaults
 
 func (r *rig) cred() store.Credential {
 	r.t.Helper()
-	c, err := r.st.Credential(context.Background(), r.acct.ID)
+	c, err := r.st.Credential(context.Background(), r.acct.ID, r.acct.InferenceSlot)
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestBackgroundRefreshSkipsBroken(t *testing.T) {
 				r := newRig(t, f, server(t, okReply), nil, c0.Add(-time.Minute))
 				c := r.cred()
 				c.State = state
-				if err := r.st.SaveTokens(context.Background(), r.acct.ID, c); err != nil {
+				if err := r.st.SaveTokens(context.Background(), r.acct.ID, r.acct.InferenceSlot, c); err != nil {
 					t.Fatal(err)
 				}
 				if at, ok := r.creds.NextRefresh(context.Background(), r.acct.ID); ok {
@@ -203,7 +203,7 @@ func TestBackgroundRefreshLease(t *testing.T) {
 				okReply(w, r)
 			})
 			oldDB, newDB := openShared(t)
-			acct := account.Account{ID: "acct01", Platform: f.name, Auth: cred.AuthOAuth, Gen: 1}
+			acct := account.Account{ID: "acct01", Platform: f.name, InferenceSlot: "oauth", Auth: cred.AuthOAuth, Gen: 1}
 			if err := oldDB.AddAccount(context.Background(), store.Account{ID: acct.ID, Platform: f.name, Auth: cred.AuthOAuth, Enabled: true},
 				store.Credential{AccessToken: "test-access-0", RefreshToken: "test-refresh-0", ExpiresAt: c0.Add(5 * time.Second),
 					State: store.StateOK, AccountID: "test-account-uuid", DeviceID: strings.Repeat("ab", 32), ProjectID: "test-project"}); err != nil {
@@ -221,7 +221,7 @@ func TestBackgroundRefreshLease(t *testing.T) {
 			}
 			wg.Wait()
 			for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-				if c, _ := newDB.Credential(context.Background(), acct.ID); c.AccessToken == "test-access-1" {
+				if c, _ := newDB.Credential(context.Background(), acct.ID, acct.InferenceSlot); c.AccessToken == "test-access-1" {
 					break
 				}
 			}
@@ -230,7 +230,7 @@ func TestBackgroundRefreshLease(t *testing.T) {
 				t.Fatalf("刷新请求发了 %d 次，要 1 次", n)
 			}
 			for i, db := range []store.Store{oldDB, newDB} {
-				if c, err := db.Credential(context.Background(), acct.ID); err != nil || c.AccessToken != "test-access-1" || c.State != store.StateOK {
+				if c, err := db.Credential(context.Background(), acct.ID, acct.InferenceSlot); err != nil || c.AccessToken != "test-access-1" || c.State != store.StateOK {
 					t.Errorf("进程 %d 看到的：%v state=%q", i, err, c.State)
 				}
 			}

@@ -41,7 +41,7 @@ import (
 // Store 是执行器要的凭据存取：令牌（cred.Store），和号的身份几列。框架实现（rosetta/store.Store 满足它）。
 type Store interface {
 	cred.Store
-	SaveClientIdentity(ctx context.Context, account string, id cred.ClientIdentity) error
+	SaveClientIdentity(ctx context.Context, account, slot string, id cred.ClientIdentity) error
 }
 
 var deviceIDPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -88,7 +88,7 @@ func (e *Executor) identityAttrs(ctx context.Context, client *http.Client, acct 
 		}
 	}
 	if save != (cred.ClientIdentity{}) {
-		if err := e.opt.Creds.SaveClientIdentity(ctx, acct.ID, save); err != nil {
+		if err := e.opt.Creds.SaveClientIdentity(ctx, acct.ID, acct.Slot, save); err != nil {
 			return nil, c, fmt.Errorf("存订阅号 %s 的身份：%w", acct.ID, err)
 		}
 	}

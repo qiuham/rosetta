@@ -45,7 +45,7 @@ type Options struct {
 // Store 读写凭据，框架实现（rosetta/store.Store 满足它）。令牌和项目编号分开写，互不覆盖（plan-antigravity.md 4.5）。
 type Store interface {
 	cred.Store
-	SaveProjectID(ctx context.Context, account, projectID string) error
+	SaveProjectID(ctx context.Context, account, slot, projectID string) error
 }
 
 // Executor 是 Google 执行器。并发安全。

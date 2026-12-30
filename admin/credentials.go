@@ -12,11 +12,12 @@ import (
 	"strings"
 	"time"
 
+	"rosetta/sdk/cred"
 	"rosetta/sdk/llm"
 	"rosetta/store"
 )
 
-// 附属凭据槽位的 OAuth 授权（例百炼阿里云回调方式、MiniMax 设备码方式）：
+// OAuth 凭据槽位的授权（平台登录、百炼阿里云回调、MiniMax 设备码）：
 //  1. start：生成 state 和 PKCE verifier，存 oauth_logins（10 分钟过期），回授权地址；
 //     回调方式管理员在浏览器里授权后把回调地址贴回来，finish 用 code + verifier 换 token；
 //     设备码方式在授权页确认后，管理网页带 state 反复调 finish，每次轮询一次 token 端点。
@@ -28,13 +29,19 @@ const (
 	credentialOAuthRedirect = "http://127.0.0.1:12345/oauth/callback"
 )
 
-// CredentialAuthorizeStartResult 是一次附属凭据 OAuth 授权的开始结果（组装根给）。
+// CredentialAuthorizeStartResult 是一次 OAuth 凭据槽位授权的开始结果（组装根给）。
 type CredentialAuthorizeStartResult struct {
 	URL       string
-	Flow      string // "" 或 redirect 是回调方式；device 是设备码方式
+	Flow      string // login 是平台登录；redirect 是回调方式；device 是设备码方式
 	UserCode  string
 	Pending   string
 	ExpiresAt time.Time
+}
+
+// CredentialAuthorizeFinishResult 是完成一次槽位授权后回给网页的号信息（平台登录会换到邮箱/套餐）。
+type CredentialAuthorizeFinishResult struct {
+	Email string
+	Plan  string
 }
 
 // CredentialDoc 是账号列表里一份凭据槽位的静态声明加运行时状态（不含任何令牌）。
@@ -84,7 +91,7 @@ func decodeCredentialOAuthSettings(s string) credentialOAuthSettings {
 	return st
 }
 
-// credentialAuthorize 开始一次附属凭据授权，回授权地址（回调方式或设备码方式）。
+// credentialAuthorize 开始一次槽位授权，回授权地址（平台登录、回调或设备码方式）。
 func (a *Admin) credentialAuthorize(w http.ResponseWriter, r *http.Request) {
 	if a.d.CredentialAuthorizeStart == nil {
 		writeError(w, http.StatusNotFound, "不支持 OAuth 授权")
@@ -117,7 +124,7 @@ func (a *Admin) credentialAuthorize(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, oauthStarted{URL: res.URL, State: state, ExpiresAt: stamp(p.ExpiresAt), Flow: res.Flow, UserCode: res.UserCode})
 }
 
-// credentialAuthorizeFinish 完成一次附属凭据授权：回调地址里的 code + verifier 换 token，或设备码方式轮询一次。
+// credentialAuthorizeFinish 完成一次槽位授权：回调地址里的 code + verifier 换 token，或设备码方式轮询一次。
 func (a *Admin) credentialAuthorizeFinish(w http.ResponseWriter, r *http.Request) {
 	id, slot := r.PathValue("id"), r.PathValue("slot")
 	var b oauthFinishBody
@@ -133,14 +140,6 @@ func (a *Admin) credentialAuthorizeFinish(w http.ResponseWriter, r *http.Request
 		return
 	}
 	a.d.Log.Info("凭据授权请求", "op", "finish", "account", id, "slot", slot, "callback_len", len(b.Callback))
-	if cb := strings.TrimSpace(b.Callback); strings.Contains(cb, "://") {
-		u, uerr := url.Parse(cb)
-		want, _ := url.Parse(credentialOAuthRedirect)
-		if uerr != nil || u.Scheme != want.Scheme || u.Host != want.Host || u.Path != want.Path || u.User != nil {
-			writeError(w, http.StatusBadRequest, "回调地址不对：只接受授权页跳到的回调地址")
-			return
-		}
-	}
 	q, err := parseCallback(b.Callback)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -164,6 +163,19 @@ func (a *Admin) credentialAuthorizeFinish(w http.ResponseWriter, r *http.Request
 	if code == "" || state == "" {
 		writeError(w, http.StatusBadRequest, "回调 URL 缺少 code 或 state")
 		return
+	}
+	// 查询 OAuth 槽位固定用登记的本地回调地址；平台登录槽位用执行器自己的回调地址，不限制主机和路径。
+	if cb := strings.TrimSpace(b.Callback); strings.Contains(cb, "://") {
+		if pending, forbidden, perr := a.d.Store.PeekOAuthLogin(r.Context(), state, currentUser(r), a.d.Now()); perr == nil && !forbidden && pending != nil &&
+			pending.Platform == credentialOAuthPlatform && pending.Account == id && pending.Slot == slot &&
+			decodeCredentialOAuthSettings(pending.Settings).Flow != "login" {
+			u, uerr := url.Parse(cb)
+			want, _ := url.Parse(credentialOAuthRedirect)
+			if uerr != nil || u.Scheme != want.Scheme || u.Host != want.Host || u.Path != want.Path || u.User != nil {
+				writeError(w, http.StatusBadRequest, "回调地址不对：只接受授权页跳到的回调地址")
+				return
+			}
+		}
 	}
 	p, forbidden, err := a.d.Store.TakeOAuthLogin(r.Context(), state, currentUser(r), a.d.Now())
 	if err != nil {
@@ -192,7 +204,14 @@ func (a *Admin) credentialAuthorizeFinish(w http.ResponseWriter, r *http.Request
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), loginTimeout)
 	defer cancel()
-	if err := a.d.CredentialAuthorizeFinish(ctx, id, slot, code, p.Verifier, credentialOAuthRedirect); err != nil {
+	res, err := a.d.CredentialAuthorizeFinish(ctx, id, slot, code, p.Verifier, p.State, credentialOAuthRedirect)
+	if err != nil {
+		// 登进去的是别的号：授权码已经用掉，不再放回 state。
+		if errors.Is(err, cred.ErrOtherAccount) {
+			a.d.Log.Warn("凭据授权登错了号", "account", id, "slot", slot, "err", err)
+			writeError(w, http.StatusConflict, "账号 "+id+" 保存失败："+err.Error())
+			return
+		}
 		// 换 token 或保存失败都把 state 放回去，别让用户重试时只拿到 410（存储错误也可能是一时的）。
 		if serr := a.d.Store.SaveOAuthLogin(r.Context(), *p, a.d.Now()); serr != nil {
 			a.d.Log.Warn("恢复凭据授权状态失败", "account", id, "err", serr)
@@ -202,11 +221,19 @@ func (a *Admin) credentialAuthorizeFinish(w http.ResponseWriter, r *http.Request
 			return
 		}
 		a.d.Log.Warn("凭据授权失败", "account", id, "slot", slot, "err", err)
-		writeError(w, http.StatusBadRequest, "授权失败："+err.Error())
+		status := http.StatusBadRequest
+		if decodeCredentialOAuthSettings(p.Settings).Flow == "login" {
+			status = http.StatusBadGateway
+			var he *cred.HTTPError
+			if errors.As(err, &he) {
+				status = http.StatusBadRequest
+			}
+		}
+		writeError(w, status, "授权失败："+err.Error())
 		return
 	}
 	a.d.Log.Info("凭据授权完成", "account", id, "slot", slot)
-	writeJSON(w, http.StatusOK, oauthFinished{Account: id})
+	writeJSON(w, http.StatusOK, oauthFinished{Account: id, Email: res.Email, Plan: res.Plan})
 }
 
 // credentialAuthorizePoll 轮询一次设备码授权：还没确认时保留状态并回 pending；确认后保存凭据。
@@ -272,7 +299,7 @@ func (a *Admin) credentialAuthorizePoll(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, oauthFinished{Account: id})
 }
 
-// credentialDelete 解除账号的一份附属凭据授权（删掉这个槽位的 token 和它来源的数据）。
+// credentialDelete 解除账号的一份非必需槽位授权（删掉这个槽位的 token 和它来源的数据）。
 func (a *Admin) credentialDelete(w http.ResponseWriter, r *http.Request) {
 	if a.d.CredentialDelete == nil {
 		writeError(w, http.StatusNotFound, "不支持解除凭据授权")

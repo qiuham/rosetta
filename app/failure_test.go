@@ -116,7 +116,7 @@ func TestReloginRecoversWithoutRestart(t *testing.T) {
 	ctx := context.Background()
 	bad := fakeCred("cx01")
 	bad.State = store.StateRelogin
-	if err := e.gw.Store.SaveTokens(ctx, "cx01", bad); err != nil {
+	if err := e.gw.Store.SaveTokens(ctx, "cx01", "oauth", bad); err != nil {
 		t.Fatal(err)
 	}
 	checkReloginReply(t, e)

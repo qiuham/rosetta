@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"rosetta/account"
+	"rosetta/sdk/cred"
 	"rosetta/sdk/llm"
 	"rosetta/store"
 )
@@ -24,16 +25,16 @@ func TestCredentialAuthorizeFlow(t *testing.T) {
 			return CredentialAuthorizeStartResult{URL: "https://signin.aliyun.com/oauth2/v1/auth?state=" + state, Flow: "redirect"}, nil
 		}
 		failOnce := true
-		d.CredentialAuthorizeFinish = func(_ context.Context, id, slot, code, verifier, redirectURI string) error {
+		d.CredentialAuthorizeFinish = func(_ context.Context, id, slot, code, verifier, state, redirectURI string) (CredentialAuthorizeFinishResult, error) {
 			gotFinish, gotCode, gotVerifier = id+"/"+slot, code, verifier
 			if redirectURI != credentialOAuthRedirect || verifier == "" {
 				t.Errorf("finish 参数：%s %s", redirectURI, verifier)
 			}
 			if failOnce {
 				failOnce = false
-				return errors.New("临时失败")
+				return CredentialAuthorizeFinishResult{}, errors.New("临时失败")
 			}
-			return d.Store.SaveSlotCredential(context.Background(), id, slot, "oauth", store.Credential{AccessToken: "at1", RefreshToken: "rt1",
+			return CredentialAuthorizeFinishResult{}, d.Store.SaveSlotCredential(context.Background(), id, slot, "oauth", store.Credential{AccessToken: "at1", RefreshToken: "rt1",
 				ExpiresAt: time.Unix(2000000000, 0), State: store.StateOK})
 		}
 		d.CredentialDelete = func(ctx context.Context, id, slot string) error {
@@ -185,12 +186,12 @@ func TestCredentialAuthorizeStoreErrorRestoresState(t *testing.T) {
 		d.CredentialAuthorizeStart = func(_ context.Context, id, slot, state, challenge, redirectURI string) (CredentialAuthorizeStartResult, error) {
 			return CredentialAuthorizeStartResult{URL: "https://signin.aliyun.com/oauth2/v1/auth?state=" + state, Flow: "redirect"}, nil
 		}
-		d.CredentialAuthorizeFinish = func(ctx context.Context, id, slot, code, verifier, redirectURI string) error {
+		d.CredentialAuthorizeFinish = func(ctx context.Context, id, slot, code, verifier, state, redirectURI string) (CredentialAuthorizeFinishResult, error) {
 			if fails > 0 {
 				fails--
-				return fmt.Errorf("保存凭据: %w", store.ErrExists)
+				return CredentialAuthorizeFinishResult{}, fmt.Errorf("保存凭据: %w", store.ErrExists)
 			}
-			return d.Store.SaveSlotCredential(ctx, id, slot, "oauth", store.Credential{AccessToken: "at", RefreshToken: "rt", State: store.StateOK})
+			return CredentialAuthorizeFinishResult{}, d.Store.SaveSlotCredential(ctx, id, slot, "oauth", store.Credential{AccessToken: "at", RefreshToken: "rt", State: store.StateOK})
 		}
 	})
 	var started oauthStarted
@@ -201,4 +202,59 @@ func TestCredentialAuthorizeStoreErrorRestoresState(t *testing.T) {
 	if b, err := u.st.CredentialSlot(context.Background(), "a1", "aliyun_oauth"); err != nil || b.RefreshToken != "rt" {
 		t.Fatalf("重试后槽位凭据：%+v %v", b, err)
 	}
+}
+
+// 平台登录槽位走通用授权接口时，回调用执行器自己的地址（不是百炼的本地回调），并且把 state 传给换令牌。
+func TestCredentialAuthorizeLoginFlowCallback(t *testing.T) {
+	var gotSlot, gotCode, gotState string
+	u := newUnit(t, unitYAML, func(d *Deps) {
+		d.CredentialAuthorizeStart = func(_ context.Context, id, slot, state, challenge, redirectURI string) (CredentialAuthorizeStartResult, error) {
+			if id != "a1" || slot != "oauth" || state == "" || challenge == "" {
+				t.Errorf("start 参数：%s %s %s %s", id, slot, state, challenge)
+			}
+			return CredentialAuthorizeStartResult{URL: "https://auth.example/oauth?state=" + state, Flow: "login"}, nil
+		}
+		d.CredentialAuthorizeFinish = func(_ context.Context, id, slot, code, verifier, state, redirectURI string) (CredentialAuthorizeFinishResult, error) {
+			gotSlot, gotCode, gotState = slot, code, state
+			if id != "a1" || slot != "oauth" || verifier == "" {
+				t.Errorf("finish 参数：%s %s %s", id, slot, verifier)
+			}
+			return CredentialAuthorizeFinishResult{Email: "test@example.com", Plan: "Max 20x"}, nil
+		}
+	})
+	var started oauthStarted
+	u.do(http.MethodPost, "/api/accounts/a1/credentials/oauth/authorize", "", http.StatusOK, &started)
+	if started.Flow != "login" || started.URL == "" || started.State == "" {
+		t.Fatalf("start：%+v", started)
+	}
+	callback := `{"callback":"https://console.example/oauth/code/callback?code=c1&state=` + started.State + `"}`
+	var finished oauthFinished
+	u.do(http.MethodPost, "/api/accounts/a1/credentials/oauth/finish", callback, http.StatusOK, &finished)
+	if gotSlot != "oauth" || gotCode != "c1" || gotState != started.State || finished.Email != "test@example.com" || finished.Plan != "Max 20x" {
+		t.Fatalf("finish：slot=%q code=%q state=%q %+v", gotSlot, gotCode, gotState, finished)
+	}
+}
+
+// 平台登录槽位登录成了别的号：回 409，授权码已消费，不放回 state；别的管理员/别的账号的不先用回调校验泄露状态。
+func TestCredentialAuthorizeLoginConflictAndPeek(t *testing.T) {
+	u := newUnit(t, unitYAML, func(d *Deps) {
+		d.CredentialAuthorizeStart = func(_ context.Context, id, slot, state, challenge, redirectURI string) (CredentialAuthorizeStartResult, error) {
+			return CredentialAuthorizeStartResult{URL: "https://auth.example/oauth?state=" + state, Flow: "login"}, nil
+		}
+		d.CredentialAuthorizeFinish = func(_ context.Context, id, slot, code, verifier, state, redirectURI string) (CredentialAuthorizeFinishResult, error) {
+			return CredentialAuthorizeFinishResult{}, cred.ErrOtherAccount
+		}
+	})
+	var started oauthStarted
+	u.do(http.MethodPost, "/api/accounts/a1/credentials/oauth/authorize", "", http.StatusOK, &started)
+	callback := `{"callback":"https://console.example/oauth/code/callback?code=c1&state=` + started.State + `"}`
+	u.do(http.MethodPost, "/api/accounts/a1/credentials/oauth/finish", callback, http.StatusConflict, nil)
+	u.do(http.MethodPost, "/api/accounts/a1/credentials/oauth/finish", callback, http.StatusGone, nil)
+
+	// 别人的待授权状态带非法回调地址：先 403，不因回调地址检查泄露状态存在或 flow 类型。
+	now := time.Now()
+	u.st.SaveOAuthLogin(context.Background(), store.OAuthLogin{State: "other-state", Platform: credentialOAuthPlatform,
+		Slot: "oauth", Account: "a1", User: "someone-else", Verifier: "v", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}, now)
+	bad := `{"callback":"https://evil.example/cb?code=c1&state=other-state"}`
+	u.do(http.MethodPost, "/api/accounts/a1/credentials/oauth/finish", bad, http.StatusForbidden, nil)
 }

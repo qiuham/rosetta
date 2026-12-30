@@ -54,6 +54,7 @@ func checkLogin(l *store.OAuthLogin, have *store.Account) (int, string) {
 		return http.StatusBadRequest, "账号 " + l.Account + " 是 API Key 账号，不支持授权"
 	case l.Relogin:
 		l.Platform = have.Platform
+		l.Slot = have.InferenceSlot
 	case have != nil:
 		return http.StatusConflict, "账号 " + l.Account + " 已存在"
 	}
@@ -72,7 +73,7 @@ type oauthStarted struct {
 	URL       string  `json:"url"`
 	State     string  `json:"state"`
 	ExpiresAt *string `json:"expires_at"`
-	Flow      string  `json:"flow,omitempty"`      // 查询凭据设备码授权：device；不写按回调方式
+	Flow      string  `json:"flow,omitempty"`      // 授权方式：login、redirect 或 device
 	UserCode  string  `json:"user_code,omitempty"` // 设备码授权给用户看的用户码
 }
 
@@ -107,7 +108,7 @@ func (a *Admin) oauthStart(w http.ResponseWriter, r *http.Request) {
 			have = &accts[i]
 		}
 	}
-	p := &store.OAuthLogin{Platform: b.Platform, Slot: store.PrimarySlot, Account: b.Account, Relogin: b.Platform == "", User: currentUser(r)}
+	p := &store.OAuthLogin{Platform: b.Platform, Account: b.Account, Relogin: b.Platform == "", User: currentUser(r)}
 	if status, msg := checkLogin(p, have); status != 0 {
 		a.oauthFail(w, status, msg)
 		return
@@ -233,7 +234,7 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 	case p == nil:
 		a.oauthFail(w, http.StatusGone, "授权已过期或已完成，请重新开始", "code_len", len(code), "state_len", len(state))
 		return
-	case p.Platform == credentialOAuthPlatform || (p.Slot != "" && p.Slot != store.PrimarySlot):
+	case p.Platform == credentialOAuthPlatform:
 		if serr := a.d.Store.SaveOAuthLogin(r.Context(), *p, a.d.Now()); serr != nil {
 			a.d.Log.Warn("恢复授权状态失败", "account", p.Account, "err", serr)
 		}
@@ -259,7 +260,7 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 	id, status, err := a.saveLogin(ctx, p, got.Credential)
 	if err != nil {
 		switch {
-		case errors.Is(err, errOtherAccount):
+		case errors.Is(err, cred.ErrOtherAccount):
 			a.oauthFail(w, http.StatusConflict, "账号 "+p.Account+" 保存失败："+err.Error(), "platform", p.Platform)
 		case isStoreError(err):
 			a.storeError(w, "保存账号 "+p.Account, err)
@@ -283,20 +284,17 @@ func (a *Admin) savePlan(ctx context.Context, id, plan string) {
 	}
 }
 
-// errOtherAccount 是重新登录登进去的是别的号。
-var errOtherAccount = errors.New("登录的不是原账号，未修改")
-
 // saveLogin 存换到的凭据，返回号的编号和回复的状态码（新号 201，更新已有的号 200）。
 func (a *Admin) saveLogin(ctx context.Context, p *store.OAuthLogin, c store.Credential) (string, int, error) {
 	if p.Relogin {
-		cur, err := a.d.Store.Credential(ctx, p.Account)
+		cur, err := a.d.Store.Credential(ctx, p.Account, p.Slot)
 		if err != nil {
 			return "", 0, err
 		}
 		if conflict(cur, c) {
-			return "", 0, errOtherAccount
+			return "", 0, cred.ErrOtherAccount
 		}
-		return p.Account, http.StatusOK, a.d.Relogin(ctx, p.Account, c)
+		return p.Account, http.StatusOK, a.d.Relogin(ctx, p.Account, p.Slot, c)
 	}
 	var settings accountSettingsBody
 	if p.Settings != "" {
@@ -307,38 +305,11 @@ func (a *Admin) saveLogin(ctx context.Context, p *store.OAuthLogin, c store.Cred
 	return a.saveCredential(ctx, p.Platform, p.Account, account.AuthOAuth, settings, c)
 }
 
-// identity 是用来认号的几项：邮箱（不分大小写）、上游的账号编号、组织。
-func identity(c store.Credential) [3]string {
-	return [3]string{strings.ToLower(strings.TrimSpace(c.Email)), c.AccountID, c.OrganizationUUID}
-}
+// conflict 报告重新登录登进去的是不是别的号（见 cred.Conflict）。
+func conflict(cur, next store.Credential) bool { return cred.Conflict(cur, next) }
 
-// conflict 报告重新登录登进去的是不是别的号：原号知道的每一项（邮箱、账号编号、组织），新凭据都要知道而且一样；
-// 新凭据缺了原号知道的项也算别的号（照 CPA 的 recovery target 检查：target 有 Email/AccountID/OrganizationID 时，
-// 新凭据缺这个字段一律拒绝，免得邮箱取不到时静默覆盖成别的号）。
-func conflict(cur, next store.Credential) bool {
-	x, y := identity(cur), identity(next)
-	for i := range x {
-		if x[i] != "" && x[i] != y[i] {
-			return true
-		}
-	}
-	return false
-}
-
-// sameAccount 报告两份凭据是不是同一个号：邮箱都知道而且相同，别的项不冲突（两边都知道时不一样才算）。
-// 例：同一个邮箱在两个 Claude 组织里是两个号（组织不同）；Codex 同一个邮箱的个人号和 team 号是两个号（账号编号不同）。
-func sameAccount(a, b store.Credential) bool {
-	x, y := identity(a), identity(b)
-	if x[0] == "" || x[0] != y[0] {
-		return false
-	}
-	for i := range x {
-		if x[i] != "" && y[i] != "" && x[i] != y[i] {
-			return false
-		}
-	}
-	return true
-}
+// sameAccount 报告两份凭据是不是同一个号（见 cred.SameAccount）。
+func sameAccount(a, b store.Credential) bool { return cred.SameAccount(a, b) }
 
 // parseCallback 读回调地址的查询串：整段地址、只有查询串都认；没有 = 的整段当作 code（例 Claude 回调页给的 code#state）。
 // 服务端自己按 plan-web-v2 5.5 校验：最长 4 KB、同一个参数出现两次回 400；只取 code/state/error/error_description

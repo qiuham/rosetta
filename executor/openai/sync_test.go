@@ -46,7 +46,7 @@ func TestModels(t *testing.T) {
 	fc := fakecodex.New(t)
 	version := "0.146.0"
 	e := syncExec(fc, func() string { return version })
-	a := cred.Account{ID: "cx01", Headers: map[string]string{"X-Up": "u"}}
+	a := cred.Account{ID: "cx01", Slot: "oauth", Headers: map[string]string{"X-Up": "u"}}
 	ms, err := e.Models(context.Background(), a, http.DefaultClient)
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestModels(t *testing.T) {
 		t.Fatalf("%s 的清单应该是全部 %d 个：%d 个，err %v", codex.Defaults().ClientVersion, len(fakecodex.DefaultModels), len(ms), err)
 	}
 
-	if _, err := e.Models(context.Background(), cred.Account{ID: "cx09"}, http.DefaultClient); err == nil {
+	if _, err := e.Models(context.Background(), cred.Account{ID: "cx09", Slot: "oauth"}, http.DefaultClient); err == nil {
 		t.Fatal("凭据读不了时应该报错")
 	}
 }

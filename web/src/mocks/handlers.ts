@@ -187,12 +187,14 @@ function toAccount(a: MockAccount, now: number): C.Account {
   const presetId = s.preset ?? a.preset ?? ""
   const preset = p?.presets.find((x) => x.id === presetId)
   const billing = s.billing ?? a.billing ?? (a.auth === "oauth" ? "subscription" : "metered")
+  const inference = preset?.slots.find((sl) => sl.capabilities.includes("inference"))
+  const inferenceSlot = inference?.id ?? (a.auth === "oauth" ? "oauth" : "api_key")
   const credentials: C.Credential[] = (preset?.slots ?? []).map((sl) => {
-    const isPrimary = sl.id === "primary"
-    const configured = isPrimary || (!!sl.flow && (a.auxSlots ?? []).includes(sl.id))
-    const state = isPrimary ? a.credentialState : "ok"
+    const isInference = sl.id === inferenceSlot
+    const configured = isInference || (a.extraSlots ?? []).includes(sl.id)
+    const state = isInference ? a.credentialState : "ok"
     const ready = configured && state === "ok"
-    const missing = !configured && sl.flow ? `需要${sl.title} 授权` : (!ready ? "凭据不可用" : undefined)
+    const missing = !configured ? (sl.required ? "缺少推理凭据" : `需要${sl.title} 授权`) : (!ready ? "凭据不可用" : undefined)
     const { id, ...rest } = sl
     return {
       ...rest,
@@ -203,8 +205,8 @@ function toAccount(a: MockAccount, now: number): C.Account {
       expires_at: sl.kind === "oauth" && configured ? stamp(a.expiresAt ?? a.createdAt + DAY) : null,
       refreshed_at: sl.kind === "oauth" && configured ? stamp(a.refreshedAt) : null,
       ...(configured && a.refreshError ? { refresh_error: a.refreshError } : {}),
-      ...(sl.flow ? { can_authorize: true } : {}),
-      ...(sl.flow && configured ? { can_remove: true } : {}),
+      ...(sl.flow !== "apikey" ? { can_authorize: true } : {}),
+      ...(configured && !sl.required ? { can_remove: true } : {}),
       ...(missing ? { missing } : {}),
     }
   })
@@ -216,7 +218,7 @@ function toAccount(a: MockAccount, now: number): C.Account {
     format: s.format ?? a.format ?? (p?.formats.length === 1 ? p.formats[0] : ""), platform: a.platform, preset: s.preset ?? a.preset ?? "",
     options: s.options ?? "", headers: s.headers ?? {},
     models_fetched_at: a.credentialState === "relogin" ? null : stamp(a.fetchedAt), models_error: a.modelsError, settings: parsed, overrides,
-    auth: a.auth, billing,
+    auth: a.auth, inference_slot: inferenceSlot, billing,
     enabled: a.enabled, paused: a.paused,
     disabled_reason: a.enabled || a.paused ? "" : a.disabledReason,
     created_at: stamp(a.createdAt), credential_state: a.credentialState, email: a.email, key_hint: a.keyHint, expires_at: stamp(a.expiresAt),
@@ -541,9 +543,12 @@ const impl: Record<EndpointKey, Impl> = {
     if (!a) return fail(404, "账号不存在")
     const preset = platformOf(a.platform)?.presets.find((x) => x.id === (settings.get(a.id)?.preset ?? a.preset))
     const slot = preset?.slots.find((x) => x.id === param(c, "slot"))
-    if (!slot?.flow) return fail(400, "这个凭据槽位不支持授权")
+    if (!slot?.flow || slot.flow === "apikey") return fail(400, "这个凭据槽位不支持授权")
     if (slot.flow === "device") {
       return json<C.CredentialAuthorizeStarted>({ url: "https://account.minimax.cn/oauth2/device/verify?code=MOCK", state: "mock", expires_at: stamp(Date.now() + 10 * MIN), flow: "device", user_code: "MOCK" })
+    }
+    if (slot.flow === "login") {
+      return json<C.CredentialAuthorizeStarted>({ url: "https://auth.example/oauth?state=mock", state: "mock", expires_at: stamp(Date.now() + 10 * MIN), flow: "login" })
     }
     return json<C.CredentialAuthorizeStarted>({ url: "https://signin.aliyun.com/oauth2/v1/auth?state=mock", state: "mock", expires_at: stamp(Date.now() + 10 * MIN), flow: "redirect" })
   },
@@ -552,15 +557,18 @@ const impl: Record<EndpointKey, Impl> = {
     if (!a) return fail(404, "账号不存在")
     const preset = platformOf(a.platform)?.presets.find((x) => x.id === (settings.get(a.id)?.preset ?? a.preset))
     const slot = preset?.slots.find((x) => x.id === param(c, "slot"))
-    if (!slot?.flow) return fail(400, "这个凭据槽位不支持授权")
+    if (!slot?.flow || slot.flow === "apikey") return fail(400, "这个凭据槽位不支持授权")
     const b = await body<C.CredentialAuthorizeFinish>(c)
-    const addSlot = () => { if (!a.auxSlots) a.auxSlots = []; if (!a.auxSlots.includes(slot.id)) a.auxSlots.push(slot.id) }
+    const saveSlot = () => {
+      if (slot.required) { a.credentialState = "ok"; a.refreshError = "" }
+      else { if (!a.extraSlots) a.extraSlots = []; if (!a.extraSlots.includes(slot.id)) a.extraSlots.push(slot.id) }
+    }
     if (b?.state) {
-      addSlot()
+      saveSlot()
       return json<C.CredentialAuthorizeFinished>({ account: a.id })
     }
     if (!b?.callback?.includes("code=")) return fail(400, "回调 URL 缺少 code 或 state")
-    addSlot()
+    saveSlot()
     return json<C.CredentialAuthorizeFinished>({ account: a.id })
   },
   "DELETE /accounts/{id}/credentials/{slot}": (c) => {
@@ -568,8 +576,8 @@ const impl: Record<EndpointKey, Impl> = {
     if (!a) return fail(404, "账号不存在")
     const preset = platformOf(a.platform)?.presets.find((x) => x.id === (settings.get(a.id)?.preset ?? a.preset))
     const slot = preset?.slots.find((x) => x.id === param(c, "slot"))
-    if (!slot?.flow) return fail(400, "这个凭据槽位不能解除授权")
-    a.auxSlots = (a.auxSlots ?? []).filter((x) => x !== slot.id)
+    if (!slot?.flow || slot.required) return fail(400, "推理凭据槽位不能单独解除，删号请删除账号")
+    a.extraSlots = (a.extraSlots ?? []).filter((x) => x !== slot.id)
     return noContent()
   },
   "POST /accounts/batch": async (c) => {

@@ -20,7 +20,7 @@ import { changesOf, draftOf, type AccountDraft, type Change } from "@/components
 import { api, type Account, type AccountUpdate, type Credential, type CredentialAuthorizeStarted, type Problem } from "@/api/client"
 import { converterOf, usePlatformDetail } from "@/components/accounts/platform"
 import { formatLabel, platformDoc, platformLabel } from "@/lib/vendor"
-import { primaryIsOAuth, primaryKind } from "@/components/accounts/model"
+import { inferenceIsOAuth, inferenceKind } from "@/components/accounts/model"
 import { href } from "@/lib/router"
 import { useGuard, useLoad } from "@/hooks/use-load"
 import { credentialText, formatShort, formatTime } from "@/lib/format"
@@ -39,9 +39,9 @@ export function PlatformSettingsLink({ platform, className, onLeave }: { platfor
 }
 
 /**
- * 一个附属 OAuth 凭据槽位的授权（例百炼阿里云回调方式、MiniMax 设备码方式）：
+ * 一个非推理 OAuth 凭据槽位的授权（例百炼阿里云回调方式、MiniMax 设备码方式）：
  * 开始授权 → 在浏览器里授权 → 粘贴回调 URL 或点“完成授权”轮询 → 保存；可解除授权。
- * 槽位的名字、用途、授权方式和是否已配置都由后端 credentials[] 给，网页不按平台写分支。
+ * 槽位的名字、用途、授权方式和是否已配置都由后端 credentials[] 给，网页不按平台或槽位名写分支。
  */
 function CredentialAuthorizeSection({ account: a, slot, onSaved }: { account: Account; slot: Credential; onSaved: () => void }) {
   const guard = useGuard()
@@ -280,7 +280,7 @@ function SettingsTab({ account: a, onSaved, onLeave }: { account: Account; onSav
         <dt className="text-muted-foreground">认证方式</dt><dd><AuthTag auth={a.auth} /></dd>
         <dt className="text-muted-foreground">计费方式</dt><dd><BillingTag billing={a.billing} /></dd>
       </dl>
-      {a.credentials.filter((c) => c.can_authorize || c.can_remove).map((c) => (
+      {a.credentials.filter((c) => c.can_remove || (!c.required && c.can_authorize)).map((c) => (
         <CredentialAuthorizeSection key={c.slot} account={a} slot={c} onSaved={() => onSaved()} />
       ))}
       <AccountForm mode="edit" type={type} detail={detail} converter={converter} draft={draft} onDraft={(d) => { setDraft(d); setProblems([]) }}
@@ -364,7 +364,7 @@ function CredentialTab({ account: a, onRelogin }: { account: Account; onRelogin:
     ["计费方式", <BillingTag key="billing" billing={a.billing} />],
     ["状态", credentialText(a.credential_state)],
     ["过期时间", a.expires_at ? formatShort(a.expires_at) : "永不过期"],
-    primaryKind(a) === "apikey" ? ["密钥", a.key_hint || "—"] : ["邮箱", a.email || "—"],
+    inferenceKind(a) === "apikey" ? ["密钥", a.key_hint || "—"] : ["邮箱", a.email || "—"],
     ["创建时间", formatTime(a.created_at)],
   ]
   return (
@@ -387,7 +387,7 @@ function CredentialTab({ account: a, onRelogin }: { account: Account; onRelogin:
           </div>
         ))}
       </div>
-      {primaryIsOAuth(a) ? <Button variant="outline" className="self-start" onClick={onRelogin}><LogInIcon data-icon="inline-start" />重新授权</Button> : null}
+      {inferenceIsOAuth(a) ? <Button variant="outline" className="self-start" onClick={onRelogin}><LogInIcon data-icon="inline-start" />重新授权</Button> : null}
     </div>
   )
 }

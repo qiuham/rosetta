@@ -203,7 +203,7 @@ type AccountStatus struct {
 	Usage             []Usage   // 每个窗口的最新用量（带看到的时刻），按 Scope、窗口长度排序
 	Credits           Credits   // 重置卡、账户余额；没存过时 CardsAt、BalanceAt 是零值
 	Plan              Plan      // 订阅套餐；没认出过时 Name 为空
-	// Credentials 是这个号的全部凭据槽位（含主凭据），按槽位名排序。
+	// Credentials 是这个号的全部凭据槽位，按槽位名排序。
 	Credentials []CredentialBinding
 }
 
@@ -235,7 +235,7 @@ func AccountStatuses(ctx context.Context, st Store, now time.Time) ([]AccountSta
 		if cs, err := st.Credentials(ctx, a.ID); err == nil {
 			s.Credentials = cs
 			for _, c := range cs {
-				if c.Slot == PrimarySlot {
+				if c.Slot == a.InferenceSlot {
 					s.fromCredential(c.Credential)
 					break
 				}

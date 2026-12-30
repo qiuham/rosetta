@@ -64,7 +64,7 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
   const billingModes = billingModesOf(type, auth, draft.preset)
   const allowedPresets = (type.presets ?? []).filter((p) => p.modes.some((m) => m.auth === auth))
   const preset = allowedPresets.find((p) => p.id === draft.preset)
-  const authorizeSlots = (preset?.slots ?? []).filter((s) => s.flow)
+  const authorizeSlots = (preset?.slots ?? []).filter((s) => !s.required && s.flow !== "apikey")
   const presetField = allowedPresets.length ? (
     <AccountField label="产品预设" htmlFor="af-preset" problem={problem("preset")} hint={preset?.description}>
       <Select value={draft.preset || "__none__"} onValueChange={(v) => {

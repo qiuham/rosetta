@@ -70,7 +70,11 @@ func (e *env) add(t *testing.T, id string, auth cred.Auth, exp time.Time) cred.A
 	if err := e.st.AddAccount(context.Background(), store.Account{ID: id, Platform: "anth", Auth: auth, Enabled: true}, c); err != nil {
 		t.Fatal(err)
 	}
-	return cred.Account{ID: id, Auth: auth}
+	slot := "oauth"
+	if auth == cred.AuthAPIKey {
+		slot = "api_key"
+	}
+	return cred.Account{ID: id, Auth: auth, Slot: slot}
 }
 
 // cred 取凭据，取不到就失败。
@@ -172,7 +176,7 @@ func TestOAuthRefreshWhenExpiring(t *testing.T) {
 		t.Fatalf("应先刷新再给凭据：换了 %d 次", e.fa.Issued())
 	}
 	checkRefreshRequest(t, e.fa)
-	c, err := e.st.Credential(context.Background(), a.ID)
+	c, err := e.st.Credential(context.Background(), a.ID, a.Slot)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +231,7 @@ func TestOAuthRefreshOn401(t *testing.T) {
 func TestOAuthRefreshInvalidGrant(t *testing.T) {
 	e := newEnv(t, nil)
 	a := e.add(t, "cc01", cred.AuthOAuth, t0.Add(time.Minute))
-	if err := e.st.SaveTokens(context.Background(), a.ID, store.Credential{AccessToken: "test-oauth-access-0",
+	if err := e.st.SaveTokens(context.Background(), a.ID, a.Slot, store.Credential{AccessToken: "test-oauth-access-0",
 		RefreshToken: "test-oauth-refresh-bad", ExpiresAt: t0.Add(time.Minute), State: store.StateOK}); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +239,7 @@ func TestOAuthRefreshInvalidGrant(t *testing.T) {
 	if ae, ok := cred.IsAuth(err); !ok || ae.Reason != cred.AuthRelogin || !strings.Contains(err.Error(), "invalid_grant") {
 		t.Fatalf("应回 relogin：%v", err)
 	}
-	if c, _ := e.st.Credential(context.Background(), a.ID); c.State != store.StateRelogin {
+	if c, _ := e.st.Credential(context.Background(), a.ID, a.Slot); c.State != store.StateRelogin {
 		t.Fatalf("state 应是 relogin：%s", c.State)
 	}
 	n := len(e.fa.Requests())
@@ -269,7 +273,7 @@ func TestOAuthRefreshReplyFields(t *testing.T) {
 			}
 			continue
 		}
-		got, _ := e.st.Credential(context.Background(), a.ID)
+		got, _ := e.st.Credential(context.Background(), a.ID, a.Slot)
 		if err != nil || got.AccessToken != "test-oauth-access-9" || got.RefreshToken != c.wantRT {
 			t.Errorf("%s：%v", c.reply, err)
 		}
@@ -314,7 +318,7 @@ func TestOAuthRefresh429Waits(t *testing.T) {
 	if n := tokens(); n != 1 {
 		t.Fatalf("等的时间没到不该再刷新，刷了 %d 次", n)
 	}
-	if c, _ := e.st.Credential(context.Background(), a.ID); c.State != store.StateOK {
+	if c, _ := e.st.Credential(context.Background(), a.ID, a.Slot); c.State != store.StateOK {
 		t.Fatalf("429 不该写 state：%s", c.State)
 	}
 	err := e.ex.RefreshVersion(context.Background(), a, cred.VersionOf("test-oauth-access-0"), http.DefaultClient)

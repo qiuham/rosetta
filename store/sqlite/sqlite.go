@@ -64,7 +64,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	d := &DB{db: db}
 	if d.rev, err = db.PrepareContext(ctx, `SELECT n FROM revision WHERE id = 1`); err == nil {
 		d.cred, err = db.PrepareContext(ctx, `SELECT `+bindingColumns+`
-	FROM account_credentials c WHERE c.account = ? AND c.slot = 'primary'`)
+	FROM account_credentials c WHERE c.account = ? AND c.slot = ?`)
 	}
 	if err != nil {
 		_ = d.Close()
@@ -209,11 +209,15 @@ func (d *DB) AddAccount(ctx context.Context, a store.Account, c store.Credential
 	if err != nil {
 		return err
 	}
+	inferenceSlot := a.InferenceSlot
+	if inferenceSlot == "" {
+		inferenceSlot = defaultInferenceSlot(string(auth))
+	}
 	return d.inTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO accounts (id, platform, preset, auth, billing, note, proxy, base_url, format,
+		_, err := tx.ExecContext(ctx, `INSERT INTO accounts (id, platform, preset, inference_slot, auth, billing, note, proxy, base_url, format,
 	options, headers, enabled, created_at, identity, max_concurrency, disabled_reason, disable_cooling)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			a.ID, a.Platform, a.Preset, string(auth), string(billing), a.Note, a.Proxy, a.BaseURL, a.Format, a.Options, string(headers),
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			a.ID, a.Platform, a.Preset, inferenceSlot, string(auth), string(billing), a.Note, a.Proxy, a.BaseURL, a.Format, a.Options, string(headers),
 			boolInt(a.Enabled), millis(orNow(a.CreatedAt)), identity, a.MaxConcurrency, a.DisabledReason, boolInt(a.DisableCooling))
 		if isConstraint(err) {
 			return fmt.Errorf("账号 %s：%w", a.ID, store.ErrExists)
@@ -221,11 +225,18 @@ func (d *DB) AddAccount(ctx context.Context, a store.Account, c store.Credential
 		if err != nil {
 			return err
 		}
-		if err := insertCredential(ctx, tx, a.ID, string(auth), c); err != nil {
+		if err := insertCredential(ctx, tx, a.ID, inferenceSlot, string(auth), c); err != nil {
 			return err
 		}
 		return bump(ctx, tx)
 	})
+}
+
+func defaultInferenceSlot(auth string) string {
+	if auth == "apikey" {
+		return "api_key"
+	}
+	return "oauth"
 }
 
 func boolInt(b bool) int {
@@ -242,7 +253,7 @@ func orNow(t time.Time) time.Time {
 	return t
 }
 
-func insertCredential(ctx context.Context, tx *sql.Tx, account, kind string, c store.Credential) error {
+func insertCredential(ctx context.Context, tx *sql.Tx, account, slot, kind string, c store.Credential) error {
 	if c.State == "" {
 		c.State = store.StateOK
 	}
@@ -250,16 +261,16 @@ func insertCredential(ctx context.Context, tx *sql.Tx, account, kind string, c s
 	_, err := tx.ExecContext(ctx, `INSERT INTO account_credentials
 	(account, slot, kind, access_token, refresh_token, id_token, account_id, expires_at, state, project_id, email, updated_at, device_id,
 	organization_uuid, organization_name, refreshed_at, refresh_error)
-	VALUES (?, 'primary', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		account, kind, c.AccessToken, c.RefreshToken, c.IDToken, c.AccountID, millis(c.ExpiresAt), c.State, c.ProjectID, c.Email, now, c.DeviceID,
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		account, slot, kind, c.AccessToken, c.RefreshToken, c.IDToken, c.AccountID, millis(c.ExpiresAt), c.State, c.ProjectID, c.Email, now, c.DeviceID,
 		c.OrganizationUUID, c.OrganizationName, millis(c.Refreshed.At), c.Refreshed.Error)
 	if err != nil {
 		return err
 	}
 	if !c.SubscriptionUntil.IsZero() {
-		_, err = tx.ExecContext(ctx, `INSERT INTO plans (account, source_slot, name, subscription_until, seen_at) VALUES (?, 'primary', '', ?, 0)
-	ON CONFLICT (account) DO UPDATE SET subscription_until = excluded.subscription_until WHERE plans.source_slot = 'primary'`,
-			account, millis(c.SubscriptionUntil))
+		_, err = tx.ExecContext(ctx, `INSERT INTO plans (account, source_slot, name, subscription_until, seen_at) VALUES (?, ?, '', ?, 0)
+	ON CONFLICT (account) DO UPDATE SET subscription_until = excluded.subscription_until WHERE plans.source_slot = excluded.source_slot`,
+			account, slot, millis(c.SubscriptionUntil))
 	}
 	return err
 }
@@ -276,7 +287,7 @@ func (d *DB) DeleteAccount(ctx context.Context, id string) error {
 
 // Accounts 见 store.Store。
 func (d *DB) Accounts(ctx context.Context) ([]store.Account, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT generation,id, platform, preset, auth, billing, note, proxy, base_url, format, options,
+	rows, err := d.db.QueryContext(ctx, `SELECT generation,id, platform, preset, inference_slot, auth, billing, note, proxy, base_url, format, options,
 	headers, enabled, created_at, identity, max_concurrency, disabled_reason, disable_cooling
 	FROM accounts ORDER BY created_at, id`)
 	if err != nil {
@@ -289,7 +300,7 @@ func (d *DB) Accounts(ctx context.Context) ([]store.Account, error) {
 		var headers, identity string
 		var enabled, disableCooling int
 		var created int64
-		if err := rows.Scan(&a.Gen, &a.ID, &a.Platform, &a.Preset, &a.Auth, &a.Billing, &a.Note, &a.Proxy, &a.BaseURL, &a.Format,
+		if err := rows.Scan(&a.Gen, &a.ID, &a.Platform, &a.Preset, &a.InferenceSlot, &a.Auth, &a.Billing, &a.Note, &a.Proxy, &a.BaseURL, &a.Format,
 			&a.Options, &headers, &enabled, &created, &identity, &a.MaxConcurrency, &a.DisabledReason, &disableCooling); err != nil {
 			return nil, err
 		}
@@ -318,10 +329,10 @@ const bindingColumns = `c.slot, c.kind, c.access_token, c.refresh_token, c.id_to
 	COALESCE((SELECT p.subscription_until FROM plans p WHERE p.account = c.account AND p.source_slot = c.slot), 0)`
 
 // Credential 见 store.Store。
-func (d *DB) Credential(ctx context.Context, account string) (store.Credential, error) {
-	b, err := scanBinding(d.cred.QueryRowContext(ctx, account))
+func (d *DB) Credential(ctx context.Context, account, slot string) (store.Credential, error) {
+	b, err := scanBinding(d.cred.QueryRowContext(ctx, account, slot))
 	if errors.Is(err, sql.ErrNoRows) {
-		return store.Credential{}, fmt.Errorf("账号 %s 的凭据：%w", account, store.ErrNotFound)
+		return store.Credential{}, fmt.Errorf("账号 %s 的凭据槽位 %s：%w", account, slot, store.ErrNotFound)
 	}
 	return b.Credential, err
 }
@@ -373,24 +384,24 @@ func scanBinding(sc interface{ Scan(...any) error }) (store.CredentialBinding, e
 }
 
 // SaveTokens 见 store.Store。
-func (d *DB) SaveTokens(ctx context.Context, account string, c store.Credential) error {
+func (d *DB) SaveTokens(ctx context.Context, account, slot string, c store.Credential) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		now := nowMillis()
 		res, err := tx.ExecContext(ctx, `UPDATE account_credentials SET access_token = ?, refresh_token = ?, id_token = ?,
 	account_id = ?, expires_at = ?, state = ?, updated_at = ?, version = version + 1,
-	refresh_error = CASE WHEN ? = 'ok' THEN '' ELSE refresh_error END WHERE account = ? AND slot = 'primary' AND version = ?`,
+	refresh_error = CASE WHEN ? = 'ok' THEN '' ELSE refresh_error END WHERE account = ? AND slot = ? AND version = ?`,
 			c.AccessToken, c.RefreshToken, c.IDToken, c.AccountID, millis(c.ExpiresAt), c.State, now, c.State,
-			account, c.Version)
+			account, slot, c.Version)
 		if err = mustAffect(res, err); err == nil {
 			if !c.SubscriptionUntil.IsZero() {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO plans (account, source_slot, name, subscription_until, seen_at) VALUES (?, 'primary', '', ?, 0)
-	ON CONFLICT (account) DO UPDATE SET subscription_until = excluded.subscription_until WHERE plans.source_slot = 'primary'`,
-					account, millis(c.SubscriptionUntil)); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO plans (account, source_slot, name, subscription_until, seen_at) VALUES (?, ?, '', ?, 0)
+	ON CONFLICT (account) DO UPDATE SET subscription_until = excluded.subscription_until WHERE plans.source_slot = excluded.source_slot`,
+					account, slot, millis(c.SubscriptionUntil)); err != nil {
 					return err
 				}
 			} else {
-				// 主令牌里明确没有到期信息时清掉旧的主来源订阅到期（plan 名和别的来源不动）。
-				if _, err := tx.ExecContext(ctx, `UPDATE plans SET subscription_until = 0 WHERE account = ? AND source_slot = 'primary'`, account); err != nil {
+				// 这个槽位的令牌里明确没有到期信息时清掉同来源的旧到期（plan 名和别的来源不动）。
+				if _, err := tx.ExecContext(ctx, `UPDATE plans SET subscription_until = 0 WHERE account = ? AND source_slot = ?`, account, slot); err != nil {
 					return err
 				}
 			}
@@ -399,25 +410,20 @@ func (d *DB) SaveTokens(ctx context.Context, account string, c store.Credential)
 			return err
 		}
 		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = 'primary'`, account).Scan(&n); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = ?`, account, slot).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 {
-			return fmt.Errorf("账号 %s 的凭据：%w", account, store.ErrNotFound)
+			return fmt.Errorf("账号 %s 的凭据槽位 %s：%w", account, slot, store.ErrNotFound)
 		}
-		return fmt.Errorf("账号 %s 的凭据：%w", account, store.ErrConflict)
+		return fmt.Errorf("账号 %s 的凭据槽位 %s：%w", account, slot, store.ErrConflict)
 	})
 }
 
-// AcquireRefreshLease 见 store.Store（主槽位）。
-func (d *DB) AcquireRefreshLease(ctx context.Context, account, holder string, now, until time.Time) (bool, error) {
-	return d.AcquireCredentialLease(ctx, account, store.PrimarySlot, holder, now, until)
-}
-
-// AcquireCredentialLease 见 store.Store。
-func (d *DB) AcquireCredentialLease(ctx context.Context, account, slot, holder string, now, until time.Time) (bool, error) {
+// AcquireRefreshLease 见 store.Store。
+func (d *DB) AcquireRefreshLease(ctx context.Context, account, slot, holder string, now, until time.Time) (bool, error) {
 	if slot == "" {
-		slot = store.PrimarySlot
+		return false, errors.New("凭据槽位不能为空")
 	}
 	var got bool
 	err := d.inTx(ctx, func(tx *sql.Tx) error {
@@ -442,42 +448,37 @@ func (d *DB) AcquireCredentialLease(ctx context.Context, account, slot, holder s
 	return got, err
 }
 
-// ReleaseRefreshLease 见 store.Store（主槽位）。
-func (d *DB) ReleaseRefreshLease(ctx context.Context, account, holder string) error {
-	return d.ReleaseCredentialLease(ctx, account, store.PrimarySlot, holder)
-}
-
-// ReleaseCredentialLease 见 store.Store。
-func (d *DB) ReleaseCredentialLease(ctx context.Context, account, slot, holder string) error {
+// ReleaseRefreshLease 见 store.Store。
+func (d *DB) ReleaseRefreshLease(ctx context.Context, account, slot, holder string) error {
 	if slot == "" {
-		slot = store.PrimarySlot
+		return errors.New("凭据槽位不能为空")
 	}
 	_, err := d.db.ExecContext(ctx, `DELETE FROM refresh_leases WHERE account = ? AND slot = ? AND holder = ?`, account, slot, holder)
 	return err
 }
 
 // SaveRefreshResult 见 store.Store。
-func (d *DB) SaveRefreshResult(ctx context.Context, account string, r store.RefreshResult) error {
-	return d.updateCredential(ctx, account, `UPDATE account_credentials SET refreshed_at = ?, refresh_error = ? WHERE account = ? AND slot = 'primary'`,
-		millis(r.At), r.Error, account)
+func (d *DB) SaveRefreshResult(ctx context.Context, account, slot string, r store.RefreshResult) error {
+	return d.updateCredential(ctx, account, slot, `UPDATE account_credentials SET refreshed_at = ?, refresh_error = ? WHERE account = ? AND slot = ?`,
+		millis(r.At), r.Error, account, slot)
 }
 
 // SaveProjectID 见 store.Store。
-func (d *DB) SaveProjectID(ctx context.Context, account, projectID string) error {
-	return d.updateCredential(ctx, account, `UPDATE account_credentials SET project_id = ?, updated_at = ? WHERE account = ? AND slot = 'primary'`,
-		projectID, nowMillis(), account)
+func (d *DB) SaveProjectID(ctx context.Context, account, slot, projectID string) error {
+	return d.updateCredential(ctx, account, slot, `UPDATE account_credentials SET project_id = ?, updated_at = ? WHERE account = ? AND slot = ?`,
+		projectID, nowMillis(), account, slot)
 }
 
 // SaveClientIdentity 见 store.Store。
-func (d *DB) SaveClientIdentity(ctx context.Context, account string, id store.ClientIdentity) error {
-	return d.updateCredential(ctx, account, `UPDATE account_credentials SET
+func (d *DB) SaveClientIdentity(ctx context.Context, account, slot string, id store.ClientIdentity) error {
+	return d.updateCredential(ctx, account, slot, `UPDATE account_credentials SET
 	device_id = CASE WHEN ? = '' THEN device_id ELSE ? END,
 	account_id = CASE WHEN ? = '' THEN account_id ELSE ? END,
 	email = CASE WHEN ? = '' THEN email ELSE ? END,
 	organization_uuid = CASE WHEN ? = '' THEN organization_uuid ELSE ? END,
 	organization_name = CASE WHEN ? = '' THEN organization_name ELSE ? END,
-	updated_at = ? WHERE account = ? AND slot = 'primary'`, id.DeviceID, id.DeviceID, id.AccountID, id.AccountID, id.Email, id.Email,
-		id.OrganizationUUID, id.OrganizationUUID, id.OrganizationName, id.OrganizationName, nowMillis(), account)
+	updated_at = ? WHERE account = ? AND slot = ?`, id.DeviceID, id.DeviceID, id.AccountID, id.AccountID, id.Email, id.Email,
+		id.OrganizationUUID, id.OrganizationUUID, id.OrganizationName, id.OrganizationName, nowMillis(), account, slot)
 }
 
 // SetAccountIdentity 见 store.Store。
@@ -524,18 +525,60 @@ func (d *DB) UpdateAccount(ctx context.Context, id string, ch store.AccountChang
 
 // updateAccount 在事务里改 ch 里非 nil 的项。一项都没有时只查号在不在。
 // 计费方式或产品预设变了，旧的额度快照和套餐名在同一个事务里删掉。
+// InferenceSlot 变化时把凭据、租约和来源快照一起迁到新槽位。
 // RenameTo 变化时把账号和所有引用（凭据、租约、冷却、模型清单、用量、点数、套餐、待完成的网页登录、请求记录、路由规则里的账号目标）
 // 一起换到新名字。
 func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountChange) error {
-	oldBilling, oldPreset := "", ""
+	oldBilling, oldPreset, oldInference := "", "", ""
 	snapshots := ch.Billing != nil || ch.Preset != nil
-	if snapshots {
-		err := tx.QueryRowContext(ctx, `SELECT billing, preset FROM accounts WHERE id = ?`, id).Scan(&oldBilling, &oldPreset)
+	if snapshots || ch.InferenceSlot != nil {
+		err := tx.QueryRowContext(ctx, `SELECT billing, preset, inference_slot FROM accounts WHERE id = ?`, id).Scan(&oldBilling, &oldPreset, &oldInference)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("账号 %s：%w", id, store.ErrNotFound)
 		}
 		if err != nil {
 			return err
+		}
+	}
+	newInference := oldInference
+	if ch.InferenceSlot != nil {
+		newInference = *ch.InferenceSlot
+		if newInference == "" {
+			return errors.New("推理槽位不能为空")
+		}
+	}
+	newBilling, newPreset := oldBilling, oldPreset
+	if ch.Billing != nil {
+		newBilling = string(*ch.Billing)
+	}
+	if ch.Preset != nil {
+		newPreset = *ch.Preset
+	}
+	cleans := snapshots && (newBilling != oldBilling || newPreset != oldPreset)
+	if ch.InferenceSlot != nil && newInference != oldInference {
+		if oldInference == "" {
+			return fmt.Errorf("账号 %s 没有推理槽位，不能改成 %s", id, newInference)
+		}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = ?`, id, oldInference).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			return fmt.Errorf("账号 %s 的推理槽位 %s 没有凭据", id, oldInference)
+		}
+		if !cleans {
+			for _, c := range []struct{ what, query string }{
+				{"凭据", `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = ?`},
+				{"租约", `SELECT COUNT(*) FROM refresh_leases WHERE account = ? AND slot = ?`},
+				{"用量", `SELECT COUNT(*) FROM usage WHERE account = ? AND source_slot = ?`},
+			} {
+				if err := tx.QueryRowContext(ctx, c.query, id, newInference).Scan(&n); err != nil {
+					return err
+				}
+				if n > 0 {
+					return fmt.Errorf("账号 %s 的目标推理槽位 %s 已有%s，不能迁移", id, newInference, c.what)
+				}
+			}
 		}
 	}
 	sets, args := []string{}, []any{}
@@ -550,6 +593,9 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 		if c.v != nil {
 			add(c.col, *c.v)
 		}
+	}
+	if ch.InferenceSlot != nil {
+		add("inference_slot", *ch.InferenceSlot)
 	}
 	if ch.Billing != nil {
 		add("billing", string(*ch.Billing))
@@ -595,25 +641,30 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 			return err
 		}
 	}
-	if snapshots {
-		newBilling, newPreset := oldBilling, oldPreset
-		if ch.Billing != nil {
-			newBilling = string(*ch.Billing)
+	if cleans {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM usage WHERE account = ?`, id); err != nil {
+			return err
 		}
-		if ch.Preset != nil {
-			newPreset = *ch.Preset
+		if _, err := tx.ExecContext(ctx, `DELETE FROM plans WHERE account = ?`, id); err != nil {
+			return err
 		}
-		if newBilling != oldBilling || newPreset != oldPreset {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM usage WHERE account = ?`, id); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM plans WHERE account = ?`, id); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM account_credentials WHERE account = ? AND slot <> 'primary'`, id); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, `DELETE FROM refresh_leases WHERE account = ? AND slot <> 'primary'`, id); err != nil {
+		keep := oldInference
+		if keep == "" {
+			keep = newInference
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM account_credentials WHERE account = ? AND slot <> ?`, id, keep); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM refresh_leases WHERE account = ? AND slot <> ?`, id, keep); err != nil {
+			return err
+		}
+	}
+	if newInference != oldInference && oldInference != "" {
+		for _, c := range []struct{ table, col string }{
+			{"account_credentials", "slot"}, {"refresh_leases", "slot"}, {"usage", "source_slot"},
+			{"plans", "source_slot"}, {"credits", "source_slot"}, {"oauth_logins", "slot"},
+		} {
+			if _, err := tx.ExecContext(ctx, `UPDATE `+c.table+` SET `+c.col+` = ? WHERE account = ? AND `+c.col+` = ?`, newInference, id, oldInference); err != nil {
 				return err
 			}
 		}
@@ -697,12 +748,12 @@ func identityJSON(m map[string]string) (string, error) {
 	return string(b), err
 }
 
-// updateCredential 在一个事务里改一个账号的凭据行。没有这一行时返回带账号名的 ErrNotFound。
-func (d *DB) updateCredential(ctx context.Context, account, query string, args ...any) error {
+// updateCredential 在一个事务里改一个账号槽位的凭据行。没有这一行时返回带账号、槽位的 ErrNotFound。
+func (d *DB) updateCredential(ctx context.Context, account, slot, query string, args ...any) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		err := mustAffect(tx.ExecContext(ctx, query, args...))
 		if errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("账号 %s 的凭据：%w", account, store.ErrNotFound)
+			return fmt.Errorf("账号 %s 的凭据槽位 %s：%w", account, slot, store.ErrNotFound)
 		}
 		return err
 	})
@@ -712,9 +763,6 @@ func (d *DB) updateCredential(ctx context.Context, account, query string, args .
 func (d *DB) SaveSlotCredential(ctx context.Context, account, slot, kind string, c store.Credential) error {
 	if slot == "" {
 		return errors.New("凭据槽位不能为空")
-	}
-	if slot == store.PrimarySlot {
-		return errors.New("主凭据不能用附属槽位接口写")
 	}
 	now := nowMillis()
 	state := c.State
@@ -747,8 +795,8 @@ ON CONFLICT (account, slot) DO UPDATE SET kind = excluded.kind, access_token = e
 
 // ReplaceSlotCredential 见 store.Store。
 func (d *DB) ReplaceSlotCredential(ctx context.Context, account, slot, fromRefreshToken, refreshToken, accessToken string, expiresAt time.Time) (bool, error) {
-	if slot == "" || slot == store.PrimarySlot {
-		return false, errors.New("主凭据不能用附属槽位接口写")
+	if slot == "" {
+		return false, errors.New("凭据槽位不能为空")
 	}
 	now := nowMillis()
 	res, err := d.db.ExecContext(ctx, `UPDATE account_credentials SET refresh_token = ?, access_token = ?, expires_at = ?, state = ?,
@@ -763,8 +811,8 @@ func (d *DB) ReplaceSlotCredential(ctx context.Context, account, slot, fromRefre
 
 // DeleteSlotCredential 见 store.Store。
 func (d *DB) DeleteSlotCredential(ctx context.Context, account, slot string) error {
-	if slot == store.PrimarySlot || slot == "" {
-		return errors.New("主凭据不能删除")
+	if slot == "" {
+		return errors.New("凭据槽位不能为空")
 	}
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		var n int
