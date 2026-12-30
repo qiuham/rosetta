@@ -108,8 +108,9 @@ func (d *DB) SaveUsage(ctx context.Context, us []store.Usage) error {
 	})
 }
 
-// ReplaceQuota 见 store.Store。先删账号旧窗口，再插入新快照，plan 不为 nil 时同一个事务里写套餐名、nil 时删掉旧套餐名；账号已删或世代不符时跳过。
-func (d *DB) ReplaceQuota(ctx context.Context, account string, gen uint64, us []store.Usage, plan *store.Plan) error {
+// ReplaceQuota 见 store.Store。先删账号旧窗口，再插入新快照，plan 不为 nil 时同一个事务里写套餐名、nil 时删掉旧套餐名；
+// subscriptionUntil 不为 nil 时同事务写凭据的订阅到期时刻；账号已删或世代不符时跳过。
+func (d *DB) ReplaceQuota(ctx context.Context, account string, gen uint64, us []store.Usage, plan *store.Plan, subscriptionUntil *time.Time) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)`, account, gen, gen).Scan(&n); err != nil {
@@ -145,6 +146,12 @@ func (d *DB) ReplaceQuota(ctx context.Context, account string, gen uint64, us []
 			if _, err := tx.ExecContext(ctx, `INSERT INTO plans (account, name, seen_at) VALUES (?, ?, ?)
 	ON CONFLICT (account) DO UPDATE SET name = excluded.name, seen_at = excluded.seen_at WHERE plans.seen_at <= excluded.seen_at`,
 				account, plan.Name, millis(plan.SeenAt)); err != nil {
+				return err
+			}
+		}
+		if subscriptionUntil != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE credentials SET subscription_until = ?, updated_at = ? WHERE account = ?`,
+				millis(*subscriptionUntil), nowMillis(), account); err != nil {
 				return err
 			}
 		}

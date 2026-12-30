@@ -45,6 +45,8 @@ type QuotaSupport struct {
 type QuotaReading struct {
 	Windows []QuotaWindow
 	Plan    string
+	// SubscriptionUntil 是上游给出的订阅到期时刻（API Key 订阅号，如有）；零值表示不知道。
+	SubscriptionUntil time.Time
 	// Credential 是适配器刷新过的查询凭据（例 OAuth access token），调用方要写回存储；nil 表示没变。
 	Credential *QuotaCredential
 }

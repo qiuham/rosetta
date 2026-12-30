@@ -400,12 +400,13 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 		if site.region != "cn-beijing" {
 			commodity = "sfm_tokenplansolo_public_intl"
 		}
+		var until time.Time
 		if sub, serr := aliGateway(ctx, client, tok.token, site, aliSubscriptionAPI, map[string]any{
 			"queryInstanceInfoRequest": map[string]any{"commodityCode": commodity},
 		}); serr == nil {
-			plan = aliReadTier(sub)
+			plan, until = aliReadSubscription(sub)
 		}
-		return llm.QuotaReading{Windows: ws, Plan: plan, Credential: updated}, nil
+		return llm.QuotaReading{Windows: ws, Plan: plan, SubscriptionUntil: until, Credential: updated}, nil
 	}
 }
 
@@ -558,28 +559,32 @@ func aliGateway(ctx context.Context, client *http.Client, token string, site ali
 
 var aliWindowField = regexp.MustCompile(`^per(\d+)(Hour|Day|Week|Month)(Percentage|ResetTime)$`)
 
-// aliReadTier 读 Token Plan 订阅信息里的档位 specCode（lite/essential/standard/pro）转成显示名；读不到返回空。
-func aliReadTier(raw []byte) string {
+// aliReadSubscription 读 Token Plan 订阅信息：档位 specCode（lite/essential/standard/pro）和订阅到期时刻；读不到返回空/零值。
+func aliReadSubscription(raw []byte) (string, time.Time) {
 	var m map[string]any
 	if json.Unmarshal(raw, &m) != nil {
-		return ""
+		return "", time.Time{}
+	}
+	var until time.Time
+	if sec := aliTime(m["endTime"]); sec > 0 {
+		until = time.Unix(sec, 0)
 	}
 	code, _ := m["specCode"].(string)
 	code = strings.TrimSpace(code)
 	if code == "" {
-		return ""
+		return "", until
 	}
 	switch strings.ToLower(code) {
 	case "lite":
-		return "Lite"
+		return "Lite", until
 	case "essential":
-		return "Essential"
+		return "Essential", until
 	case "standard":
-		return "Standard"
+		return "Standard", until
 	case "pro":
-		return "Pro"
+		return "Pro", until
 	default:
-		return strings.ToUpper(code[:1]) + strings.ToLower(code[1:])
+		return strings.ToUpper(code[:1]) + strings.ToLower(code[1:]), until
 	}
 }
 

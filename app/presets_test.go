@@ -81,7 +81,7 @@ func TestExplicitEmptyPresetCheckChange(t *testing.T) {
 	}
 	accts, _ := st.Accounts(ctx)
 	if err := st.ReplaceQuota(ctx, "b1", accts[0].Gen, []store.Usage{{Gen: accts[0].Gen, Account: "b1",
-		UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10}, SeenAt: time.Now()}}, nil); err != nil {
+		UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10}, SeenAt: time.Now()}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SavePlans(ctx, []store.Plan{{Account: "b1", Gen: accts[0].Gen, Name: "Token Plan", SeenAt: time.Now()}}); err != nil {

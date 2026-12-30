@@ -150,7 +150,11 @@ func (g *Gateway) probeQuota(ctx context.Context, id string) (admin.ProbeResult,
 	if reading.Plan != "" {
 		plan = &store.Plan{Account: id, Gen: info.acct.Gen, Name: reading.Plan, SeenAt: now}
 	}
-	if err := g.Store.ReplaceQuota(ctx, id, info.acct.Gen, us, plan); err != nil {
+	var until *time.Time
+	if !reading.SubscriptionUntil.IsZero() {
+		until = &reading.SubscriptionUntil
+	}
+	if err := g.Store.ReplaceQuota(ctx, id, info.acct.Gen, us, plan, until); err != nil {
 		return admin.ProbeResult{}, err
 	}
 	res := admin.ProbeResult{Status: 200, Usage: windowsOf(reading.Windows), LastProbeAt: probeAt()}

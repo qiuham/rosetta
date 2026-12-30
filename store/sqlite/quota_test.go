@@ -56,31 +56,39 @@ func TestBillingPresetUsageAndQueryCredential(t *testing.T) {
 		{Gen: as[0].Gen, Account: "gl01", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10, ResetAt: now}, SeenAt: now},
 		{Gen: as[0].Gen, Account: "gl01", UsageWindow: store.UsageWindow{Minutes: 10080, UsedPercent: 20}, SeenAt: now},
 	}
-	if err := st.ReplaceQuota(ctx, "gl01", as[0].Gen, us, nil); err != nil {
+	if err := st.ReplaceQuota(ctx, "gl01", as[0].Gen, us, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	// 第二次换掉周窗口：旧行不能残留。
 	us2 := []store.Usage{{Gen: as[0].Gen, Account: "gl01", UsageWindow: store.UsageWindow{Minutes: 43200, UsedPercent: 30}, SeenAt: now}}
-	if err := st.ReplaceQuota(ctx, "gl01", as[0].Gen, us2, &store.Plan{Account: "gl01", Gen: as[0].Gen, Name: "Pro", SeenAt: now}); err != nil {
+	until := time.Unix(1800000000, 0)
+	if err := st.ReplaceQuota(ctx, "gl01", as[0].Gen, us2, &store.Plan{Account: "gl01", Gen: as[0].Gen, Name: "Pro", SeenAt: now}, &until); err != nil {
 		t.Fatal(err)
+	}
+	if got, _ := st.Credential(ctx, "gl01"); got.SubscriptionUntil.Unix() != 1800000000 {
+		t.Fatalf("同事务写订阅到期：%+v", got)
 	}
 	all, err := st.Usage(ctx)
 	if err != nil || len(all) != 1 || all[0].Minutes != 43200 || all[0].UsedPercent != 30 {
 		t.Fatalf("原子替换：%+v %v", all, err)
 	}
-	if err := st.ReplaceQuota(ctx, "gl01", as[0].Gen+99, us, nil); err != nil {
+	later := time.Unix(1900000000, 0)
+	if err := st.ReplaceQuota(ctx, "gl01", as[0].Gen+99, us, nil, &later); err != nil {
 		t.Fatal(err)
 	}
 	if all, _ := st.Usage(ctx); len(all) != 1 || all[0].Minutes != 43200 {
 		t.Fatalf("世代不符不该改：%+v", all)
 	}
-	if err := st.ReplaceQuota(ctx, "gl01", as[0].Gen, []store.Usage{{Gen: as[0].Gen, Account: "other", UsageWindow: store.UsageWindow{Minutes: 300}}}, nil); err == nil {
+	if got, _ := st.Credential(ctx, "gl01"); got.SubscriptionUntil.Unix() != 1800000000 {
+		t.Fatalf("世代不符不该改订阅到期：%+v", got)
+	}
+	if err := st.ReplaceQuota(ctx, "gl01", as[0].Gen, []store.Usage{{Gen: as[0].Gen, Account: "other", UsageWindow: store.UsageWindow{Minutes: 300}}}, nil, nil); err == nil {
 		t.Fatal("窗口里别的账号应报错")
 	}
 	if all, _ := st.Usage(ctx); len(all) != 1 || all[0].Minutes != 43200 {
 		t.Fatalf("账号不一致不该写：%+v", all)
 	}
-	if err := st.ReplaceQuota(ctx, "gl01", as[0].Gen, []store.Usage{{Gen: as[0].Gen, Account: "gl01", UsageWindow: store.UsageWindow{Minutes: 300}}}, nil); err != nil {
+	if err := st.ReplaceQuota(ctx, "gl01", as[0].Gen, []store.Usage{{Gen: as[0].Gen, Account: "gl01", UsageWindow: store.UsageWindow{Minutes: 300}}}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if ps, _ := st.Plans(ctx); len(ps) != 0 {
@@ -93,8 +101,8 @@ func TestBillingPresetUsageAndQueryCredential(t *testing.T) {
 	if as[0].Preset != "bailian_api" || as[0].Billing != account.BillingMetered {
 		t.Fatalf("改计费/预设：%+v", as[0])
 	}
-	if got, _ := st.Credential(ctx, "gl01"); got.QueryOAuthRefreshToken != "" || got.QueryOAuthAccessToken != "" || !got.QueryOAuthExpiresAt.IsZero() {
-		t.Fatalf("换预设/计费要清 OAuth 查询凭据：%+v", got)
+	if got, _ := st.Credential(ctx, "gl01"); got.QueryOAuthRefreshToken != "" || got.QueryOAuthAccessToken != "" || !got.QueryOAuthExpiresAt.IsZero() || !got.SubscriptionUntil.IsZero() {
+		t.Fatalf("换预设/计费要清 OAuth 查询凭据和订阅到期：%+v", got)
 	}
 }
 

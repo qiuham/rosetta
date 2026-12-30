@@ -144,7 +144,7 @@ func TestOAuthExchangeAndFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Plan != "Pro" || len(got.Windows) != 3 || got.Windows[0].Minutes != 300 || got.Windows[1].UsedPercent < 19.9 || got.Windows[2].Minutes != llm.MinutesMonth {
+	if got.Plan != "Pro" || got.SubscriptionUntil.Unix() != 1800000000 || len(got.Windows) != 3 || got.Windows[0].Minutes != 300 || got.Windows[1].UsedPercent < 19.9 || got.Windows[2].Minutes != llm.MinutesMonth {
 		t.Fatalf("解析：%+v", got)
 	}
 	if got.Credential == nil || got.Credential.OAuthRefreshToken != "rt2" || got.Credential.OAuthAccessToken != "at2" || got.Credential.OAuthExpiresAt.Unix() != 4600 {

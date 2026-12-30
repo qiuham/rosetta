@@ -136,9 +136,9 @@ type Store interface {
 	// SaveUsage 记下用量。每个账号每个窗口（Scope、Minutes）只留最新的一行（SeenAt 最晚的）；账号已删或世代不符的行跳过。
 	SaveUsage(ctx context.Context, us []Usage) error
 	// ReplaceQuota 在一个事务里：用 us 原子替换账号 account 的全部额度窗口快照（先删后插）；plan 不为 nil 时同时记下套餐名
-	// （每个账号一行，比已存的旧的不改），plan 为 nil 时同事务删掉旧的套餐名（这次查询没给套餐名）。账号已删或世代对不上时跳过；
-	// us 里的账号必须等于 account 或为空。
-	ReplaceQuota(ctx context.Context, account string, gen uint64, us []Usage, plan *Plan) error
+	// （每个账号一行，比已存的旧的不改），plan 为 nil 时同事务删掉旧的套餐名（这次查询没给套餐名）；subscriptionUntil 不为 nil 时
+	// 同事务写账号的订阅到期时刻（零值清掉）。账号已删或世代对不上时跳过；us 里的账号必须等于 account 或为空。
+	ReplaceQuota(ctx context.Context, account string, gen uint64, us []Usage, plan *Plan, subscriptionUntil *time.Time) error
 	// Usage 是全部账号每个窗口的最新用量，按账号编号、Scope、窗口长度排序。
 	Usage(ctx context.Context) ([]Usage, error)
 

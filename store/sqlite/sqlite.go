@@ -489,7 +489,7 @@ func updateAccount(ctx context.Context, tx *sql.Tx, id string, ch store.AccountC
 			if _, err := tx.ExecContext(ctx, `DELETE FROM plans WHERE account = ?`, id); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE credentials SET query_oauth_refresh_token = '', query_oauth_access_token = '', query_oauth_expires_at = 0, updated_at = ? WHERE account = ?`, nowMillis(), id); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE credentials SET query_oauth_refresh_token = '', query_oauth_access_token = '', query_oauth_expires_at = 0, subscription_until = 0, updated_at = ? WHERE account = ?`, nowMillis(), id); err != nil {
 				return err
 			}
 		}
