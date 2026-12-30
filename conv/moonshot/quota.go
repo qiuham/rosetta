@@ -34,6 +34,51 @@ func moonshotQuotaURL(base string) string {
 	return base + "/v1/usages"
 }
 
+// moonshotMeURL 是 Kimi Code 用户资料地址（/coding/v1/me，返回套餐名 user_level_name）；只认官方入口。
+func moonshotMeURL(base string) string {
+	u, err := url.Parse(strings.TrimRight(base, "/"))
+	if err != nil || u.Scheme != "https" || !strings.EqualFold(u.Hostname(), "api.kimi.com") {
+		return ""
+	}
+	p := strings.TrimRight(u.Path, "/")
+	if p != "/coding" && p != "/coding/v1" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host + "/coding/v1/me"
+}
+
+// moonshotPlan 顺路查 Kimi Code 套餐名（user_level_name，例 Allegro）；查不到不影响额度查询。
+func moonshotPlan(ctx context.Context, client *http.Client, meURL, apiKey string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, meURL, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Accept", "application/json")
+	if client == nil {
+		client = http.DefaultClient
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer res.Body.Close()
+	if res.StatusCode >= 300 {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return ""
+	}
+	var body struct {
+		UserLevelName string `json:"user_level_name"`
+	}
+	if json.Unmarshal(raw, &body) != nil {
+		return ""
+	}
+	return strings.TrimSpace(body.UserLevelName)
+}
+
 // QuotaSupport 见 llm.QuotaSource。
 func (QuotaSource) QuotaSupport(t llm.QuotaTarget) llm.QuotaSupport {
 	if t.Preset != "kimi_code" {
@@ -79,7 +124,11 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 	if err != nil {
 		return llm.QuotaReading{}, err
 	}
-	return llm.QuotaReading{Windows: windows}, nil
+	plan := ""
+	if me := moonshotMeURL(t.BaseURL); me != "" {
+		plan = moonshotPlan(ctx, client, me, t.APIKey)
+	}
+	return llm.QuotaReading{Windows: windows, Plan: plan}, nil
 }
 
 func parseMoonshotQuota(raw []byte) ([]llm.QuotaWindow, error) {

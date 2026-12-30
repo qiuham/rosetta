@@ -124,7 +124,7 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 			CredentialState: s.CredState, Email: s.Email, KeyHint: s.KeyHint, ExpiresAt: stamp(s.ExpiresAt), Usage: []usageItem{}, Models: models[s.ID].Count,
 			MaxConcurrency: s.MaxConcurrency, Paused: s.Paused(), DisableCooling: s.DisableCooling, DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),
 			ModelsError: models[s.ID].Error, Overrides: overrides(s, cfg, types), Credits: creditsOf(s.Credits, a.d.Now()), SubscriptionUntil: stamp(s.SubscriptionUntil),
-			Plan: s.Plan.Name, PlanAt: stamp(s.Plan.SeenAt), QueryAccessKeyID: s.QueryAccessKeyID, QuerySecretSaved: s.QuerySecretSaved}
+			Plan: displayPlan(s, types), PlanAt: stamp(s.Plan.SeenAt), QueryAccessKeyID: s.QueryAccessKeyID, QuerySecretSaved: s.QuerySecretSaved}
 		if a.d.UsageCapability != nil {
 			it.UsageCapability, it.UsageHint = a.d.UsageCapability(s.Business(), s.QueryAccessKeyID != "" && s.QuerySecretSaved)
 		}
@@ -385,6 +385,24 @@ func overrides(s store.AccountStatus, cfg *config.Config, types []TypeDoc) []str
 	}
 	sort.Strings(out)
 	return out
+}
+
+// displayPlan 是号显示的套餐名：上游查到的套餐名优先；API Key 订阅号还没查到套餐名时用选的产品预设名兜底。
+func displayPlan(s store.AccountStatus, types []TypeDoc) string {
+	if s.Plan.Name != "" || s.Billing != account.BillingSubscription || s.Auth != account.AuthAPIKey || s.Preset == "" {
+		return s.Plan.Name
+	}
+	for _, d := range types {
+		if d.Kind != KindPlatform || d.Name != s.Platform {
+			continue
+		}
+		for _, pr := range d.Presets {
+			if pr.ID == s.Preset {
+				return pr.Title
+			}
+		}
+	}
+	return ""
 }
 
 // inheritedBaseURL 是号 s 不写地址时上一层给的地址（平台设置 → 产品预设这类格式的默认 → 平台默认），同 app.resolved。

@@ -48,6 +48,7 @@ func TestQuotaSupportAndFetch(t *testing.T) {
 				"per5HourPercentage": 0.1, "per5HourResetTime": 1798624900916,
 				"per1WeekPercentage": 0.2, "per1WeekResetTime": 1798712153984,
 				"per1MonthPercentage": 0.3, "per1MonthResetTime": 1800000000000,
+				"planName": "Token Plan 个人版",
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"success": true, "DataV2": map[string]any{"data": map[string]any{"data": data}}}})
 		default:
@@ -66,7 +67,7 @@ func TestQuotaSupportAndFetch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Plan != "Token Plan" || len(got.Windows) != 3 || got.Windows[0].Minutes != 300 || got.Windows[1].UsedPercent < 19.9 || got.Windows[2].Minutes != llm.MinutesMonth {
+	if got.Plan != "Token Plan 个人版" || len(got.Windows) != 3 || got.Windows[0].Minutes != 300 || got.Windows[1].UsedPercent < 19.9 || got.Windows[2].Minutes != llm.MinutesMonth {
 		t.Fatalf("解析：%+v", got)
 	}
 	// 数值解析兜底

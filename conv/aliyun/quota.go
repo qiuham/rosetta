@@ -154,7 +154,11 @@ func (QuotaSource) FetchQuota(ctx context.Context, client *http.Client, t llm.Qu
 		if len(ws) == 0 {
 			return llm.QuotaReading{}, fmt.Errorf("百炼 Token Plan 没有返回额度窗口（可能是不限量或不是个人 Token Plan）")
 		}
-		return llm.QuotaReading{Windows: ws, Plan: "Token Plan"}, nil
+		plan := aliReadPlan(raw)
+		if plan == "" {
+			plan = "Token Plan"
+		}
+		return llm.QuotaReading{Windows: ws, Plan: plan}, nil
 	}
 }
 
@@ -301,6 +305,16 @@ func aliGateway(ctx context.Context, client *http.Client, token string, site ali
 }
 
 var aliWindowField = regexp.MustCompile(`^per(\d+)(Hour|Day|Week|Month)(Percentage|ResetTime)$`)
+
+// aliReadPlan 读控制台回复里的套餐名（planName 字段，没有时返回空，由调用方兜底）。
+func aliReadPlan(raw []byte) string {
+	var m map[string]any
+	if json.Unmarshal(raw, &m) != nil {
+		return ""
+	}
+	s, _ := m["planName"].(string)
+	return strings.TrimSpace(s)
+}
 
 func aliReadWindows(raw []byte) []llm.QuotaWindow {
 	var m map[string]any
