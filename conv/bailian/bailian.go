@@ -16,6 +16,7 @@ import (
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm/reg"
+	"rosetta/sdk/llm/reg/icon"
 )
 
 // PlatformName 是平台名。
@@ -36,7 +37,7 @@ const (
 )
 
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。
-var Platform = reg.Platform{Name: PlatformName, Title: "阿里云百炼", Order: 50, Color: "#ff6a00"}
+var Platform = reg.Platform{Name: PlatformName, Title: "阿里云百炼", Order: 50, Icon: icon.Bailian, Color: "#1c54e3"}
 
 // ChatDefaults 是 bailian-chat 第 1 层默认值。
 func ChatDefaults() chat.Options { return chat.DefaultOptions() }

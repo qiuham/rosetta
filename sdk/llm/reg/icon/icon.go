@@ -16,4 +16,14 @@ var (
 	Antigravity string
 	//go:embed deepseek.svg
 	DeepSeek string
+	//go:embed minimax.svg
+	MiniMax string
+	//go:embed zhipu.svg
+	Zhipu string
+	//go:embed kimi.svg
+	Kimi string
+	//go:embed kimi_dark.svg
+	KimiDark string
+	//go:embed bailian.svg
+	Bailian string
 )

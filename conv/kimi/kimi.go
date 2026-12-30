@@ -15,6 +15,7 @@ import (
 	"rosetta/sdk/format/claude"
 	"rosetta/sdk/format/responses"
 	"rosetta/sdk/llm/reg"
+	"rosetta/sdk/llm/reg/icon"
 )
 
 // PlatformName 是平台名。
@@ -35,7 +36,7 @@ const (
 )
 
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。
-var Platform = reg.Platform{Name: PlatformName, Title: "Kimi", Order: 40, Color: "#5b5bd6"}
+var Platform = reg.Platform{Name: PlatformName, Title: "Kimi", Order: 40, Icon: icon.Kimi, IconDark: icon.KimiDark, Color: "#1783ff"}
 
 // ChatDefaults 是 kimi-chat 第 1 层默认值。
 func ChatDefaults() chat.Options { return chat.DefaultOptions() }

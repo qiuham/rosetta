@@ -57,6 +57,26 @@ func TestClientContract(t *testing.T) {
 	}
 }
 
+// 四个 API key 平台都带了官方图标（Kimi 还要深色主题的）。
+func TestNewPlatformIcons(t *testing.T) {
+	for _, p := range []struct {
+		name       string
+		icon, dark string
+	}{
+		{"minimax", minimax.Platform.Icon, minimax.Platform.IconDark},
+		{"zhipu", zhipu.Platform.Icon, zhipu.Platform.IconDark},
+		{"kimi", kimi.Platform.Icon, kimi.Platform.IconDark},
+		{"bailian", bailian.Platform.Icon, bailian.Platform.IconDark},
+	} {
+		if !strings.Contains(p.icon, "<svg") {
+			t.Errorf("%s 缺图标", p.name)
+		}
+		if p.name == "kimi" && !strings.Contains(p.dark, "<svg") {
+			t.Error("kimi 缺深色主题图标")
+		}
+	}
+}
+
 // 各转换器声明的能力：查额度发哪些请求、有没有重置卡、余额查询、替号发请求的值。
 func TestAbilities(t *testing.T) {
 	for _, c := range []struct {
