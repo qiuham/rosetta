@@ -52,15 +52,15 @@ type Deps struct {
 	Probe func(ctx context.Context, id string) (ProbeResult, error)
 	// BalanceQuery 是号的余额查询（有余额接口的 API key 号，组装根给 app 的 Gateway.BalanceQuery）；没有时 false。nil 时都没有。
 	BalanceQuery func(a account.Account) (BalanceQuery, bool)
-	// DescribeAccount 按账号的静态预设槽位和数据库里的凭据，算出每份凭据的展示状态和账号能查什么。
-	// 组装根给 Gateway.DescribeAccount；nil 时账号的 credentials 为空（测试用）。
-	DescribeAccount func(a account.Account, bindings []store.CredentialBinding) AccountCredentialView
-	// CredentialAuthorizeStart / CredentialAuthorizeFinish / CredentialAuthorizePoll / CredentialDelete 是 OAuth 凭据槽位的
-	// 授权和解除：平台登录/回调方式用 start + finish，设备码方式用 start + 反复 poll。
-	CredentialAuthorizeStart  func(ctx context.Context, id, slot, state, challenge, redirectURI string) (CredentialAuthorizeStartResult, error)
-	CredentialAuthorizeFinish func(ctx context.Context, id, slot, code, verifier, state, redirectURI string) (CredentialAuthorizeFinishResult, error)
-	CredentialAuthorizePoll   func(ctx context.Context, id, slot, pending, verifier string) (done bool, err error)
-	CredentialDelete          func(ctx context.Context, id, slot string) error
+	// UsageCapability 是这个号能查什么：quota、balance 或 unsupported，第二项是缺什么/怎么做的提示；
+	// 第二个参数是这个号有没有授权查询凭据（账号状态里读，不用回调去查库）。组装根给 Gateway.UsageCapability。
+	UsageCapability func(a account.Account, queryCred bool) (string, string)
+	// QuotaOAuthStart / QuotaOAuthFinish / QuotaOAuthDevicePoll / QuotaOAuthClear 是 OAuth 查询凭据的授权流程
+	// （百炼、MiniMax Token Plan 查套餐信息用）：回调方式用 start + finish，设备码方式用 start + 反复 poll。
+	QuotaOAuthStart      func(ctx context.Context, id, state, challenge, redirectURI string) (QuotaOAuthStartResult, error)
+	QuotaOAuthFinish     func(ctx context.Context, id, code, verifier, redirectURI string) error
+	QuotaOAuthDevicePoll func(ctx context.Context, id, pending, verifier string) (done bool, err error)
+	QuotaOAuthClear      func(ctx context.Context, id string) error
 	// UseCard 在一个号上用一张重置卡（POST /api/accounts/{id}/use-card），只发一次、不重试。组装根给 app 的 Gateway.UseCard；
 	// nil 时这个接口回 404。号没有能用的卡、不能用卡时返回包着 ErrCardUnsupported 的错误。
 	UseCard func(ctx context.Context, id string) (CardResult, error)
@@ -80,7 +80,7 @@ type Deps struct {
 	SuggestMap func(ctx context.Context, platform, account string) (MapSuggestion, error)
 	// Relogin 把网页登录换到的凭据写进已有的号（只换令牌和身份几列，别的不动），并撤掉“令牌不可用”的冷却。
 	// 组装根给 app 的 Gateway.Relogin。
-	Relogin func(ctx context.Context, id, slot string, c store.Credential) error
+	Relogin func(ctx context.Context, id string, c store.Credential) error
 	// Refresh 马上刷新号 id 的令牌（POST /api/accounts/{id}/refresh、批量 refresh）。刷新失败返回给人看的原因
 	// （例“授权已撤销”）；不能刷新时返回包着 ErrCannotRefresh 的错误。组装根给 app 的 Gateway.RefreshToken；nil 时接口回 404。
 	Refresh func(ctx context.Context, id string) error
@@ -208,9 +208,9 @@ func (a *Admin) Handler() http.Handler {
 	api("PUT /api/me/password", a.changeMyPassword)
 	api("POST /api/oauth/start", a.oauthStart)
 	api("POST /api/oauth/finish", a.oauthFinish)
-	api("POST /api/accounts/{id}/credentials/{slot}/authorize", a.credentialAuthorize)
-	api("POST /api/accounts/{id}/credentials/{slot}/finish", a.credentialAuthorizeFinish)
-	api("DELETE /api/accounts/{id}/credentials/{slot}", a.credentialDelete)
+	api("POST /api/accounts/{id}/quota-oauth/start", a.quotaOAuthStart)
+	api("POST /api/accounts/{id}/quota-oauth/finish", a.quotaOAuthFinish)
+	api("DELETE /api/accounts/{id}/quota-oauth", a.quotaOAuthClear)
 	api("GET /api/requests", a.requests)
 	api("GET /api/requests/{seq}", a.request)
 	api("GET /api/dashboard", a.dashboard)

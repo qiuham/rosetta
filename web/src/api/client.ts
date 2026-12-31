@@ -105,10 +105,9 @@ export const api = {
   refreshAccount: (id: string) => call<C.RefreshResult>("POST", `/accounts/${seg(id)}/refresh`),
   oauthStart: (b: C.OAuthStart) => call<C.OAuthStarted>("POST", "/oauth/start", b),
   oauthFinish: (b: C.OAuthFinish) => call<C.OAuthFinished>("POST", "/oauth/finish", b),
-  credentialAuthorize: (id: string, slot: string) => call<C.CredentialAuthorizeStarted>("POST", `/accounts/${seg(id)}/credentials/${seg(slot)}/authorize`),
-  credentialFinish: (id: string, slot: string, b: C.CredentialAuthorizeFinish) =>
-    call<C.CredentialAuthorizeFinished>("POST", `/accounts/${seg(id)}/credentials/${seg(slot)}/finish`, b),
-  credentialDelete: (id: string, slot: string) => call<void>("DELETE", `/accounts/${seg(id)}/credentials/${seg(slot)}`),
+  quotaOAuthStart: (id: string) => call<C.QuotaOAuthStarted>("POST", `/accounts/${seg(id)}/quota-oauth/start`),
+  quotaOAuthFinish: (id: string, b: C.QuotaOAuthFinish) => call<C.QuotaOAuthFinished>("POST", `/accounts/${seg(id)}/quota-oauth/finish`, b),
+  quotaOAuthClear: (id: string) => call<void>("DELETE", `/accounts/${seg(id)}/quota-oauth`),
 
   routingRules: () => call<C.RoutingRules>("GET", "/routing/rules"),
   addRoutingRule: (b: C.RoutingRuleInput) => call<C.RoutingRules>("POST", "/routing/rules", b),

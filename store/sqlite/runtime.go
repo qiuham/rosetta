@@ -87,38 +87,20 @@ func (d *DB) AccountModels(ctx context.Context) ([]store.AccountModels, error) {
 	return out, rows.Err()
 }
 
-// SaveUsage 见 store.Store。一批在一个事务里写；来源槽位空按账号 inference 槽位。
+// SaveUsage 见 store.Store。一批在一个事务里写。
 func (d *DB) SaveUsage(ctx context.Context, us []store.Usage) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
-		st, err := tx.PrepareContext(ctx, `INSERT INTO usage (account, source_slot, scope, window_minutes, used_percent, reset_at, seen_at)
-	SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (
-		SELECT 1 FROM accounts a JOIN account_credentials c ON c.account = a.id AND c.slot = ?
-		WHERE a.id = ? AND (? = 0 OR a.generation = ?))
-	ON CONFLICT (account, source_slot, scope, window_minutes) DO UPDATE SET used_percent = excluded.used_percent,
+		st, err := tx.PrepareContext(ctx, `INSERT INTO usage (account, scope, window_minutes, used_percent, reset_at, seen_at)
+	SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?))
+	ON CONFLICT (account, scope, window_minutes) DO UPDATE SET used_percent = excluded.used_percent,
 		reset_at = excluded.reset_at, seen_at = excluded.seen_at
 	WHERE excluded.seen_at >= usage.seen_at`)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = st.Close() }()
-		inference := map[string]string{}
 		for _, u := range us {
-			src := u.SourceSlot
-			if src == "" {
-				var ok bool
-				if src, ok = inference[u.Account]; !ok {
-					var s string
-					err := tx.QueryRowContext(ctx, `SELECT inference_slot FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)`, u.Account, u.Gen, u.Gen).Scan(&s)
-					if errors.Is(err, sql.ErrNoRows) {
-						continue
-					}
-					if err != nil {
-						return err
-					}
-					inference[u.Account], src = s, s
-				}
-			}
-			if _, err := st.ExecContext(ctx, u.Account, src, u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt), src, u.Account, u.Gen, u.Gen); err != nil {
+			if _, err := st.ExecContext(ctx, u.Account, u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt), u.Account, u.Gen, u.Gen); err != nil {
 				return err
 			}
 		}
@@ -126,63 +108,50 @@ func (d *DB) SaveUsage(ctx context.Context, us []store.Usage) error {
 	})
 }
 
-// ReplaceQuota 见 store.Store：用量按来源槽位原子替换；套餐/到期按来源槽位写订阅快照，三态处理到期时刻。
+// ReplaceQuota 见 store.Store：用量原子替换；套餐/到期三态更新；查询凭据已解除时丢弃它产出的结果。
 func (d *DB) ReplaceQuota(ctx context.Context, q store.QuotaSnapshot) error {
-	account, gen := q.Account, q.Gen
-	usageSlot, planSlot := q.SourceSlot, q.PlanSourceSlot
 	return d.inTx(ctx, func(tx *sql.Tx) error {
-		var inference string
-		err := tx.QueryRowContext(ctx, `SELECT inference_slot FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)`, account, gen, gen).Scan(&inference)
-		if errors.Is(err, sql.ErrNoRows) {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)`, q.Account, q.Gen, q.Gen).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
 			return nil
 		}
-		if err != nil {
+		var quota int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_quota_oauth WHERE account = ?`, q.Account).Scan(&quota); err != nil {
 			return err
 		}
-		if usageSlot == "" {
-			usageSlot = inference
-		}
-		if planSlot == "" {
-			planSlot = usageSlot
-		}
-		// 用量来源必须还有对应槽位凭据；槽位已解除/预设已换时不把旧查询结果写回。
-		var has int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = ?`, account, usageSlot).Scan(&has); err != nil {
-			return err
-		}
-		if has == 0 {
+		planWanted := q.PlanKnown || q.UntilKnown
+		// 来自已解除的额度查询 OAuth 的晚到结果整份丢弃：套餐/额度都可能是旧的，别覆盖库里有效的 API Key 额度。
+		if planWanted && q.PlanFromQuotaOAuth && quota == 0 {
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM usage WHERE account = ? AND source_slot = ?`, account, usageSlot); err != nil {
-			return err
-		}
-		st, err := tx.PrepareContext(ctx, `INSERT INTO usage (account, source_slot, scope, window_minutes, used_percent, reset_at, seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = st.Close() }()
-		for _, u := range q.Usage {
-			if u.Account != "" && u.Account != account {
-				return fmt.Errorf("用量快照里的账号 %q 和要替换的账号 %q 不一致", u.Account, account)
-			}
-			if _, err := st.ExecContext(ctx, account, usageSlot, u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt)); err != nil {
+		if !(q.UsageFromQuotaOAuth && quota == 0) {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM usage WHERE account = ?`, q.Account); err != nil {
 				return err
 			}
+			st, err := tx.PrepareContext(ctx, `INSERT INTO usage (account, scope, window_minutes, used_percent, reset_at, seen_at) VALUES (?, ?, ?, ?, ?, ?)`)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = st.Close() }()
+			for _, u := range q.Usage {
+				if u.Account != "" && u.Account != q.Account {
+					return fmt.Errorf("用量快照里的账号 %q 和要替换的账号 %q 不一致", u.Account, q.Account)
+				}
+				if _, err := st.ExecContext(ctx, q.Account, u.Scope, u.Minutes, u.UsedPercent, millis(u.ResetAt), millis(u.SeenAt)); err != nil {
+					return err
+				}
+			}
 		}
-		if !q.PlanKnown && !q.UntilKnown {
+		if !planWanted {
 			return nil
 		}
-		// 套餐来源槽位已解除时：用量已经写入，这次套餐结果丢弃（保留库里原样）。
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM account_credentials WHERE account = ? AND slot = ?`, account, planSlot).Scan(&has); err != nil {
-			return err
-		}
-		if has == 0 {
-			return nil
-		}
-		var exSource, exName string
+		var exName string
 		var exUntil, exSeen int64
 		exists := true
-		if err := tx.QueryRowContext(ctx, `SELECT source_slot, name, subscription_until, seen_at FROM plans WHERE account = ?`, account).Scan(&exSource, &exName, &exUntil, &exSeen); errors.Is(err, sql.ErrNoRows) {
+		if err := tx.QueryRowContext(ctx, `SELECT name, subscription_until, seen_at FROM plans WHERE account = ?`, q.Account).Scan(&exName, &exUntil, &exSeen); errors.Is(err, sql.ErrNoRows) {
 			exists = false
 		} else if err != nil {
 			return err
@@ -192,35 +161,27 @@ func (d *DB) ReplaceQuota(ctx context.Context, q store.QuotaSnapshot) error {
 		}
 		name := q.Plan
 		if !q.PlanKnown {
-			if exists && exSource == planSlot {
-				name = exName
-			} else {
-				name = ""
-			}
+			name = exName
 		}
 		until := millis(q.SubscriptionUntil)
 		if !q.UntilKnown {
-			if exists && exSource == planSlot {
-				until = exUntil
-			} else {
-				until = 0
-			}
+			until = exUntil
 		}
 		if exists {
-			_, err = tx.ExecContext(ctx, `UPDATE plans SET source_slot = ?, name = ?, subscription_until = ?, seen_at = ? WHERE account = ?`,
-				planSlot, name, until, millis(q.SeenAt), account)
-		} else {
-			_, err = tx.ExecContext(ctx, `INSERT INTO plans (account, source_slot, name, subscription_until, seen_at) VALUES (?, ?, ?, ?, ?)`,
-				account, planSlot, name, until, millis(q.SeenAt))
+			_, err := tx.ExecContext(ctx, `UPDATE plans SET name = ?, subscription_until = ?, seen_at = ? WHERE account = ?`,
+				name, until, millis(q.SeenAt), q.Account)
+			return err
 		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO plans (account, name, subscription_until, seen_at) VALUES (?, ?, ?, ?)`,
+			q.Account, name, until, millis(q.SeenAt))
 		return err
 	})
 }
 
 // Usage 见 store.Store。
 func (d *DB) Usage(ctx context.Context) ([]store.Usage, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT account, source_slot, scope, window_minutes, used_percent, reset_at, seen_at FROM usage
-	ORDER BY account, source_slot, scope, window_minutes`)
+	rows, err := d.db.QueryContext(ctx, `SELECT account, scope, window_minutes, used_percent, reset_at, seen_at FROM usage
+	ORDER BY account, scope, window_minutes`)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +190,7 @@ func (d *DB) Usage(ctx context.Context) ([]store.Usage, error) {
 	for rows.Next() {
 		var u store.Usage
 		var reset, seen int64
-		if err := rows.Scan(&u.Account, &u.SourceSlot, &u.Scope, &u.Minutes, &u.UsedPercent, &reset, &seen); err != nil {
+		if err := rows.Scan(&u.Account, &u.Scope, &u.Minutes, &u.UsedPercent, &reset, &seen); err != nil {
 			return nil, err
 		}
 		u.ResetAt, u.SeenAt = fromMillis(reset), fromMillis(seen)

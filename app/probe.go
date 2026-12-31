@@ -111,10 +111,10 @@ func (g *Gateway) Probe(ctx context.Context, id string) (admin.ProbeResult, erro
 	if len(classes) == 0 {
 		if info.acct.Billing == account.BillingSubscription {
 			if p := platforms[info.acct.Platform]; p != nil && p.Quota != nil {
-				return g.probeQuota(ctx, id) // 订阅套餐号查套餐额度（quota.go）
+				return g.probeQuota(ctx, id) // 订阅 API key 号查套餐额度（quota.go）
 			}
 		}
-		return g.queryBalance(ctx, info.acct) // 查账户余额（balance.go）；没有余额接口时不支持
+		return g.queryBalance(ctx, info.acct) // 按量 API key 号查账户余额（balance.go）；没有余额接口时不支持
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()

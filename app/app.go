@@ -286,18 +286,10 @@ func prepareChange(ctx context.Context, st store.Store, cfg *config.Config, id s
 			}
 		}
 	}
-	requestedSlot := ""
-	if ch.InferenceSlot != nil {
-		requestedSlot = *ch.InferenceSlot
-	}
 	// 显式传了 preset（包括空串“不使用预设”）就不按地址自动补预设；没传时也只有原来预设和计费都空才补。
 	infer := ch.Preset == nil && a.Preset == "" && a.Billing == ""
 	if ps := normalizeAccount(&a, infer); len(ps) > 0 {
 		return old, a, append(namePs, ps...), nil
-	}
-	if ch.InferenceSlot != nil && requestedSlot != a.InferenceSlot {
-		return old, a, append(namePs, admin.Problem{Field: "inference_slot",
-			Message: fmt.Sprintf("推理槽位 %s 和预设声明的推理槽位 %s 不一致", requestedSlot, a.InferenceSlot)}), nil
 	}
 	return old, a, append(namePs, checkFields(cfg, resolved(cfg, a))...), nil
 }
@@ -325,7 +317,7 @@ func AddAccount(ctx context.Context, st store.Store, cfg *config.Config, a store
 	if ps := normalizeAccount(&acct, !presetExplicit); len(ps) > 0 {
 		return errors.New(ps[0].Message)
 	}
-	a.Auth, a.Billing, a.Preset, a.BaseURL, a.InferenceSlot = acct.Auth, acct.Billing, acct.Preset, acct.BaseURL, acct.InferenceSlot
+	a.Auth, a.Billing, a.Preset, a.BaseURL = acct.Auth, acct.Billing, acct.Preset, acct.BaseURL
 	ra := resolved(cfg, acct)
 	if err := checkAccount(cfg, ra); err != nil {
 		return err
@@ -344,7 +336,7 @@ func UpdateAccount(ctx context.Context, st store.Store, cfg *config.Config, id s
 		ch.RenameTo = nil
 	}
 	settingsChanged := ch.Note != nil || ch.Proxy != nil || ch.BaseURL != nil || ch.Format != nil || ch.Preset != nil ||
-		ch.InferenceSlot != nil || ch.Billing != nil || ch.Options != nil || ch.Headers != nil || ch.DisableCooling != nil || ch.RenameTo != nil
+		ch.Billing != nil || ch.Options != nil || ch.Headers != nil || ch.DisableCooling != nil || ch.RenameTo != nil
 	if !settingsChanged {
 		return st.UpdateAccount(ctx, id, ch)
 	}
@@ -367,10 +359,6 @@ func UpdateAccount(ctx context.Context, st store.Store, cfg *config.Config, id s
 		b := acct.Billing
 		ch.Billing = &b
 	}
-	if ch.InferenceSlot == nil {
-		inf := acct.InferenceSlot
-		ch.InferenceSlot = &inf
-	}
 	return st.UpdateAccount(ctx, id, ch)
 }
 
@@ -390,7 +378,7 @@ func changed(ctx context.Context, st store.Store, id string, ch store.AccountCha
 		dst *string
 		src *string
 	}{{&a.Note, ch.Note}, {&a.Proxy, ch.Proxy}, {&a.BaseURL, ch.BaseURL}, {&a.Format, ch.Format},
-		{&a.Preset, ch.Preset}, {&a.InferenceSlot, ch.InferenceSlot}, {&a.Options, ch.Options}} {
+		{&a.Preset, ch.Preset}, {&a.Options, ch.Options}} {
 		if f.src != nil {
 			*f.dst = *f.src
 		}

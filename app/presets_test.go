@@ -8,8 +8,6 @@ import (
 
 	"rosetta/account"
 	"rosetta/config"
-	"rosetta/sdk/llm"
-	"rosetta/sdk/llm/reg"
 	"rosetta/store"
 	"rosetta/store/sqlite"
 )
@@ -77,21 +75,13 @@ func TestExplicitEmptyPresetCheckChange(t *testing.T) {
 	if err := AddAccount(ctx, st, cfg, a, store.Credential{AccessToken: "k1", State: store.StateOK}, true); err != nil {
 		t.Fatal(err)
 	}
-	badSlot := "ghost"
-	if ps, err := CheckChange(ctx, st, cfg, "b1", store.AccountChange{InferenceSlot: &badSlot}); err != nil || len(ps) == 0 || ps[0].Field != "inference_slot" {
-		t.Fatalf("非法推理槽位检查：%+v %v", ps, err)
-	}
-	if err := UpdateAccount(ctx, st, cfg, "b1", store.AccountChange{InferenceSlot: &badSlot}); err == nil {
-		t.Fatal("非法推理槽位不能写进库")
-	}
 	empty := ""
 	if ps, err := CheckChange(ctx, st, cfg, "b1", store.AccountChange{Preset: &empty}); err != nil || len(ps) != 0 {
 		t.Fatalf("改空预设检查：%+v %v", ps, err)
 	}
 	accts, _ := st.Accounts(ctx)
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "b1", Gen: accts[0].Gen, SourceSlot: "aliyun_oauth",
-		Usage:  []store.Usage{{Gen: accts[0].Gen, Account: "b1", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10}, SeenAt: time.Now()}},
-		SeenAt: time.Now()}); err != nil {
+	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "b1", Gen: accts[0].Gen,
+		Usage: []store.Usage{{Gen: accts[0].Gen, Account: "b1", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10}, SeenAt: time.Now()}}, SeenAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.SavePlans(ctx, []store.Plan{{Account: "b1", Gen: accts[0].Gen, Name: "Token Plan", SeenAt: time.Now()}}); err != nil {
@@ -121,25 +111,5 @@ func TestExplicitEmptyPresetCheckChange(t *testing.T) {
 	accts, _ = st.Accounts(ctx)
 	if accts[0].Preset != "bailian_api" || accts[0].Billing != account.BillingMetered {
 		t.Fatalf("换预设：%+v", accts[0])
-	}
-}
-
-// 槽位校验：推理槽位的 kind 必须覆盖预设所有认证方式；非推理 API Key 槽位不能声明。
-func TestValidatePresetSlots(t *testing.T) {
-	good := reg.Preset{ID: "p", Modes: []reg.PresetMode{{Auth: reg.OAuth, Billing: llm.BillingSubscription}},
-		Slots: []reg.CredentialSlot{reg.OAuthSlot(nil, reg.CapInference, reg.CapModels)}}
-	if err := validatePresetSlots(good); err != nil {
-		t.Fatalf("合法预设：%v", err)
-	}
-	badKey := reg.Preset{ID: "p", Modes: []reg.PresetMode{{Auth: reg.APIKey, Billing: llm.BillingMetered}},
-		Slots: []reg.CredentialSlot{reg.APIKeySlot(nil, reg.CapInference, reg.CapModels),
-			{ID: "extra", Title: "Extra", Kind: reg.APIKey, Flow: reg.FlowAPIKey}}}
-	if err := validatePresetSlots(badKey); err == nil {
-		t.Fatal("非推理 API Key 槽位应拒绝")
-	}
-	mixed := good
-	mixed.Modes = []reg.PresetMode{{Auth: reg.OAuth, Billing: llm.BillingSubscription}, {Auth: reg.APIKey, Billing: llm.BillingMetered}}
-	if err := validatePresetSlots(mixed); err == nil {
-		t.Fatal("预设混合认证方式应拒绝")
 	}
 }

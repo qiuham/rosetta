@@ -54,7 +54,6 @@ func checkLogin(l *store.OAuthLogin, have *store.Account) (int, string) {
 		return http.StatusBadRequest, "账号 " + l.Account + " 是 API Key 账号，不支持授权"
 	case l.Relogin:
 		l.Platform = have.Platform
-		l.Slot = have.InferenceSlot
 	case have != nil:
 		return http.StatusConflict, "账号 " + l.Account + " 已存在"
 	}
@@ -73,7 +72,7 @@ type oauthStarted struct {
 	URL       string  `json:"url"`
 	State     string  `json:"state"`
 	ExpiresAt *string `json:"expires_at"`
-	Flow      string  `json:"flow,omitempty"`      // 授权方式：login、redirect 或 device
+	Flow      string  `json:"flow,omitempty"`      // 查询凭据设备码授权：device；不写按回调方式
 	UserCode  string  `json:"user_code,omitempty"` // 设备码授权给用户看的用户码
 }
 
@@ -234,11 +233,11 @@ func (a *Admin) oauthFinish(w http.ResponseWriter, r *http.Request) {
 	case p == nil:
 		a.oauthFail(w, http.StatusGone, "授权已过期或已完成，请重新开始", "code_len", len(code), "state_len", len(state))
 		return
-	case p.Platform == credentialOAuthPlatform:
+	case p.Platform == quotaOAuthPlatform:
 		if serr := a.d.Store.SaveOAuthLogin(r.Context(), *p, a.d.Now()); serr != nil {
 			a.d.Log.Warn("恢复授权状态失败", "account", p.Account, "err", serr)
 		}
-		a.oauthFail(w, http.StatusBadRequest, "这是凭据槽位授权，请用凭据槽位接口完成", "account", p.Account)
+		a.oauthFail(w, http.StatusBadRequest, "这是额度查询 OAuth 授权，请用额度查询授权接口完成", "account", p.Account)
 		return
 	}
 	login, client, err := a.d.Login(p.Platform, p.Proxy)
@@ -284,17 +283,20 @@ func (a *Admin) savePlan(ctx context.Context, id, plan string) {
 	}
 }
 
+// errOtherAccount 是重新登录登进去的是别的号（兼容旧测试名）。
+var errOtherAccount = cred.ErrOtherAccount
+
 // saveLogin 存换到的凭据，返回号的编号和回复的状态码（新号 201，更新已有的号 200）。
 func (a *Admin) saveLogin(ctx context.Context, p *store.OAuthLogin, c store.Credential) (string, int, error) {
 	if p.Relogin {
-		cur, err := a.d.Store.Credential(ctx, p.Account, p.Slot)
+		cur, err := a.d.Store.Credential(ctx, p.Account)
 		if err != nil {
 			return "", 0, err
 		}
-		if conflict(cur, c) {
+		if cred.Conflict(cur, c) {
 			return "", 0, cred.ErrOtherAccount
 		}
-		return p.Account, http.StatusOK, a.d.Relogin(ctx, p.Account, p.Slot, c)
+		return p.Account, http.StatusOK, a.d.Relogin(ctx, p.Account, c)
 	}
 	var settings accountSettingsBody
 	if p.Settings != "" {
@@ -305,10 +307,10 @@ func (a *Admin) saveLogin(ctx context.Context, p *store.OAuthLogin, c store.Cred
 	return a.saveCredential(ctx, p.Platform, p.Account, account.AuthOAuth, settings, c)
 }
 
-// conflict 报告重新登录登进去的是不是别的号（见 cred.Conflict）。
+// conflict 见 cred.Conflict。
 func conflict(cur, next store.Credential) bool { return cred.Conflict(cur, next) }
 
-// sameAccount 报告两份凭据是不是同一个号（见 cred.SameAccount）。
+// sameAccount 见 cred.SameAccount。
 func sameAccount(a, b store.Credential) bool { return cred.SameAccount(a, b) }
 
 // parseCallback 读回调地址的查询串：整段地址、只有查询串都认；没有 = 的整段当作 code（例 Claude 回调页给的 code#state）。

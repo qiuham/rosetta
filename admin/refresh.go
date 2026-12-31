@@ -43,7 +43,7 @@ func (a *Admin) refreshOne(ctx context.Context, id string) (why string, err erro
 	if a.d.Refresh == nil {
 		return "", ErrCannotRefresh
 	}
-	if _, err := a.d.Store.Credentials(ctx, id); err != nil {
+	if _, err := a.d.Store.Credential(ctx, id); err != nil {
 		return "", err
 	}
 	if err := a.d.Refresh(ctx, id); err != nil {

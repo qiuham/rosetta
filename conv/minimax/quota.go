@@ -38,7 +38,7 @@ func (QuotaSource) QuotaSupport(t llm.QuotaTarget) llm.QuotaSupport {
 	if minimaxOrigin(t.BaseURL) == "" {
 		return llm.QuotaSupport{}
 	}
-	return llm.QuotaSupport{Supported: true, Ready: true}
+	return llm.QuotaSupport{Supported: true, Ready: true, PlanFromQuotaOAuth: true}
 }
 
 // FetchQuota 见 llm.QuotaSource。

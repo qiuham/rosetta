@@ -24,9 +24,7 @@ type Stored struct {
 	// 存下，只给人看）。别的号为空。
 	OrganizationUUID string
 	OrganizationName string
-	// SubscriptionUntil 是主凭据令牌里带来的订阅到期时刻，只给人看；零值表示不知道。ChatGPT 号读 id_token 的
-	// chatgpt_subscription_active_until（executor/openai FillCredential），导入 sub2api 账号时读 subscription_expires_at。
-	// 它不是凭据字段：存储把令牌里带来的到期时刻记在订阅快照（plans.source_slot=这个槽位）里，读凭据时一并带出。
+	// SubscriptionUntil 是订阅到期（续费）时刻，只给人看；零值表示不知道。读凭据时从订阅快照带出；不是凭据表字段。
 	SubscriptionUntil time.Time
 	UpdatedAt         time.Time     // 存储写
 	Version           int64         // 令牌那几列的版本：SaveTokens 每写一次加一，存储写；SaveTokens 拿它比较
@@ -65,9 +63,8 @@ type UsageWindow struct {
 
 // Usage 是一个账号一个窗口的用量。
 type Usage struct {
-	Gen        uint64 // 写回时校验账号世代，0 表示不指定。
-	Account    string
-	SourceSlot string // 哪个凭据槽位查到的；空表示账号的 inference 槽位
+	Gen     uint64 // 写回时校验账号世代，0 表示不指定。
+	Account string
 	UsageWindow
 	SeenAt time.Time // 从哪个时刻的回复里看到的
 }
@@ -76,10 +73,9 @@ type Usage struct {
 var ErrConflict = errors.New("别的进程刚改过，要重读")
 
 // Store 是执行器能用的凭据存取，框架实现（rosetta/store.Store 满足它）。
-// 读写的都是明确的一个槽位；执行器从 Account.Slot 拿推理槽位。
 type Store interface {
-	// Credential 读号 account 的槽位 slot 的凭据。
-	Credential(ctx context.Context, account, slot string) (Stored, error)
-	// SaveTokens 只写这个槽位的令牌那几列，一个事务写完，成功才返回 nil；拿 c.Version 比较，库里已被别人改过时返回 ErrConflict。
-	SaveTokens(ctx context.Context, account, slot string, c Stored) error
+	// Credential 读号 account 的凭据。
+	Credential(ctx context.Context, account string) (Stored, error)
+	// SaveTokens 只写令牌那几列，一个事务写完，成功才返回 nil；拿 c.Version 比较，库里已被别人改过时返回 ErrConflict。
+	SaveTokens(ctx context.Context, account string, c Stored) error
 }

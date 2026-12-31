@@ -67,7 +67,7 @@ func TestRefreshLeaseAcrossProcesses(t *testing.T) {
 		t.Run(fmt.Sprintf("force=%v", force), func(t *testing.T) {
 			ctx := context.Background()
 			oldDB, newDB := openShared(t)
-			acct := cred.Account{ID: "cx01", Slot: "oauth"}
+			acct := cred.Account{ID: "cx01"}
 			if err := oldDB.AddAccount(ctx, store.Account{ID: acct.ID, Platform: "openai", Auth: cred.AuthOAuth, Enabled: true},
 				store.Credential{AccessToken: "test-access-0", RefreshToken: "test-refresh-0", ExpiresAt: time.Now().Add(time.Minute),
 					State: store.StateOK}); err != nil {
@@ -102,7 +102,7 @@ func TestRefreshLeaseAcrossProcesses(t *testing.T) {
 			if n := up.count(); n != 1 {
 				t.Errorf("刷新发了 %d 次，要 1 次", n)
 			}
-			c, err := newDB.Credential(ctx, acct.ID, acct.Slot)
+			c, err := newDB.Credential(ctx, acct.ID)
 			if err != nil {
 				t.Fatal(err)
 			}

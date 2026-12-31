@@ -25,7 +25,7 @@ func newStore(t *testing.T) (store.Store, cred.Account) {
 	if err := st.AddAccount(context.Background(), a, store.Credential{AccessToken: "test-key", State: store.StateOK}); err != nil {
 		t.Fatal(err)
 	}
-	return st, cred.Account{ID: a.ID, Auth: a.Auth, Slot: "api_key"}
+	return st, cred.Account{ID: a.ID, Auth: a.Auth}
 }
 
 // 所有格式都走 Authorization: Bearer；RefreshVersion 回 relogin。

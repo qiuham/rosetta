@@ -213,7 +213,7 @@ func TestOAuthLoginSurvivesRestart(t *testing.T) {
 	if status != http.StatusCreated || r["account"] != "cx07" {
 		t.Fatalf("重启后完成登录：%d %v", status, r)
 	}
-	if a, err := e2.st.Credential(context.Background(), "cx07", "oauth"); err != nil || a.Email != "user@example.com" {
+	if a, err := e2.st.Credential(context.Background(), "cx07"); err != nil || a.Email != "user@example.com" {
 		t.Fatalf("新号凭据：%+v %v", a, err)
 	}
 }
@@ -309,7 +309,7 @@ func (e *env) loginOne(f *fakeAuth, platform, account, code, authURL, plan strin
 	if status != http.StatusCreated || r["account"] != account || r["email"] != "user@example.com" || r["plan"] != plan {
 		e.t.Fatalf("%s finish：%d %v", platform, status, r)
 	}
-	c, err := e.st.Credential(context.Background(), account, "oauth")
+	c, err := e.st.Credential(context.Background(), account)
 	must(e.t, err)
 	if c.State != store.StateOK || c.Email != "user@example.com" || c.RefreshToken == "" || !check(c) {
 		e.t.Fatalf("%s 存下的凭据不对：%+v", platform, c)
@@ -325,17 +325,17 @@ func TestOAuthRelogin(t *testing.T) {
 	if status, r := e.finish(e.admin, cb("c-1", state)); status != http.StatusCreated {
 		t.Fatalf("第一次：%d %v", status, r)
 	}
-	first, err := e.st.Credential(ctx, "cc01", "oauth")
+	first, err := e.st.Credential(ctx, "cc01")
 	must(t, err)
 
 	state, _ = e.startLogin(f, `{"platform":"anthropic","account":"cc02"}`, "c-2")
 	status, r := e.finish(e.admin, cb("c-2", state))
-	second, err := e.st.Credential(ctx, "cc01", "oauth")
+	second, err := e.st.Credential(ctx, "cc01")
 	must(t, err)
 	if status != http.StatusOK || r["account"] != "cc01" || second.AccessToken == first.AccessToken {
 		t.Fatalf("同一个号再登录要更新 cc01：%d %v", status, r)
 	}
-	if _, err := e.st.Credential(ctx, "cc02", "oauth"); err == nil {
+	if _, err := e.st.Credential(ctx, "cc02"); err == nil {
 		t.Fatal("同一个号不该新建 cc02")
 	}
 
@@ -348,7 +348,7 @@ func TestOAuthRelogin(t *testing.T) {
 	if status, r := e.finish(e.admin, cb("c-3", state)); status != http.StatusOK || r["account"] != "cc01" {
 		t.Fatalf("重新登录：%d %v", status, r)
 	}
-	third, err := e.st.Credential(ctx, "cc01", "oauth")
+	third, err := e.st.Credential(ctx, "cc01")
 	must(t, err)
 	if third.AccessToken == second.AccessToken || third.State != store.StateOK {
 		t.Fatalf("重新登录要换令牌：%+v", third)
@@ -358,7 +358,7 @@ func TestOAuthRelogin(t *testing.T) {
 	if status, r := e.finish(e.admin, cb("c-other-2", state)); status != http.StatusConflict {
 		t.Fatalf("登进去的是别的号要 409：%d %v", status, r)
 	}
-	if c, _ := e.st.Credential(ctx, "cc01", "oauth"); c.AccessToken != third.AccessToken {
+	if c, _ := e.st.Credential(ctx, "cc01"); c.AccessToken != third.AccessToken {
 		t.Fatal("409 时令牌不该动")
 	}
 }
@@ -396,7 +396,7 @@ func TestOAuthCallbackEdges(t *testing.T) {
 	if status, r := e.finish(e.admin, cb("c-noemail", state)); status == http.StatusCreated {
 		t.Fatalf("Google 取不到邮箱时登录应失败：%d %v", status, r)
 	}
-	if _, err := e.st.Credential(context.Background(), "ag02", "oauth"); err == nil {
+	if _, err := e.st.Credential(context.Background(), "ag02"); err == nil {
 		t.Fatal("取不到邮箱不该加号")
 	}
 }
@@ -430,7 +430,7 @@ func TestOAuthErrors(t *testing.T) {
 	if status, r := e.finish(e.admin, cb("c-bad", state)); status != http.StatusBadRequest || !strings.Contains(r["error"], "invalid_grant") {
 		t.Fatalf("code 错要 400：%d %v", status, r)
 	}
-	if _, err := e.st.Credential(context.Background(), "ag01", "oauth"); err == nil {
+	if _, err := e.st.Credential(context.Background(), "ag01"); err == nil {
 		t.Fatal("code 错不该加号")
 	}
 

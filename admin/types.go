@@ -37,36 +37,30 @@ type TypeDoc struct {
 	Color    string `json:"color"`     // #rrggbb
 	// Formats 是协议格式（claude、responses、chat）：平台的上游格式，多于一种时号上要选；客户端只有一种。
 	Formats []string `json:"formats"`
-	// Auths、BaseURLs、Simulates 只有平台有：收哪些认证方式；格式 → 默认地址，没有的格式号上必填；模拟的官方客户端名，不模拟时为空。
+	// Auths、BaseURLs、Simulates、UsageScope 只有平台有：收哪些认证方式；格式 → 默认地址；模拟的官方客户端名；额度优先显示的分组名。
 	Auths      []account.Auth    `json:"auths"`
 	BaseURLs   map[string]string `json:"base_urls"`
 	Simulates  string            `json:"simulates"`
-	UsageScope string            `json:"usage_scope,omitempty"` // 多组额度时优先显示哪一组
-	Paths      []string          `json:"paths"`                 // 只有客户端有：现在接的地址，例 "POST /v1/responses"
-	Presets    []PresetDoc       `json:"presets"`               // 平台的产品/接入入口预设
+	UsageScope string            `json:"usage_scope,omitempty"`
+	Paths      []string          `json:"paths"`   // 只有客户端有：现在接的地址，例 "POST /v1/responses"
+	Presets    []PresetDoc       `json:"presets"` // 平台的产品/接入入口预设
 }
 
 // PresetDoc 是 TypeDoc.Presets 的一项。
 type PresetDoc struct {
-	ID          string              `json:"id"`
-	Title       string              `json:"title"`
-	Description string              `json:"description"`
-	Modes       []PresetModeDoc     `json:"modes"`
-	BaseURLs    map[string]string   `json:"base_urls"`
-	KeyPrefix   string              `json:"key_prefix"`
-	Slots       []CredentialSlotDoc `json:"slots"`
+	ID             string            `json:"id"`
+	Title          string            `json:"title"`
+	Description    string            `json:"description"`
+	Modes          []PresetModeDoc   `json:"modes"`
+	BaseURLs       map[string]string `json:"base_urls"`
+	KeyPrefix      string            `json:"key_prefix"`
+	DefaultWindows []int             `json:"default_windows,omitempty"`
+	QuotaOAuth     *QuotaOAuthMeta   `json:"quota_oauth,omitempty"`
 }
 
-// CredentialSlotDoc 是产品预设声明的一份凭据槽位（静态能力边界）。
-type CredentialSlotDoc struct {
-	ID             string   `json:"id"`
-	Title          string   `json:"title"`
-	Kind           string   `json:"kind"`
-	Flow           string   `json:"flow,omitempty"`
-	Required       bool     `json:"required"`
-	Capabilities   []string `json:"capabilities"`
-	DefaultWindows []int    `json:"default_windows,omitempty"`
-	Purpose        string   `json:"purpose,omitempty"`
+type QuotaOAuthMeta struct {
+	Title   string `json:"title"`
+	Purpose string `json:"purpose"`
 }
 
 // PresetModeDoc 是预设允许的一种认证 + 计费组合。

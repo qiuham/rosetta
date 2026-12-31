@@ -63,53 +63,6 @@ type Upstream[O any] struct {
 	ResetCard bool
 }
 
-// 凭据槽位的能力名。槽位声明的是“这个入口下这份凭据能做什么”，实际能力还要看凭据是否就绪。
-const (
-	CapInference         = "inference"          // 调用模型
-	CapModels            = "models"             // 拉模型清单
-	CapQuota             = "quota"              // 查额度窗口
-	CapBalance           = "balance"            // 查账户余额
-	CapPlan              = "plan"               // 查订阅套餐名
-	CapSubscriptionUntil = "subscription_until" // 查订阅到期时刻
-)
-
-// 槽位 ID、授权方式和能力。
-const (
-	SlotAPIKey = "api_key" // 单 API Key 推理槽位的约定 ID
-	SlotOAuth  = "oauth"   // 单 OAuth 推理槽位的约定 ID
-	// Flow 是槽位凭据的取得方式：用户填 key、平台网页登录、额度源回调 OAuth、额度源设备码 OAuth。
-	FlowAPIKey   = "apikey"
-	FlowLogin    = "login"
-	FlowRedirect = "redirect"
-	FlowDevice   = "device"
-)
-
-// CredentialSlot 是产品预设下的一份凭据槽位。一个账号可以有多份凭据（例百炼：推理 API Key + 查询用阿里云 OAuth；
-// MiniMax：推理 API Key + 查询套餐用 MiniMax OAuth），每份凭据归自己的槽位、有自己的能力边界。
-// 槽位是静态声明（编进程序）；账号有没有授权、令牌是否有效是运行时事实（存在 account_credentials）。
-type CredentialSlot struct {
-	ID             string   // 平台内预设里唯一，用语义名（例 api_key、oauth、aliyun_oauth）
-	Title          string   // 显示名，例“API Key”“阿里云 OAuth”
-	Kind           string   // APIKey 或 OAuth
-	Flow           string   // 凭据的取得方式：FlowAPIKey、FlowLogin、FlowRedirect、FlowDevice
-	Required       bool     // 建号时必须提供（目前只有带 CapInference 的唯一推理槽位）
-	Capabilities   []string // Cap* 能力名
-	DefaultWindows []int    // 查到额度前网页画占位窗口用的分钟数；空表示不画
-	Purpose        string   // 这份凭据干什么用，给人看的一句话
-}
-
-// APIKeySlot 是 API Key 推理槽位（slot ID api_key）。
-func APIKeySlot(windows []int, caps ...string) CredentialSlot {
-	return CredentialSlot{ID: SlotAPIKey, Title: "API Key", Kind: APIKey, Flow: FlowAPIKey, Required: true,
-		Capabilities: caps, DefaultWindows: windows, Purpose: "模型调用和模型清单"}
-}
-
-// OAuthSlot 是平台网页登录的 OAuth 推理槽位（slot ID oauth）。
-func OAuthSlot(windows []int, caps ...string) CredentialSlot {
-	return CredentialSlot{ID: SlotOAuth, Title: "OAuth", Kind: OAuth, Flow: FlowLogin, Required: true,
-		Capabilities: caps, DefaultWindows: windows, Purpose: "账号登录、模型调用和模型清单"}
-}
-
 // UpstreamConv 是登记表里的一项上游转换器：Upstream 去掉选项类型以后的样子，业务包只认它。
 type UpstreamConv struct {
 	Name      string
@@ -181,26 +134,33 @@ type Platform struct {
 	// Client 是平台的转换器模拟的客户端 ID，例 "claude_code"；不模拟的（例 deepseek）不写。
 	// 网页写成对应的显示名加选项 client_version 的值，例 "Claude Code 2.1.358"。
 	Client string
-	// UsageScope 是这个平台有多组额度时网页优先显示的那一组（例 Google 的 "Gemini Models"）；空表示显示整个号的用量。
-	UsageScope string
 	// StartMap 是推荐模型名映射的起点（可以不写）：加号时还没拉到模型清单，网页先按它预填（客户端发的名字 → 发给上游的名字）。
 	// 拉到清单以后按清单算（catalog.Suggest）。
 	StartMap map[string]string
 	// Presets 是这个平台下的产品/接入入口预设（静态元数据，不是运行时第三个实体）。
 	Presets []Preset
+	// UsageScope 是网页优先显示的额度分组名（例 Google 的 "Gemini Models"）；空表示不分。
+	UsageScope string
 	// Quota 是订阅 API key 号的额度查询能力（可选；平台适配器实现，业务层调用）。
 	Quota llm.QuotaSource
 }
 
 // Preset 是平台下的一个产品/接入入口：同一平台可能有独立的 Key、域名、账本和额度查询方式。
 type Preset struct {
-	ID          string            // 平台内唯一，例 "bailian_token_plan"
-	Title       string            // 显示名，例 "百炼 Token Plan"
-	Description string            // 一句话说明
-	Modes       []PresetMode      // 允许的 (认证方式, 计费方式) 组合；第一项是默认值
-	BaseURLs    map[string]string // 格式 → 默认地址（建号时写进账号，可覆盖）
-	KeyPrefix   string            // 可选：UI 提示用的 Key 前缀，不做硬拦截
-	Slots       []CredentialSlot  // 凭据槽位：所有槽位同构；恰好一个带 inference 能力的必需槽位
+	ID             string            // 平台内唯一，例 "bailian_token_plan"
+	Title          string            // 显示名，例 "百炼 Token Plan"
+	Description    string            // 一句话说明
+	Modes          []PresetMode      // 允许的 (认证方式, 计费方式) 组合；第一项是默认值
+	BaseURLs       map[string]string // 格式 → 默认地址（建号时写进账号，可覆盖）
+	KeyPrefix      string            // 可选：UI 提示用的 Key 前缀，不做硬拦截
+	DefaultWindows []int             // 查到额度前网页画占位窗口的分钟数；空表示不画
+	QuotaOAuth     *QuotaOAuthMeta   // 可选：平台支持额度查询 OAuth 时的展示文案（百炼、MiniMax）
+}
+
+// QuotaOAuthMeta 是额度查询 OAuth 授权的展示文案（具体能不能授权仍由平台适配器按入口判断）。
+type QuotaOAuthMeta struct {
+	Title   string
+	Purpose string
 }
 
 // PresetMode 是产品预设允许的一种认证 + 计费组合。

@@ -77,9 +77,9 @@ func (QuotaSource) QuotaSupport(t llm.QuotaTarget) llm.QuotaSupport {
 		return llm.QuotaSupport{}
 	}
 	if !t.Credential.Configured && t.Credential.OAuthRefreshToken == "" {
-		return llm.QuotaSupport{Supported: true, Ready: false, Missing: "阿里云 OAuth 授权"}
+		return llm.QuotaSupport{Supported: true, Ready: false, Missing: "阿里云 OAuth 授权", UsageFromQuotaOAuth: true, PlanFromQuotaOAuth: true}
 	}
-	return llm.QuotaSupport{Supported: true, Ready: true}
+	return llm.QuotaSupport{Supported: true, Ready: true, UsageFromQuotaOAuth: true, PlanFromQuotaOAuth: true}
 }
 
 // OAuthAuthorizeURL 见 llm.QuotaOAuthSource。

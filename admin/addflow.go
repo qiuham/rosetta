@@ -80,8 +80,8 @@ func (a *Admin) saveCredential(ctx context.Context, platform, id string, auth ac
 			if x.Platform != platform || x.Auth == account.AuthAPIKey {
 				continue
 			}
-			if cur, err := a.d.Store.Credential(ctx, x.ID, x.InferenceSlot); err == nil && sameAccount(cur, c) {
-				return x.ID, http.StatusOK, a.d.Relogin(ctx, x.ID, x.InferenceSlot, c)
+			if cur, err := a.d.Store.Credential(ctx, x.ID); err == nil && sameAccount(cur, c) {
+				return x.ID, http.StatusOK, a.d.Relogin(ctx, x.ID, c)
 			}
 		}
 	}

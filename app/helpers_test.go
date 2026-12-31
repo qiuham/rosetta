@@ -128,7 +128,7 @@ func (e *env) write(name, body string) {
 
 // cred 读数据库里账号的凭据。
 func (e *env) cred(acct string) store.Credential {
-	c, err := e.gw.Store.Credential(context.Background(), acct, "oauth")
+	c, err := e.gw.Store.Credential(context.Background(), acct)
 	if err != nil {
 		e.t.Fatal(err)
 	}

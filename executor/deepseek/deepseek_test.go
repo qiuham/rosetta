@@ -28,7 +28,7 @@ func newStore(t *testing.T) (store.Store, cred.Account) {
 	if err := st.AddAccount(context.Background(), a, store.Credential{AccessToken: "test-ds-key", State: store.StateOK}); err != nil {
 		t.Fatal(err)
 	}
-	return st, cred.Account{ID: a.ID, Auth: a.Auth, Slot: "api_key"}
+	return st, cred.Account{ID: a.ID, Auth: a.Auth}
 }
 
 // DeepSeek 的两种格式（号上选格式）：claude 格式的凭据槽是 X-Api-Key，responses 格式是 Authorization: Bearer。

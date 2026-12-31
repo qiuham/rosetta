@@ -17,45 +17,26 @@ export function statusOf(a: Account): AccountStatus {
   return a.cooldown && !a.cooldown.model ? "limited" : "active"
 }
 
-/** 能查额度的号：套餐额度（quota）或有余额查询（balance）；由服务端按凭据槽位能力算。 */
+/** 能查额度的号：套餐额度（quota）或有余额查询（balance）；由服务端按平台能力 + 查询凭据算。 */
 export const canProbe = (a: Account) => a.usage_capability === "quota" || a.usage_capability === "balance"
-
-/** 推理凭据槽位（账号的 inference_slot；旧数据没有 credentials 时按账号 auth 兜底）。 */
-export const inferenceCredential = (a: Account) => a.credentials?.find((c) => c.slot === a.inference_slot)
-  ?? a.credentials?.find((c) => c.required) ?? a.credentials?.find((c) => c.capabilities.includes("inference"))
-export const inferenceIsOAuth = (a: Account) => {
-  const p = inferenceCredential(a)
-  return p ? p.kind === "oauth" : a.auth === "oauth"
-}
-export const inferenceKind = (a: Account) => inferenceCredential(a)?.kind ?? a.auth
 
 export const billingLabel = (b: BillingKind | string | undefined) => b === "subscription" ? "订阅套餐" : b === "metered" ? "按量计费" : "-"
 
-/** 号要显示的窗口（管整个号的优先；否则 Google 号取 Gemini 那组），按窗口长度排，同一长度只留一个。 */
+/** 号要显示的窗口（管整个号的优先；否则取平台声明的 usage_scope 那组），按窗口长度排，同一长度只留一个。 */
 export function shownUsage(a: Account): UsageWindow[] {
   const own = a.usage.filter((u) => !u.scope && u.window_minutes > 0)
   const grouped = a.usage.filter((u) => u.scope && u.window_minutes > 0)
-  const preferred = platformDoc(a.platform)?.usage_scope
-  const scope = (preferred ? grouped.find((u) => u.scope === preferred)?.scope : undefined) ?? grouped[0]?.scope
+  const scope = grouped.find((u) => u.scope === platformDoc(a.platform)?.usage_scope)?.scope ?? grouped[0]?.scope
   const src = own.length ? own : scope ? grouped.filter((u) => u.scope === scope) : []
   const by = new Map<number, UsageWindow>()
   for (const u of src) if (!by.has(u.window_minutes)) by.set(u.window_minutes, u)
   return [...by.values()].sort((x, y) => x.window_minutes - y.window_minutes)
 }
 
-/** 分钟数对应的窗口语义名（5h、7d、month；别的按分钟数写）。 */
-export function windowKind(minutes: number) {
-  return minutes === 300 ? "5h" : minutes === 10080 ? "7d" : minutes === 43200 ? "month" : `${minutes}m`
-}
-
-/** 号还没查到额度（或查失败）时占位要画的窗口：按带额度能力的槽位声明的默认窗口。 */
+/** 号还没查到额度（或查失败）时占位要画的窗口：按预设声明的默认窗口。 */
 export function placeholderWindows(a: Account): { minutes: number; kind: string }[] {
-  const slots = presetDoc(a.platform, a.preset)?.slots
-  const windows = slots
-    ? (slots.find((s) => s.capabilities.includes("quota") && s.default_windows?.length) ?? slots.find((s) => s.default_windows?.length))?.default_windows
-    : (a.credentials?.find((c) => c.capabilities.includes("quota") && c.default_windows?.length) ?? a.credentials?.find((c) => c.default_windows?.length))?.default_windows
-  const minutes = windows ?? [300, 10080]
-  return [...new Set(minutes)].map((m) => ({ minutes: m, kind: windowKind(m) }))
+  const minutes = presetDoc(a.platform, a.preset)?.default_windows ?? [300, 10080]
+  return minutes.map((m) => ({ minutes: m, kind: m === 300 ? "5h" : m === 10080 ? "7d" : m === 43200 ? "month" : `${m}m` }))
 }
 
 export type StatusFilter = "all" | AccountStatus

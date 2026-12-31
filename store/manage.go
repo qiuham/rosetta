@@ -197,14 +197,14 @@ type AccountStatus struct {
 	Email     string        // 账号的邮箱（凭据里的，只给人看）；不知道时为空
 	KeyHint   string        // api key 号的密钥提示：前 3 位 + “…” + 末 4 位（例 sk-…a1b2），只给人看；不是 api key 号或密钥太短时为空
 	Refreshed RefreshResult // 上次刷新令牌的结果
-	// SubscriptionUntil 是订阅到期时刻（取自来源槽位的订阅快照 Plan.SubscriptionUntil）；零值表示不知道。
+	// SubscriptionUntil 是订阅到期时刻（凭据里的，Credential.SubscriptionUntil）；零值表示不知道。
 	SubscriptionUntil time.Time
 	Cooldown          *Cooldown // now 时还没到期的冷却；没有时为 nil
 	Usage             []Usage   // 每个窗口的最新用量（带看到的时刻），按 Scope、窗口长度排序
 	Credits           Credits   // 重置卡、账户余额；没存过时 CardsAt、BalanceAt 是零值
 	Plan              Plan      // 订阅套餐；没认出过时 Name 为空
-	// Credentials 是这个号的全部凭据槽位，按槽位名排序。
-	Credentials []CredentialBinding
+	// QuotaOAuth 表示这个号已经用 OAuth 授权了额度查询凭据（百炼、MiniMax 套餐查询用）。
+	QuotaOAuth bool
 }
 
 // AccountStatuses 读全部账号的状态，按加入的先后。
@@ -232,14 +232,11 @@ func AccountStatuses(ctx context.Context, st Store, now time.Time) ([]AccountSta
 	out := make([]AccountStatus, len(accts))
 	for i, a := range accts {
 		s := AccountStatus{Account: a, Usage: []Usage{}}
-		if cs, err := st.Credentials(ctx, a.ID); err == nil {
-			s.Credentials = cs
-			for _, c := range cs {
-				if c.Slot == a.InferenceSlot {
-					s.fromCredential(c.Credential)
-					break
-				}
-			}
+		if c, err := st.Credential(ctx, a.ID); err == nil {
+			s.fromCredential(c)
+		}
+		if _, ok, err := st.QuotaOAuth(ctx, a.ID); err == nil {
+			s.QuotaOAuth = ok
 		}
 		for _, c := range cools {
 			if c.Account != a.ID {
@@ -263,9 +260,6 @@ func AccountStatuses(ctx context.Context, st Store, now time.Time) ([]AccountSta
 			}
 		}
 		s.Plan = plans[a.ID]
-		if !s.Plan.SubscriptionUntil.IsZero() {
-			s.SubscriptionUntil = s.Plan.SubscriptionUntil
-		}
 		out[i] = s
 	}
 	return out, nil

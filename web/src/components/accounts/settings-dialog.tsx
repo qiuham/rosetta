@@ -17,10 +17,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { AccountForm } from "@/components/accounts/account-form"
 import { ChangeList, changedItems, fillOriginals, inheritedOf, pruneLayer, type JSONSchema, type Layer } from "@/components/options-form"
 import { changesOf, draftOf, type AccountDraft, type Change } from "@/components/accounts/draft"
-import { api, type Account, type AccountUpdate, type Credential, type CredentialAuthorizeStarted, type Problem } from "@/api/client"
+import { api, type Account, type AccountUpdate, type Problem, type QuotaOAuthStarted } from "@/api/client"
 import { converterOf, usePlatformDetail } from "@/components/accounts/platform"
-import { formatLabel, platformDoc, platformLabel } from "@/lib/vendor"
-import { inferenceIsOAuth, inferenceKind } from "@/components/accounts/model"
+import { formatLabel, platformDoc, platformLabel, presetDoc } from "@/lib/vendor"
 import { href } from "@/lib/router"
 import { useGuard, useLoad } from "@/hooks/use-load"
 import { credentialText, formatShort, formatTime } from "@/lib/format"
@@ -39,15 +38,16 @@ export function PlatformSettingsLink({ platform, className, onLeave }: { platfor
 }
 
 /**
- * 一个非推理 OAuth 凭据槽位的授权（例百炼阿里云回调方式、MiniMax 设备码方式）：
+ * Token Plan 的 OAuth 查询凭据授权（百炼阿里云用回调方式，MiniMax 用设备码方式）：
  * 开始授权 → 在浏览器里授权 → 粘贴回调 URL 或点“完成授权”轮询 → 保存；可解除授权。
- * 槽位的名字、用途、授权方式和是否已配置都由后端 credentials[] 给，网页不按平台或槽位名写分支。
  */
-function CredentialAuthorizeSection({ account: a, slot, onSaved }: { account: Account; slot: Credential; onSaved: () => void }) {
+function QuotaOAuthSection({ account: a, onSaved }: { account: Account; onSaved: () => void }) {
   const guard = useGuard()
-  const provider = slot.title
-  const purpose = slot.purpose || "查询订阅信息"
-  const [started, setStarted] = React.useState<CredentialAuthorizeStarted | null>(null)
+  const meta = presetDoc(a.platform, a.preset)?.quota_oauth
+  const title = meta?.title ?? "额度查询 OAuth"
+  const provider = title.replace(/ OAuth$/, "")
+  const purpose = meta?.purpose ?? "查询额度和套餐信息"
+  const [started, setStarted] = React.useState<QuotaOAuthStarted | null>(null)
   const [callback, setCallback] = React.useState("")
   const [hint, setHint] = React.useState("")
   const [busy, setBusy] = React.useState(false)
@@ -58,7 +58,7 @@ function CredentialAuthorizeSection({ account: a, slot, onSaved }: { account: Ac
     setHint("")
     try {
       setCallback("")
-      setStarted(await guard(() => api.credentialAuthorize(a.id, slot.slot)))
+      setStarted(await guard(() => api.quotaOAuthStart(a.id)))
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -72,7 +72,7 @@ function CredentialAuthorizeSection({ account: a, slot, onSaved }: { account: Ac
     setError("")
     setHint("")
     try {
-      const r = await guard(() => api.credentialFinish(a.id, slot.slot, device ? { state: started.state } : { callback: callback.trim() }))
+      const r = await guard(() => api.quotaOAuthFinish(a.id, device ? { state: started.state } : { callback: callback.trim() }))
       if (device && r.pending) {
         setHint(`还没在 ${provider} 页面确认授权，确认后再点“完成授权”`)
         return
@@ -91,7 +91,7 @@ function CredentialAuthorizeSection({ account: a, slot, onSaved }: { account: Ac
     setBusy(true)
     setError("")
     try {
-      await guard(() => api.credentialDelete(a.id, slot.slot))
+      await guard(() => api.quotaOAuthClear(a.id))
       toast.success("已解除授权")
       setStarted(null)
       setCallback("")
@@ -112,21 +112,18 @@ function CredentialAuthorizeSection({ account: a, slot, onSaved }: { account: Ac
       toast.error("复制失败")
     }
   }
-  const configured = slot.configured
   return (
-    <div className="rounded-md border p-3 text-sm" data-slot="credential-authorize" data-credential-slot={slot.slot}>
+    <div className="rounded-md border p-3 text-sm" data-slot="quota-oauth">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="font-medium">{provider} 授权</div>
-          <div className="text-xs text-muted-foreground">{configured ? `已授权，可${purpose}` : `${slot.missing || `需要授权${provider}`}，才能${purpose}`}</div>
+          <div className="font-medium">{title} 授权</div>
+          <div className="text-xs text-muted-foreground">{a.quota_oauth ? `已授权，可${purpose}` : `授权后才能${purpose}`}</div>
         </div>
         <div className="flex gap-2">
-          {slot.can_authorize ? (
-            <Button size="sm" variant={configured ? "outline" : "default"} disabled={busy} onClick={() => void start()}>
-              <LogInIcon data-icon="inline-start" />{configured ? "重新授权" : `授权${provider}`}
-            </Button>
-          ) : null}
-          {slot.can_remove ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void clear()}>解除授权</Button> : null}
+          <Button size="sm" variant={a.quota_oauth ? "outline" : "default"} disabled={busy} onClick={() => void start()}>
+            <LogInIcon data-icon="inline-start" />{a.quota_oauth ? "重新授权" : `授权${provider}`}
+          </Button>
+          {a.quota_oauth ? <Button size="sm" variant="ghost" disabled={busy} onClick={() => void clear()}>解除授权</Button> : null}
         </div>
       </div>
       {started ? (
@@ -149,7 +146,7 @@ function CredentialAuthorizeSection({ account: a, slot, onSaved }: { account: Ac
           ) : (
             <ol className="grid gap-2 text-xs">
               <li className="grid gap-2">
-                <span><b>1.</b> 打开授权页完成登录（跳到回调地址打不开是正常的）</span>
+                <span><b>1.</b> 打开授权页完成 {provider} 登录（跳到本地回调地址打不开是正常的）</span>
                 <div className="flex flex-wrap gap-2">
                   <Button size="xs" nativeButton={false} render={<a href={started.url} target="_blank" rel="noreferrer" />}>
                     <ExternalLinkIcon data-icon="inline-start" />打开链接
@@ -280,9 +277,7 @@ function SettingsTab({ account: a, onSaved, onLeave }: { account: Account; onSav
         <dt className="text-muted-foreground">认证方式</dt><dd><AuthTag auth={a.auth} /></dd>
         <dt className="text-muted-foreground">计费方式</dt><dd><BillingTag billing={a.billing} /></dd>
       </dl>
-      {a.credentials.filter((c) => c.can_remove || (!c.required && c.can_authorize)).map((c) => (
-        <CredentialAuthorizeSection key={c.slot} account={a} slot={c} onSaved={() => onSaved()} />
-      ))}
+      {presetDoc(a.platform, a.preset)?.quota_oauth ? <QuotaOAuthSection account={a} onSaved={() => onSaved()} /> : null}
       <AccountForm mode="edit" type={type} detail={detail} converter={converter} draft={draft} onDraft={(d) => { setDraft(d); setProblems([]) }}
         problems={problems} />
       {error ? <p className="text-sm break-words text-destructive">{error}</p> : null}
@@ -364,7 +359,7 @@ function CredentialTab({ account: a, onRelogin }: { account: Account; onRelogin:
     ["计费方式", <BillingTag key="billing" billing={a.billing} />],
     ["状态", credentialText(a.credential_state)],
     ["过期时间", a.expires_at ? formatShort(a.expires_at) : "永不过期"],
-    inferenceKind(a) === "apikey" ? ["密钥", a.key_hint || "—"] : ["邮箱", a.email || "—"],
+    a.auth === "apikey" ? ["密钥", a.key_hint || "—"] : ["邮箱", a.email || "—"],
     ["创建时间", formatTime(a.created_at)],
   ]
   return (
@@ -372,22 +367,7 @@ function CredentialTab({ account: a, onRelogin }: { account: Account; onRelogin:
       <dl className="grid grid-cols-[6rem_1fr] gap-x-3 gap-y-2 text-sm">
         {rows.map(([k, v]) => <React.Fragment key={k}><dt className="text-muted-foreground">{k}</dt><dd>{v}</dd></React.Fragment>)}
       </dl>
-      <div className="flex flex-col gap-2">
-        <div className="text-sm font-medium">凭据槽位</div>
-        {a.credentials.map((c) => (
-          <div key={c.slot} className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm">
-            <div>
-              <div className="font-medium">{c.title}</div>
-              <div className="text-xs text-muted-foreground">
-                {c.kind === "oauth" ? "OAuth" : "API Key"} · {c.ready ? "可用" : (c.missing || (c.configured ? "不可用" : "未配置"))}
-                {c.purpose ? ` · ${c.purpose}` : ""}
-              </div>
-            </div>
-            {c.expires_at ? <span className="text-xs text-muted-foreground">{formatShort(c.expires_at)} 过期</span> : null}
-          </div>
-        ))}
-      </div>
-      {inferenceIsOAuth(a) ? <Button variant="outline" className="self-start" onClick={onRelogin}><LogInIcon data-icon="inline-start" />重新授权</Button> : null}
+      {a.auth !== "apikey" ? <Button variant="outline" className="self-start" onClick={onRelogin}><LogInIcon data-icon="inline-start" />重新授权</Button> : null}
     </div>
   )
 }

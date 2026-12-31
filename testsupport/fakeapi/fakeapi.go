@@ -10,9 +10,8 @@
 //   - POST …/chat/completions：chat 格式的模型请求。没排回复时按请求的 stream 回 ChatStream 或 ChatCompletion，文字是“你好”。
 //   - GET …/v1/models：claude 格式的模型清单，按 limit、after_id 翻页（每页最多 PageSize 个）。
 //   - GET …/models：responses 格式的模型清单 {"object":"list","data":[…]}。
-//   - POST …/v1/oauth/token：Claude 的令牌刷新（JSON 请求体，grant_type=refresh_token）和网页登录换令牌
-//     （grant_type=authorization_code）。refresh token 只能用一次：换出新的一对令牌
-//     （test-oauth-access-<n>、test-oauth-refresh-<n>），旧的 refresh token 作废，再用回 400 invalid_grant。
+//   - POST …/v1/oauth/token：Claude 的令牌刷新（JSON 请求体，grant_type=refresh_token）。refresh token 只能用一次：
+//     换出新的一对令牌（test-oauth-access-<n>、test-oauth-refresh-<n>），旧的 refresh token 作废，再用回 400 invalid_grant。
 //     PushToken 能先排几个别的回复（例如 429 带 Retry-After）。
 //   - GET …/api/oauth/profile：Claude 订阅号的账号信息，Authorization: Bearer 是有效的 OAuth 令牌时回
 //     {"account":{"uuid": AccountUUID, …}}，不对回 401。刷新令牌的回复里也带 account.uuid（照 CPA 的 tokenResponse）。
@@ -208,7 +207,6 @@ func (s *Server) token(w http.ResponseWriter, body []byte) {
 	var req struct {
 		GrantType    string `json:"grant_type"`
 		RefreshToken string `json:"refresh_token"`
-		Code         string `json:"code"`
 		ClientID     string `json:"client_id"`
 	}
 	_ = json.Unmarshal(body, &req)
@@ -220,25 +218,21 @@ func (s *Server) token(w http.ResponseWriter, body []byte) {
 		write(w, rp)
 		return
 	}
-	code := req.GrantType == "authorization_code" && req.ClientID != "" && req.Code != ""
-	if !code && (req.GrantType != "refresh_token" || req.ClientID == "" || !s.refresh[req.RefreshToken]) {
+	if req.GrantType != "refresh_token" || req.ClientID == "" || !s.refresh[req.RefreshToken] {
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = io.WriteString(w, `{"error":"invalid_grant","error_description":"Refresh token not found or invalid"}`)
 		return
 	}
-	if !code {
-		delete(s.refresh, req.RefreshToken)
-	}
+	delete(s.refresh, req.RefreshToken)
 	s.issued++
 	n := strconv.Itoa(s.issued)
 	access, refresh := "test-oauth-access-"+n, "test-oauth-refresh-"+n
 	s.access[access], s.refresh[refresh] = true, true
 	s.mu.Unlock()
 	writeJSON(w, map[string]any{"token_type": "Bearer", "access_token": access, "refresh_token": refresh, "expires_in": 28800,
-		"scope": "user:inference user:profile", "account": map[string]string{"uuid": AccountUUID, "email_address": "test@example.com"},
-		"organization": map[string]string{"uuid": "00000000-0000-4000-8000-0000000000b1", "name": "Test Org"}})
+		"scope": "user:inference user:profile", "account": map[string]string{"uuid": AccountUUID, "email_address": "test@example.com"}})
 }
 
 // AccountUUID 是假上游里 OAuth 号的账号编号（假值）。

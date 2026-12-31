@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"rosetta/store"
@@ -23,21 +22,10 @@ type cardRow struct {
 func (d *DB) SaveCredits(ctx context.Context, cs []store.Credits) error {
 	return d.inTx(ctx, func(tx *sql.Tx) error {
 		for _, c := range cs {
-			var inference string
-			err := tx.QueryRowContext(ctx, `SELECT inference_slot FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)`, c.Account, c.Gen, c.Gen).Scan(&inference)
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if c.SourceSlot != "" && c.SourceSlot != inference {
-				return fmt.Errorf("credits 来源槽位 %q 和账号 %s 的推理槽位 %q 不一致", c.SourceSlot, c.Account, inference)
-			}
 			// 有这个号（世代也对）时总影响一行：没有这一行就加，有就原样
-			err = mustAffect(tx.ExecContext(ctx, `INSERT INTO credits (account, source_slot, cards, cards_at, balance, currency, balance_at)
-	SELECT id, ?, '[]', 0, NULL, '', 0 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)
-	ON CONFLICT (account) DO UPDATE SET account = excluded.account`, inference, c.Account, c.Gen, c.Gen))
+			err := mustAffect(tx.ExecContext(ctx, `INSERT INTO credits (account, cards, cards_at, balance, currency, balance_at)
+	SELECT id, '[]', 0, NULL, '', 0 FROM accounts WHERE id = ? AND (? = 0 OR generation = ?)
+	ON CONFLICT (account) DO UPDATE SET account = excluded.account`, c.Account, c.Gen, c.Gen))
 			if errors.Is(err, store.ErrNotFound) {
 				continue
 			}
@@ -79,7 +67,7 @@ func (d *DB) SaveCredits(ctx context.Context, cs []store.Credits) error {
 
 // Credits 见 store.Store。
 func (d *DB) Credits(ctx context.Context) ([]store.Credits, error) {
-	rows, err := d.db.QueryContext(ctx, `SELECT account, source_slot, cards, cards_at, balance, currency, balance_at FROM credits ORDER BY account`)
+	rows, err := d.db.QueryContext(ctx, `SELECT account, cards, cards_at, balance, currency, balance_at FROM credits ORDER BY account`)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +78,7 @@ func (d *DB) Credits(ctx context.Context) ([]store.Credits, error) {
 		var cards string
 		var cardsAt, balanceAt int64
 		var bal sql.NullFloat64
-		if err := rows.Scan(&c.Account, &c.SourceSlot, &cards, &cardsAt, &bal, &c.Currency, &balanceAt); err != nil {
+		if err := rows.Scan(&c.Account, &cards, &cardsAt, &bal, &c.Currency, &balanceAt); err != nil {
 			return nil, err
 		}
 		var rs []cardRow

@@ -546,7 +546,7 @@ func TestImportAndDeleteAccount(t *testing.T) {
 	if code, b := e.do(http.MethodPost, "/api/accounts", e.admin, good); code != http.StatusCreated {
 		t.Fatalf("导入：%d %s", code, b)
 	}
-	if c, err := e.st.Credential(context.Background(), "cx03", "oauth"); err != nil || c.RefreshToken != "test-refresh-x" {
+	if c, err := e.st.Credential(context.Background(), "cx03"); err != nil || c.RefreshToken != "test-refresh-x" {
 		t.Fatalf("凭据没进数据库：%v", err)
 	}
 	if as, _ := e.st.Accounts(context.Background()); as[2].Note != "张三的号" || as[2].Platform != "openai" {

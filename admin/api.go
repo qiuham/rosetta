@@ -20,19 +20,18 @@ import (
 
 // accountItem 是 GET /api/accounts 的一项：号的完整配置（号自己写的值）和状态。不含令牌。
 type accountItem struct {
-	ID            string            `json:"id"`             // 号的名字
-	Platform      string            `json:"platform"`       // 平台名，例 openai
-	Preset        string            `json:"preset"`         // 产品/接入入口预设（可空）
-	InferenceSlot string            `json:"inference_slot"` // 推理凭据槽位
-	Auth          account.Auth      `json:"auth"`           // 认证方式：oauth、apikey
-	Billing       account.Billing   `json:"billing"`        // 计费方式：subscription、metered
-	Note          string            `json:"note"`           // 备注
-	Proxy         string            `json:"proxy"`          // 代理；空表示不走代理
-	BaseURL       string            `json:"base_url"`       // 号自己写的地址；空表示用平台设置的或平台的默认地址
-	Format        string            `json:"format"`         // 几种格式的平台（例 deepseek）的号的格式；别的平台为空
-	Options       string            `json:"options"`        // 号的设置（第 3 层，YAML 或 JSON 文本）
-	Headers       map[string]string `json:"headers"`        // 号的请求头；值为空串表示不发
-	Enabled       bool              `json:"enabled"`
+	ID       string            `json:"id"`       // 号的名字
+	Platform string            `json:"platform"` // 平台名，例 openai
+	Preset   string            `json:"preset"`   // 产品/接入入口预设（可空）
+	Auth     account.Auth      `json:"auth"`     // 认证方式：oauth、apikey
+	Billing  account.Billing   `json:"billing"`  // 计费方式：subscription、metered
+	Note     string            `json:"note"`     // 备注
+	Proxy    string            `json:"proxy"`    // 代理；空表示不走代理
+	BaseURL  string            `json:"base_url"` // 号自己写的地址；空表示用平台设置的或平台的默认地址
+	Format   string            `json:"format"`   // 几种格式的平台（例 deepseek）的号的格式；别的平台为空
+	Options  string            `json:"options"`  // 号的设置（第 3 层，YAML 或 JSON 文本）
+	Headers  map[string]string `json:"headers"`  // 号的请求头；值为空串表示不发
+	Enabled  bool              `json:"enabled"`
 	// Paused 是人工暂停的号（store.Account.Paused）：enabled 为假，不接请求，令牌刷新、查额度、拉清单照做。
 	Paused         bool `json:"paused"`
 	DisableCooling bool `json:"disable_cooling"`
@@ -59,12 +58,12 @@ type accountItem struct {
 	// Plan 是订阅套餐的显示名（平台认出的，例 Max 20x、Pro 5x、Ultra）；没认出过是空串。PlanAt 是哪个时刻看到的。
 	Plan   string  `json:"plan"`
 	PlanAt *string `json:"plan_at"`
-	// Credentials 是这个号按预设槽位声明的全部凭据和运行时状态（不含令牌）。
-	Credentials []CredentialDoc `json:"credentials"`
 	// UsageCapability 是这个号能查什么：quota、balance、unsupported；UsageHint 是提示（如需要授权 OAuth）。
 	UsageCapability string `json:"usage_capability"`
 	UsageHint       string `json:"usage_hint,omitempty"`
-	Models          int    `json:"models"` // 模型清单里几个模型；没同步过是 0
+	// QuotaOAuth 表示已经用 OAuth 授权了额度查询凭据（百炼查额度、MiniMax 查套餐用）。
+	QuotaOAuth bool `json:"quota_oauth"`
+	Models     int  `json:"models"` // 模型清单里几个模型；没同步过是 0
 	// MaxConcurrency 是这个号同时最多几个请求：号自己写了用号的，否则是配置的 limits.max_concurrency；0 表示不限。
 	MaxConcurrency int `json:"max_concurrency"`
 	// DisabledReason 是上游停用这个号的原因（例“disable: TOS_VIOLATION”）；启用着、暂停着时为空。
@@ -119,22 +118,17 @@ func (a *Admin) accounts(w http.ResponseWriter, r *http.Request) {
 	}
 	b := accountsBody{Accounts: []accountItem{}}
 	for _, s := range accts {
-		planAt := stamp(s.Plan.SeenAt)
-		if s.Plan.Name == "" {
-			planAt = nil
-		}
-		it := accountItem{ID: s.ID, Platform: s.Platform, Preset: s.Preset, InferenceSlot: s.InferenceSlot, Auth: s.Auth, Billing: s.Billing, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
+		it := accountItem{ID: s.ID, Platform: s.Platform, Preset: s.Preset, Auth: s.Auth, Billing: s.Billing, Note: s.Note, Proxy: s.Proxy, BaseURL: s.BaseURL,
 			Format: s.Format, Options: s.Options, Headers: s.Headers, Enabled: s.Enabled, CreatedAt: stamp(s.CreatedAt),
 			CredentialState: s.CredState, Email: s.Email, KeyHint: s.KeyHint, ExpiresAt: stamp(s.ExpiresAt), Usage: []usageItem{}, Models: models[s.ID].Count,
 			MaxConcurrency: s.MaxConcurrency, Paused: s.Paused(), DisableCooling: s.DisableCooling, DisabledReason: s.DisabledReason, ModelsFetchedAt: stampText(models[s.ID].FetchedAt),
 			ModelsError: models[s.ID].Error, Overrides: overrides(s, cfg, types), Credits: creditsOf(s.Credits, a.d.Now()), SubscriptionUntil: stamp(s.SubscriptionUntil),
-			Plan: s.Plan.Name, PlanAt: planAt, Credentials: []CredentialDoc{}}
-		if a.d.DescribeAccount != nil {
-			view := a.d.DescribeAccount(s.Business(), s.Credentials)
-			if view.Credentials != nil {
-				it.Credentials = view.Credentials
-			}
-			it.UsageCapability, it.UsageHint = view.UsageCapability, view.UsageHint
+			Plan: s.Plan.Name, PlanAt: stamp(s.Plan.SeenAt), QuotaOAuth: s.QuotaOAuth}
+		if s.Plan.Name == "" {
+			it.PlanAt = nil
+		}
+		if a.d.UsageCapability != nil {
+			it.UsageCapability, it.UsageHint = a.d.UsageCapability(s.Business(), s.QuotaOAuth)
 		}
 		if it.Paused {
 			it.DisabledReason = ""

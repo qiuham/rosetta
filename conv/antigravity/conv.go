@@ -147,14 +147,13 @@ type Converter struct{}
 const PlatformName = "google"
 
 // Platform 是平台的登记（约定见 rosetta/sdk/llm/reg）。颜色照 sub2api（frontend/src/components/admin/channel/types.ts 的 purple）。
-var Platform = reg.Platform{Name: PlatformName, Title: "Google", Client: "antigravity_cli", UsageScope: "Gemini Models", StartMap: startMap, Order: -10,
+var Platform = reg.Platform{Name: PlatformName, Title: "Google", Client: "antigravity_cli", StartMap: startMap, Order: -10, UsageScope: "Gemini Models",
 	Icon: icon.Antigravity, Color: "#a855f7",
 	Presets: []reg.Preset{
 		{ID: "antigravity", Title: "Antigravity", Description: "Google Antigravity 订阅号（OAuth）",
-			Modes:    []reg.PresetMode{{Auth: reg.OAuth, Billing: llm.BillingSubscription}},
-			BaseURLs: map[string]string{"antigravity": "https://daily-cloudcode-pa.googleapis.com"},
-			Slots: []reg.CredentialSlot{reg.OAuthSlot([]int{llm.MinutesFiveHour, llm.MinutesWeek},
-				reg.CapInference, reg.CapModels, reg.CapQuota, reg.CapPlan)}},
+			Modes:          []reg.PresetMode{{Auth: reg.OAuth, Billing: llm.BillingSubscription}},
+			BaseURLs:       map[string]string{"antigravity": "https://daily-cloudcode-pa.googleapis.com"},
+			DefaultWindows: []int{llm.MinutesFiveHour, llm.MinutesWeek}},
 	},
 }
 

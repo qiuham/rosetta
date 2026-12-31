@@ -29,9 +29,9 @@ import (
 // 刷新租约见 store.Store.AcquireRefreshLease。
 type Store interface {
 	cred.Store
-	AcquireRefreshLease(ctx context.Context, account, slot, holder string, now, until time.Time) (bool, error)
-	ReleaseRefreshLease(ctx context.Context, account, slot, holder string) error
-	SaveRefreshResult(ctx context.Context, account, slot string, r store.RefreshResult) error
+	AcquireRefreshLease(ctx context.Context, account, holder string, now, until time.Time) (bool, error)
+	ReleaseRefreshLease(ctx context.Context, account, holder string) error
+	SaveRefreshResult(ctx context.Context, account string, r store.RefreshResult) error
 	SavePlans(ctx context.Context, ps []store.Plan) error // 刷新后认出的订阅套餐（TokenRules.Plan）
 }
 
@@ -78,15 +78,10 @@ type Tokens struct {
 	holder string // 刷新租约的持有者名，见 holderID
 
 	mu      sync.Mutex
-	flights map[tokenKey]*flight // 按（账号、槽位）：正在进行的刷新
-	blocked map[tokenKey]block   // 按（账号、槽位）：刷新失败后在内存里拦住，见 block
-	waits   map[tokenKey]wait    // 按（账号、槽位）：稍后再刷，见 WaitError
+	flights map[string]*flight // 按账号名：正在进行的刷新
+	blocked map[string]block   // 按账号名：刷新失败后在内存里拦住，见 block
+	waits   map[string]wait    // 按账号名：稍后再刷，见 WaitError
 }
-
-// tokenKey 是内存状态的键：同一账号不同槽位的刷新互不串扰。
-type tokenKey struct{ account, slot string }
-
-func keyOf(acct cred.Account) tokenKey { return tokenKey{account: acct.ID, slot: acct.Slot} }
 
 // wait 是稍后再刷（WaitError）：到 until 以前这个 refresh token 不再发刷新请求。
 type wait struct {
@@ -103,7 +98,7 @@ func New(opt Options) *Tokens {
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
-	return &Tokens{opt: opt, holder: holderID(), flights: map[tokenKey]*flight{}, blocked: map[tokenKey]block{}, waits: map[tokenKey]wait{}}
+	return &Tokens{opt: opt, holder: holderID(), flights: map[string]*flight{}, blocked: map[string]block{}, waits: map[string]wait{}}
 }
 
 // flight 是一次正在进行的刷新。同一个账号同时只有一个（自己写的 singleflight）。
@@ -147,7 +142,7 @@ func (t *Tokens) Token(ctx context.Context, acct cred.Account, client *http.Clie
 
 // Usable 读凭据并检查状态和内存拦截，不发请求。执行器的 Check 用它。
 func (t *Tokens) Usable(ctx context.Context, acct cred.Account) (cred.Stored, error) {
-	c, err := t.opt.Creds.Credential(ctx, acct.ID, acct.Slot)
+	c, err := t.opt.Creds.Credential(ctx, acct.ID)
 	if err != nil {
 		return cred.Stored{}, &cred.AuthError{Account: acct.ID, Reason: cred.AuthMissing, Err: err}
 	}
@@ -158,7 +153,7 @@ func (t *Tokens) Usable(ctx context.Context, acct cred.Account) (cred.Stored, er
 	default:
 		return cred.Stored{}, &cred.AuthError{Account: acct.ID, Reason: cred.AuthNeedsHuman, Err: errState(c.State)}
 	}
-	if b, ok := t.blockedFor(keyOf(acct), c.RefreshToken); ok {
+	if b, ok := t.blockedFor(acct.ID, c.RefreshToken); ok {
 		return cred.Stored{}, &cred.AuthError{Account: acct.ID, Reason: b.reason, Err: b.err}
 	}
 	return c, nil
@@ -181,10 +176,10 @@ func (t *Tokens) expiring(acct cred.Account, c cred.Stored) bool {
 	return !exp.IsZero() && exp.Sub(t.opt.Now()) < t.opt.Skew(acct)
 }
 
-func (t *Tokens) blockedFor(key tokenKey, rt string) (block, bool) {
+func (t *Tokens) blockedFor(id, rt string) (block, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	b, ok := t.blocked[key]
+	b, ok := t.blocked[id]
 	if !ok || b.rt != sha256.Sum256([]byte(rt)) {
 		return block{}, false
 	}
@@ -197,13 +192,12 @@ func (t *Tokens) blockedFor(key tokenKey, rt string) (block, bool) {
 // 强制刷新碰上正在进行的非强制刷新时，先等它结束，再发起自己的：
 // 非强制刷新看令牌不快过期就不发请求，强制刷新（上游回了 401）不能跟着跳过。
 func (t *Tokens) refresh(ctx context.Context, acct cred.Account, client *http.Client, force bool, stale *[32]byte) error {
-	key := keyOf(acct)
 	for {
 		t.mu.Lock()
-		f, ok := t.flights[key]
+		f, ok := t.flights[acct.ID]
 		if !ok {
 			f = &flight{client: client, force: force, stale: stale, done: make(chan struct{})}
-			t.flights[key] = f
+			t.flights[acct.ID] = f
 			go t.fly(context.WithoutCancel(ctx), acct, f)
 		}
 		t.mu.Unlock()
@@ -223,7 +217,7 @@ func (t *Tokens) fly(ctx context.Context, acct cred.Account, f *flight) {
 	defer cancel()
 	f.err = t.refreshNow(ctx, acct, f.client, f.force, f.stale)
 	t.mu.Lock()
-	delete(t.flights, keyOf(acct))
+	delete(t.flights, acct.ID)
 	t.mu.Unlock()
 	close(f.done)
 }
@@ -246,7 +240,7 @@ func (t *Tokens) refreshNow(ctx context.Context, acct cred.Account, client *http
 	defer func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		_ = t.opt.Creds.ReleaseRefreshLease(rctx, acct.ID, acct.Slot, t.holder) // 放不掉也没关系：到期自动失效
+		_ = t.opt.Creds.ReleaseRefreshLease(rctx, acct.ID, t.holder) // 放不掉也没关系：到期自动失效
 	}()
 	next, reason, err := t.opt.Exchange(ctx, client, acct, c)
 	if errors.Is(err, cred.ErrReusable) {
@@ -258,11 +252,11 @@ func (t *Tokens) refreshNow(ctx context.Context, acct cred.Account, client *http
 		return t.failed(ctx, acct, c, reason, err)
 	}
 	t.mu.Lock()
-	delete(t.waits, keyOf(acct))
+	delete(t.waits, acct.ID)
 	t.mu.Unlock()
 	next.State = cred.StateOK
 	next.Version = c.Version
-	if err := t.opt.Creds.SaveTokens(ctx, acct.ID, acct.Slot, next); err != nil {
+	if err := t.opt.Creds.SaveTokens(ctx, acct.ID, next); err != nil {
 		if errors.Is(err, cred.ErrConflict) {
 			return nil // 租约过期后别人写了更新的：用库里的
 		}
@@ -280,7 +274,7 @@ func (t *Tokens) notePlan(ctx context.Context, client *http.Client, acct cred.Ac
 		return
 	}
 	if name := t.opt.Plan(ctx, client, acct, c); name != "" {
-		_ = t.opt.Creds.SavePlans(ctx, []store.Plan{{Account: acct.ID, SourceSlot: acct.Slot, Name: name, SeenAt: t.opt.Now()}})
+		_ = t.opt.Creds.SavePlans(ctx, []store.Plan{{Account: acct.ID, Name: name, SeenAt: t.opt.Now()}})
 	}
 }
 
@@ -300,7 +294,7 @@ var errNotSaved = errors.New("新令牌没存住")
 func (t *Tokens) record(ctx context.Context, acct cred.Account, why string) {
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cancel()
-	_ = t.opt.Creds.SaveRefreshResult(rctx, acct.ID, acct.Slot, store.RefreshResult{At: t.opt.Now(), Error: why})
+	_ = t.opt.Creds.SaveRefreshResult(rctx, acct.ID, store.RefreshResult{At: t.opt.Now(), Error: why})
 }
 
 // Next 是号 acct 下次刷新令牌的时刻（不发请求）：过期前 Skew；稍后再刷约好的时刻更晚时用它。
@@ -317,7 +311,7 @@ func (t *Tokens) Next(ctx context.Context, acct cred.Account) (time.Time, bool) 
 	}
 	next := exp.Add(-t.opt.Skew(acct))
 	t.mu.Lock()
-	w, ok := t.waits[keyOf(acct)]
+	w, ok := t.waits[acct.ID]
 	t.mu.Unlock()
 	if ok && w.rt == sha256.Sum256([]byte(c.RefreshToken)) && w.until.After(next) {
 		next = w.until
@@ -398,7 +392,7 @@ func (t *Tokens) later(acct cred.Account, c cred.Stored, rt [32]byte, err error)
 		we = &cred.WaitError{Until: until, Err: err}
 	}
 	t.mu.Lock()
-	t.waits[keyOf(acct)] = wait{rt: rt, until: we.Until, err: we}
+	t.waits[acct.ID] = wait{rt: rt, until: we.Until, err: we}
 	t.mu.Unlock()
 	return we
 }
@@ -412,7 +406,7 @@ func (t *Tokens) skip(acct cred.Account, c cred.Stored, rt [32]byte, force bool,
 		return true, nil // 凭据里已经是新的了
 	}
 	t.mu.Lock()
-	w, waiting := t.waits[keyOf(acct)]
+	w, waiting := t.waits[acct.ID]
 	t.mu.Unlock()
 	if waiting && w.rt == rt && t.opt.Now().Before(w.until) {
 		return true, w.err
@@ -426,7 +420,7 @@ func (t *Tokens) skip(acct cred.Account, c cred.Stored, rt [32]byte, force bool,
 func (t *Tokens) lease(ctx context.Context, acct cred.Account, version int64) (changed bool, err error) {
 	for {
 		now := t.opt.Now()
-		got, err := t.opt.Creds.AcquireRefreshLease(ctx, acct.ID, acct.Slot, t.holder, now, now.Add(leaseTTL))
+		got, err := t.opt.Creds.AcquireRefreshLease(ctx, acct.ID, t.holder, now, now.Add(leaseTTL))
 		if err != nil {
 			return false, fmt.Errorf("%w（刷新租约没抢成）：%w", cred.ErrReusable, err)
 		}
@@ -437,7 +431,7 @@ func (t *Tokens) lease(ctx context.Context, acct cred.Account, version int64) (c
 			}
 		} else {
 			if got {
-				_ = t.opt.Creds.ReleaseRefreshLease(context.WithoutCancel(ctx), acct.ID, acct.Slot, t.holder)
+				_ = t.opt.Creds.ReleaseRefreshLease(context.WithoutCancel(ctx), acct.ID, t.holder)
 			}
 			return true, err
 		}
@@ -459,7 +453,7 @@ func (t *Tokens) fail(ctx context.Context, acct cred.Account, c cred.Stored, rea
 		reason = cred.AuthNeedsHuman
 	}
 	c.State = state
-	serr := t.opt.Creds.SaveTokens(ctx, acct.ID, acct.Slot, c)
+	serr := t.opt.Creds.SaveTokens(ctx, acct.ID, c)
 	if errors.Is(serr, cred.ErrConflict) {
 		return nil
 	}
@@ -467,7 +461,7 @@ func (t *Tokens) fail(ctx context.Context, acct cred.Account, c cred.Stored, rea
 		err = errors.Join(err, fmt.Errorf("state 也没写进数据库：%w", serr))
 	}
 	t.mu.Lock()
-	t.blocked[keyOf(acct)] = block{rt: sha256.Sum256([]byte(c.RefreshToken)), reason: reason, err: err}
+	t.blocked[acct.ID] = block{rt: sha256.Sum256([]byte(c.RefreshToken)), reason: reason, err: err}
 	t.mu.Unlock()
 	return &cred.AuthError{Account: acct.ID, Reason: reason, Err: err}
 }

@@ -59,7 +59,7 @@ func (e *env) add(t *testing.T, id string, exp time.Time, project string) cred.A
 	if err := e.st.AddAccount(context.Background(), store.Account{ID: id, Platform: "ag", Auth: cred.AuthOAuth, Enabled: true}, c); err != nil {
 		t.Fatal(err)
 	}
-	return cred.Account{ID: id, Auth: cred.AuthOAuth, Slot: "oauth"}
+	return cred.Account{ID: id, Auth: cred.AuthOAuth}
 }
 
 // build 取凭据：凭据槽的 Authorization 和随凭据来的项目编号。
@@ -70,7 +70,7 @@ func (e *env) build(t *testing.T, a cred.Account) (core.Credential, error) {
 
 func (e *env) cred(t *testing.T, id string) store.Credential {
 	t.Helper()
-	c, err := e.st.Credential(context.Background(), id, "oauth")
+	c, err := e.st.Credential(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}

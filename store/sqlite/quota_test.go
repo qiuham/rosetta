@@ -11,161 +11,197 @@ import (
 	"rosetta/store"
 )
 
-// 多槽位凭据、额度/套餐/订阅到期的来源归属、换预设清理、改名保留。
-func TestCredentialSlotsQuotaAndProvenance(t *testing.T) {
+// ReplaceQuota 三态与账号清理；额度查询 OAuth 独立表读写、CAS、清理。
+func TestBillingPresetUsageAndQuotaOAuth(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(ctx, filepath.Join(t.TempDir(), "r.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = st.Close() }()
-	a := store.Account{ID: "bl01", Platform: "aliyun", Preset: "bailian_token_plan", Auth: account.AuthAPIKey,
+	a := store.Account{ID: "gl01", Platform: "aliyun", Preset: "bailian_token_plan", Auth: account.AuthAPIKey,
 		Billing: account.BillingSubscription, Enabled: true}
-	if err := st.AddAccount(ctx, a, store.Credential{AccessToken: "sk-sp-1", State: store.StateOK}); err != nil {
+	if err := st.AddAccount(ctx, a, store.Credential{AccessToken: "k1", State: store.StateOK}); err != nil {
 		t.Fatal(err)
 	}
 	as, err := st.Accounts(ctx)
 	if err != nil || len(as) != 1 || as[0].Preset != a.Preset || as[0].Billing != account.BillingSubscription {
 		t.Fatalf("账号读回：%+v %v", as, err)
 	}
-	if err := st.SaveSlotCredential(ctx, "bl01", "aliyun_oauth", "oauth", store.Credential{AccessToken: "at1", RefreshToken: "rt1",
-		ExpiresAt: time.Unix(2000000000, 0), State: store.StateOK}); err != nil {
+	gen := as[0].Gen
+	if _, ok, err := st.QuotaOAuth(ctx, "gl01"); err != nil || ok {
+		t.Fatalf("初始没有额度查询 OAuth：%v %v", ok, err)
+	}
+	if err := st.SaveQuotaOAuth(ctx, "gl01", store.QuotaOAuth{RefreshToken: "rt1", AccessToken: "at1", ExpiresAt: time.Unix(2000000000, 0)}, true); err != nil {
 		t.Fatal(err)
 	}
-	got, err := st.CredentialSlot(ctx, "bl01", "aliyun_oauth")
-	if err != nil || got.Kind != "oauth" || got.RefreshToken != "rt1" || got.AccessToken != "at1" || got.ExpiresAt.Unix() != 2000000000 {
-		t.Fatalf("OAuth 槽位读回：%+v %v", got, err)
+	got, ok, err := st.QuotaOAuth(ctx, "gl01")
+	if err != nil || !ok || got.RefreshToken != "rt1" || got.AccessToken != "at1" || got.ExpiresAt.Unix() != 2000000000 {
+		t.Fatalf("额度查询 OAuth 读回：%+v %v %v", got, ok, err)
 	}
-	if err := st.SaveSlotCredential(ctx, "bl01", "aliyun_oauth", "oauth", store.Credential{AccessToken: "at2", RefreshToken: "rt2",
-		ExpiresAt: time.Unix(2000000100, 0), State: store.StateOK}); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := st.CredentialSlot(ctx, "bl01", "aliyun_oauth"); got.RefreshToken != "rt2" || got.AccessToken != "at2" {
-		t.Fatalf("重写槽位：%+v", got)
-	}
-	// 刷新写回要带上原 refresh token 比较（别复活已解除/重新授权的）。
-	if ok, err := st.ReplaceSlotCredential(ctx, "bl01", "aliyun_oauth", "old-rt", "rt3", "at3", time.Unix(2000000200, 0)); err != nil || ok {
+	if ok, err := st.ReplaceQuotaOAuth(ctx, "gl01", "old-rt", store.QuotaOAuth{RefreshToken: "rt3", AccessToken: "at3", ExpiresAt: time.Unix(2000000200, 0)}); err != nil || ok {
 		t.Fatalf("旧 refresh token 对不上不该写：%v %v", ok, err)
 	}
-	if got, _ := st.CredentialSlot(ctx, "bl01", "aliyun_oauth"); got.RefreshToken != "rt2" {
-		t.Fatalf("不该改：%+v", got)
-	}
-	if ok, err := st.ReplaceSlotCredential(ctx, "bl01", "aliyun_oauth", "rt2", "rt3", "at3", time.Unix(2000000200, 0)); err != nil || !ok {
+	if ok, err := st.ReplaceQuotaOAuth(ctx, "gl01", "rt1", store.QuotaOAuth{RefreshToken: "rt2", AccessToken: "at2", ExpiresAt: time.Unix(2000000200, 0)}); err != nil || !ok {
 		t.Fatalf("对得上要写：%v %v", ok, err)
 	}
-	if got, _ := st.CredentialSlot(ctx, "bl01", "aliyun_oauth"); got.RefreshToken != "rt3" || got.AccessToken != "at3" {
+	if got, _, _ := st.QuotaOAuth(ctx, "gl01"); got.RefreshToken != "rt2" || got.AccessToken != "at2" {
 		t.Fatalf("刷新写回：%+v", got)
 	}
-	main, err := st.Credential(ctx, "bl01", "api_key")
-	if err != nil || main.AccessToken != "sk-sp-1" || main.RefreshToken != "" {
-		t.Fatalf("主凭据不该被槽位写坏：%+v %v", main, err)
+	// 刷新回复没带新 refresh token 时保留旧值，只换 access token。
+	if ok, err := st.ReplaceQuotaOAuth(ctx, "gl01", "rt2", store.QuotaOAuth{AccessToken: "at3", ExpiresAt: time.Unix(2000000300, 0)}); err != nil || !ok {
+		t.Fatalf("空 refresh token 也要能写回：%v %v", ok, err)
 	}
-	now := time.Now().Truncate(time.Millisecond)
-	us := []store.Usage{
-		{Gen: as[0].Gen, Account: "bl01", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10, ResetAt: now}, SeenAt: now},
-		{Gen: as[0].Gen, Account: "bl01", UsageWindow: store.UsageWindow{Minutes: 10080, UsedPercent: 20}, SeenAt: now},
+	if got, _, _ := st.QuotaOAuth(ctx, "gl01"); got.RefreshToken != "rt2" || got.AccessToken != "at3" {
+		t.Fatalf("保留旧 refresh token：%+v", got)
 	}
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "bl01", Gen: as[0].Gen, SourceSlot: "aliyun_oauth", Usage: us, SeenAt: now}); err != nil {
+	if ok, err := st.AcquireQuotaOAuthLease(ctx, "gl01", "h1", time.Unix(100, 0), time.Unix(200, 0)); err != nil || !ok {
+		t.Fatalf("抢租约：%v %v", ok, err)
+	}
+	if ok, err := st.AcquireQuotaOAuthLease(ctx, "gl01", "h2", time.Unix(150, 0), time.Unix(250, 0)); err != nil || ok {
+		t.Fatalf("别人持有不该抢到：%v %v", ok, err)
+	}
+	if err := st.ReleaseQuotaOAuthLease(ctx, "gl01", "h1"); err != nil {
 		t.Fatal(err)
 	}
-	// 第二次换掉周窗口：同来源旧行不能残留。
-	us2 := []store.Usage{{Gen: as[0].Gen, Account: "bl01", UsageWindow: store.UsageWindow{Minutes: 43200, UsedPercent: 30}, SeenAt: now}}
-	until := time.Unix(1800000000, 0)
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "bl01", Gen: as[0].Gen, SourceSlot: "aliyun_oauth", Usage: us2,
-		PlanSourceSlot: "aliyun_oauth", PlanKnown: true, Plan: "Pro", UntilKnown: true, SubscriptionUntil: until, SeenAt: now}); err != nil {
+	if ok, err := st.AcquireQuotaOAuthLease(ctx, "gl01", "h2", time.Unix(150, 0), time.Unix(250, 0)); err != nil || !ok {
+		t.Fatalf("释放后可抢：%v %v", ok, err)
+	}
+
+	now := time.Now().Truncate(time.Millisecond)
+	us := []store.Usage{
+		{Gen: gen, Account: "gl01", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 10, ResetAt: now}, SeenAt: now},
+		{Gen: gen, Account: "gl01", UsageWindow: store.UsageWindow{Minutes: 10080, UsedPercent: 20}, SeenAt: now},
+	}
+	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "gl01", Gen: gen, Usage: us,
+		UsageFromQuotaOAuth: true, PlanFromQuotaOAuth: true, PlanKnown: true, Plan: "Pro", UntilKnown: true,
+		SubscriptionUntil: time.Unix(1800000000, 0), SeenAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	us2 := []store.Usage{{Gen: gen, Account: "gl01", UsageWindow: store.UsageWindow{Minutes: 43200, UsedPercent: 30}, SeenAt: now.Add(time.Minute)}}
+	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "gl01", Gen: gen, Usage: us2,
+		UsageFromQuotaOAuth: true, PlanFromQuotaOAuth: true, PlanKnown: true, Plan: "Pro Plus", UntilKnown: true,
+		SubscriptionUntil: time.Unix(1800000100, 0), SeenAt: now.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	all, err := st.Usage(ctx)
-	if err != nil || len(all) != 1 || all[0].Minutes != 43200 || all[0].UsedPercent != 30 || all[0].SourceSlot != "aliyun_oauth" {
-		t.Fatalf("按来源原子替换：%+v %v", all, err)
+	if err != nil || len(all) != 1 || all[0].Minutes != 43200 || all[0].UsedPercent != 30 {
+		t.Fatalf("原子替换：%+v %v", all, err)
 	}
-	ps, err := st.Plans(ctx)
-	if err != nil || len(ps) != 1 || ps[0].Name != "Pro" || ps[0].SourceSlot != "aliyun_oauth" || !ps[0].SubscriptionUntil.Equal(until) {
-		t.Fatalf("套餐快照：%+v %v", ps, err)
+	c, _ := st.Credential(ctx, "gl01")
+	ps, _ := st.Plans(ctx)
+	if !c.SubscriptionUntil.Equal(time.Unix(1800000100, 0)) || len(ps) != 1 || ps[0].Name != "Pro Plus" || !ps[0].SubscriptionUntil.Equal(time.Unix(1800000100, 0)) {
+		t.Fatalf("套餐/到期写回：%+v %+v", c, ps)
 	}
-	// 主凭据读出的订阅到期只认 primary 来源，不拿附属槽位的。
-	if main, _ := st.Credential(ctx, "bl01", "api_key"); !main.SubscriptionUntil.IsZero() {
-		t.Fatalf("主凭据不该带附属槽位的到期：%+v", main)
-	}
-	// 三态：PlanKnown 明确为空清套餐名；UntilKnown 为假保留旧到期。
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "bl01", Gen: as[0].Gen, SourceSlot: "aliyun_oauth", Usage: us2,
-		PlanSourceSlot: "aliyun_oauth", PlanKnown: true, Plan: "", UntilKnown: false, SeenAt: now.Add(time.Second)}); err != nil {
+	// PlanKnown/UntilKnown 为假时保留旧值；空名 PlanKnown=true 只清名保到期。
+	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "gl01", Gen: gen, Usage: us2,
+		UsageFromQuotaOAuth: true, PlanFromQuotaOAuth: true, PlanKnown: true, Plan: "", UntilKnown: false, SeenAt: now.Add(2 * time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	if ps, _ := st.Plans(ctx); len(ps) != 1 || ps[0].Name != "" || !ps[0].SubscriptionUntil.Equal(until) {
-		t.Fatalf("明确没有套餐名要清名、保留到期：%+v", ps)
+	ps, _ = st.Plans(ctx)
+	if len(ps) != 1 || ps[0].Name != "" || !ps[0].SubscriptionUntil.Equal(time.Unix(1800000100, 0)) {
+		t.Fatalf("清名保到期：%+v", ps)
 	}
-	// UntilKnown 为真且零值：清到期。
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "bl01", Gen: as[0].Gen, SourceSlot: "aliyun_oauth", Usage: us2,
-		PlanSourceSlot: "aliyun_oauth", PlanKnown: true, Plan: "", UntilKnown: true, SeenAt: now.Add(2 * time.Second)}); err != nil {
-		t.Fatal(err)
-	}
-	if ps, _ := st.Plans(ctx); len(ps) != 1 || !ps[0].SubscriptionUntil.IsZero() {
-		t.Fatalf("明确零值要清到期：%+v", ps)
-	}
-	// 世代不符不改。
-	later := time.Unix(1900000000, 0)
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "bl01", Gen: as[0].Gen + 99, SourceSlot: "aliyun_oauth", Usage: us,
-		PlanSourceSlot: "aliyun_oauth", PlanKnown: true, Plan: "Other", UntilKnown: true, SubscriptionUntil: later, SeenAt: now.Add(3 * time.Second)}); err != nil {
+	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "gl01", Gen: gen + 99, Usage: us, SeenAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	if all, _ := st.Usage(ctx); len(all) != 1 || all[0].Minutes != 43200 {
-		t.Fatalf("世代不符不该改用量：%+v", all)
+		t.Fatalf("世代不符不该改：%+v", all)
 	}
-	if ps, _ := st.Plans(ctx); len(ps) != 1 || ps[0].Name != "" {
-		t.Fatalf("世代不符不该改套餐：%+v", ps)
-	}
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "bl01", Gen: as[0].Gen, SourceSlot: "aliyun_oauth",
-		Usage: []store.Usage{{Gen: as[0].Gen, Account: "other", UsageWindow: store.UsageWindow{Minutes: 300}}}, SeenAt: now}); err == nil {
+	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "gl01", Gen: gen,
+		Usage: []store.Usage{{Gen: gen, Account: "other", UsageWindow: store.UsageWindow{Minutes: 300}}}}); err == nil {
 		t.Fatal("窗口里别的账号应报错")
 	}
-	// 主来源的用量不受附属槽位删除影响。
-	mainUs := []store.Usage{{Gen: as[0].Gen, Account: "bl01", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 5}, SeenAt: now}}
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "bl01", Gen: as[0].Gen, SourceSlot: "api_key", Usage: mainUs, SeenAt: now}); err != nil {
+	// 解除额度查询 OAuth：清 OAuth、plans 和由它产生的 usage；主凭据还在。
+	if err := st.DeleteQuotaOAuth(ctx, "gl01", true); err != nil {
 		t.Fatal(err)
 	}
-	// 解除附属槽位：只删它自己的凭据、用量、套餐；主凭据和主用量还在。
-	if err := st.DeleteSlotCredential(ctx, "bl01", "aliyun_oauth"); err != nil {
-		t.Fatal(err)
+	if _, ok, _ := st.QuotaOAuth(ctx, "gl01"); ok {
+		t.Fatal("OAuth 应删掉")
 	}
-	if _, err := st.CredentialSlot(ctx, "bl01", "aliyun_oauth"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("解除后槽位应没了：%v", err)
+	if ok, err := st.AcquireQuotaOAuthLease(ctx, "gl01", "h1", time.Unix(100, 0), time.Unix(200, 0)); ok || !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("没有 OAuth 行时抢租约要回 ErrNotFound：%v %v", ok, err)
 	}
-	if all, _ := st.Usage(ctx); len(all) != 1 || all[0].SourceSlot != "api_key" || all[0].Minutes != 300 {
-		t.Fatalf("解除后只该留主用量：%+v", all)
+	if err := st.DeleteQuotaOAuth(ctx, "gl01", true); err != nil {
+		t.Fatal("删已经删掉的 OAuth 应幂等：", err)
 	}
 	if ps, _ := st.Plans(ctx); len(ps) != 0 {
-		t.Fatalf("解除后附属套餐要清掉：%+v", ps)
-	}
-	if _, err := st.Credential(ctx, "bl01", "api_key"); err != nil {
-		t.Fatalf("主凭据要留着：%v", err)
-	}
-	// 换预设/计费要清非推理槽位、全部用量和套餐。
-	if err := st.SaveSlotCredential(ctx, "bl01", "aliyun_oauth", "oauth", store.Credential{AccessToken: "a", RefreshToken: "r"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SavePlans(ctx, []store.Plan{{Account: "bl01", Gen: as[0].Gen, SourceSlot: "aliyun_oauth", Name: "Pro", SeenAt: now}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.UpdateAccount(ctx, "bl01", store.AccountChange{Preset: ptr("bailian_api"), Billing: bptr(account.BillingMetered)}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.CredentialSlot(ctx, "bl01", "aliyun_oauth"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("换预设要清附属凭据：%v", err)
+		t.Fatalf("解除授权要清套餐：%+v", ps)
 	}
 	if us, _ := st.Usage(ctx); len(us) != 0 {
-		t.Fatalf("换预设要清用量：%+v", us)
+		t.Fatalf("百炼解除授权要清用量：%+v", us)
+	}
+	if c, err := st.Credential(ctx, "gl01"); err != nil || c.AccessToken != "k1" {
+		t.Fatalf("主凭据要留着：%+v %v", c, err)
+	}
+	// 没有 OAuth 时迟到查询写回要跳过。
+	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "gl01", Gen: gen, Usage: us,
+		UsageFromQuotaOAuth: true, PlanFromQuotaOAuth: true, PlanKnown: true, Plan: "Ghost", UntilKnown: true, SeenAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if us, _ := st.Usage(ctx); len(us) != 0 {
+		t.Fatalf("无 OAuth 不该写用量：%+v", us)
 	}
 	if ps, _ := st.Plans(ctx); len(ps) != 0 {
-		t.Fatalf("换预设要清套餐：%+v", ps)
+		t.Fatalf("无 OAuth 不该写套餐：%+v", ps)
+	}
+	// 换预设/计费清 OAuth 与快照。
+	if err := st.SaveQuotaOAuth(ctx, "gl01", store.QuotaOAuth{RefreshToken: "r", AccessToken: "a"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateAccount(ctx, "gl01", store.AccountChange{Preset: ptr("bailian_api"), Billing: bptr(account.BillingMetered)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := st.QuotaOAuth(ctx, "gl01"); ok {
+		t.Fatal("换预设要清额度查询 OAuth")
+	}
+	if err := st.DeleteQuotaOAuth(ctx, "no-such-account", false); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("账号不存在要回 ErrNotFound：%v", err)
+	}
+}
+
+// MiniMax 的套餐来自查询 OAuth、额度来自 API Key：OAuth 解除后迟到结果不能清掉已有 API Key 额度。
+func TestReplaceQuotaMiniMaxLateWriteKeepsUsage(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(ctx, filepath.Join(t.TempDir(), "m.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	if err := st.AddAccount(ctx, store.Account{ID: "mm01", Platform: "minimax", Preset: "minimax_token_plan", Auth: account.AuthAPIKey,
+		Billing: account.BillingSubscription, Enabled: true}, store.Credential{AccessToken: "k1", State: store.StateOK}); err != nil {
+		t.Fatal(err)
+	}
+	as, _ := st.Accounts(ctx)
+	gen := as[0].Gen
+	now := time.Now().Truncate(time.Millisecond)
+	apiUsage := []store.Usage{{Gen: gen, Account: "mm01", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 12, ResetAt: now}, SeenAt: now}}
+	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "mm01", Gen: gen, Usage: apiUsage,
+		PlanFromQuotaOAuth: true, SeenAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if us, _ := st.Usage(ctx); len(us) != 1 || us[0].Minutes != 300 {
+		t.Fatalf("正常写 API Key 额度：%+v", us)
+	}
+	// 没有 OAuth 行时，带套餐的迟到结果整份丢弃，API Key 额度保留。
+	late := []store.Usage{{Gen: gen, Account: "mm01", UsageWindow: store.UsageWindow{Minutes: 10080, UsedPercent: 99}, SeenAt: now.Add(time.Minute)}}
+	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "mm01", Gen: gen, Usage: late,
+		PlanFromQuotaOAuth: true, PlanKnown: true, Plan: "Ghost", UntilKnown: true, SeenAt: now.Add(time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	if us, _ := st.Usage(ctx); len(us) != 1 || us[0].Minutes != 300 || us[0].UsedPercent != 12 {
+		t.Fatalf("迟到结果不该清掉 API Key 额度：%+v", us)
+	}
+	if ps, _ := st.Plans(ctx); len(ps) != 0 {
+		t.Fatalf("没有 OAuth 不该写套餐：%+v", ps)
 	}
 }
 
 func ptr(s string) *string                    { return &s }
 func bptr(b account.Billing) *account.Billing { return &b }
 
-// 有主来源套餐/到期的号（例 Codex 订阅号），删一个没有凭据的附属槽位不能清掉主数据。
-func TestDeleteSlotOnlyClearsItsSource(t *testing.T) {
+// 没有查询 OAuth 的账号（例 Codex 订阅号）删 OAuth 是幂等的，不能清掉它的套餐和订阅到期。
+func TestDeleteQuotaOAuthNoRowIsIdempotent(t *testing.T) {
 	ctx := context.Background()
 	st, err := Open(ctx, filepath.Join(t.TempDir(), "c.db"))
 	if err != nil {
@@ -181,243 +217,13 @@ func TestDeleteSlotOnlyClearsItsSource(t *testing.T) {
 	if err := st.SavePlans(ctx, []store.Plan{{Account: "cx01", Gen: as[0].Gen, Name: "Max 20x", SeenAt: time.Now()}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.DeleteSlotCredential(ctx, "cx01", "aliyun_oauth"); err != nil {
+	if err := st.DeleteQuotaOAuth(ctx, "cx01", false); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := st.Credential(ctx, "cx01", "oauth"); !got.SubscriptionUntil.Equal(until) {
-		t.Fatalf("删无关槽位不该清主订阅到期：%+v", got)
+	if got, _ := st.Credential(ctx, "cx01"); !got.SubscriptionUntil.Equal(until) {
+		t.Fatalf("没有查询凭据不该清订阅到期：%+v", got)
 	}
-	if ps, _ := st.Plans(ctx); len(ps) != 1 || ps[0].Name != "Max 20x" || ps[0].SourceSlot != "oauth" {
-		t.Fatalf("删无关槽位不该清推理套餐：%+v", ps)
-	}
-}
-
-// 账号改名要把多槽位凭据和来源数据都迁过去，主/附槽位和到期都不丢。
-func TestRenameMovesSlots(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(ctx, filepath.Join(t.TempDir(), "n.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-	if err := st.AddAccount(ctx, store.Account{ID: "old", Platform: "aliyun", Preset: "bailian_token_plan", Auth: account.AuthAPIKey,
-		Billing: account.BillingSubscription, Enabled: true}, store.Credential{AccessToken: "k", State: store.StateOK}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SaveSlotCredential(ctx, "old", "aliyun_oauth", "oauth", store.Credential{AccessToken: "a", RefreshToken: "r"}); err != nil {
-		t.Fatal(err)
-	}
-	to := "new"
-	if err := st.UpdateAccount(ctx, "old", store.AccountChange{RenameTo: &to}); err != nil {
-		t.Fatal(err)
-	}
-	if b, err := st.CredentialSlot(ctx, "new", "aliyun_oauth"); err != nil || b.RefreshToken != "r" {
-		t.Fatalf("改名后槽位：%+v %v", b, err)
-	}
-	if _, err := st.CredentialSlot(ctx, "old", "aliyun_oauth"); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("旧名字不该还有槽位：%v", err)
-	}
-}
-
-// 刷新租约按（账号、槽位）分开：不同槽位互不阻塞，同槽位只有一个持有者。
-func TestCredentialLeasesPerSlot(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(ctx, filepath.Join(t.TempDir(), "l.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-	if err := st.AddAccount(ctx, store.Account{ID: "a1", Platform: "aliyun", Auth: account.AuthAPIKey, Enabled: true},
-		store.Credential{AccessToken: "k", State: store.StateOK}); err != nil {
-		t.Fatal(err)
-	}
-	now := time.Unix(1000, 0)
-	if ok, err := st.AcquireRefreshLease(ctx, "a1", "api_key", "main-holder", now, now.Add(time.Minute)); err != nil || !ok {
-		t.Fatalf("推理槽位租约：%v %v", ok, err)
-	}
-	if ok, err := st.AcquireRefreshLease(ctx, "a1", "aliyun_oauth", "aux-holder", now, now.Add(time.Minute)); err != nil || !ok {
-		t.Fatalf("另一槽位租约应独立：%v %v", ok, err)
-	}
-	if ok, err := st.AcquireRefreshLease(ctx, "a1", "api_key", "other", now, now.Add(time.Minute)); err != nil || ok {
-		t.Fatalf("同槽位不该抢到：%v %v", ok, err)
-	}
-	if ok, err := st.AcquireRefreshLease(ctx, "a1", "aliyun_oauth", "other", now, now.Add(time.Minute)); err != nil || ok {
-		t.Fatalf("同槽位不该抢到：%v %v", ok, err)
-	}
-	if err := st.ReleaseRefreshLease(ctx, "a1", "aliyun_oauth", "main-holder"); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := st.AcquireRefreshLease(ctx, "a1", "aliyun_oauth", "other", now, now.Add(time.Minute)); err != nil || ok {
-		t.Fatalf("不是持有者释放不该动：%v %v", ok, err)
-	}
-	if err := st.ReleaseRefreshLease(ctx, "a1", "aliyun_oauth", "aux-holder"); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := st.AcquireRefreshLease(ctx, "a1", "aliyun_oauth", "other", now, now.Add(time.Minute)); err != nil || !ok {
-		t.Fatalf("释放后应能抢到：%v %v", ok, err)
-	}
-	if _, err := st.AcquireRefreshLease(ctx, "nope", "api_key", "h", now, now.Add(time.Minute)); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("没有的账号应 ErrNotFound：%v", err)
-	}
-	// 删除槽位要一并清掉遗留租约，重新授权后能马上刷新。
-	if err := st.DeleteSlotCredential(ctx, "a1", "aliyun_oauth"); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := st.AcquireRefreshLease(ctx, "a1", "aliyun_oauth", "after-delete", now, now.Add(time.Minute)); err != nil || !ok {
-		t.Fatalf("删槽位后租约应清掉：%v %v", ok, err)
-	}
-}
-
-// SavePlans（推理凭据流程）不能改写别的来源的套餐快照。
-func TestSavePlansDoesNotCrossSource(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(ctx, filepath.Join(t.TempDir(), "sp.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-	if err := st.AddAccount(ctx, store.Account{ID: "bl", Platform: "aliyun", Preset: "bailian_token_plan",
-		Auth: account.AuthAPIKey, Billing: account.BillingSubscription, Enabled: true}, store.Credential{AccessToken: "k", State: store.StateOK}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SaveSlotCredential(ctx, "bl", "aliyun_oauth", "oauth", store.Credential{AccessToken: "at", RefreshToken: "rt", State: store.StateOK}); err != nil {
-		t.Fatal(err)
-	}
-	as, _ := st.Accounts(ctx)
-	now := time.Now()
-	until := time.Unix(1800000000, 0)
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "bl", Gen: as[0].Gen, SourceSlot: "aliyun_oauth",
-		PlanSourceSlot: "aliyun_oauth", PlanKnown: true, Plan: "Pro", UntilKnown: true, SubscriptionUntil: until, SeenAt: now}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SavePlans(ctx, []store.Plan{{Account: "bl", Gen: as[0].Gen, SourceSlot: "api_key", Name: "Wrong", SeenAt: now.Add(time.Second)}}); err != nil {
-		t.Fatal(err)
-	}
-	if ps, _ := st.Plans(ctx); len(ps) != 1 || ps[0].SourceSlot != "aliyun_oauth" || ps[0].Name != "Pro" || !ps[0].SubscriptionUntil.Equal(until) {
-		t.Fatalf("推理槽位流程不该改写别的来源套餐：%+v", ps)
-	}
-	if err := st.DeleteSlotCredential(ctx, "bl", "aliyun_oauth"); err != nil {
-		t.Fatal(err)
-	}
-	if ps, _ := st.Plans(ctx); len(ps) != 0 {
-		t.Fatalf("删非必需槽位要清掉它的套餐：%+v", ps)
-	}
-}
-
-// credits 单行表只归推理槽位；别的来源写 credits 直接拒绝，不能覆盖来源。
-func TestCreditsRejectNonInferenceSource(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(ctx, filepath.Join(t.TempDir(), "cr.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-	if err := st.AddAccount(ctx, store.Account{ID: "a1", Platform: "aliyun", Auth: account.AuthAPIKey, Enabled: true},
-		store.Credential{AccessToken: "k", State: store.StateOK}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.SaveCredits(ctx, []store.Credits{{Account: "a1", SourceSlot: "aliyun_oauth", Cards: []store.Card{{ID: "c", Left: 1}}, CardsAt: time.Now()}}); err == nil {
-		t.Fatal("非推理来源写 credits 应拒绝")
-	}
-	if cs, _ := st.Credits(ctx); len(cs) != 0 {
-		t.Fatalf("不该写入：%+v", cs)
-	}
-}
-
-// 令牌 SaveTokens 带零订阅到期时清掉同来源旧到期；ReplaceQuota 的 PlanKnown/UntilKnown 互不牵连。
-func TestSaveTokensClearsUntilAndQuotaFlagsIndependent(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(ctx, filepath.Join(t.TempDir(), "u.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-	until := time.Unix(1800000000, 0)
-	if err := st.AddAccount(ctx, store.Account{ID: "cx01", Platform: "openai", Auth: account.AuthOAuth,
-		Billing: account.BillingSubscription, Enabled: true}, store.Credential{AccessToken: "a", RefreshToken: "r", State: store.StateOK, SubscriptionUntil: until}); err != nil {
-		t.Fatal(err)
-	}
-	as, _ := st.Accounts(ctx)
-	if err := st.SavePlans(ctx, []store.Plan{{Account: "cx01", Gen: as[0].Gen, SourceSlot: "oauth", Name: "Plus", SeenAt: time.Now()}}); err != nil {
-		t.Fatal(err)
-	}
-	cur, err := st.Credential(ctx, "cx01", "oauth")
-	if err != nil || !cur.SubscriptionUntil.Equal(until) {
-		t.Fatalf("初始到期：%+v %v", cur, err)
-	}
-	cur.AccessToken = "a2"
-	cur.SubscriptionUntil = time.Time{}
-	if err := st.SaveTokens(ctx, "cx01", "oauth", cur); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := st.Credential(ctx, "cx01", "oauth"); !got.SubscriptionUntil.IsZero() {
-		t.Fatalf("零值应清同来源到期：%+v", got)
-	}
-	if ps, _ := st.Plans(ctx); len(ps) != 1 || ps[0].Name != "Plus" || !ps[0].SubscriptionUntil.IsZero() {
-		t.Fatalf("套餐名要保留、到期清掉：%+v", ps)
-	}
-	until2 := time.Unix(1900000000, 0)
-	now := time.Now()
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "cx01", Gen: as[0].Gen, SourceSlot: "oauth",
-		PlanSourceSlot: "oauth", PlanKnown: false, UntilKnown: true, SubscriptionUntil: until2, SeenAt: now}); err != nil {
-		t.Fatal(err)
-	}
-	if ps, _ := st.Plans(ctx); len(ps) != 1 || ps[0].Name != "Plus" || !ps[0].SubscriptionUntil.Equal(until2) {
-		t.Fatalf("只更新到期：%+v", ps)
-	}
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "cx01", Gen: as[0].Gen, SourceSlot: "oauth",
-		PlanSourceSlot: "oauth", PlanKnown: true, Plan: "Pro", UntilKnown: false, SeenAt: now.Add(time.Second)}); err != nil {
-		t.Fatal(err)
-	}
-	if ps, _ := st.Plans(ctx); len(ps) != 1 || ps[0].Name != "Pro" || !ps[0].SubscriptionUntil.Equal(until2) {
-		t.Fatalf("只更新套餐名：%+v", ps)
-	}
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "cx01", Gen: as[0].Gen, SourceSlot: "aliyun_oauth",
-		Usage:          []store.Usage{{Account: "cx01", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 9}, SeenAt: now}},
-		PlanSourceSlot: "aliyun_oauth", PlanKnown: true, Plan: "Other", SeenAt: now.Add(2 * time.Second)}); err != nil {
-		t.Fatal(err)
-	}
-	if us, _ := st.Usage(ctx); len(us) != 0 {
-		t.Fatalf("槽位不在不该写用量：%+v", us)
-	}
-	if ps, _ := st.Plans(ctx); len(ps) != 1 || ps[0].Name != "Pro" {
-		t.Fatalf("槽位不在不该写套餐：%+v", ps)
-	}
-}
-
-// MiniMax 形态：用量来源是推理 API Key、套餐来源是可选 OAuth 槽位。OAuth 槽不存在时用量照常写、套餐不写回。
-func TestReplaceQuotaMissingOptionalPlanSlotKeepsInferenceUsage(t *testing.T) {
-	ctx := context.Background()
-	st, err := Open(ctx, filepath.Join(t.TempDir(), "m.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = st.Close() }()
-	if err := st.AddAccount(ctx, store.Account{ID: "mm01", Platform: "minimax", Preset: "minimax_token_plan",
-		Auth: account.AuthAPIKey, Billing: account.BillingSubscription, Enabled: true}, store.Credential{AccessToken: "k", State: store.StateOK}); err != nil {
-		t.Fatal(err)
-	}
-	as, _ := st.Accounts(ctx)
-	now := time.Now()
-	us := []store.Usage{{Gen: as[0].Gen, Account: "mm01", UsageWindow: store.UsageWindow{Minutes: 300, UsedPercent: 12}, SeenAt: now}}
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "mm01", Gen: as[0].Gen, SourceSlot: "api_key",
-		Usage: us, PlanSourceSlot: "minimax_oauth", PlanKnown: false, UntilKnown: false, SeenAt: now}); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := st.Usage(ctx); len(got) != 1 || got[0].Minutes != 300 || got[0].SourceSlot != "api_key" {
-		t.Fatalf("推理槽位用量没写入：%+v", got)
-	}
-	us[0].UsedPercent = 25
-	us[0].SeenAt = now.Add(time.Second)
-	until := time.Unix(1800000000, 0)
-	if err := st.ReplaceQuota(ctx, store.QuotaSnapshot{Account: "mm01", Gen: as[0].Gen, SourceSlot: "api_key", Usage: us,
-		PlanSourceSlot: "minimax_oauth", PlanKnown: true, Plan: "Plus", UntilKnown: true, SubscriptionUntil: until, SeenAt: now.Add(time.Second)}); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := st.Usage(ctx); len(got) != 1 || got[0].UsedPercent != 25 {
-		t.Fatalf("用量应更新：%+v", got)
-	}
-	if ps, _ := st.Plans(ctx); len(ps) != 0 {
-		t.Fatalf("槽位不在不该写套餐：%+v", ps)
+	if ps, _ := st.Plans(ctx); len(ps) != 1 || ps[0].Name != "Max 20x" || !ps[0].SubscriptionUntil.Equal(until) {
+		t.Fatalf("没有查询凭据不该清套餐：%+v", ps)
 	}
 }

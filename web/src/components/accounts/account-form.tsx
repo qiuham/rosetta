@@ -64,7 +64,7 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
   const billingModes = billingModesOf(type, auth, draft.preset)
   const allowedPresets = (type.presets ?? []).filter((p) => p.modes.some((m) => m.auth === auth))
   const preset = allowedPresets.find((p) => p.id === draft.preset)
-  const authorizeSlots = (preset?.slots ?? []).filter((s) => !s.required && s.flow !== "apikey")
+  const quotaOAuthMeta = preset?.quota_oauth
   const presetField = allowedPresets.length ? (
     <AccountField label="产品预设" htmlFor="af-preset" problem={problem("preset")} hint={preset?.description}>
       <Select value={draft.preset || "__none__"} onValueChange={(v) => {
@@ -196,7 +196,7 @@ export function AccountForm({ mode, type, detail, converter, draft, onDraft, pro
               {settings}
             </div>
           ) : settingProblems.length ? <p className="text-xs text-destructive">更多设置有错误</p> : null}
-          {authorizeSlots.length ? <p className="text-xs text-muted-foreground">保存后可在账号设置里授权 {authorizeSlots.map((s) => s.title).join("、")}{authorizeSlots.some((s) => s.purpose) ? `，${authorizeSlots.map((s) => s.purpose).filter(Boolean).join("；")}` : ""}</p> : null}
+          {quotaOAuthMeta ? <p className="text-xs text-muted-foreground">保存后在账号设置里授权 {quotaOAuthMeta.title}，才能{quotaOAuthMeta.purpose}</p> : null}
         </>
       )}
       {expanded && settingProblems.map((p, i) => <p key={i} className="text-xs break-words text-destructive">{p}</p>)}

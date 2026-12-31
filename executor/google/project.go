@@ -66,7 +66,7 @@ func (e *Executor) provision(ctx context.Context, client *http.Client, acct cred
 }
 
 func (e *Executor) provisionNow(ctx context.Context, client *http.Client, acct cred.Account, c cred.Stored) (string, error) {
-	if cur, err := e.opt.Creds.Credential(ctx, acct.ID, acct.Slot); err == nil && cur.ProjectID != "" {
+	if cur, err := e.opt.Creds.Credential(ctx, acct.ID); err == nil && cur.ProjectID != "" {
 		return cur.ProjectID, nil // 别的请求刚开通完
 	}
 	project, err := e.discover(ctx, client, acct, c, nil)
@@ -84,14 +84,14 @@ func (e *Executor) provisionNow(ctx context.Context, client *http.Client, acct c
 		var se *statusError
 		if errors.As(err, &se) && se.status >= 400 && se.status < 500 && se.status != http.StatusTooManyRequests {
 			c.State = cred.StateNeedsHuman
-			if serr := e.opt.Creds.SaveTokens(ctx, acct.ID, acct.Slot, c); serr != nil {
+			if serr := e.opt.Creds.SaveTokens(ctx, acct.ID, c); serr != nil {
 				err = errors.Join(err, fmt.Errorf("state 也没写进数据库：%w", serr))
 			}
 			return "", &cred.AuthError{Account: acct.ID, Reason: cred.AuthNeedsHuman, Err: err}
 		}
 		return "", err
 	}
-	if err := e.opt.Creds.SaveProjectID(ctx, acct.ID, acct.Slot, project); err != nil {
+	if err := e.opt.Creds.SaveProjectID(ctx, acct.ID, project); err != nil {
 		return "", fmt.Errorf("项目编号 %s 没写进数据库：%w", project, err)
 	}
 	return project, nil

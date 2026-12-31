@@ -99,103 +99,8 @@ var platforms, registryErr = func() (map[string]*platformInfo, error) {
 			}
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(m)) {
-		p := m[name]
-		for _, pr := range p.Presets {
-			if err := validatePresetSlots(pr); err != nil {
-				errs = append(errs, fmt.Errorf("平台 %s 的预设 %s：%w", name, pr.ID, err))
-			}
-		}
-	}
 	return m, errors.Join(errs...)
 }()
-
-// validatePresetSlots 查产品预设的凭据槽位声明：槽位同构，恰好一个带 inference 能力的必需槽位；
-// 槽位 ID 不重复，能力名、授权方式和 kind 匹配。
-func validatePresetSlots(pr reg.Preset) error {
-	if len(pr.Slots) == 0 {
-		return errors.New("没有声明凭据槽位")
-	}
-	seen := map[string]bool{}
-	quotaOwners := map[string]string{}
-	inference, oauthAux := 0, 0
-	validCaps := map[string]bool{reg.CapInference: true, reg.CapModels: true, reg.CapQuota: true, reg.CapBalance: true,
-		reg.CapPlan: true, reg.CapSubscriptionUntil: true}
-	for _, sl := range pr.Slots {
-		if sl.ID == "" {
-			return errors.New("有槽位没有 ID")
-		}
-		if seen[sl.ID] {
-			return fmt.Errorf("槽位 %s 重复", sl.ID)
-		}
-		seen[sl.ID] = true
-		isInference := slices.Contains(sl.Capabilities, reg.CapInference)
-		if isInference {
-			inference++
-			if !sl.Required {
-				return fmt.Errorf("推理槽位 %s 必须 required", sl.ID)
-			}
-			for _, m := range pr.Modes {
-				if m.Auth != sl.Kind {
-					return fmt.Errorf("推理槽位 %s 的 kind %q 和预设认证方式 %q 对不上", sl.ID, sl.Kind, m.Auth)
-				}
-			}
-			if (sl.Kind == reg.OAuth && sl.Flow != reg.FlowLogin) || (sl.Kind == reg.APIKey && sl.Flow != reg.FlowAPIKey) {
-				return fmt.Errorf("推理槽位 %s 的 flow %q 不对", sl.ID, sl.Flow)
-			}
-		} else if sl.Required {
-			return fmt.Errorf("非推理槽位 %s 不能 required（建号时只写推理槽位凭据）", sl.ID)
-		}
-		if sl.Kind != reg.OAuth && sl.Kind != reg.APIKey {
-			return fmt.Errorf("槽位 %s 的 kind %q 不认识", sl.ID, sl.Kind)
-		}
-		switch sl.Flow {
-		case reg.FlowAPIKey:
-			if sl.Kind != reg.APIKey || !isInference {
-				return fmt.Errorf("槽位 %s 的 flow %q 只能用于 API Key 推理槽位", sl.ID, sl.Flow)
-			}
-		case reg.FlowLogin:
-			if sl.Kind != reg.OAuth || !isInference {
-				return fmt.Errorf("槽位 %s 的 flow %q 只能用于 OAuth 推理槽位", sl.ID, sl.Flow)
-			}
-		case reg.FlowRedirect, reg.FlowDevice:
-			if sl.Kind != reg.OAuth {
-				return fmt.Errorf("槽位 %s 的 flow %q 和 kind %q 不匹配", sl.ID, sl.Flow, sl.Kind)
-			}
-			oauthAux++
-		default:
-			return fmt.Errorf("槽位 %s 的 flow %q 不认识", sl.ID, sl.Flow)
-		}
-		seenCap := map[string]bool{}
-		for _, c := range sl.Capabilities {
-			if !validCaps[c] {
-				return fmt.Errorf("槽位 %s 的能力 %q 不认识", sl.ID, c)
-			}
-			if seenCap[c] {
-				return fmt.Errorf("槽位 %s 的能力 %s 重复", sl.ID, c)
-			}
-			seenCap[c] = true
-			if c == reg.CapQuota || c == reg.CapPlan || c == reg.CapSubscriptionUntil {
-				if prev, ok := quotaOwners[c]; ok {
-					return fmt.Errorf("能力 %s 同时由槽位 %s 和 %s 声明；一份能力只能归一个槽位", c, prev, sl.ID)
-				}
-				quotaOwners[c] = sl.ID
-			}
-		}
-		for _, w := range sl.DefaultWindows {
-			if w <= 0 {
-				return fmt.Errorf("槽位 %s 的默认窗口 %d 不对", sl.ID, w)
-			}
-		}
-	}
-	if inference != 1 {
-		return fmt.Errorf("要有 1 个带 inference 能力的推理槽位，实际 %d 个", inference)
-	}
-	if oauthAux > 1 {
-		return fmt.Errorf("额度适配器一次只接一份非推理 OAuth 凭据，预设最多声明 1 个 redirect/device 槽位，实际 %d 个", oauthAux)
-	}
-	return nil
-}
 
 func platformNames() []string {
 	return slices.SortedFunc(maps.Keys(platforms), func(a, b string) int {
@@ -413,14 +318,6 @@ func normalizeAccount(a *account.Account, inferPreset bool) []admin.Problem {
 	} else if a.Auth == account.AuthAPIKey && a.Billing == account.BillingSubscription && a.Preset == "" {
 		add("billing", "没有选择产品预设时 API Key 账号只能按量计费，订阅套餐要选支持订阅的预设")
 	}
-	if inf, ok := inferenceSlotFor(slotsOf(*a)); !ok {
-		add("preset", "这个入口没有声明推理槽位")
-	} else {
-		a.InferenceSlot = inf.ID
-		if string(a.Auth) != inf.Kind {
-			add("preset", fmt.Sprintf("推理槽位 %s 的凭据类型是 %s，和认证方式 %s 对不上", inf.ID, inf.Kind, a.Auth))
-		}
-	}
 	return ps
 }
 
@@ -541,16 +438,15 @@ func (g *Gateway) typeDocs() []admin.TypeDoc {
 		p := platforms[name]
 		d := admin.TypeDoc{Kind: admin.KindPlatform, Name: name, Title: p.Title, Icon: p.Icon, IconDark: p.IconDark, Color: p.Color, Auths: p.auths, BaseURLs: map[string]string{}, Simulates: p.Client, UsageScope: p.UsageScope, Presets: []admin.PresetDoc{}}
 		for _, pr := range p.Presets {
-			doc := admin.PresetDoc{ID: pr.ID, Title: pr.Title, Description: pr.Description, BaseURLs: map[string]string{}, KeyPrefix: pr.KeyPrefix}
+			doc := admin.PresetDoc{ID: pr.ID, Title: pr.Title, Description: pr.Description, BaseURLs: map[string]string{}, KeyPrefix: pr.KeyPrefix, DefaultWindows: append([]int{}, pr.DefaultWindows...)}
 			for f, u := range pr.BaseURLs {
 				doc.BaseURLs[f] = u
 			}
+			if pr.QuotaOAuth != nil {
+				doc.QuotaOAuth = &admin.QuotaOAuthMeta{Title: pr.QuotaOAuth.Title, Purpose: pr.QuotaOAuth.Purpose}
+			}
 			for _, m := range pr.Modes {
 				doc.Modes = append(doc.Modes, admin.PresetModeDoc{Auth: m.Auth, Billing: m.Billing})
-			}
-			for _, sl := range pr.Slots {
-				doc.Slots = append(doc.Slots, admin.CredentialSlotDoc{ID: sl.ID, Title: sl.Title, Kind: sl.Kind, Flow: sl.Flow,
-					Required: sl.Required, Capabilities: append([]string{}, sl.Capabilities...), DefaultWindows: append([]int{}, sl.DefaultWindows...), Purpose: sl.Purpose})
 			}
 			d.Presets = append(d.Presets, doc)
 		}

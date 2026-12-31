@@ -45,16 +45,16 @@ func (g *Gateway) loginClient(e core.Endpoint) *http.Client {
 	return c
 }
 
-// Relogin 把网页登录换到的凭据 c 写进已有的号 id 的指定槽位 slot（admin.Deps.Relogin）：
+// Relogin 把网页登录换到的凭据 c 写进已有的号 id（admin.Deps.Relogin）：
 //   - 令牌几列（SaveTokens，按库里的版本比较并交换；State 写 ok）；账号编号、邮箱、组织有值才改（SaveClientIdentity）；
 //     项目编号有值才改（SaveProjectID）。device_id、账号层的覆盖、请求头这些不动。
 //   - 重拼快照：拼的时候“令牌不可用”冷却中的号凭据能用了就撤掉冷却（relieved）。SaveTokens 不改修订号，
 //     不重拼的话要等下次重拼或冷却到期才会再挑这个号。
-func (g *Gateway) Relogin(ctx context.Context, id, slot string, c store.Credential) error {
+func (g *Gateway) Relogin(ctx context.Context, id string, c store.Credential) error {
 	var err error
 	for range 3 {
 		var cur store.Credential
-		cur, err = g.Store.Credential(ctx, id, slot)
+		cur, err = g.Store.Credential(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -66,7 +66,7 @@ func (g *Gateway) Relogin(ctx context.Context, id, slot string, c store.Credenti
 		if !c.SubscriptionUntil.IsZero() {
 			next.SubscriptionUntil = c.SubscriptionUntil
 		}
-		err = g.Store.SaveTokens(ctx, id, slot, next)
+		err = g.Store.SaveTokens(ctx, id, next)
 		if !errors.Is(err, store.ErrConflict) {
 			break
 		}
@@ -74,12 +74,12 @@ func (g *Gateway) Relogin(ctx context.Context, id, slot string, c store.Credenti
 	if err != nil {
 		return err
 	}
-	if err := g.Store.SaveClientIdentity(ctx, id, slot, store.ClientIdentity{AccountID: c.AccountID, Email: c.Email,
+	if err := g.Store.SaveClientIdentity(ctx, id, store.ClientIdentity{AccountID: c.AccountID, Email: c.Email,
 		OrganizationUUID: c.OrganizationUUID, OrganizationName: c.OrganizationName}); err != nil {
 		return err
 	}
 	if c.ProjectID != "" {
-		if err := g.Store.SaveProjectID(ctx, id, slot, c.ProjectID); err != nil {
+		if err := g.Store.SaveProjectID(ctx, id, c.ProjectID); err != nil {
 			return err
 		}
 	}

@@ -23,7 +23,7 @@ func TestIdentity(t *testing.T) {
 	if !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(dev) || c1.Attrs[conv.AttrAccountUUID] != fakeapi.AccountUUID {
 		t.Fatalf("第一次用：device_id 要是 64 位十六进制、账号编号要从 profile 取：%v", c1.Attrs)
 	}
-	stored, err := e.st.Credential(context.Background(), "cc01", "oauth")
+	stored, err := e.st.Credential(context.Background(), "cc01")
 	if err != nil || stored.DeviceID != dev || stored.AccountID != fakeapi.AccountUUID || stored.Email != "test@example.com" ||
 		stored.OrganizationName != "test-org" || stored.OrganizationUUID == "" {
 		t.Fatalf("要存进凭据（账号编号、邮箱、组织，照 CPA）：%v", err)
@@ -74,7 +74,7 @@ func TestIdentityFromRefresh(t *testing.T) {
 	e := newEnv(t, nil)
 	a := e.add(t, "cc01", cred.AuthOAuth, t0.Add(time.Minute)) // 快过期：取凭据时先刷新
 	c := e.cred(t, a)
-	stored, err := e.st.Credential(context.Background(), "cc01", "oauth")
+	stored, err := e.st.Credential(context.Background(), "cc01")
 	if err != nil || stored.AccountID != fakeapi.AccountUUID || c.Attrs[conv.AttrAccountUUID] != fakeapi.AccountUUID {
 		t.Fatalf("刷新回复里的 account.uuid 要记下：%v", err)
 	}
@@ -94,7 +94,7 @@ func TestIdentityProfileFallback(t *testing.T) {
 		if c := e.cred(t, a); c.Attrs[conv.AttrAccountUUID] != stable {
 			t.Errorf("%s：要用派生的 UUID，得到 %q", name, c.Attrs[conv.AttrAccountUUID])
 		}
-		if st, _ := e.st.Credential(context.Background(), "cc01", "oauth"); st.AccountID != stable {
+		if st, _ := e.st.Credential(context.Background(), "cc01"); st.AccountID != stable {
 			t.Errorf("%s：派生的 UUID 要存下", name)
 		}
 	}
@@ -111,7 +111,7 @@ func TestIdentityProfileFallback(t *testing.T) {
 	if _, err := e.ex.Credential(context.Background(), a, http.DefaultClient); err == nil {
 		t.Fatal("profile 回 500：这次取凭据要失败")
 	}
-	if st, _ := e.st.Credential(context.Background(), "cc01", "oauth"); st.AccountID != "" {
+	if st, _ := e.st.Credential(context.Background(), "cc01"); st.AccountID != "" {
 		t.Fatal("失败时不存账号编号")
 	}
 }

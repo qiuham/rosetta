@@ -107,17 +107,9 @@ func accountsOf(t *testing.T, e *env) map[string]store.Account {
 
 func credOf(t *testing.T, e *env, id string) store.Credential {
 	t.Helper()
-	as, err := e.st.Accounts(context.Background())
+	c, err := e.st.Credential(context.Background(), id)
 	must(t, err)
-	for _, a := range as {
-		if a.ID == id {
-			c, err := e.st.Credential(context.Background(), id, a.InferenceSlot)
-			must(t, err)
-			return c
-		}
-	}
-	t.Fatalf("没有账号 %s", id)
-	return store.Credential{}
+	return c
 }
 
 func jsonOf(v any) []byte {

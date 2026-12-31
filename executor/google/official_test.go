@@ -133,8 +133,8 @@ func refreshVia(t *testing.T, client *http.Client, p *core.TLSProfile, hs []opt.
 			}
 		})})
 	t.Cleanup(fetch.CloseIdle)
-	_, err = ex.Credential(context.Background(), cred.Account{ID: "ag01", Auth: cred.AuthOAuth, Slot: "oauth"}, client)
-	got, cerr := st.Credential(context.Background(), "ag01", "oauth")
+	_, err = ex.Credential(context.Background(), cred.Account{ID: "ag01", Auth: cred.AuthOAuth}, client)
+	got, cerr := st.Credential(context.Background(), "ag01")
 	if cerr != nil {
 		t.Fatal(cerr)
 	}

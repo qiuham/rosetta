@@ -51,7 +51,7 @@ func settle(ctx context.Context, path string) error {
 
 // copied 是两边列名一样、整张照搬的表。
 // 不搬的：refresh_leases、oauth_logins（几分钟就过期，服务停着没有用）、upstream_versions（早就不用）、路由规则（写法不同）。
-var copied = []string{"users", "keys", "user_sessions", "cooldowns", "account_models", "usage", "credits", "plans"}
+var copied = []string{"users", "keys", "user_sessions", "cooldowns", "account_models", "usage", "credits"}
 
 // 旧叫法 → 新叫法。平台、客户端只有这几个改了名，别的（已经没有号的平台、不再认的客户端）在请求记录里照旧留着。
 const (
@@ -224,10 +224,9 @@ func (c *converter) accounts() error {
 	}
 	_ = rows.Close()
 	const same = `auth, format, note, proxy, base_url, headers, identity, max_concurrency, enabled, disabled_reason, disable_cooling, created_at`
-	inferenceSlotSQL := `CASE auth WHEN 'apikey' THEN 'api_key' ELSE 'oauth' END`
 	for _, id := range ids {
 		billing, preset := legacyBillingPreset(to[id], auths[id], bases[id], keys[id])
-		if err := c.exec(`INSERT INTO main.accounts (id, platform, preset, billing, options, inference_slot, `+same+`) SELECT id, ?, ?, ?, ?, `+inferenceSlotSQL+`, `+same+` FROM old.accounts WHERE id = ?`, to[id], preset, billing, options[id], id); err != nil {
+		if err := c.exec(`INSERT INTO main.accounts (id, platform, preset, billing, options, `+same+`) SELECT id, ?, ?, ?, ?, `+same+` FROM old.accounts WHERE id = ?`, to[id], preset, billing, options[id], id); err != nil {
 			return fmt.Errorf("搬账号 %s：%w", id, err)
 		}
 	}
@@ -317,41 +316,28 @@ func (c *converter) platformOf(id, plugin, old string) (string, error) {
 	return p, nil
 }
 
-// credentials 搬旧库凭据表到推理槽位（按认证方式取 api_key / oauth）；旧的订阅到期先记到订阅快照（plans），等旧 plans 表搬完再合并。
+// credentials 搬旧库凭据表（订阅到期新库记在 plans，由 subscriptions 搬）。
 func (c *converter) credentials() error {
 	const cols = `account, access_token, refresh_token, id_token, account_id, expires_at, state, updated_at, version, project_id, email, device_id, organization_uuid, organization_name, refreshed_at, refresh_error`
-	return c.exec(`INSERT INTO main.account_credentials (slot, kind, ` + cols + `)
-		SELECT CASE a.auth WHEN 'apikey' THEN 'api_key' ELSE 'oauth' END, COALESCE(a.auth, 'oauth'), ` + cols + `
-		FROM old.credentials c LEFT JOIN old.accounts a ON a.id = c.account`)
+	if err := c.exec(`INSERT INTO main.credentials (` + cols + `) SELECT ` + cols + ` FROM old.credentials`); err != nil {
+		return err
+	}
+	return nil
 }
 
-// sourceSlotSQL 是按账号平台/预设推来源槽位的表达式：
-// 百炼额度/套餐归阿里云 OAuth 槽位，MiniMax 套餐归 MiniMax OAuth 槽位，其余归账号的推理槽位。
-const sourceSlotSQL = `CASE
-	WHEN a.platform = 'aliyun' AND a.preset = 'bailian_token_plan' THEN 'aliyun_oauth'
-	WHEN a.platform = 'minimax' AND a.preset = 'minimax_token_plan' THEN 'minimax_oauth'
-	ELSE a.inference_slot END`
+// plans 先照搬旧套餐名；订阅到期由 subscriptions 从旧凭据并入。
+func (c *converter) plans() error {
+	return c.exec(`INSERT INTO main.plans (account, name, seen_at) SELECT account, name, seen_at FROM old.plans`)
+}
 
-// subscriptions 把旧凭据里的订阅到期并入订阅快照（plans），没有套餐行的号也补一行（名字空）；
-// 旧用量/套餐/点数按账号所属入口标来源槽位。
+// subscriptions 把旧凭据里的订阅到期并入订阅快照，没有套餐行的号也补一行（名字空）。
 func (c *converter) subscriptions() error {
-	if err := c.exec(`UPDATE main.usage SET source_slot = CASE
-		WHEN a.platform = 'aliyun' AND a.preset = 'bailian_token_plan' THEN 'aliyun_oauth'
-		ELSE a.inference_slot END
-		FROM main.accounts a WHERE a.id = main.usage.account`); err != nil {
-		return err
-	}
-	if err := c.exec(`UPDATE main.credits SET source_slot = a.inference_slot
-		FROM main.accounts a WHERE a.id = main.credits.account`); err != nil {
-		return err
-	}
-	if err := c.exec(`UPDATE main.plans SET source_slot = ` + sourceSlotSQL + `,
-		subscription_until = COALESCE((SELECT c.subscription_until FROM old.credentials c WHERE c.account = main.plans.account), 0)
+	if err := c.exec(`UPDATE main.plans SET subscription_until = COALESCE((SELECT c.subscription_until FROM old.credentials c WHERE c.account = main.plans.account), 0)
 		FROM main.accounts a WHERE a.id = main.plans.account`); err != nil {
 		return err
 	}
-	return c.exec(`INSERT INTO main.plans (account, source_slot, name, subscription_until, seen_at)
-		SELECT c.account, ` + sourceSlotSQL + `, '', c.subscription_until, c.updated_at
+	return c.exec(`INSERT INTO main.plans (account, name, subscription_until, seen_at)
+		SELECT c.account, '', c.subscription_until, c.updated_at
 		FROM old.credentials c JOIN main.accounts a ON a.id = c.account
 		WHERE c.subscription_until <> 0 AND NOT EXISTS (SELECT 1 FROM main.plans p WHERE p.account = c.account)`)
 }
@@ -370,6 +356,9 @@ func (c *converter) rest() error {
 			return fmt.Errorf("搬表 %s：%w", t, err)
 		}
 	}
+	if err := c.plans(); err != nil {
+		return fmt.Errorf("搬表 plans：%w", err)
+	}
 	if err := c.requests(); err != nil {
 		return fmt.Errorf("搬表 requests：%w", err)
 	}
@@ -377,16 +366,12 @@ func (c *converter) rest() error {
 	if err := c.exec(`UPDATE main.revision SET n = (SELECT n + 1 FROM old.revision WHERE id = 1) WHERE id = 1`); err != nil {
 		return err
 	}
-	for _, t := range append([]string{"accounts", "requests", "credentials"}, copied...) {
+	for _, t := range append([]string{"accounts", "requests", "credentials", "plans"}, copied...) {
 		was, err := c.count(`SELECT COUNT(*) FROM old.` + t)
 		if err != nil {
 			return err
 		}
-		mainTable := t
-		if t == "credentials" {
-			mainTable = "account_credentials"
-		}
-		is, err := c.count(`SELECT COUNT(*) FROM main.` + mainTable)
+		is, err := c.count(`SELECT COUNT(*) FROM main.` + t)
 		if err != nil {
 			return err
 		}
@@ -396,14 +381,10 @@ func (c *converter) rest() error {
 		c.report("表 %s：%d 行", t, is)
 	}
 	// 旧凭据里的订阅到期并入订阅快照，可能给没有套餐行的号补一行；放在行数核对之后，不影响旧表行数。
-	if err := c.subscriptions(); err != nil {
-		return fmt.Errorf("搬订阅到期：%w", err)
-	}
-	return nil
+	return c.subscriptions()
 }
 
-// columns 是旧库的表 t 的列名：旧库每一列新库都要有；新库多出来的列只能是这次重构加且有默认值的来源/到期列。
-// 返回旧库列名（新库多出来的列用默认值），INSERT 只写旧库这些列。
+// columns 是新库的表 t 的列名；旧库的列名要一样（先后可以不同），不一样时报错。
 func (c *converter) columns(t string) (string, error) {
 	list := func(schema string) ([]string, error) {
 		rows, err := c.tx.QueryContext(c.ctx, `SELECT name FROM pragma_table_info(?, ?)`, t, schema)
@@ -430,26 +411,10 @@ func (c *converter) columns(t string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(now) == 0 {
-		return "", fmt.Errorf("新库没有表 %s", t)
+	if len(now) == 0 || !slices.Equal(now, old) {
+		return "", fmt.Errorf("表 %s 的列对不上：旧 %v，新 %v", t, old, now)
 	}
-	for _, col := range old {
-		if !slices.Contains(now, col) {
-			return "", fmt.Errorf("表 %s 的列对不上：旧 %v，新 %v", t, old, now)
-		}
-	}
-	for _, col := range now {
-		if slices.Contains(old, col) {
-			continue
-		}
-		switch col {
-		case "source_slot", "subscription_until":
-			// 第 35 版加的列，有默认值；下面 subscriptions() 再回填需要的数据。
-		default:
-			return "", fmt.Errorf("表 %s 的列对不上：旧 %v，新 %v", t, old, now)
-		}
-	}
-	return strings.Join(old, ", "), nil
+	return strings.Join(now, ", "), nil
 }
 
 // requests 搬请求记录，序号（rowid）不变。平台空着的旧行按插件补；认不出插件的留空。
